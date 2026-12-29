@@ -2,12 +2,12 @@
 
 ## Product
 
-Barlets is a set of small, glanceable Windows indicators. Keep controls optional and status legible. Use one application, native Rust executables, x64 Windows 11 as the primary target. UI strings in Russian, identifiers in English. Use a custom colourful design, high contrast, keyboard focus, reduced motion and system DPI. Space, type and colour have to reinforce the hierarchy. Reserve movement for active playback and purposeful feedback.
+Barlets is a set of small, glanceable Windows indicators. Keep controls optional and status legible. Use one application, native Rust executables, x64 Windows 11 as the primary target. UI strings in Russian, identifiers in English. Use a custom colourful design, high contrast, keyboard focus, reduced motion and system DPI. Space, type and colour have to reinforce the hierarchy. Use restrained ambient movement on visible indicators by default. Honour reduced motion and provide an explicit energy-saving mode.
 
 ## Runtime
 
 - Rust edition 2024, MSVC. Use windows-sys for Win32, windows for WinRT. Keep unsafe at the OS boundary. Document invariants, release resources on every path. No Explorer injection, DLL patches, privileged services or changes to shell preferences.
-- Sleep in GetMessage or a blocking receive. Use events, coalesce redundant refreshes. Run HID, CLI, media queries and HTTP away from the UI thread. No idle animation, unconditional render loop or polling for screen changes.
+- Sleep in GetMessage or a blocking receive. Use events, coalesce redundant refreshes. Run HID, CLI, media queries and HTTP away from the UI thread. No unconditional render loop or polling for screen changes. Stop decorative timers in energy-saving mode and when the strip is hidden.
 - No resident CLI, browser runtime, second GUI framework, remote analytics, database or update service. Evaluate new dependencies against a stated need and measure their effect.
 - Target private working set p95 <= 7 MiB and CPU < 0.1% of the machine over 10 min at idle with the strip visible. This is a measurement target. Report total working set, private commit, CPU time, and separate active and helper costs. Never trim memory to improve reported numbers.
 - Prefer disabled or absent data to made-up numbers. A genuine zero, stale value, connection failure, unknown quota, disabled provider and currency balance are different states. Use actual quota periods. Never refill a quota on a timer.
