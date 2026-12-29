@@ -12,11 +12,7 @@ pub(super) struct Drag {
 }
 impl Host {
     pub(super) fn widget(&self, item: Widget) -> &Window {
-        match item {
-            Widget::Player => &self.player,
-            Widget::Limits => &self.strip,
-            Widget::Battery => &self.charge,
-        }
+        &self.slots[item as usize]
     }
     pub(super) fn press(&mut self, part: Widget, local: i32) {
         self.anchor = Some(part);

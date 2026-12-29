@@ -23,6 +23,7 @@ use windows_sys::Win32::{
 pub const WAKE: u32 = WM_APP + 10;
 pub enum Update {
     Devices([bool; 3], [Sample; 3]),
+    Speed(barlets::speed::Event),
     Music(Track, Option<Timeline>),
     Progress(Option<Timeline>),
     Message(&'static str),
@@ -327,6 +328,100 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
+/// The transfer process only exists between pressing Start and a result or cancellation.
+/// Cancelling drops the WinHTTP session even if a blocking receive has not timed out yet.
+pub struct SpeedJob {
+    interrupt: Sender<()>,
+    task: Option<thread::JoinHandle<()>>,
+}
+impl SpeedJob {
+    pub fn start(out: Relay, extended: bool) -> Self {
+        use barlets::speed::{Event, Failure};
+        use std::io::{BufRead, BufReader, Read};
+        let (interrupt, events) = mpsc::channel();
+        let wake = interrupt.clone();
+        let task = thread::spawn(move || {
+            let result = (|| {
+                let exe = std::env::current_exe()
+                    .map_err(|_| Failure::Unavailable)?
+                    .with_file_name("barlets-speed.exe");
+                let mut child = Command::new(exe)
+                    .arg(if extended { "--extended" } else { "--quick" })
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|_| Failure::Unavailable)?;
+                let Some(pipe) = child.stdout.take() else {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(Failure::Unavailable);
+                };
+                let quit = Arc::new(AtomicBool::new(false));
+                let stop = quit.clone();
+                let updates = out.clone();
+                let reader = thread::spawn(move || {
+                    let result = (|| {
+                        for line in BufReader::new(pipe.take(8192)).lines().take(32) {
+                            let line = line.map_err(|_| Failure::Invalid)?;
+                            match serde_json::from_str::<Event>(&line)
+                                .map_err(|_| Failure::Invalid)?
+                            {
+                                Event::Finished(result) => return result,
+                                ev @ Event::Progress(_, _) => {
+                                    if !updates.post(Update::Speed(ev)) {
+                                        return Err(Failure::Cancelled);
+                                    }
+                                }
+                            }
+                        }
+                        Err(Failure::Unavailable)
+                    })();
+                    stop.store(true, Ordering::Release);
+                    let _ = wake.send(());
+                    result
+                });
+                let reason = events.recv_timeout(Duration::from_secs(46));
+                let done = quit.load(Ordering::Acquire);
+                // EOF or a malformed result may also wake the reader. A broken helper
+                // must never hold up cancellation or the window's shutdown.
+                use std::os::windows::io::AsRawHandle;
+                use windows_sys::Win32::System::Threading::WaitForSingleObject;
+                // SAFETY: the parent keeps the child process handle alive through wait().
+                if !done || unsafe { WaitForSingleObject(child.as_raw_handle(), 250) } != 0 {
+                    let _ = child.kill();
+                }
+                let _ = child.wait();
+                let data = reader.join().unwrap_or(Err(Failure::Unavailable));
+                if !done {
+                    return Err(if reason.is_err() {
+                        Failure::TimedOut
+                    } else {
+                        Failure::Cancelled
+                    });
+                }
+                data
+            })();
+            out.post(Update::Speed(Event::Finished(result)));
+        });
+        Self {
+            interrupt,
+            task: Some(task),
+        }
+    }
+    pub fn cancel(&self) {
+        let _ = self.interrupt.send(());
+    }
+}
+impl Drop for SpeedJob {
+    fn drop(&mut self) {
+        self.cancel();
+        if let Some(task) = self.task.take() {
+            let _ = task.join();
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

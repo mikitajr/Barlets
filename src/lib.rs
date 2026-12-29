@@ -5,5 +5,6 @@ pub mod media;
 pub mod model;
 pub mod quota;
 pub mod sources;
+pub mod speed;
 pub mod storage;
 pub mod view;

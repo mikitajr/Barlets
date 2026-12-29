@@ -71,6 +71,8 @@ impl Mode {
             );
         let initial = if flag("--settings") || scenario == "settings" {
             Some(Page::Settings)
+        } else if flag("--speed") {
+            Some(Page::Speed)
         } else if flag("--media") || scenario == "media" {
             Some(Page::Media)
         } else if flag("--battery") {
@@ -113,11 +115,9 @@ impl Mode {
 struct Host {
     ui: Ui,
     control: Window,
-    strip: Window,
-    charge: Window,
+    slots: [Window; barlets::layout::N],
     drag: Option<drag::Drag>,
     anchor: Option<Widget>,
-    player: Window,
     fly: Window,
     page: Option<Page>,
     mode: Mode,
@@ -125,6 +125,7 @@ struct Host {
     rx: Receiver<Update>,
     media: Option<Media>,
     hardware: Option<Hardware>,
+    speed: Option<worker::SpeedJob>,
     tray: Option<Tray>,
     created: u32,
     shell_events: ShellEvents,
@@ -165,6 +166,7 @@ impl Host {
                 connected: spotify::connected(),
                 can_bind: spotify::built_in().is_some(),
                 devices: storage::devices(now()),
+                speed: storage::speed(now()),
                 clients: barlets::sources::detect(),
                 has_spotify: std::env::current_exe()
                     .is_ok_and(|p| p.with_file_name("barlets-spotify.exe").is_file()),
@@ -194,11 +196,10 @@ impl Host {
         Some(Self {
             ui,
             control,
-            charge: Window::slot(format!("{}.Battery", mode.class), Some(procedure)),
+            slots: ["Player", "Metrics", "Battery", "Speed", "Mixer"]
+                .map(|role| Window::slot(format!("{}.{role}", mode.class), Some(procedure))),
             drag: None,
             anchor: None,
-            strip: Window::slot(format!("{}.Metrics", mode.class), Some(procedure)),
-            player: Window::slot(format!("{}.Player", mode.class), Some(procedure)),
             fly,
             page: None,
             mode,
@@ -206,6 +207,7 @@ impl Host {
             rx,
             media: None,
             hardware: None,
+            speed: None,
             tray,
             created,
             shell_events: ShellEvents::attach(),
@@ -310,25 +312,13 @@ impl Host {
             let slots = bar
                 .rail(self.ui.cfg.gap)
                 .arrange(self.ui.widths(bar.dpi), self.ui.cfg.positions);
-            self.player.dock(
-                &bar,
-                slots[0],
-                self.ui.size(Some(Page::Strip(Widget::Player))),
-            );
-            self.strip.dock(
-                &bar,
-                slots[1],
-                self.ui.size(Some(Page::Strip(Widget::Limits))),
-            );
-            self.charge.dock(
-                &bar,
-                slots[2],
-                self.ui.size(Some(Page::Strip(Widget::Battery))),
-            );
+            for (i, item) in barlets::layout::ALL.into_iter().enumerate() {
+                self.slots[i].dock(&bar, slots[i], self.ui.size(Some(Page::Strip(item))));
+            }
         } else {
-            self.charge.hide();
-            self.strip.hide();
-            self.player.hide();
+            for slot in &mut self.slots {
+                slot.hide();
+            }
         }
         if self.page.is_some() {
             self.place_card(false)
@@ -339,6 +329,7 @@ impl Host {
         let anchor = match self.page {
             Some(Page::Media | Page::Spotify) => Some(Widget::Player),
             Some(Page::Battery) => Some(Widget::Battery),
+            Some(Page::Speed) => Some(Widget::Speed),
             Some(Page::Limits) => Some(Widget::Limits),
             _ => self.anchor,
         };
@@ -452,10 +443,8 @@ impl Host {
         }
     }
     fn repaint(&self) {
-        self.player.repaint();
-        self.charge.repaint();
-        if self.strip.visible() {
-            self.strip.repaint();
+        for slot in &self.slots {
+            slot.repaint();
         }
         if self.page.is_some() {
             self.fly.repaint();
@@ -463,7 +452,7 @@ impl Host {
     }
     fn schedule(&mut self) {
         self.ui.reduced = !self.system_motion;
-        let visible = self.player.visible();
+        let visible = self.widget(Widget::Player).visible();
         let active = animate(
             self.ui.track.playing,
             self.ui.cfg.motion && !self.ui.cfg.eco && self.system_motion && self.ui.cfg.media,
@@ -499,7 +488,9 @@ impl Host {
             KillTimer(self.control.raw, T_TIME);
             let t = now();
             let mut next = None;
-            if self.ui.cfg.ai && (self.strip.visible() || self.page == Some(Page::Limits)) {
+            if self.ui.cfg.ai
+                && (self.widget(Widget::Limits).visible() || self.page == Some(Page::Limits))
+            {
                 for s in &self.ui.data {
                     if self.page == Some(Page::Limits) && s.fresh(t) {
                         let age = t.saturating_sub(s.captured).max(0);
@@ -571,6 +562,24 @@ impl Host {
                     }
                     self.ui.track = t;
                     changed = true;
+                }
+                Update::Speed(ev) => {
+                    let end = matches!(ev, barlets::speed::Event::Finished(_));
+                    if self.ui.speed.apply(ev, now())
+                        && !self.mode.isolated()
+                        && storage::save("speed", &self.ui.speed.history).is_err()
+                    {
+                        self.message("Не удалось сохранить результат");
+                    }
+                    if end {
+                        self.speed = None;
+                        changed = true;
+                    } else {
+                        self.widget(Widget::Speed).repaint();
+                        if self.page == Some(Page::Speed) {
+                            self.fly.repaint();
+                        }
+                    }
                 }
                 Update::Message(m) => self.message(m),
                 Update::Shortcut(revision, confirmed) => {
@@ -702,6 +711,39 @@ impl Host {
             Action::Quit => {
                 unsafe { PostQuitMessage(0) }
                 return;
+            }
+            Action::Speed => cfg.speed = !cfg.speed,
+            Action::Extended(v) => cfg.extended = v,
+            Action::ShowRates => cfg.show_rates = !cfg.show_rates,
+            Action::RunSpeed => {
+                if !self.mode.isolated()
+                    && self.page == Some(Page::Speed)
+                    && self.speed.is_none()
+                    && self.ui.speed.begin()
+                {
+                    self.speed = Some(worker::SpeedJob::start(self.tx.clone(), cfg.extended));
+                    self.layout();
+                }
+            }
+            Action::StopSpeed => {
+                if let Some(job) = &self.speed {
+                    job.cancel();
+                }
+            }
+            Action::SpeedSite => {
+                if !self.mode.isolated() && self.page == Some(Page::Speed) {
+                    // Fixed public URL, only opened from the explicit site link.
+                    unsafe {
+                        windows_sys::Win32::UI::Shell::ShellExecuteW(
+                            self.fly.raw,
+                            null(),
+                            wide("https://speed.cloudflare.com/").as_ptr(),
+                            null(),
+                            null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                }
             }
             Action::Clock => cfg.clock = !cfg.clock,
             Action::ShowProvider(i) => cfg.toggle_provider(CLIENTS[i].0),
@@ -912,7 +954,7 @@ impl Host {
                 if !self.mode.demo {
                     self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
                 }
-                self.player.animate(&self.ui);
+                self.slots[Widget::Player as usize].animate(&self.ui);
             }
             T_IMPORT => {
                 self.refresh(None);
@@ -1046,9 +1088,7 @@ impl Host {
             }
         }
         let win = match part {
-            Some(Widget::Player) => &mut self.player,
-            Some(Widget::Limits) => &mut self.strip,
-            Some(Widget::Battery) => &mut self.charge,
+            Some(item) => &mut self.slots[item as usize],
             None if card => &mut self.fly,
             None => &mut self.control,
         };
@@ -1187,6 +1227,7 @@ impl Host {
                 1 => Page::Media,
                 2 => Page::Battery,
                 3 => Page::Limits,
+                4 => Page::Speed,
                 _ => Page::Settings,
             }),
             _ => return None,
@@ -1289,6 +1330,7 @@ fn main() {
                 Some(Page::Media) => 1,
                 Some(Page::Battery) => 2,
                 Some(Page::Limits) => 3,
+                Some(Page::Speed) => 4,
                 _ => 0,
             };
             PostMessageW(other, REQUEST, id, 0);
@@ -1315,18 +1357,19 @@ fn main() {
                     host.ui.track.source.is_some(),
                     host.ui.track.playing,
                     host.ui.data.len(),
-                    host.player.visible(),
-                    host.strip.visible(),
-                    host.charge.visible(),
+                    host.widget(Widget::Player).visible(),
+                    host.widget(Widget::Limits).visible(),
+                    host.widget(Widget::Battery).visible(),
                     host.tray.is_some()
                 );
             }
             host.tray = None;
             host.media = None;
             host.hardware = None;
-            host.strip.destroy();
-            host.charge.destroy();
-            host.player.destroy();
+            host.speed = None;
+            for slot in &mut host.slots {
+                slot.destroy();
+            }
             host.fly.destroy();
             DestroyWindow(host.control.raw);
         }

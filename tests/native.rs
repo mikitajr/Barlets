@@ -129,7 +129,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     click(fly, 204, 20);
     click(fly, 204, 20);
     click(fly, 297, 22);
-    wait(|| visible() && height() == scale(720));
+    wait(|| visible() && height() == scale(852));
     let width = || rect(strip).right - rect(strip).left;
     let original = width();
     click(fly, 305, 592);
@@ -150,7 +150,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     click(player, 86, 18);
     wait(|| visible() && height() == scale(264));
     click(fly, 288, 28);
-    wait(|| height() == scale(720));
+    wait(|| height() == scale(852));
     click(fly, 350, 447);
     wait(|| unsafe { IsWindowVisible(strip) == 0 });
     click(fly, 350, 447);

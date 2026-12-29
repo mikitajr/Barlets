@@ -128,7 +128,7 @@ impl Ui {
         self.max_width > 0 && self.max_width < FULL
     }
     fn full_height(&self) -> i32 {
-        if self.narrow() { 1350 } else { 720 }
+        if self.narrow() { 1614 } else { 852 }
     }
     pub(super) fn settings_size(&self) -> (i32, i32) {
         let h = self.full_height();
@@ -191,6 +191,8 @@ impl Ui {
         self.ai_options(p, left, top + 362);
         self.device_options(p, right, second);
         self.layout_options(p, right, second + 325);
+        let y = second + 607;
+        self.speed_options(p, left, y);
         let bottom = self.full_height() + offset - 49;
         if !single {
             p.s.left(
@@ -360,6 +362,35 @@ impl Ui {
             t.dim,
         );
         p.s.left(R(18, 419, 324, 26), notice, 12, 500, t.muted);
+    }
+    fn speed_options(&self, p: &mut Paint, x: i32, y: i32) {
+        let t = p.t;
+        p.block(
+            R(x, y, COL, 120),
+            "Скорость сети",
+            '\u{e968}',
+            Accent::Peach.rgb(self.cfg.light),
+            Some((Action::Speed, self.cfg.speed)),
+        );
+        let x = x + PAD;
+        p.row(
+            x,
+            y + 47,
+            "Трафик",
+            &[
+                ("До 12 МБ", Action::Extended(false)),
+                ("До 40 МБ", Action::Extended(true)),
+            ],
+            Action::Extended(self.cfg.extended),
+        );
+        p.check(
+            x,
+            y + 80,
+            "Последний замер на панели",
+            Action::ShowRates,
+            self.cfg.show_rates,
+        );
+        let _ = t;
     }
     fn media_options(&self, p: &mut Paint, x: i32, y: i32) {
         let c = &self.cfg;

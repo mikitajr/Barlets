@@ -24,6 +24,9 @@ pub struct Settings {
     pub low_level: u8,
     pub eco: bool,
     pub refresh_mins: u16,
+    pub speed: bool,
+    pub extended: bool,
+    pub show_rates: bool,
     pub media: bool,
     pub filter: Filter,
     pub motion: bool,
@@ -69,6 +72,9 @@ impl Default for Settings {
             low_level: 20,
             eco: false,
             refresh_mins: 10,
+            speed: false,
+            extended: false,
+            show_rates: true,
             media: true,
             filter: Filter::All,
             motion: true,
@@ -105,7 +111,7 @@ pub fn folder() -> io::Result<PathBuf> {
     Ok(base.join("Barlets"))
 }
 fn file(key: &str) -> io::Result<PathBuf> {
-    if !matches!(key, "settings" | "devices") && !CLIENTS.iter().any(|c| c.0 == key) {
+    if !matches!(key, "settings" | "devices" | "speed") && !CLIENTS.iter().any(|c| c.0 == key) {
         return Err(io::Error::other("Invalid key"));
     }
     Ok(folder()?.join(format!("{key}.json")))
@@ -140,6 +146,9 @@ pub fn save(key: &str, value: &impl Serialize) -> io::Result<()> {
 }
 fn read<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     serde_json::from_slice(&bounded(fs::File::open(file(key).ok()?).ok()?).ok()?).ok()
+}
+pub fn speed(now: i64) -> crate::speed::State {
+    crate::speed::State::from_history(read("speed").unwrap_or_default(), now)
 }
 pub fn devices(now: i64) -> crate::devices::DeviceBook {
     crate::devices::DeviceBook::from_history(read("devices").unwrap_or_default(), now)

@@ -14,6 +14,7 @@ pub enum Page {
     Media,
     Battery,
     Settings,
+    Speed,
     Spotify,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +35,12 @@ pub enum Action {
     SpotifyDashboard,
     SpotifyCallback,
     SpotifyLogin,
+    Speed,
+    ShowRates,
+    Extended(bool),
+    RunSpeed,
+    StopSpeed,
+    SpeedSite,
     SpotifyDisconnect,
     SetFilter(Filter),
     Style(BatteryStyle),
@@ -72,6 +79,7 @@ impl Hits {
 #[derive(Default)]
 pub struct Ui {
     pub cfg: Settings,
+    pub speed: crate::speed::State,
     pub light_bar: bool,
     pub track: Track,
     pub timeline: Option<crate::media::Timeline>,
@@ -102,6 +110,7 @@ mod cards;
 mod equipment;
 mod limits;
 mod settings;
+mod speed;
 mod strip;
 use crate::canvas::{Color, blend};
 use crate::devices::Battery;
@@ -280,6 +289,21 @@ impl Ui {
         };
         Self {
             demo: true,
+            speed: crate::speed::State::from_history(
+                (0..4)
+                    .map(|i| crate::speed::Reading {
+                        report: crate::speed::Report {
+                            down_mbps: 482.25 - i as f64 * 12.6,
+                            up_mbps: 256.4 + i as f64 * 6.6,
+                            latency_ms: 13.6,
+                            jitter_ms: 1.9,
+                            bytes: 11700000,
+                        },
+                        finished: now - 600 - i * 7200,
+                    })
+                    .collect(),
+                now,
+            ),
             cfg: Settings {
                 fit_title: false,
                 control_gap: 4,
@@ -452,6 +476,8 @@ impl Ui {
                 Widget::Player => self.cfg.media,
                 Widget::Limits => self.ai_width() > 0,
                 Widget::Battery => self.battery_width() > 0,
+                Widget::Mixer => false,
+                Widget::Speed => self.cfg.speed,
             };
             if enabled {
                 crate::canvas::px(self.size(Some(Page::Strip(part))).0, dpi)
@@ -466,6 +492,16 @@ impl Ui {
             Some(Page::Strip(Widget::Limits)) => (self.ai_width().max(1), 40),
             Some(Page::Strip(Widget::Battery)) => (self.battery_width().max(1), 40),
             Some(Page::Strip(Widget::Player)) => (self.player_geometry().width, 40),
+            Some(Page::Strip(Widget::Mixer)) => (1, 40),
+            Some(Page::Strip(Widget::Speed)) => (self.speed_width(), 40),
+            Some(Page::Speed) => (
+                W,
+                if self.speed.history.len() > 1 {
+                    379 + 24 * (self.speed.history.len().min(5) as i32 - 1)
+                } else {
+                    344
+                },
+            ),
             Some(Page::Limits) => (W, self.limit_height()),
             Some(Page::Media) => (W, 264),
             Some(Page::Spotify) => (W, if self.connected { 248 } else { 460 }),
@@ -546,6 +582,9 @@ impl Ui {
             Some(Page::Strip(Widget::Limits)) => self.badges(&mut p),
             Some(Page::Strip(Widget::Battery)) => self.charge(&mut p, 0),
             Some(Page::Strip(Widget::Player)) => self.now_playing(&mut p),
+            Some(Page::Strip(Widget::Mixer)) => {}
+            Some(Page::Strip(Widget::Speed)) => self.speed_strip(&mut p),
+            Some(Page::Speed) => self.speed_card(&mut p),
             Some(Page::Limits) => self.limits(&mut p),
             Some(Page::Battery) => self.device_card(&mut p),
             Some(Page::Settings) => self.options(&mut p),
@@ -632,11 +671,11 @@ mod tests {
     fn every_density_shrinks_each_widget_but_keeps_details_and_controls() {
         let mut ui = Ui::demo(NOW);
         ui.cfg.fit_title = false;
-        let mut prev = [i32::MAX; 3];
+        let mut prev = [i32::MAX; crate::layout::N];
         for size in [Density::Full, Density::Compact, Density::Mini] {
             ui.cfg.density = [size; 3];
             let widths = ui.widths(96);
-            for (i, w) in crate::layout::ALL.into_iter().enumerate() {
+            for (i, w) in crate::layout::ALL.into_iter().take(3).enumerate() {
                 assert!(widths[i] < prev[i]);
                 let (_, hits) = render(&ui, Some(Page::Strip(w)), 96);
                 assert_eq!(
@@ -748,8 +787,8 @@ mod tests {
     fn each_strip_has_its_own_frame_and_hit_region() {
         let ui = Ui::demo(NOW);
         let widths = ui.widths(96);
-        assert_eq!(widths, [308, 210, 84]);
-        for (i, w) in crate::layout::ALL.into_iter().enumerate() {
+        assert_eq!(widths, [308, 210, 84, 0, 0]);
+        for (i, w) in crate::layout::ALL.into_iter().take(3).enumerate() {
             let (s, h) = render(&ui, Some(Page::Strip(w)), 96);
             assert_eq!(s.size(), (widths[i] as usize, 40));
             assert_eq!(
@@ -913,6 +952,24 @@ mod tests {
         assert!(!choices(&ui).contains(&Action::SpotifyDisconnect));
     }
     #[test]
+    fn speed_panel_never_starts_measurements_from_a_draw_or_settings_change() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.speed = true;
+        for dpi in [96, 120, 144] {
+            let (_, strip) = render(&ui, Some(Page::Strip(Widget::Speed)), dpi);
+            assert_eq!(strip.hit(14, 15), Some(Action::Open(Page::Speed)));
+            let (_, panel) = render(&ui, Some(Page::Speed), dpi);
+            assert_eq!(panel.hit(170, 267), Some(Action::RunSpeed));
+            let (_, prefs) = render(&ui, Some(Page::Settings), dpi);
+            assert!(prefs.0.iter().all(|(_, a)| *a != Action::RunSpeed));
+            assert!(ui.speed.running.is_none());
+            assert!(ui.speed.begin());
+            let (_, panel) = render(&ui, Some(Page::Speed), dpi);
+            assert_eq!(panel.hit(170, 267), Some(Action::StopSpeed));
+            ui.speed.running = None;
+        }
+    }
+    #[test]
     fn settings_can_manage_spotify_without_invoking_a_terminal() {
         let ui = Ui::demo(NOW);
         let (_, targets) = render(&ui, Some(Page::Settings), 96);
@@ -1024,6 +1081,7 @@ mod tests {
                 Some(Page::Media),
                 Some(Page::Battery),
                 Some(Page::Spotify),
+                Some(Page::Speed),
                 Some(Page::Settings),
                 None,
             ] {
@@ -1146,6 +1204,7 @@ mod tests {
                     ("limits", Some(Page::Limits)),
                     ("media", Some(Page::Media)),
                     ("spotify", Some(Page::Spotify)),
+                    ("speed", Some(Page::Speed)),
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
                     ("clock", Some(Page::Limits)),
