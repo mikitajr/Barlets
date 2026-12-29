@@ -38,6 +38,7 @@ pub struct Settings {
     pub ai: bool,
     pub clock: bool,
     pub priority: Priority,
+    pub quota_style: crate::model::QuotaStyle,
     pub hidden_providers: Vec<String>,
     pub tray_only: bool,
 }
@@ -94,6 +95,7 @@ impl Default for Settings {
             ai: true,
             clock: false,
             priority: Priority::default(),
+            quota_style: Default::default(),
             hidden_providers: Vec::new(),
             tray_only: false,
         }

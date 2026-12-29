@@ -5,6 +5,7 @@ use crate::storage::wide;
 mod ambient;
 mod effect;
 mod symbols;
+pub use symbols::Mark;
 mod typeface;
 pub use effect::EffectSpec;
 /// Natural DirectWrite advances are device independent, so the taskbar can size the child

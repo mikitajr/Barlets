@@ -200,6 +200,16 @@ impl Host {
                 ui.track.playing = false;
             }
         }
+        if mode.demo
+            && let Some(id) =
+                std::env::args().find_map(|s| s.strip_prefix("--look=").map(str::to_owned))
+            && let Some(look) = barlets::model::QuotaStyle::PREVIEWS
+                .into_iter()
+                .find(|t| t.slug() == id)
+        {
+            ui.cfg.quota_style = look;
+            ui.cfg.light = look == barlets::model::QuotaStyle::Paper;
+        }
         let created = unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) };
         let changed = unsafe { RegisterWindowMessageW(wide(storage::CHANGE).as_ptr()) };
         let tray = if mode.smoke || mode.demo {

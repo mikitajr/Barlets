@@ -553,7 +553,7 @@ impl Ui {
                     344
                 },
             ),
-            Some(Page::Limits) => (W, self.limit_height()),
+            Some(Page::Limits) => (self.cfg.quota_style.width(), self.limit_height()),
             Some(Page::Media) => (W, if self.timeline.is_some() { 308 } else { 264 }),
             Some(Page::Spotify) => (
                 W,
@@ -1489,6 +1489,83 @@ mod tests {
         }
     }
 
+    #[test]
+    fn native_limit_variants_keep_all_actions_aligned() {
+        let mut ui = Ui::demo(NOW);
+        ui.max_height = 494;
+        for look in crate::model::QuotaStyle::PREVIEWS {
+            ui.cfg.quota_style = look;
+            for dpi in [96, 144] {
+                let (s, hits) = render(&ui, Some(Page::Limits), dpi);
+                let (width, height) = ui.size(Some(Page::Limits));
+                assert!(height <= ui.max_height);
+                assert_eq!(
+                    s.size(),
+                    (
+                        crate::canvas::px(width, dpi) as usize,
+                        crate::canvas::px(height, dpi) as usize
+                    )
+                );
+                for a in [
+                    Action::Clock,
+                    Action::Close,
+                    Action::Refresh(usize::MAX),
+                    Action::Open(Page::Settings),
+                    Action::Refresh(0),
+                ] {
+                    let &(r, _) = hits.0.iter().find(|item| item.1 == a).unwrap();
+                    assert_eq!(hits.hit(r.0 + r.2 / 2, r.1 + r.3 / 2), Some(a));
+                }
+                for &(r, _) in &hits.0 {
+                    assert!(r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= width && r.1 + r.3 <= height);
+                }
+                let old = s.pixels().to_vec();
+                ui.cfg.clock = !ui.cfg.clock;
+                let (clock, _) = render(&ui, Some(Page::Limits), dpi);
+                assert_ne!(old, clock.pixels());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "generate real Rust panel previews, no desktop data"]
+    fn export_flyouts() {
+        let out = std::path::Path::new("target/previews");
+        std::fs::create_dir_all(out).unwrap();
+        let mut ui = Ui::demo(NOW);
+        // Recreate a two-client install with deterministic test data.
+        ui.clients.truncate(2);
+        ui.data.truncate(2);
+        ui.demo = false;
+        for look in crate::model::QuotaStyle::PREVIEWS {
+            ui.cfg.quota_style = look;
+            ui.cfg.light = look == crate::model::QuotaStyle::Paper;
+            for dpi in [96, 144] {
+                let (s, _) = render(&ui, Some(Page::Limits), dpi);
+                let (w, h) = s.size();
+                let file =
+                    std::fs::File::create(out.join(format!("live-{}-{dpi}.png", look.slug())))
+                        .unwrap();
+                let mut png = png::Encoder::new(file, w as u32, h as u32);
+                png.set_color(png::ColorType::Rgb);
+                png.set_depth(png::BitDepth::Eight);
+                let bg = if ui.cfg.light { 0xe0e0e0 } else { 0x252629 };
+                let bytes: Vec<u8> = s
+                    .pixels()
+                    .iter()
+                    .map(|&v| {
+                        let inv = 255 - (v >> 24);
+                        (v & 0xffffff) + blend(0, bg, inv as f32 / 255.)
+                    })
+                    .flat_map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
+                    .collect();
+                png.write_header()
+                    .unwrap()
+                    .write_image_data(&bytes)
+                    .unwrap();
+            }
+        }
+    }
     #[test]
     #[ignore = "writes synthetic previews under target/previews"]
     fn export_gallery() {

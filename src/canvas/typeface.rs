@@ -14,11 +14,70 @@ use windows::{
     },
     core::{Result, w},
 };
+
+// The family is private to the renderer. No system installation, registry change
+// or network access. Drop the collection before unregistering the loader.
+struct Registration {
+    factory: IDWriteFactory5,
+    loader: IDWriteInMemoryFontFileLoader,
+}
+impl Drop for Registration {
+    fn drop(&mut self) {
+        // Registered exactly once by Embedded::new on this thread.
+        unsafe {
+            let _ = self.factory.UnregisterFontFileLoader(&self.loader);
+        }
+    }
+}
+struct Embedded {
+    collection: IDWriteFontCollection,
+    _registration: Registration,
+}
+impl Embedded {
+    fn new(base: &IDWriteFactory) -> Result<Self> {
+        use windows::core::Interface;
+        const FONT: &[u8] = include_bytes!("../../assets/fonts/Onest.ttf");
+        // The font data is static and read-only. With a null owner DirectWrite
+        // takes a private copy and never keeps pointers into an expiring buffer.
+        unsafe {
+            let factory = base.cast::<IDWriteFactory5>()?;
+            let loader = factory.CreateInMemoryFontFileLoader()?;
+            factory.RegisterFontFileLoader(&loader)?;
+            let reg = Registration { factory, loader };
+            let file = reg.loader.CreateInMemoryFontFileReference(
+                base,
+                FONT.as_ptr().cast(),
+                FONT.len() as u32,
+                None,
+            )?;
+            let builder = reg.factory.CreateFontSetBuilder()?;
+            builder.AddFontFile(&file)?;
+            let set = builder.CreateFontSet()?;
+            let collection = reg
+                .factory
+                .CreateFontCollectionFromFontSet(&set)?
+                .cast::<IDWriteFontCollection>()?;
+            let mut family = 0;
+            let mut exists = windows_core::BOOL::default();
+            collection.FindFamilyName(w!("Onest"), &mut family, &mut exists)?;
+            if !exists.as_bool() {
+                return Err(windows::core::Error::from_hresult(
+                    windows::Win32::Foundation::E_FAIL,
+                ));
+            }
+            Ok(Self {
+                collection,
+                _registration: reg,
+            })
+        }
+    }
+}
 struct Engine {
     factory: IDWriteFactory,
     dc: ID2D1DCRenderTarget,
     white: ID2D1SolidColorBrush,
     formats: std::collections::BTreeMap<(u32, i32, i32, bool), IDWriteTextFormat>,
+    embedded: Option<Embedded>,
 }
 impl Engine {
     fn new() -> Result<Self> {
@@ -55,6 +114,7 @@ impl Engine {
             )?;
             dc.SetTextRenderingParams(&params);
             Ok(Self {
+                embedded: Embedded::new(&factory).ok(),
                 factory,
                 dc,
                 white,
@@ -78,12 +138,17 @@ impl Engine {
             } else {
                 let face = if icon {
                     w!("Segoe Fluent Icons")
+                } else if self.embedded.is_some() {
+                    w!("Onest")
                 } else {
                     w!("Segoe UI")
                 };
                 let fmt = self.factory.CreateTextFormat(
                     face,
-                    None,
+                    self.embedded
+                        .as_ref()
+                        .filter(|_| !icon)
+                        .map(|font| &font.collection),
                     DWRITE_FONT_WEIGHT(weight),
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
@@ -205,4 +270,22 @@ impl Fonts {
             .width(text, dpi, size, weight)
             .ok()
     }
+}
+
+// Confirm the actual selected family rather than assuming a successful layout
+// means that Windows found the requested font.
+#[test]
+fn selects_private_onest_without_system_installation() -> Result<()> {
+    let mut engine = Engine::new()?;
+    for weight in [500, 600, 700] {
+        let text = engine.format(120, 14, weight, false)?;
+        let mut name = [0u16; 96];
+        unsafe {
+            text.GetFontFamilyName(&mut name)?;
+            let n = text.GetFontFamilyNameLength() as usize;
+            assert_eq!(String::from_utf16_lossy(&name[..n]), "Onest");
+            assert_eq!(text.GetFontWeight().0, weight);
+        }
+    }
+    Ok(())
 }

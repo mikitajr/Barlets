@@ -261,3 +261,28 @@ impl Accent {
         if light { day } else { dark }
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaStyle {
+    #[default]
+    Standard,
+    Ink,
+    Slate,
+    Grid,
+    Pairs,
+    Paper,
+}
+impl QuotaStyle {
+    pub const PREVIEWS: [Self; 5] = [Self::Ink, Self::Slate, Self::Grid, Self::Pairs, Self::Paper];
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Ink => "ink",
+            Self::Slate => "slate",
+            Self::Grid => "grid",
+            Self::Pairs => "pairs",
+            Self::Paper => "paper",
+        }
+    }
+}

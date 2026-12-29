@@ -1,4 +1,6 @@
 use super::*;
+use crate::model::QuotaStyle;
+mod looks;
 use crate::quota::countdown;
 use chrono::{DateTime, Local};
 
@@ -26,9 +28,31 @@ struct Group {
     start: usize,
     count: usize,
 }
-impl Group {
-    fn height(self) -> i32 {
-        PROVIDER + ROW * self.count as i32
+impl QuotaStyle {
+    fn header(self) -> i32 {
+        match self {
+            Self::Standard => HEAD,
+            Self::Grid => 46,
+            _ => 50,
+        }
+    }
+    fn height(self, n: usize) -> i32 {
+        match self {
+            Self::Standard => PROVIDER + ROW * n as i32,
+            Self::Ink => 53 + 27 * n as i32,
+            Self::Slate => 46 + 41 * n as i32,
+            Self::Grid => 42 + 25 * n as i32,
+            Self::Pairs => 45 + 77 * n.div_ceil(2) as i32,
+            Self::Paper => 53 + 28 * n as i32,
+        }
+    }
+    pub(super) fn width(self) -> i32 {
+        match self {
+            Self::Standard => W,
+            Self::Slate => 358,
+            Self::Grid => 380,
+            _ => 390,
+        }
     }
 }
 impl Ui {
@@ -41,26 +65,30 @@ impl Ui {
         } else {
             self.max_height.min(1200)
         };
-        let body = limit - HEAD - FOOT - 32;
+        let style = self.cfg.quota_style;
+        let body = limit - style.header() - FOOT - 32;
         let mut used = 0;
         for i in self.providers() {
             let n = self.snapshot(i).map_or(0, |s| s.rows.len());
             let mut start = 0;
             loop {
                 let remain = n - start;
-                let need = PROVIDER + ROW * remain as i32;
+                let need = style.height(remain);
                 if used > 0 && need + used > body {
                     pages.push(Vec::new());
                     used = 0;
                 }
-                let count = remain.min(((body - PROVIDER) / ROW).max(1) as usize);
+                let mut count = remain;
+                while count > 1 && style.height(count) > body {
+                    count -= 1;
+                }
                 let g = Group {
                     provider: i,
                     start,
                     count,
                 };
                 pages.last_mut().unwrap().push(g);
-                used += g.height();
+                used += style.height(g.count);
                 start += count;
                 if start == n {
                     break;
@@ -74,10 +102,11 @@ impl Ui {
         if pages[0].is_empty() {
             return 118;
         }
-        HEAD + FOOT
+        self.cfg.quota_style.header()
+            + FOOT
             + pages[self.group % pages.len()]
                 .iter()
-                .map(|g| g.height())
+                .map(|g| self.cfg.quota_style.height(g.count))
                 .sum::<i32>()
             + if pages.len() > 1 || !self.status.is_empty() || self.demo {
                 32
@@ -89,6 +118,10 @@ impl Ui {
         let t = p.t;
         let pages = self.pages();
         let index = self.group % pages.len();
+        if self.cfg.quota_style != QuotaStyle::Standard {
+            self.styled_limits(p, &pages[index], index, pages.len());
+            return;
+        }
         p.s.left(R(16, 6, 129, 32), "Лимиты AI", 16, 650, t.ink);
         p.bare(R(140, 7, 111, 30), Action::Clock);
         p.s.icon(R(142, 7, 21, 30), '\u{e917}', 12, t.muted);
@@ -207,7 +240,7 @@ impl Ui {
                     }
                 }
             }
-            y += g.height();
+            y += self.cfg.quota_style.height(g.count);
         }
         if self.demo || !self.status.is_empty() {
             p.s.left(

@@ -62,3 +62,101 @@ impl Surface {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Close,
+    Settings,
+    Refresh,
+    Clock,
+    Pending,
+    Calendar,
+}
+impl Surface {
+    pub fn mark(&mut self, r: R, mark: Mark, ink: Color) {
+        let size = r.2.min(r.3) as f32;
+        let scale = size / 24.;
+        let left = r.0 as f32 + (r.2 as f32 - size) * 0.5;
+        let top = r.1 as f32 + (r.3 as f32 - size) * 0.5;
+        let mut path = PathBuilder::new();
+        let mut stroke = 2.;
+        match mark {
+            Mark::Close => {
+                path.move_to(5., 5.);
+                path.line_to(19., 19.);
+                path.move_to(5., 19.);
+                path.line_to(19., 5.);
+                stroke = 2.2;
+            }
+            Mark::Refresh => {
+                path.move_to(3., 10.);
+                path.cubic_to(4.5, 2., 15.2, 0., 20.2, 8.5);
+                path.move_to(20.5, 3.8);
+                path.line_to(20.5, 8.8);
+                path.line_to(15.5, 8.8);
+                path.move_to(21., 14.);
+                path.cubic_to(19.5, 22., 8.8, 24., 3.8, 15.5);
+                path.move_to(3.5, 20.2);
+                path.line_to(3.5, 15.2);
+                path.line_to(8.5, 15.2);
+            }
+            Mark::Clock | Mark::Pending => {
+                path.push_circle(12., 12., 9.);
+                if mark == Mark::Clock {
+                    path.move_to(12., 6.6);
+                    path.line_to(12., 12.);
+                    path.line_to(16., 14.5);
+                } else {
+                    for x in [9., 12., 15.] {
+                        path.move_to(x, 12.);
+                        path.line_to(x + 0.1, 12.);
+                    }
+                }
+            }
+            Mark::Settings => {
+                for i in 0..8 {
+                    for (j, (dr, radius)) in [
+                        (0., 8.3),
+                        (0.14, 8.3),
+                        (0.31, 10.15),
+                        (0.69, 10.15),
+                        (0.86, 8.3),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        let angle = (i as f32 + dr - 0.5) * std::f32::consts::FRAC_PI_4;
+                        let (x, y) = (12. + angle.cos() * radius, 12. + angle.sin() * radius);
+                        if i == 0 && j == 0 {
+                            path.move_to(x, y)
+                        } else {
+                            path.line_to(x, y)
+                        }
+                    }
+                }
+                path.close();
+                path.push_circle(12., 12., 3.35);
+                stroke = 1.85;
+            }
+            Mark::Calendar => {
+                path.move_to(3., 6.);
+                path.line_to(21., 6.);
+                path.line_to(21., 20.);
+                path.line_to(3., 20.);
+                path.close();
+                path.move_to(3., 10.);
+                path.line_to(21., 10.);
+                for x in [8., 16.] {
+                    path.move_to(x, 3.);
+                    path.line_to(x, 7.);
+                }
+            }
+        }
+        if let Some(curve) = path
+            .finish()
+            .and_then(|path| path.transform(Transform::from_row(scale, 0., 0., scale, left, top)))
+        {
+            self.draw_path(&curve, ink, (stroke * scale).max(1.3));
+        }
+    }
+}
