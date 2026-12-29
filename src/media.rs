@@ -3,6 +3,8 @@ use crate::model::{Filter, Kind};
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Track {
     pub source: Option<Kind>,
+    pub name: &'static str,
+    pub cover: Option<Arc<Vec<u8>>>,
     pub title: String,
     pub artist: String,
     pub playing: bool,
@@ -185,12 +187,28 @@ impl Watch {
         let session = &selected.session;
         let props = session.TryGetMediaPropertiesAsync()?.join()?;
         let controls = session.GetPlaybackInfo()?.Controls()?;
+        let title = clean(&props.Title()?.to_string_lossy());
+        let artist = clean(&props.Artist()?.to_string_lossy());
+        let same = self.active.as_ref() == Some(session)
+            && self.last.title == title
+            && self.last.artist == artist;
+        let cover = if same {
+            self.last.cover.clone()
+        } else {
+            art(&props).ok().flatten().map(Arc::new)
+        };
+        let name = source_name(
+            &session.SourceAppUserModelId()?.to_string_lossy(),
+            selected.kind,
+        );
         Ok((
             Some(session.clone()),
             Track {
                 source: Some(selected.kind),
-                title: clean(&props.Title()?.to_string_lossy()),
-                artist: clean(&props.Artist()?.to_string_lossy()),
+                title,
+                artist,
+                name,
+                cover,
                 playing: choices[i].playing,
                 toggle: controls.IsPlayPauseToggleEnabled()?,
                 previous: controls.IsPreviousEnabled()?,
@@ -242,10 +260,11 @@ fn live_media_probe() {
     ] {
         let t = w.refresh(f).unwrap();
         println!(
-            "{f:?}: source={:?} playing={} metadata={} supports_play_pause={}",
+            "{f:?}: source={:?} playing={} metadata={} cover={} supports_play_pause={}",
             t.source,
             t.playing,
             !t.title.is_empty(),
+            t.cover.is_some(),
             t.toggle
         );
         if f == Filter::Spotify {
@@ -278,4 +297,97 @@ mod tests {
         assert_eq!(clean("  Song \n   Name\t"), "Song Name");
         assert_eq!(clean(&"界".repeat(300)).chars().count(), 160);
     }
+}
+
+fn art_size(w: u32, h: u32, bytes: u64) -> bool {
+    (1..=4096).contains(&w)
+        && (1..=4096).contains(&h)
+        && w * h <= 8_000_000
+        && (1..=5 * 1024 * 1024).contains(&bytes)
+}
+fn source_name(id: &str, kind: Kind) -> &'static str {
+    if kind == Kind::Spotify {
+        return "Spotify";
+    }
+    let key = id
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    for (name, label) in [
+        ("brave", "Brave"),
+        ("firefox", "Firefox"),
+        ("msedge", "Edge"),
+        ("chrome", "Chrome"),
+        ("opera", "Opera"),
+        ("vivaldi", "Vivaldi"),
+        ("yandex", "Яндекс Браузер"),
+        ("vlc", "VLC"),
+        ("foobar", "foobar2000"),
+    ] {
+        if key.starts_with(name) {
+            return label;
+        }
+    }
+    if kind == Kind::Browser {
+        "Браузер"
+    } else {
+        "Плеер"
+    }
+}
+fn art(
+    props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
+) -> Result<Option<Vec<u8>>> {
+    use windows::Graphics::Imaging::{
+        BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat,
+        BitmapTransform, ColorManagementMode, ExifOrientationMode,
+    };
+    let stream = props.Thumbnail()?.OpenReadAsync()?.join()?;
+    let size = stream.Size()?;
+    if size == 0 || size > 5 * 1024 * 1024 {
+        return Ok(None);
+    }
+    let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    let w = decoder.PixelWidth()?;
+    let h = decoder.PixelHeight()?;
+    if !art_size(w, h, size) || w.max(h) > 4 * w.min(h) {
+        return Ok(None);
+    }
+    let width = 80 * w / w.min(h);
+    let height = 80 * h / w.min(h);
+    let transform = BitmapTransform::new()?;
+    transform.SetScaledWidth(width)?;
+    transform.SetScaledHeight(height)?;
+    transform.SetBounds(BitmapBounds {
+        X: (width - 80) / 2,
+        Y: (height - 80) / 2,
+        Width: 80,
+        Height: 80,
+    })?;
+    transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+    let pixels = decoder
+        .GetPixelDataTransformedAsync(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Straight,
+            &transform,
+            ExifOrientationMode::IgnoreExifOrientation,
+            ColorManagementMode::DoNotColorManage,
+        )?
+        .join()?
+        .DetachPixelData()?;
+    Ok((pixels.len() == 80 * 80 * 4).then(|| pixels.to_vec()))
+}
+
+#[test]
+fn rejects_broken_or_unbounded_art_before_decode() {
+    assert!(art_size(640, 640, 10250));
+    assert!(!art_size(0, 0, 320));
+    assert!(!art_size(4096, 4096, 512));
+    assert!(!art_size(32, 32, 20_000_000));
+}
+#[test]
+fn labels_browser_without_claiming_a_site() {
+    assert_eq!(source_name("Brave", Kind::Browser), "Brave");
+    assert_eq!(source_name("unknown", Kind::Browser), "Браузер");
+    assert_eq!(source_name("Spotify.exe", Kind::Spotify), "Spotify");
 }

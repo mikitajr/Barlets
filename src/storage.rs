@@ -12,7 +12,6 @@ pub struct Settings {
     pub ai: bool,
     pub preferred: String,
     pub tray_only: bool,
-    pub position: Option<(i32, i32)>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -26,7 +25,6 @@ impl Default for Settings {
             ai: true,
             preferred: "codex".into(),
             tray_only: false,
-            position: None,
         }
     }
 }
@@ -96,12 +94,6 @@ pub fn settings() -> Settings {
     if !CLIENTS.iter().any(|c| c.0 == cfg.preferred) {
         cfg.preferred = "codex".into();
     }
-    if cfg
-        .position
-        .is_some_and(|(x, y)| x.unsigned_abs() > 1_000_000 || y.unsigned_abs() > 1_000_000)
-    {
-        cfg.position = None;
-    }
     cfg
 }
 pub fn snapshot(provider: &str) -> Option<Snapshot> {
@@ -133,7 +125,6 @@ mod tests {
         assert!(s.media && s.ai && s.motion);
         assert_eq!(s.preferred, "codex");
         assert_eq!(s.filter, Filter::Spotify);
-        s.position = Some((-500, 1100));
         s.style = BatteryStyle::Number;
         assert_eq!(
             s,

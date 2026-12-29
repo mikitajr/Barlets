@@ -29,7 +29,14 @@ fn find(name: &str, child: &Child) -> HWND {
     let end = Instant::now() + Duration::from_secs(3);
     while hwnd.is_null() && Instant::now() < end {
         // Windows are labelled with an isolated class and PID checked before use.
-        hwnd = unsafe { FindWindowW(wide(name).as_ptr(), null()) };
+        hwnd = unsafe {
+            if name.ends_with("Metrics") || name.ends_with("Player") {
+                let shell = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
+                FindWindowExW(shell, std::ptr::null_mut(), wide(name).as_ptr(), null())
+            } else {
+                FindWindowW(wide(name).as_ptr(), null())
+            }
+        };
         sleep(Duration::from_millis(30));
     }
     assert!(!hwnd.is_null(), "missing {name}");
@@ -70,36 +77,52 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
             .spawn()
             .unwrap(),
     );
-    let strip = find("Barlets.Smoke.v1", &owned.0);
+    let control = find("Barlets.Smoke.v1", &owned.0);
+    let strip = find("Barlets.Smoke.v1.Metrics", &owned.0);
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let shell = unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) };
+    let bar = rect(shell);
+    for hwnd in [player, strip] {
+        wait(|| unsafe { IsWindowVisible(hwnd) != 0 });
+        assert_eq!(unsafe { GetAncestor(hwnd, GA_PARENT) }, shell);
+        assert_ne!(
+            unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_CHILD,
+            0
+        );
+        let r = rect(hwnd);
+        assert!(r.top >= bar.top && r.bottom <= bar.bottom);
+    }
+    assert!(rect(player).right <= rect(strip).left);
+    sleep(Duration::from_millis(200));
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
     wait(|| unsafe { IsWindowVisible(strip) != 0 });
     let visible = || unsafe { IsWindowVisible(fly) != 0 };
     let height = || rect(fly).bottom - rect(fly).top;
     let scale = |v| px(v, unsafe { GetDpiForWindow(fly) });
-    click(strip, 144, 20);
-    wait(|| visible() && height() == scale(424));
+    click(strip, 47, 20);
+    wait(|| visible() && height() == scale(346));
     assert!(rect(fly).bottom <= rect(strip).top);
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
-    click(strip, 312, 18);
-    wait(|| visible() && height() == scale(354));
-    click(fly, 313, 28);
-    wait(|| height() == scale(510));
+    click(player, 86, 18);
+    wait(|| visible() && height() == scale(264));
+    click(fly, 288, 28);
+    wait(|| height() == scale(455));
     let before = rect(strip).right - rect(strip).left;
-    click(fly, 334, 209);
+    click(fly, 310, 184);
     wait(|| rect(strip).right - rect(strip).left < before);
-    click(fly, 334, 209);
+    click(fly, 310, 184);
     wait(|| rect(strip).right - rect(strip).left == before);
-    click(fly, 300, 82);
+    click(fly, 300, 72);
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
     for _ in 0..10 {
-        click(strip, 63, 18);
-        wait(|| visible() && height() == scale(330));
+        click(strip, 126, 18);
+        wait(|| visible() && height() == scale(229));
         send(fly, WM_KEYDOWN, 27, 0);
         wait(|| !visible());
     }
-    send(strip, WM_CLOSE, 0, 0);
+    send(control, WM_CLOSE, 0, 0);
     let end = Instant::now() + Duration::from_secs(5);
     while owned.0.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end);

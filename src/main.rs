@@ -28,7 +28,7 @@ use worker::{Media, Mouse, Relay, Update};
 const DISMISS: u32 = WM_APP + 3;
 const REQUEST: u32 = WM_APP + 4;
 const REPOSITION: u32 = WM_APP + 5;
-const FOREGROUND: u32 = WM_APP + 6;
+
 const T_FRAME: usize = 1;
 const T_TIME: usize = 2;
 const T_STOP: usize = 3;
@@ -106,7 +106,9 @@ impl Mode {
 }
 struct Host {
     ui: Ui,
+    control: Window,
     strip: Window,
+    player: Window,
     fly: Window,
     page: Option<Page>,
     mode: Mode,
@@ -117,11 +119,11 @@ struct Host {
     tray: Option<Tray>,
     created: u32,
     changed: u32,
-    drag: Option<(i32, i32)>,
+
     down: Option<Action>,
     animating: bool,
     system_motion: bool,
-    fullscreen: bool,
+
     frames: u64,
     strip_paints: u64,
     card_paints: u64,
@@ -129,7 +131,7 @@ struct Host {
 }
 impl Host {
     fn new(mode: Mode) -> Option<Self> {
-        let strip = Window::new(&mode.class, Some(procedure), false)?;
+        let control = Window::new(&mode.class, Some(procedure), false)?;
         let fly = Window::new(
             &if mode.smoke {
                 "Barlets.Smoke.Flyout.v1".into()
@@ -139,7 +141,7 @@ impl Host {
             Some(procedure),
             true,
         )?;
-        let (tx, rx) = Relay::channel(strip.raw as usize);
+        let (tx, rx) = Relay::channel(control.raw as usize);
         let mut ui = if mode.demo {
             Ui::demo(now())
         } else {
@@ -164,14 +166,16 @@ impl Host {
         let tray = if mode.smoke || mode.demo {
             None
         } else {
-            Tray::add(strip.raw)
+            Tray::add(control.raw)
         };
         if tray.is_none() {
             ui.cfg.tray_only = false
         }
         Some(Self {
             ui,
-            strip,
+            control,
+            strip: Window::slot(format!("{}.Metrics", mode.class), Some(procedure)),
+            player: Window::slot(format!("{}.Player", mode.class), Some(procedure)),
             fly,
             page: None,
             mode,
@@ -182,11 +186,11 @@ impl Host {
             tray,
             created,
             changed,
-            drag: None,
+
             down: None,
             animating: false,
             system_motion: native::system_motion(),
-            fullscreen: false,
+
             frames: 0,
             strip_paints: 0,
             card_paints: 0,
@@ -202,7 +206,7 @@ impl Host {
         }
         if self.mode.duration > 0 {
             unsafe {
-                SetTimer(self.strip.raw, T_STOP, self.mode.duration * 1000, None);
+                SetTimer(self.control.raw, T_STOP, self.mode.duration * 1000, None);
             }
         }
     }
@@ -243,12 +247,24 @@ impl Host {
         self.ui.group = 0;
     }
     fn layout(&mut self) {
-        if (self.ui.cfg.tray_only && self.tray.is_some()) || self.fullscreen {
-            self.strip.hide()
+        if !(self.ui.cfg.tray_only && self.tray.is_some())
+            && let Some(bar) = native::Taskbar::inspect()
+        {
+            self.ui.light_bar = native::light_taskbar();
+            let player_size = self.ui.size(Some(Page::PlayerStrip));
+            let metrics_size = self.ui.size(None);
+            let player = if self.ui.cfg.media { player_size.0 } else { 0 };
+            let metrics = if self.ui.cfg.ai || self.ui.cfg.battery {
+                metrics_size.0
+            } else {
+                0
+            };
+            let slots = bar.slots(player, metrics);
+            self.strip.dock(&bar, slots.metrics, metrics_size);
+            self.player.dock(&bar, slots.player, player_size);
         } else {
-            let size = self.ui.size(None);
-            let (pos, dpi) = native::strip_position(self.ui.cfg.position, size);
-            self.strip.show(pos, size, dpi, false, true);
+            self.strip.hide();
+            self.player.hide();
         }
         if self.page.is_some() {
             self.place_card(false)
@@ -257,18 +273,23 @@ impl Host {
     }
     fn place_card(&mut self, activate: bool) {
         let size = self.ui.size(self.page);
-        let target = if self.strip.visible() {
+        let mut target = if self.page == Some(Page::Media) && self.player.visible() {
+            self.player.rect()
+        } else if self.strip.visible() {
             self.strip.rect()
         } else {
-            native::tray_rect(self.strip.raw)
+            native::tray_rect(self.control.raw)
         };
+        if let Some(bar) = native::Taskbar::inspect() {
+            target.top = bar.bounds.top;
+            target.bottom = bar.bounds.bottom;
+        }
         let (point, dpi) = native::flyout_position(target, size);
         self.fly.show(
             point,
             size,
             dpi,
             activate && !self.mode.smoke && self.mode.sample.is_none(),
-            false,
         );
     }
     fn open(&mut self, page: Page) {
@@ -292,7 +313,7 @@ impl Host {
         self.ui.status = msg.into();
         self.fly.repaint();
         unsafe {
-            SetTimer(self.strip.raw, T_MESSAGE, 6000, None);
+            SetTimer(self.control.raw, T_MESSAGE, 6000, None);
         }
     }
     fn save(&mut self) {
@@ -301,6 +322,7 @@ impl Host {
         }
     }
     fn repaint(&self) {
+        self.player.repaint();
         if self.strip.visible() {
             self.strip.repaint();
         }
@@ -309,7 +331,7 @@ impl Host {
         }
     }
     fn schedule(&mut self) {
-        let visible = self.strip.visible() || self.page == Some(Page::Media);
+        let visible = self.player.visible();
         let active = animate(
             self.ui.track.playing,
             self.ui.cfg.motion && self.system_motion && self.ui.cfg.media,
@@ -320,13 +342,13 @@ impl Host {
         unsafe {
             if active != self.animating {
                 if active {
-                    self.animating = SetTimer(self.strip.raw, T_FRAME, 83, None) != 0
+                    self.animating = SetTimer(self.control.raw, T_FRAME, 83, None) != 0
                 } else {
-                    KillTimer(self.strip.raw, T_FRAME);
+                    KillTimer(self.control.raw, T_FRAME);
                     self.animating = false;
                 }
             }
-            KillTimer(self.strip.raw, T_TIME);
+            KillTimer(self.control.raw, T_TIME);
             let t = now();
             let mut next = None;
             if self.ui.cfg.ai
@@ -354,7 +376,7 @@ impl Host {
             }
             if let Some(seconds) = next {
                 SetTimer(
-                    self.strip.raw,
+                    self.control.raw,
                     T_TIME,
                     seconds.clamp(1, 86400) as u32 * 1000,
                     None,
@@ -399,8 +421,7 @@ impl Host {
             }
         }
         if changed {
-            self.schedule();
-            self.repaint();
+            self.layout();
         }
     }
     fn action(&mut self, a: Action) {
@@ -452,7 +473,7 @@ impl Host {
                     self.message("Для избранного нужен доступ Spotify")
                 }
             }
-            Action::Drag => return,
+
             Action::SetFilter(f) => {
                 if cfg.filter == f {
                     return;
@@ -475,9 +496,10 @@ impl Host {
                     self.message("Значок недоступен в этом режиме");
                 }
             }
-            Action::ResetPosition => {
-                cfg.position = None;
-                cfg.tray_only = false;
+            Action::Rescan => {
+                self.layout();
+                self.message("Расположение обновлено");
+                return;
             }
         }
         if old != self.ui.cfg {
@@ -499,19 +521,14 @@ impl Host {
     fn timer(&mut self, id: usize) {
         if id != T_FRAME {
             unsafe {
-                KillTimer(self.strip.raw, id);
+                KillTimer(self.control.raw, id);
             }
         }
         match id {
             T_FRAME if self.animating => {
                 self.frames += 1;
                 self.ui.frame = self.ui.frame.wrapping_add(1);
-                if self.strip.visible() {
-                    self.strip.repaint();
-                }
-                if self.page == Some(Page::Media) {
-                    self.fly.repaint();
-                }
+                self.player.repaint();
             }
             T_TIME => {
                 self.repaint();
@@ -559,90 +576,80 @@ impl Host {
         if msg == self.created && msg != 0 {
             if !self.mode.demo {
                 self.tray = None;
-                self.tray = Tray::add(self.strip.raw);
+                self.tray = Tray::add(self.control.raw);
             }
             self.layout();
             return Some(0);
         }
         if self.changed != 0 && msg == self.changed && self.ui.cfg.ai {
             self.reload();
-            self.repaint();
+            self.layout();
             self.schedule();
             return Some(0);
         }
-        let win = if card { &mut self.fly } else { &mut self.strip };
+        let player = hwnd == self.player.raw;
+        let win = if card {
+            &mut self.fly
+        } else if player {
+            &mut self.player
+        } else {
+            &mut self.strip
+        };
         match msg {
-            WM_PAINT => {
+            native::RENDER => {
                 if card {
-                    self.card_paints += 1
+                    self.card_paints += 1;
                 } else {
-                    self.strip_paints += 1
+                    self.strip_paints += 1;
                 }
-                win.paint(&self.ui, if card { self.page } else { None }, now());
+                win.paint(
+                    &self.ui,
+                    if card {
+                        self.page
+                    } else if player {
+                        Some(Page::PlayerStrip)
+                    } else {
+                        None
+                    },
+                    now(),
+                );
             }
             WM_ERASEBKGND => return Some(1),
             WM_MOUSEACTIVATE if !card => return Some(MA_NOACTIVATE as isize),
-            WM_LBUTTONDOWN => {
-                self.down = win.hit(l);
-                if self.down == Some(Action::Drag) {
-                    self.close();
-                    let rect = self.strip.rect();
-                    let point = native::cursor();
-                    self.drag = Some((point.x - rect.left, point.y - rect.top));
-                    unsafe {
-                        SetCapture(hwnd);
-                    }
-                }
-            }
+            WM_LBUTTONDOWN => self.down = win.hit(l),
             WM_LBUTTONUP => {
-                if self.drag.take().is_some() {
-                    unsafe {
-                        ReleaseCapture();
-                    }
-                    self.layout();
-                    self.save();
-                } else if let Some(action) = self.down.take()
-                    && Some(action) == win.hit(l)
+                if let Some(a) = self.down.take()
+                    && Some(a) == win.hit(l)
                 {
-                    self.action(action);
+                    if !card
+                        && a == Action::Open(self.page.unwrap_or(Page::Settings))
+                        && self.page.is_some()
+                    {
+                        self.close();
+                    } else {
+                        self.action(a);
+                    }
                 }
-            }
-            WM_CAPTURECHANGED => {
-                self.drag = None;
-                self.down = None;
             }
             WM_RBUTTONUP => self.open(Page::Settings),
             WM_MOUSEMOVE => {
-                if let Some((dx, dy)) = self.drag {
-                    let p = native::cursor();
-                    self.ui.cfg.position = Some((p.x - dx, p.y - dy));
-                    let size = self.ui.size(None);
-                    let (pos, dpi) = native::strip_position(self.ui.cfg.position, size);
-                    self.strip.show(pos, size, dpi, false, true);
-                } else {
-                    let action = win.hit(l);
-                    if action != win.focus {
-                        win.focus = action;
-                        win.repaint();
-                        let mut track = TRACKMOUSEEVENT {
-                            cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                            dwFlags: TME_LEAVE,
-                            hwndTrack: hwnd,
-                            dwHoverTime: 0,
-                        };
-                        unsafe {
-                            TrackMouseEvent(&mut track);
-                        }
+                let action = win.hit(l);
+                if action != win.focus {
+                    win.focus = action;
+                    win.repaint();
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    unsafe {
+                        TrackMouseEvent(&mut track);
                     }
-                    if let Some(a) = action {
-                        let shape = if a == Action::Drag {
-                            IDC_SIZEALL
-                        } else {
-                            IDC_HAND
-                        };
-                        unsafe {
-                            SetCursor(LoadCursorW(null_mut(), shape));
-                        }
+                }
+                if action.is_some() {
+                    unsafe {
+                        SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                     }
                 }
             }
@@ -671,9 +678,11 @@ impl Host {
             WM_CLOSE if card => self.close(),
             WM_CLOSE => unsafe { PostQuitMessage(0) },
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE | REPOSITION => {
-                self.system_motion = native::system_motion();
+                if msg == WM_SETTINGCHANGE {
+                    self.system_motion = native::system_motion();
+                }
                 unsafe {
-                    SetTimer(self.strip.raw, T_POSITION, 150, None);
+                    SetTimer(self.control.raw, T_POSITION, 150, None);
                 }
             }
             WM_TIMECHANGE | WM_POWERBROADCAST | WM_DEVICECHANGE => {
@@ -683,13 +692,6 @@ impl Host {
                 self.repaint();
                 self.schedule();
                 return Some(1);
-            }
-            FOREGROUND if self.mode.sample.is_none() && !self.mode.smoke => {
-                let blocked = native::fullscreen();
-                if self.fullscreen != blocked {
-                    self.fullscreen = blocked;
-                    self.layout();
-                }
             }
             worker::WAKE => self.updates(),
             native::TRAY => match l as u32 & 0xffff {
@@ -729,21 +731,38 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     response.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, w, l) })
 }
 
-unsafe extern "system" fn foreground(
+unsafe extern "system" fn location(
     _: HWINEVENTHOOK,
     _: u32,
-    _: HWND,
-    _: i32,
+    hwnd: HWND,
+    object: i32,
     _: i32,
     _: u32,
     _: u32,
 ) {
+    if object != 0 || hwnd.is_null() {
+        return;
+    }
+    let mut name = [0u16; 64];
+    let len = unsafe { GetClassNameW(hwnd, name.as_mut_ptr(), 64) };
+    let class = String::from_utf16_lossy(&name[..len as usize]);
+    if !matches!(
+        class.as_str(),
+        "Shell_TrayWnd"
+            | "ReBarWindow32"
+            | "MSTaskSwWClass"
+            | "TrayNotifyWnd"
+            | "WirelessBatteryWidget"
+            | "WirelessBatteryNowPlaying"
+    ) {
+        return;
+    }
     HOST.with(|cell| {
         if let Ok(state) = cell.try_borrow()
             && let Some(host) = state.as_ref()
         {
             unsafe {
-                PostMessageW(host.strip.raw, FOREGROUND, 0, 0);
+                PostMessageW(host.control.raw, REPOSITION, 0, 0);
             }
         }
     });
@@ -770,13 +789,13 @@ fn main() {
         app.start();
         HOST.with(|c| *c.borrow_mut() = Some(app));
         let hook = SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            EVENT_OBJECT_LOCATIONCHANGE,
             null_mut(),
-            Some(foreground),
+            Some(location),
             0,
             0,
-            WINEVENT_OUTOFCONTEXT,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
         );
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -802,8 +821,10 @@ fn main() {
             host.tray = None;
             host.media = None;
             host.mouse = None;
-            DestroyWindow(host.fly.raw);
-            DestroyWindow(host.strip.raw);
+            host.strip.destroy();
+            host.player.destroy();
+            host.fly.destroy();
+            DestroyWindow(host.control.raw);
         }
     }
 }

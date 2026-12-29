@@ -8,6 +8,7 @@ use crate::{
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    PlayerStrip,
     Limits,
     Media,
     Battery,
@@ -23,7 +24,6 @@ pub enum Action {
     Refresh,
     Control(Transport),
     Star,
-    Drag,
     SetFilter(Filter),
     Style(BatteryStyle),
     Light(bool),
@@ -32,7 +32,7 @@ pub enum Action {
     Ai,
     Motion,
     Tray,
-    ResetPosition,
+    Rescan,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Hits(pub Vec<(R, Action)>);
@@ -44,6 +44,7 @@ impl Hits {
 #[derive(Default)]
 pub struct Ui {
     pub cfg: Settings,
+    pub light_bar: bool,
     pub track: Track,
     pub battery: Display,
     pub data: Vec<Snapshot>,
@@ -63,7 +64,7 @@ use crate::canvas::{Color, blend};
 use crate::devices::Battery;
 use crate::quota::{CLIENTS, title};
 
-const W: i32 = 392;
+const W: i32 = 356;
 #[derive(Clone, Copy)]
 struct Theme {
     bg: Color,
@@ -73,50 +74,39 @@ struct Theme {
     ink: Color,
     muted: Color,
     dim: Color,
-    lime: Color,
-    lilac: Color,
-    peach: Color,
-    sky: Color,
+    accent: Color,
+    warning: Color,
     contrast: Color,
 }
 fn theme(light: bool) -> Theme {
     if light {
         Theme {
-            bg: 0xf6f5fb,
+            bg: 0xf6f6f6,
             surface: 0xffffff,
-            raised: 0xe9e6f4,
-            edge: 0xd9d5e7,
-            ink: 0x211d35,
-            muted: 0x5d5971,
-            dim: 0x6a677d,
-            lime: 0x4b740a,
-            lilac: 0x7142bf,
-            peach: 0xc24227,
-            sky: 0x006e72,
+            raised: 0xe9e9e9,
+            edge: 0xd9d9d9,
+            ink: 0x1b1b1b,
+            muted: 0x555555,
+            dim: 0x696969,
+            accent: 0x0067ad,
+            warning: 0xb65220,
             contrast: 0xffffff,
         }
     } else {
         Theme {
-            bg: 0x191720,
-            surface: 0x25232f,
-            raised: 0x353142,
-            edge: 0x403b4f,
-            ink: 0xf9f8ff,
-            muted: 0xc0bbd0,
-            dim: 0xaaa5bc,
-            lime: 0xc0f76a,
-            lilac: 0xc2a8ff,
-            peach: 0xff987c,
-            sky: 0x73e2d4,
-            contrast: 0x191626,
+            bg: 0x222222,
+            surface: 0x2d2d2d,
+            raised: 0x393939,
+            edge: 0x424242,
+            ink: 0xf5f5f5,
+            muted: 0xc2c2c2,
+            dim: 0xa7a7a7,
+            accent: 0x80caf8,
+            warning: 0xffae78,
+            contrast: 0x101010,
         }
     }
 }
-const TEXT: Color = 0x241938;
-const LIME: Color = 0xc0f76a;
-const LILAC: Color = 0xc5acff;
-const MINT: Color = 0x84e7d2;
-const PEACH: Color = 0xffa287;
 struct Paint<'a> {
     s: &'a mut Surface,
     t: Theme,
@@ -131,55 +121,96 @@ impl Paint<'_> {
     fn button(&mut self, r: R, a: Action, color: Color, rad: i32) {
         self.target(r, a);
         let shade = if self.hover == Some(a) {
-            blend(color, self.t.ink, 0.13)
+            blend(color, self.t.ink, 0.12)
         } else {
             color
         };
         self.s.fill(r, rad, shade);
     }
+    fn bare(&mut self, r: R, a: Action) {
+        self.target(r, a);
+        if self.hover == Some(a) {
+            self.s.fill(r.inset(1), 5, self.t.raised);
+        }
+    }
     fn glyph(&mut self, r: R, a: Action, glyph: char, size: i32) {
-        self.button(r, a, self.t.surface, r.3 / 2);
+        self.bare(r, a);
         self.s.icon(r, glyph, size, self.t.ink);
     }
     fn segment(&mut self, r: R, choices: &[(&str, Action)], active: Action) {
-        self.s.fill(r, 12, self.t.surface);
+        self.s.fill(r, 7, self.t.surface);
         let n = choices.len() as i32;
         for (i, &(caption, a)) in choices.iter().enumerate() {
-            let l = 4 + (r.2 - 8) * i as i32 / n;
-            let right = 4 + (r.2 - 8) * (i as i32 + 1) / n;
-            let rect = R(r.0 + l, r.1 + 4, right - l, r.3 - 8);
+            let l = 3 + (r.2 - 6) * i as i32 / n;
+            let right = 3 + (r.2 - 6) * (i as i32 + 1) / n;
+            let rect = R(r.0 + l, r.1 + 3, right - l, r.3 - 6);
             let on = a == active;
-            self.button(rect, a, if on { self.t.lilac } else { self.t.surface }, 9);
+            self.button(rect, a, if on { self.t.raised } else { self.t.surface }, 5);
             self.s.center(
                 rect,
                 caption,
-                13,
-                if on { 650 } else { 500 },
-                if on { self.t.contrast } else { self.t.muted },
+                if n == 4 { 12 } else { 13 },
+                if on { 600 } else { 400 },
+                if on { self.t.ink } else { self.t.muted },
             );
-        }
-    }
-    fn brand(&mut self, x: i32, y: i32) {
-        for (i, (height, c)) in [(12, self.t.lilac), (21, self.t.lime), (16, self.t.peach)]
-            .into_iter()
-            .enumerate()
-        {
-            self.s
-                .fill(R(x + 7 * i as i32, y + (22 - height) / 2, 5, height), 2, c);
+            if on {
+                self.s.fill(
+                    R(rect.0 + rect.2 / 2 - 9, rect.1 + rect.3 - 2, 18, 2),
+                    1,
+                    self.t.accent,
+                );
+            }
         }
     }
     fn header(&mut self, page: Page, label: &str) {
-        self.brand(22, 21);
-        self.s.left(R(53, 12, 225, 38), label, 22, 700, self.t.ink);
+        self.s.left(R(19, 12, 220, 30), label, 18, 600, self.t.ink);
         if page != Page::Settings {
             self.glyph(
-                R(298, 15, 34, 34),
+                R(W - 80, 11, 32, 32),
                 Action::Open(Page::Settings),
                 '\u{e713}',
-                16,
+                15,
             );
         }
-        self.glyph(R(340, 15, 34, 34), Action::Close, '\u{e8bb}', 13);
+        self.glyph(R(W - 43, 11, 32, 32), Action::Close, '\u{e8bb}', 12);
+    }
+    fn transport(&mut self, track: &Track, rect: R, a: Transport) {
+        let enabled = track.allows(track.revision, a);
+        if enabled {
+            self.bare(rect, Action::Control(a));
+        }
+        let color = if enabled { self.t.ink } else { self.t.dim };
+        let cx = (rect.0 + rect.2 / 2) as f32;
+        let cy = (rect.1 + rect.3 / 2) as f32;
+        let factor = if rect.2 >= 34 { 1.25 } else { 1. };
+        let width = 1.35 * factor;
+        let mut line = |pts: &[(f32, f32)], w| {
+            let v = pts
+                .iter()
+                .map(|(x, y)| (cx + x * factor, cy + y * factor))
+                .collect::<Vec<_>>();
+            self.s.line(&v, w, color);
+        };
+        if a == Transport::Toggle && track.playing {
+            for x in [-2.7, 2.7] {
+                line(&[(x, -5.), (x, 5.)], 2.65 * factor)
+            }
+        } else {
+            let d = if a == Transport::Previous { -1. } else { 1. };
+            let offset = if a == Transport::Toggle { 0.5 } else { -1. };
+            line(
+                &[
+                    ((offset - 4.) * d, -5.),
+                    ((offset + 4.) * d, 0.),
+                    ((offset - 4.) * d, 5.),
+                    ((offset - 4.) * d, -5.),
+                ],
+                width,
+            );
+            if a != Transport::Toggle {
+                line(&[(5. * d, -5.), (5. * d, 5.)], width);
+            }
+        }
     }
 }
 impl Ui {
@@ -200,6 +231,8 @@ impl Ui {
             track: Track {
                 source: Some(Kind::Spotify),
                 title: "Peach Skies".into(),
+                name: "Spotify",
+                cover: None,
                 artist: "Luna Arcade".into(),
                 playing: true,
                 previous: true,
@@ -249,18 +282,39 @@ impl Ui {
     pub fn selected(&self) -> Option<&Snapshot> {
         self.data.iter().find(|s| s.provider == self.cfg.preferred)
     }
+    fn ai_width(&self) -> i32 {
+        if !self.cfg.ai {
+            return 0;
+        }
+        match self.cfg.preferred.as_str() {
+            "antigravity" => 129,
+            "claude" => 122,
+            "deepseek" => 155,
+            "kimi" => 116,
+            _ => 91,
+        }
+    }
+    pub fn spotify_track(&self) -> bool {
+        self.track.source == Some(Kind::Spotify) && !self.track.title.is_empty()
+    }
     pub fn size(&self, page: Option<Page>) -> (i32, i32) {
         match page {
             None => (
-                64 + if self.cfg.battery { 82 } else { 0 }
-                    + if self.cfg.ai { 91 } else { 0 }
-                    + if self.cfg.media { 178 } else { 0 },
+                (self.ai_width() + if self.cfg.battery { 70 } else { 0 }).max(1),
                 40,
             ),
-            Some(Page::Limits) => (W, 424),
-            Some(Page::Media) => (W, 354),
-            Some(Page::Battery) => (W, 330),
-            Some(Page::Settings) => (W, 510),
+            Some(Page::PlayerStrip) => (if self.spotify_track() { 307 } else { 279 }, 40),
+            Some(Page::Limits) => (
+                W,
+                if self.selected().is_some_and(|s| s.rows.len() > 1) {
+                    346
+                } else {
+                    263
+                },
+            ),
+            Some(Page::Media) => (W, 264),
+            Some(Page::Battery) => (W, 229),
+            Some(Page::Settings) => (W, 455),
         }
     }
     pub fn draw(
@@ -270,8 +324,19 @@ impl Ui {
         now: i64,
         hover: Option<Action>,
     ) -> Hits {
-        let t = theme(self.cfg.light);
-        s.clear(t.bg);
+        let strip = matches!(page, None | Some(Page::PlayerStrip));
+        let t = theme(if strip {
+            self.light_bar
+        } else {
+            self.cfg.light
+        });
+        // Alpha 1 keeps the transparent area clickable without covering the taskbar material.
+        s.clear(if strip { 0x01000000 } else { 0 });
+        if !strip {
+            let (w, h) = self.size(page);
+            s.fill(R(0, 0, w, h), 12, t.edge);
+            s.fill(R(1, 1, w - 2, h - 2), 11, t.bg);
+        }
         let mut p = Paint {
             s,
             t,
@@ -280,7 +345,8 @@ impl Ui {
             now,
         };
         match page {
-            None => self.strip(&mut p),
+            None => self.metrics(&mut p),
+            Some(Page::PlayerStrip) => self.now_playing(&mut p),
             Some(Page::Limits) => self.limits(&mut p),
             Some(Page::Battery) => self.device_card(&mut p),
             Some(Page::Settings) => self.options(&mut p),
@@ -296,141 +362,146 @@ impl Ui {
             Display::Unknown => ("—".into(), None, false),
         }
     }
-    fn wave(&self, p: &mut Paint, x: i32, y: i32) {
-        for (i, c) in [p.t.lilac, p.t.lime, p.t.peach, p.t.lime, p.t.lilac]
-            .into_iter()
-            .enumerate()
-        {
-            let a = if self.cfg.motion && self.track.playing {
-                self.frame as usize
-            } else {
-                0
-            };
-            let h = if self.track.playing {
-                [6, 12, 18, 14, 9, 16, 8, 4, 10][(a + i * 2) % 9]
-            } else {
-                4
-            };
-            p.s.fill(
-                R(x + i as i32 * 4, y - h / 2, 3, h),
-                1,
-                if self.track.playing { c } else { p.t.muted },
-            );
+    fn art(&self, p: &mut Paint, r: R) {
+        if let Some(cover) = &self.track.cover {
+            p.s.art(r, cover)
+        } else {
+            p.s.fill(r, 5, p.t.raised);
+            p.s.icon(r, '\u{e8d6}', r.3 / 2, p.t.muted);
         }
     }
-    fn strip(&self, p: &mut Paint) {
+    fn now_playing(&self, p: &mut Paint) {
         let t = p.t;
-        let w = self.size(None).0;
-        p.s.fill(R(0, 0, w, 40), 12, t.edge);
-        p.s.fill(R(1, 1, w - 2, 38), 11, t.bg);
-        p.button(R(3, 4, 27, 32), Action::Drag, t.bg, 8);
-        for col in 0..2 {
-            for row in 0..3 {
-                p.s.fill(R(12 + col * 5, 13 + row * 6, 3, 3), 1, t.dim)
+        let track = &self.track;
+        p.bare(R(0, 0, 193, 40), Action::Open(Page::Media));
+        self.art(p, R(3, 3, 34, 34));
+        p.s.left(
+            R(46, 2, 144, 18),
+            if track.title.is_empty() {
+                "Медиа"
+            } else {
+                &track.title
+            },
+            13,
+            600,
+            t.ink,
+        );
+        let subtitle = if track.source.is_none() {
+            "Нет воспроизведения"
+        } else if track.artist.is_empty() {
+            track.name
+        } else {
+            &track.artist
+        };
+        let mut text_x = 46;
+        if track.playing && self.cfg.motion {
+            for i in 0..4 {
+                let h = [4, 8, 11, 6, 9, 3, 6, 10, 5, 7, 3][(self.frame as usize + i * 2) % 11];
+                p.s.fill(R(46 + 3 * i as i32, 28 - h / 2, 2, h), 1, t.muted);
+            }
+            text_x += 17;
+        }
+        p.s.left(R(text_x, 19, 188 - text_x, 17), subtitle, 11, 400, t.muted);
+        for (i, a) in [Transport::Previous, Transport::Toggle, Transport::Next]
+            .iter()
+            .enumerate()
+        {
+            p.transport(track, R(193 + 28 * i as i32, 4, 28, 32), *a);
+        }
+        if self.spotify_track() {
+            self.star(p, R(277, 4, 28, 32));
+        }
+    }
+    fn star(&self, p: &mut Paint, r: R) {
+        if !self.saving && !self.saved {
+            p.bare(r, Action::Star);
+        }
+        p.s.icon(
+            r,
+            if self.saved { '\u{e735}' } else { '\u{e734}' },
+            15,
+            if self.saved { p.t.accent } else { p.t.ink },
+        );
+    }
+    fn metrics(&self, p: &mut Paint) {
+        let t = p.t;
+        let x = self.ai_width();
+        if self.cfg.ai {
+            let q = self.selected().and_then(|s| s.latest(p.now));
+            let amount = q.map(|q| q.value(p.now)).unwrap_or_else(|| "—".into());
+            let pct = q.and_then(|q| q.percent);
+            let c = if pct.is_some_and(|v| v <= 10.) {
+                t.warning
+            } else {
+                t.ink
+            };
+            let id = title(&self.cfg.preferred);
+            let left = if self.cfg.preferred == "deepseek" {
+                66
+            } else {
+                x - 45
+            };
+            p.bare(R(0, 0, x, 40), Action::Open(Page::Limits));
+            let y = if pct.is_some() { 6 } else { 10 };
+            p.s.left(R(8, y, left - 6, 20), id, 12, 500, t.ink);
+            p.s.right(
+                R(left, y, x - left - 8, 20),
+                &amount,
+                12,
+                600,
+                if q.is_some() { c } else { t.muted },
+            );
+            if let Some(remaining) = pct {
+                let bar = x - 16;
+                p.s.fill(
+                    R(8, 28, bar, 2),
+                    1,
+                    if self.light_bar { 0xbababa } else { 0x585858 },
+                );
+                p.s.fill(
+                    R(8, 28, (bar as f64 * remaining / 100.).round() as i32, 2),
+                    1,
+                    if remaining <= 10. {
+                        t.warning
+                    } else {
+                        t.accent
+                    },
+                );
             }
         }
-        let mut x = 30;
         if self.cfg.battery {
             let (s, v, fresh) = self.level();
             let c = if !fresh {
                 t.dim
             } else if v.is_some_and(|v| v <= 20) {
-                t.peach
+                t.warning
             } else {
-                t.lime
+                t.ink
             };
-            p.button(R(x, 4, 80, 32), Action::Open(Page::Battery), t.bg, 8);
+            p.bare(R(x, 0, 70, 40), Action::Open(Page::Battery));
             let pct = v.unwrap_or_default() as f32 / 100.;
-            if self.cfg.style == BatteryStyle::Ring {
-                p.s.ring(R(x + 4, 8, 24, 24), 2, pct, t.raised, c);
-                p.s.icon(R(x + 4, 8, 24, 24), '\u{e962}', 13, t.ink);
-            } else {
-                p.s.icon(R(x + 4, 7, 24, 24), '\u{e962}', 17, c);
-            }
-            p.s.center(
-                R(
-                    x + 26,
-                    6,
-                    54,
-                    if self.cfg.style == BatteryStyle::Bar {
-                        23
-                    } else {
-                        28
-                    },
-                ),
-                &s,
-                14,
-                650,
-                c,
-            );
-            if self.cfg.style == BatteryStyle::Bar {
-                p.s.fill(R(x + 34, 30, 38, 3), 1, t.raised);
-                p.s.fill(R(x + 34, 30, (38. * pct).round() as i32, 3), 1, c);
-            }
-            x += 82;
-        }
-        if self.cfg.ai {
-            let q = self.selected().and_then(|s| s.latest(p.now));
-            let amount = q.map(|q| q.value(p.now)).unwrap_or_else(|| "—".into());
-            let c = if q.is_some_and(|v| v.percent.is_some_and(|v| v <= 15.)) {
-                t.peach
-            } else {
-                t.lilac
-            };
-            p.button(
-                R(x, 5, 87, 30),
-                Action::Open(Page::Limits),
-                blend(t.bg, c, 0.13),
-                9,
-            );
-            p.s.sparkle(x + 15, 20, 10, c);
-            p.s.sparkle(x + 21, 13, 4, c);
-            p.s.left(
-                R(x + 28, 5, 55, 30),
-                if amount.len() > 6 { "AI" } else { &amount },
-                15,
-                700,
-                c,
-            );
-            x += 91;
-        }
-        if self.cfg.media {
-            p.button(R(x, 4, 143, 32), Action::Open(Page::Media), t.bg, 8);
-            self.wave(p, x + 7, 20);
-            let label = if self.track.title.is_empty() {
-                if self.cfg.filter == Filter::Spotify {
-                    "Spotify"
+            p.s.icon(
+                R(x + 4, 7, 25, 26),
+                '\u{e962}',
+                if self.cfg.style == BatteryStyle::Ring {
+                    13
                 } else {
-                    "Плеер"
-                }
-            } else {
-                &self.track.title
-            };
-            p.s.left(R(x + 35, 5, 104, 30), label, 14, 600, t.ink);
-            if self.track.toggle {
-                p.button(
-                    R(x + 143, 6, 28, 28),
-                    Action::Control(Transport::Toggle),
-                    t.raised,
-                    14,
-                );
-                p.s.icon(
-                    R(x + 143, 6, 28, 28),
-                    if self.track.playing {
-                        '\u{e769}'
-                    } else {
-                        '\u{e768}'
-                    },
-                    12,
-                    t.ink,
-                );
+                    17
+                },
+                c,
+            );
+            if self.cfg.style == BatteryStyle::Ring {
+                p.s.ring(R(x + 5, 9, 23, 23), 2, pct, t.raised, c);
+            }
+            let bar = self.cfg.style == BatteryStyle::Bar;
+            p.s.center(R(x + 25, if bar { 6 } else { 10 }, 43, 20), &s, 12, 550, c);
+            if bar {
+                p.s.fill(R(x + 32, 28, 30, 2), 1, t.raised);
+                p.s.fill(R(x + 32, 28, (30. * pct).round() as i32, 2), 1, c);
             }
         }
-        p.button(R(w - 33, 5, 29, 30), Action::Open(Page::Settings), t.bg, 9);
-        p.s.icon(R(w - 33, 5, 29, 30), '\u{e713}', 15, t.muted);
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,10 +529,23 @@ mod tests {
                 .any(|(_, a)| *a == Action::Open(Page::Battery))
         );
         assert!(
-            targets
+            !targets
                 .0
                 .iter()
                 .any(|(_, a)| *a == Action::Open(Page::Media))
+        );
+        let (_, player) = render(&ui, Some(Page::PlayerStrip), 96);
+        assert!(
+            player
+                .0
+                .iter()
+                .any(|(_, a)| *a == Action::Open(Page::Media))
+        );
+        assert!(
+            player
+                .0
+                .iter()
+                .any(|(_, a)| *a == Action::Control(Transport::Next))
         );
         let full = ui.size(None).0;
         ui.cfg.ai = false;
@@ -533,9 +617,9 @@ mod tests {
         ] {
             ui.track.playing = play;
             ui.cfg.motion = motion;
-            let (first, _) = render(&ui, None, 96);
+            let (first, _) = render(&ui, Some(Page::PlayerStrip), 96);
             ui.frame += 7;
-            let (next, _) = render(&ui, None, 96);
+            let (next, _) = render(&ui, Some(Page::PlayerStrip), 96);
             assert_eq!(first.pixels() != next.pixels(), change);
         }
     }
@@ -549,6 +633,7 @@ mod tests {
             for dpi in [96, 144] {
                 for (name, page) in [
                     ("strip", None),
+                    ("playing", Some(Page::PlayerStrip)),
                     ("limits", Some(Page::Limits)),
                     ("media", Some(Page::Media)),
                     ("battery", Some(Page::Battery)),
@@ -561,6 +646,7 @@ mod tests {
                         Ui::demo(NOW)
                     };
                     ui.cfg.light = light;
+                    ui.light_bar = light;
                     let (s, _) = render(&ui, page, dpi);
                     let (w, h) = s.size();
                     let f = std::fs::File::create(dir.join(format!(
@@ -571,10 +657,16 @@ mod tests {
                     let mut png = png::Encoder::new(f, w as u32, h as u32);
                     png.set_color(png::ColorType::Rgb);
                     png.set_depth(png::BitDepth::Eight);
+                    let background = if light { 0xf6f6f6 } else { 0x202020 };
                     let bytes: Vec<u8> = s
                         .pixels()
                         .iter()
-                        .flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8])
+                        .map(|&p| {
+                            let alpha = p >> 24;
+                            let inv = 255 - alpha;
+                            (p & 0xffffff) + blend(0, background, inv as f32 / 255.)
+                        })
+                        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, p as u8])
                         .collect();
                     png.write_header()
                         .unwrap()

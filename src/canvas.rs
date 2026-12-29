@@ -3,6 +3,9 @@ pub type Color = u32;
 pub struct R(pub i32, pub i32, pub i32, pub i32);
 use crate::storage::wide;
 use std::{collections::BTreeMap, mem::size_of, ptr::null_mut};
+use tiny_skia::{
+    FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform,
+};
 use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::*};
 impl R {
     pub fn hit(self, x: i32, y: i32) -> bool {
@@ -56,10 +59,11 @@ pub struct Surface {
     pub dpi: u32,
     fonts: BTreeMap<(i32, i32, bool), HFONT>,
     labels: Vec<Label>,
+    mask: Option<Box<Surface>>,
 }
 impl Surface {
     pub fn new(w: i32, h: i32, dpi: u32) -> Option<Self> {
-        if !(48..=768).contains(&dpi) || !(1..=1400).contains(&w) || !(1..=1400).contains(&h) {
+        if !(48..=768).contains(&dpi) || !(1..=8192).contains(&w) || !(1..=8192).contains(&h) {
             return None;
         }
         let (w, h) = (px(w, dpi), px(h, dpi));
@@ -108,6 +112,7 @@ impl Surface {
                 dpi,
                 fonts: BTreeMap::new(),
                 labels: Vec::new(),
+                mask: None,
             })
         }
     }
@@ -125,90 +130,127 @@ impl Surface {
         self.labels.clear();
         self.buf().fill(c)
     }
+    fn path(&mut self, builder: PathBuilder, c: Color, stroke: f32) {
+        let Some(path) = builder.finish() else { return };
+        self.draw_path(&path, c, stroke)
+    }
+    fn draw_path(&mut self, path: &Path, c: Color, stroke: f32) {
+        let (w, h) = (self.w as u32, self.h as u32);
+        let mut paint = Paint {
+            anti_alias: true,
+            ..Default::default()
+        };
+        // The DIB stores B,G,R,A. Swapping the paint channels lets tiny-skia draw into it directly.
+        paint.set_color_rgba8(c as u8, (c >> 8) as u8, (c >> 16) as u8, 255);
+        let ratio = self.dpi as f32 / 96.;
+        let tr = Transform::from_scale(ratio, ratio);
+        // No simultaneous GDI access. A u32 pixel is exactly four adjacent bytes.
+        let pixels =
+            unsafe { std::slice::from_raw_parts_mut(self.bits.cast::<u8>(), self.w * self.h * 4) };
+        let Some(mut map) = PixmapMut::from_bytes(pixels, w, h) else {
+            return;
+        };
+        if stroke > 0. {
+            map.stroke_path(
+                path,
+                &paint,
+                &Stroke {
+                    width: stroke,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Default::default()
+                },
+                tr,
+                None,
+            );
+        } else {
+            map.fill_path(path, &paint, FillRule::Winding, tr, None);
+        }
+    }
     pub fn fill(&mut self, r: R, radius: i32, c: Color) {
         let R(x, y, w, h) = r;
-        let (left, top, right, bottom) = (
-            px(x, self.dpi),
-            px(y, self.dpi),
-            px(x + w, self.dpi),
-            px(y + h, self.dpi),
-        );
-        if right <= left || bottom <= top {
+        if w <= 0 || h <= 0 {
             return;
         }
-        let rad = px(radius, self.dpi)
-            .max(0)
-            .min((bottom - top) / 2)
-            .min((right - left) / 2);
-        let width = self.w;
-        let height = self.h as i32;
-        let pixels = self.buf();
-        for row in top.max(0)..bottom.min(height) {
-            let mut l = left;
-            let mut r = right;
-            let v = rad - (row - top).min(bottom - 1 - row);
-            let line = &mut pixels[row as usize * width..(row as usize + 1) * width];
-            if v > 0 {
-                let dy = v as f32 - 0.5;
-                let corner = rad as f32 - ((rad * rad) as f32 - dy * dy).max(0.).sqrt();
-                let fade = 1.0 - corner.fract();
-                l += corner as i32;
-                r -= corner as i32;
-                for i in [l, r - 1] {
-                    if let Some(pixel) = line.get_mut(i as usize) {
-                        *pixel = blend(*pixel, c, fade);
-                    }
-                }
-                l += 1;
-                r -= 1;
+        let (l, t, rr, b) = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
+        let a = (radius.max(0) as f32).min(w.min(h) as f32 * 0.5);
+        let k = a * 0.5522848;
+        let mut p = PathBuilder::new();
+        p.move_to(l + a, t);
+        p.line_to(rr - a, t);
+        p.cubic_to(rr - a + k, t, rr, t + a - k, rr, t + a);
+        p.line_to(rr, b - a);
+        p.cubic_to(rr, b - a + k, rr - a + k, b, rr - a, b);
+        p.line_to(l + a, b);
+        p.cubic_to(l + a - k, b, l, b - a + k, l, b - a);
+        p.line_to(l, t + a);
+        p.cubic_to(l, t + a - k, l + a - k, t, l + a, t);
+        p.close();
+        self.path(p, c, 0.);
+    }
+    pub fn line(&mut self, points: &[(f32, f32)], width: f32, c: Color) {
+        if let Some((&(x, y), rest)) = points.split_first() {
+            let mut p = PathBuilder::new();
+            p.move_to(x, y);
+            for &(tx, ty) in rest {
+                p.line_to(tx, ty);
             }
-            l = l.max(0);
-            r = r.min(width as i32);
-            if l < r {
-                line[l as usize..r as usize].fill(c)
-            }
+            self.path(p, c, width);
         }
     }
-    /// Clockwise gauge with a soft edge. A missing measurement has no filled arc.
-    pub fn ring(&mut self, r: R, thickness: i32, fraction: f32, track: Color, ink: Color) {
-        let R(x, y, d, _) = r;
-        let ratio = self.dpi as f32 / 96.;
-        let radius = d as f32 * ratio / 2.;
-        let (cx, cy) = (x as f32 * ratio + radius, y as f32 * ratio + radius);
-        let inner = radius - thickness as f32 * ratio;
-        let limit = fraction.clamp(0., 1.) * std::f32::consts::TAU;
-        let width = self.w;
-        let height = self.h as i32;
-        let buf = self.buf();
-        for j in (cy - radius).max(0.) as i32..((cy + radius).ceil() as i32).min(height) {
-            let dy = j as f32 + 0.5 - cy;
-            for i in (cx - radius).max(0.) as i32..((cx + radius).ceil() as i32).min(width as i32) {
-                let dx = i as f32 + 0.5 - cx;
-                let dist = (dx * dx + dy * dy).sqrt();
-                let coverage = (radius + 0.5 - dist).min(dist - inner + 0.5);
-                if coverage <= 0. {
+    pub fn ring(&mut self, r: R, width: i32, fraction: f32, track: Color, ink: Color) {
+        let radius = (r.2 - width) as f32 / 2.;
+        let (x, y) = (r.0 as f32 + r.2 as f32 / 2., r.1 as f32 + r.3 as f32 / 2.);
+        if let Some(path) = PathBuilder::from_circle(x, y, radius) {
+            self.draw_path(&path, track, width as f32)
+        }
+        if fraction <= 0. {
+            return;
+        }
+        let mut p = PathBuilder::new();
+        p.move_to(x, y - radius);
+        let arc = std::f32::consts::TAU * fraction.min(1.);
+        let steps = (arc * radius).ceil().max(1.) as usize;
+        for i in 1..=steps {
+            let (s, c) = (i as f32 * arc / steps as f32).sin_cos();
+            p.line_to(x + s * radius, y - c * radius);
+        }
+        self.path(p, ink, width as f32);
+    }
+    pub fn art(&mut self, r: R, image: &[u8]) {
+        const N: usize = 80;
+        if image.len() != N * N * 4 {
+            return;
+        }
+        let rect = r.scaled(self.dpi);
+        let size = rect.right - rect.left;
+        let rad = px(5, self.dpi) as f32;
+        let w = self.w;
+        let h = self.h;
+        let target = self.buf();
+        for j in 0..size {
+            let y = (j + rect.top) as usize;
+            if y >= h {
+                continue;
+            }
+            let dy = (rad - (j.min(size - 1 - j) as f32 + 0.5)).max(0.);
+            for i in 0..size {
+                let x = (i + rect.left) as usize;
+                if x >= w {
                     continue;
                 }
-                let angle = dx.atan2(-dy).rem_euclid(std::f32::consts::TAU);
-                let pixel = &mut buf[j as usize * width + i as usize];
-                *pixel = blend(*pixel, if angle < limit { ink } else { track }, coverage);
-            }
-        }
-    }
-    pub fn sparkle(&mut self, cx: i32, cy: i32, r: i32, color: Color) {
-        let (cx, cy, r) = (px(cx, self.dpi), px(cy, self.dpi), px(r, self.dpi).max(1));
-        let width = self.w;
-        let height = self.h as i32;
-        let buf = self.buf();
-        for j in (cy - r).max(0)..(cy + r).min(height) {
-            let y = (j as f32 + 0.5 - cy as f32).abs() / r as f32;
-            let half = (1. - y.sqrt()).powi(2) * r as f32 + 0.4;
-            for i in (cx - r).max(0)..(cx + r).min(width as i32) {
-                let alpha = half + 0.5 - (i as f32 + 0.5 - cx as f32).abs();
-                if alpha > 0.0 {
-                    let p = &mut buf[j as usize * width + i as usize];
-                    *p = blend(*p, color, alpha);
-                }
+                let dx = (rad - (i.min(size - 1 - i) as f32 + 0.5)).max(0.);
+                let alpha = (rad + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0., 1.);
+                let idx =
+                    ((j as usize * N / size as usize) * N + i as usize * N / size as usize) * 4;
+                let b = image[idx] as u32;
+                let g = image[idx + 1] as u32;
+                let red = image[idx + 2] as u32;
+                target[y * w + x] = over(
+                    target[y * w + x],
+                    (red << 16) | (g << 8) | b,
+                    (alpha * image[idx + 3] as f32) as u32,
+                );
             }
         }
     }
@@ -236,75 +278,161 @@ impl Surface {
         self.text(r, &glyph.to_string(), size, 0, c, DT_CENTER)
     }
     pub fn finish(&mut self) {
-        // Flush the GDI command buffer before exposing any DIB memory again.
+        if self.labels.is_empty() {
+            return;
+        }
+        // Render glyphs into a grayscale coverage mask at double resolution. This avoids
+        // ClearType fringes and the missing alpha left by DrawTextW on layered windows.
+        let scale = if self.dpi < 144 { 2 } else { 1 };
+        let needed = self.labels.iter().fold((1, 1), |(w, h), l| {
+            let r = l.rect.scaled(self.dpi);
+            (w.max(r.right - r.left), h.max(r.bottom - r.top))
+        });
+        let (mw, mh) = (needed.0 * scale, needed.1 * scale);
+        if self
+            .mask
+            .as_ref()
+            .is_none_or(|m| m.w < mw as usize || m.h < mh as usize)
+        {
+            self.mask = Self::new(mw, mh, 96).map(Box::new);
+        }
+        let Some(mask) = &mut self.mask else { return };
+        // The scratch DC and destination DIB are distinct, owned buffers. We flush after
+        // each DrawTextW before combining the coverage into the premultiplied destination.
         unsafe {
+            let dst = std::slice::from_raw_parts_mut(self.bits, self.w * self.h);
+            SetTextColor(mask.dc, 0xFFFFFF);
             for label in self.labels.drain(..) {
-                let size = px(label.size, self.dpi);
-                let key = (size, label.weight, label.icon);
-                let font = *self.fonts.entry(key).or_insert_with(|| {
-                    let family = if label.icon {
-                        "Segoe Fluent Icons"
-                    } else {
-                        "Segoe UI"
-                    };
-                    CreateFontW(
-                        -size,
-                        0,
-                        0,
-                        0,
-                        if label.icon { 400 } else { label.weight },
-                        0,
-                        0,
-                        0,
-                        DEFAULT_CHARSET as u32,
-                        0,
-                        0,
-                        CLEARTYPE_QUALITY as u32,
-                        0,
-                        wide(family).as_ptr(),
-                    )
-                });
+                let r = label.rect.scaled(self.dpi);
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                if w <= 0 || h <= 0 {
+                    continue;
+                }
+                let mut rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: w * scale,
+                    bottom: h * scale,
+                };
+                let size = px(label.size, self.dpi) * scale;
+                let font = *self
+                    .fonts
+                    .entry((size, label.weight, label.icon))
+                    .or_insert_with(|| {
+                        let family = if label.icon {
+                            "Segoe Fluent Icons"
+                        } else {
+                            "Segoe UI"
+                        };
+                        CreateFontW(
+                            -size,
+                            0,
+                            0,
+                            0,
+                            if label.icon { 400 } else { label.weight },
+                            0,
+                            0,
+                            0,
+                            DEFAULT_CHARSET as u32,
+                            0,
+                            0,
+                            ANTIALIASED_QUALITY as u32,
+                            0,
+                            wide(family).as_ptr(),
+                        )
+                    });
                 if font.is_null() {
                     continue;
                 }
-                let old = SelectObject(self.dc, font);
-                let c = label.color;
-                SetTextColor(
-                    self.dc,
-                    ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff),
-                );
-                let mut rect = label.rect.scaled(self.dpi);
+                let stride = mask.w;
+                let height = (h * scale) as usize;
+                mask.buf()[..stride * height].fill(0);
+                let old = SelectObject(mask.dc, font);
                 let text = wide(&label.text);
                 DrawTextW(
-                    self.dc,
+                    mask.dc,
                     text.as_ptr(),
                     (text.len() - 1) as i32,
                     &mut rect,
                     label.align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
                 );
-                SelectObject(self.dc, old);
+                SelectObject(mask.dc, old);
+                GdiFlush();
+                let src = mask.pixels();
+                for j in 0..h {
+                    let y = (r.top + j) as usize;
+                    if y >= self.h {
+                        continue;
+                    }
+                    for i in 0..w {
+                        let x = (r.left + i) as usize;
+                        if x >= self.w {
+                            continue;
+                        }
+                        let pos = (j as usize * stride + i as usize) * scale as usize;
+                        let a = if scale == 1 {
+                            src[pos] & 255
+                        } else {
+                            ((src[pos] & 255)
+                                + (src[pos + 1] & 255)
+                                + (src[pos + stride] & 255)
+                                + (src[pos + stride + 1] & 255)
+                                + 2)
+                                / 4
+                        };
+                        if a != 0 {
+                            let color = &mut dst[y * self.w + x];
+                            *color = over(*color, label.color, a);
+                        }
+                    }
+                }
             }
-            GdiFlush();
         }
     }
     /// # Safety
-    /// The destination must be a live window DC on this thread, obtained with BeginPaint or GetDC.
-    pub unsafe fn present(&self, dest: HDC) {
+    /// The window must belong to this thread and have WS_EX_LAYERED set.
+    pub unsafe fn present(&self, window: windows_sys::Win32::Foundation::HWND) -> bool {
+        use windows_sys::Win32::{
+            Foundation::{POINT, SIZE},
+            UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow},
+        };
+        let origin = POINT::default();
+        let size = SIZE {
+            cx: self.w as i32,
+            cy: self.h as i32,
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
         unsafe {
-            BitBlt(
-                dest,
-                0,
-                0,
-                self.w as i32,
-                self.h as i32,
+            UpdateLayeredWindow(
+                window,
+                null_mut(),
+                std::ptr::null(),
+                &size,
                 self.dc,
+                &origin,
                 0,
-                0,
-                SRCCOPY,
-            );
-            GdiFlush();
+                &blend,
+                ULW_ALPHA,
+            ) != 0
         }
     }
+}
+fn over(dst: u32, fg: u32, alpha: u32) -> u32 {
+    if alpha == 255 {
+        return fg | 0xff000000;
+    }
+    let mut result = (alpha + ((dst >> 24) * (255 - alpha) + 127) / 255) << 24;
+    for shift in [0, 8, 16] {
+        let value =
+            (((fg >> shift) & 255) * alpha + ((dst >> shift) & 255) * (255 - alpha) + 127) / 255;
+        result |= value << shift;
+    }
+    result
 }
 impl Drop for Surface {
     fn drop(&mut self) {
@@ -325,6 +453,24 @@ impl Drop for Surface {
 mod tests {
     use super::*;
     #[test]
+    fn coverage_remains_premultiplied_for_transparent_text_and_corners() {
+        let mut s = Surface::new(100, 40, 96).unwrap();
+        s.buf().fill(0);
+        s.fill(R(0, 0, 40, 40), 16, 0xffffee);
+        s.left(R(44, 0, 56, 40), "72%", 14, 600, 0xeeeeee);
+        s.finish();
+        let mut gray = 0;
+        for (i, p) in s.pixels().iter().copied().enumerate() {
+            let a = p >> 24;
+            if i % 100 > 44 && a > 0 && a < 255 {
+                gray += 1;
+            }
+            assert!((p & 255) <= a && ((p >> 8) & 255) <= a && ((p >> 16) & 255) <= a);
+        }
+        assert!(gray > 12);
+        assert_eq!(s.pixels()[0], 0);
+    }
+    #[test]
     fn pixel_mapping_matches_hit_targets() {
         assert_eq!(px(40, 144), 60);
         assert_eq!(dip(64, 192), 32);
@@ -338,9 +484,13 @@ mod tests {
         let mut s = Surface::new(20, 20, 96).unwrap();
         s.fill(R(0, 0, 20, 20), 0, 0x132030);
         s.fill(R(1, 1, 18, 18), 9, 0xFFE066);
-        assert_eq!(s.pixels().get(210), Some(&0xFFE066));
-        assert_eq!(s.pixels()[0], 0x132030);
-        assert_eq!(s.pixels()[21], 0x132030);
-        assert!(s.pixels().iter().any(|&p| p != 0x132030 && p != 0xFFE066));
+        assert_eq!(s.pixels().get(210), Some(&0xffffe066));
+        assert_eq!(s.pixels()[0], 0xff132030);
+        assert_eq!(s.pixels()[21], 0xff132030);
+        assert!(
+            s.pixels()
+                .iter()
+                .any(|&p| p != 0xff132030 && p != 0xffffe066)
+        );
     }
 }

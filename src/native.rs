@@ -11,7 +11,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::{Dwm::*, Gdi::*},
+    Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
 };
@@ -22,11 +22,14 @@ pub struct Window {
     pub hits: Hits,
     pub focus: Option<Action>,
     canvas: Option<Surface>,
+    embedded: bool,
+    class: String,
 }
+
+pub const RENDER: u32 = WM_APP + 12;
 impl Window {
     pub fn new(class: &str, proc: WNDPROC, popup: bool) -> Option<Self> {
         let name = wide(class);
-        // Only these two registered classes call our procedure. No pointers to stack data are stored.
         let raw = unsafe {
             let instance = GetModuleHandleW(null());
             let wc = WNDCLASSW {
@@ -34,14 +37,19 @@ impl Window {
                 hInstance: instance,
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
                 lpszClassName: name.as_ptr(),
-                style: if popup { CS_DROPSHADOW } else { 0 },
                 ..Default::default()
             };
             if RegisterClassW(&wc) == 0 {
                 return None;
             }
+            // The controller remains hidden. Only the on-demand detail card is a desktop popup.
             CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if popup { 0 } else { WS_EX_NOACTIVATE },
+                WS_EX_TOOLWINDOW
+                    | if popup {
+                        WS_EX_TOPMOST | WS_EX_LAYERED
+                    } else {
+                        WS_EX_NOACTIVATE
+                    },
                 name.as_ptr(),
                 wide(if popup {
                     "Barlets • Подробности"
@@ -69,17 +77,103 @@ impl Window {
             hits: Default::default(),
             focus: None,
             canvas: None,
+            embedded: false,
+            class: class.into(),
         })
+    }
+    pub fn slot(class: String, proc: WNDPROC) -> Self {
+        let name = wide(&class);
+        unsafe {
+            let wc = WNDCLASSW {
+                lpfnWndProc: proc,
+                hInstance: GetModuleHandleW(null()),
+                hCursor: LoadCursorW(null_mut(), IDC_HAND),
+                lpszClassName: name.as_ptr(),
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+        }
+        Self {
+            raw: null_mut(),
+            dpi: 96,
+            hits: Default::default(),
+            focus: None,
+            canvas: None,
+            embedded: true,
+            class,
+        }
+    }
+    fn valid(&self) -> bool {
+        if self.raw.is_null() {
+            return false;
+        }
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(self.raw, &mut pid);
+        }
+        pid == std::process::id()
+    }
+    pub fn dock(&mut self, bar: &Taskbar, x: Option<i32>, size: (i32, i32)) {
+        let Some(x) = x else {
+            self.hide();
+            return;
+        };
+        if !self.valid() || unsafe { GetAncestor(self.raw, GA_PARENT) } != bar.raw {
+            self.destroy();
+            // The child is owned and rendered by Barlets. No code runs inside Explorer,
+            // no Explorer-owned HWND is reparented or resized. The OS clips it to its parent.
+            unsafe {
+                self.raw = CreateWindowExW(
+                    WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY,
+                    wide(&self.class).as_ptr(),
+                    wide("Barlets").as_ptr(),
+                    WS_CHILD | WS_CLIPSIBLINGS,
+                    0,
+                    0,
+                    1,
+                    1,
+                    bar.raw,
+                    null_mut(),
+                    GetModuleHandleW(null()),
+                    null(),
+                )
+            }
+            if self.raw.is_null() {
+                eprintln!("child failed {}", std::io::Error::last_os_error());
+                return;
+            }
+        }
+        self.show(
+            POINT {
+                x,
+                y: (bar.height - px(size.1, bar.dpi)) / 2,
+            },
+            size,
+            bar.dpi,
+            false,
+        );
+    }
+    pub fn destroy(&mut self) {
+        if self.valid() {
+            unsafe {
+                DestroyWindow(self.raw);
+            }
+        }
+        self.raw = null_mut();
+        self.canvas = None;
+        self.hits.0.clear();
     }
     pub fn rect(&self) -> RECT {
         let mut r = RECT::default();
-        unsafe {
-            GetWindowRect(self.raw, &mut r);
+        if self.valid() {
+            unsafe {
+                GetWindowRect(self.raw, &mut r);
+            }
         }
         r
     }
     pub fn visible(&self) -> bool {
-        unsafe { IsWindowVisible(self.raw) != 0 }
+        self.valid() && unsafe { IsWindowVisible(self.raw) != 0 }
     }
     pub fn hit(&self, pos: isize) -> Option<Action> {
         self.hits.hit(
@@ -98,53 +192,48 @@ impl Window {
         self.focus = None;
     }
     pub fn repaint(&self) {
-        unsafe {
-            InvalidateRect(self.raw, null(), 0);
+        if self.visible() {
+            unsafe {
+                PostMessageW(self.raw, RENDER, 0, 0);
+            }
         }
     }
     pub fn paint(&mut self, ui: &Ui, page: Option<Page>, now: i64) {
-        // BeginPaint and EndPaint are paired even on allocation failure.
-        unsafe {
-            let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(self.raw, &mut ps);
-            let (w, h) = ui.size(page);
-            let expected = (px(w, self.dpi) as usize, px(h, self.dpi) as usize);
-            if self
-                .canvas
-                .as_ref()
-                .is_none_or(|s| s.size() != expected || s.dpi != self.dpi)
-            {
-                self.canvas = Surface::new(w, h, self.dpi);
+        if !self.visible() {
+            return;
+        }
+        let (w, h) = ui.size(page);
+        let expected = (px(w, self.dpi) as usize, px(h, self.dpi) as usize);
+        if self
+            .canvas
+            .as_ref()
+            .is_none_or(|s| s.size() != expected || s.dpi != self.dpi)
+        {
+            self.canvas = Surface::new(w, h, self.dpi);
+        }
+        if let Some(s) = self.canvas.as_mut() {
+            self.hits = ui.draw(s, page, now, self.focus);
+            // Both the card and the taskbar elements are always layered, owned by this thread.
+            if !unsafe { s.present(self.raw) } {
+                eprintln!(
+                    "Barlets could not present a native surface: {}",
+                    std::io::Error::last_os_error()
+                );
             }
-            if let Some(s) = self.canvas.as_mut() {
-                self.hits = ui.draw(s, page, now, self.focus);
-                if !dc.is_null() {
-                    s.present(dc);
-                }
-            }
-            EndPaint(self.raw, &ps);
         }
     }
-    pub fn show(&mut self, point: POINT, size: (i32, i32), dpi: u32, activate: bool, strip: bool) {
+    pub fn show(&mut self, point: POINT, size: (i32, i32), dpi: u32, activate: bool) {
         self.dpi = dpi;
         let (w, h) = (px(size.0, dpi), px(size.1, dpi));
-        // SetWindowRgn takes ownership on success. Never release a region it owns.
         unsafe {
-            let d = px(if strip { 22 } else { 34 }, dpi);
-            let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
-            if !region.is_null() && SetWindowRgn(self.raw, region, 0) == 0 {
-                DeleteObject(region);
-            }
-            let border = DWMWA_COLOR_NONE;
-            DwmSetWindowAttribute(
-                self.raw,
-                DWMWA_BORDER_COLOR as u32,
-                (&raw const border).cast(),
-                4,
-            );
+            let sibling = if self.embedded {
+                HWND_TOP
+            } else {
+                HWND_TOPMOST
+            };
             SetWindowPos(
                 self.raw,
-                HWND_TOPMOST,
+                sibling,
                 point.x,
                 point.y,
                 w,
@@ -159,6 +248,113 @@ impl Window {
         self.repaint();
     }
 }
+pub struct Taskbar {
+    pub raw: HWND,
+    pub dpi: u32,
+    pub height: i32,
+    pub bounds: RECT,
+    blocked: Vec<barlets::layout::Span>,
+}
+impl Taskbar {
+    pub fn inspect() -> Option<Self> {
+        // Read direct child rectangles only. No UI Automation, input hooks or hidden item titles.
+        unsafe {
+            let raw = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
+            if raw.is_null() {
+                return None;
+            }
+            let dpi = GetDpiForWindow(raw);
+            let mut bounds = RECT::default();
+            if GetWindowRect(raw, &mut bounds) == 0 || dpi == 0 {
+                return None;
+            }
+            let height = bounds.bottom - bounds.top;
+            let width = bounds.right - bounds.left;
+            if width < height || height < px(32, dpi) || height > px(110, dpi) {
+                return None;
+            }
+            let mut blocked = Vec::new();
+            let mut center = false;
+            let mut tray = false;
+            let mut next = GetWindow(raw, GW_CHILD);
+            for _ in 0..256 {
+                let hwnd = next;
+                if hwnd.is_null() {
+                    break;
+                }
+                next = GetWindow(hwnd, GW_HWNDNEXT);
+                let mut pid = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid == std::process::id() || IsWindowVisible(hwnd) == 0 {
+                    continue;
+                }
+                let mut r = RECT::default();
+                if GetWindowRect(hwnd, &mut r) == 0
+                    || r.right <= r.left
+                    || r.bottom <= bounds.top
+                    || r.top >= bounds.bottom
+                {
+                    continue;
+                }
+                let mut class = [0u16; 128];
+                let len = GetClassNameW(hwnd, class.as_mut_ptr(), 128) as usize;
+                let name = String::from_utf16_lossy(&class[..len]);
+                let (l, r) = (r.left - bounds.left, r.right - bounds.left);
+                let mut guard = 0;
+                match name.as_str() {
+                    "Windows.UI.Composition.DesktopWindowContentBridge"
+                    | "Windows.UI.Input.InputSite.WindowClass" => continue,
+                    "TrayNotifyWnd" => tray = true,
+                    "ReBarWindow32" => {
+                        // ReBar excludes Start, Search and overflow controls on Windows 11.
+                        // Leave a conservative guard on both sides of the reported task list.
+                        center = true;
+                        guard = px(164, dpi);
+                    }
+                    _ => {}
+                }
+                blocked.push(barlets::layout::Span(l - guard, r + guard));
+            }
+            if !center || !tray {
+                return None;
+            }
+            Some(Self {
+                raw,
+                dpi,
+                height,
+                bounds,
+                blocked,
+            })
+        }
+    }
+    pub fn slots(&self, player: i32, metrics: i32) -> barlets::layout::Slots {
+        barlets::layout::allocate(
+            self.bounds.right - self.bounds.left,
+            px(4, self.dpi),
+            px(player, self.dpi),
+            px(metrics, self.dpi),
+            self.blocked.clone(),
+        )
+    }
+}
+pub fn light_taskbar() -> bool {
+    use windows_sys::Win32::System::Registry::*;
+    let mut value = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // Query only Windows' system colour preference, with a dark fallback.
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(),
+            wide("SystemUsesLightTheme").as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut value).cast(),
+            &mut size,
+        )
+    };
+    ok == 0 && value == 1
+}
 pub fn monitor(pt: POINT) -> (MONITORINFO, u32) {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
@@ -171,35 +367,6 @@ pub fn monitor(pt: POINT) -> (MONITORINFO, u32) {
         GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut other);
     }
     (info, dpi.clamp(96, 768))
-}
-pub fn strip_position(pos: Option<(i32, i32)>, size: (i32, i32)) -> (POINT, u32) {
-    let (x, y) = pos.unwrap_or((0, 0));
-    let (info, dpi) = monitor(POINT { x, y });
-    let bounds = info.rcMonitor;
-    let work = info.rcWork;
-    let (w, h) = (px(size.0, dpi), px(size.1, dpi));
-    let gap = px(10, dpi);
-    let (x, y) = if pos.is_some() {
-        // If the user dragged onto the horizontal taskbar, align the strip with its centre.
-        let center = y + h / 2;
-        let y = if bounds.bottom > work.bottom && center >= work.bottom {
-            (bounds.bottom + work.bottom - h) / 2
-        } else if bounds.top < work.top && center < work.top {
-            (bounds.top + work.top - h) / 2
-        } else {
-            y
-        };
-        (x, y)
-    } else {
-        (work.right - w - gap, work.bottom - h - gap)
-    };
-    (
-        POINT {
-            x: x.clamp(bounds.left, (bounds.right - w).max(bounds.left)),
-            y: y.clamp(bounds.top, (bounds.bottom - h).max(bounds.top)),
-        },
-        dpi,
-    )
 }
 pub fn flyout_position(target: RECT, size: (i32, i32)) -> (POINT, u32) {
     let mid = POINT {
@@ -234,13 +401,6 @@ pub fn cursor() -> POINT {
     }
     p
 }
-pub fn fullscreen() -> bool {
-    let mut state = 0;
-    unsafe {
-        SHQueryUserNotificationState(&mut state);
-    }
-    matches!(state, QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
-}
 pub fn tray_rect(hwnd: HWND) -> RECT {
     let id = NOTIFYICONIDENTIFIER {
         cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
@@ -274,9 +434,9 @@ impl Tray {
         let mut rgba = [0u32; 32 * 32];
         let mut mask = [0xffu8; 32 * 4];
         for (x, height, color) in [
-            (3, 16, 0xffc5acff),
-            (13, 28, 0xffc0f76a),
-            (23, 20, 0xffffa287),
+            (3, 16, 0xffacdafa),
+            (13, 28, 0xff6abbf5),
+            (23, 20, 0xff4090d6),
         ] {
             for y in 16 - height / 2..16 + height / 2 {
                 for col in x..x + 6 {
