@@ -1,8 +1,10 @@
 use super::*;
-use crate::mixer::Channel;
+use crate::mixer::{Channel, Id, Outputs};
+mod outputs;
+pub use outputs::OutputMenu;
 
 fn placeholder(name: &str) -> Mark {
-    let app = name.split(" · ").next().unwrap_or(name);
+    let app = name.split(" (").next().unwrap_or(name);
     match app {
         "Системные звуки" => Mark::Bell,
         "Spotify" | "Music" | "Vlc" | "AIMP" => Mark::Music,
@@ -55,6 +57,9 @@ impl Ui {
         self.channels().count().div_ceil(self.capacity()).max(1)
     }
     pub(super) fn mixer_height(&self) -> i32 {
+        if let Some(menu) = &self.outputs {
+            return menu.height(self.max_height);
+        }
         TOP + FOOTER + ROW * self.channels().count().clamp(1, self.capacity()) as i32
     }
     fn channel_row(&self, p: &mut Paint, entry: &Channel, y: i32, output: bool) {
@@ -88,7 +93,7 @@ impl Ui {
             } else if focus && !output {
                 Mark::Speaker
             } else if matches!(
-                entry.name.split([' ', '·']).next(),
+                entry.name.split(' ').next(),
                 Some("Наушники" | "Гарнитура" | "Headphones" | "Headset")
             ) {
                 Mark::Headphones
@@ -133,9 +138,19 @@ impl Ui {
         p.s.fill(R(center - knob, cy - knob, knob * 2, knob * 2), knob, color);
     }
     pub(super) fn mixer_card(&self, p: &mut Paint) {
+        if let Some(menu) = &self.outputs {
+            menu.draw(p, self.max_height, &self.status);
+            return;
+        }
         let t = p.t;
         let h = self.mixer_height();
         p.header("Микшер");
+        p.link(
+            R(182, 9, 94, 32),
+            Action::Outputs(true),
+            "Вывод",
+            Mark::Right,
+        );
         p.rule(18, 50, W - 36);
         p.rule(18, 157, W - 36);
         if let Some(output) = &self.audio.output {
@@ -253,6 +268,7 @@ impl Ui {
             self.channel_row(p, c, TOP + i as i32 * ROW, false);
         }
         let note = match p.hover {
+            Some(Action::Outputs(true)) => "Сменить устройство воспроизведения".to_string(),
             Some(Action::Mute(id)) if self.audio.mic.as_ref().is_some_and(|m| m.id == id) => {
                 if self.audio.get(id).is_some_and(|m| m.muted) {
                     "Включить микрофон"
@@ -267,10 +283,7 @@ impl Ui {
                 "Отключить звук"
             }
             .to_owned(),
-            _ => format!(
-                "Значок переключает звук   ·   Колесо ±{}%",
-                self.cfg.audio_step
-            ),
+            _ => format!("Громкость меняется колесом на {}%", self.cfg.audio_step),
         };
         p.s.center(
             R(12, h - FOOTER, 332, FOOTER - 2),

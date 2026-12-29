@@ -23,9 +23,9 @@ struct Row<'a> {
 }
 fn short_label(label: &str) -> &str {
     match label {
-        "gemini-5h" => "Gemini · 5 ч",
-        "gemini-weekly" => "Gemini · 7 д",
-        "3p-weekly" => "Claude/GPT · 7 д",
+        "gemini-5h" => "Gemini  5 ч",
+        "gemini-weekly" => "Gemini  7 д",
+        "3p-weekly" => "Claude/GPT  7 д",
         _ => caption(label),
     }
 }
@@ -289,8 +289,8 @@ impl Row<'_> {
         let right = if self.pct.is_some() { 55 } else { 114 };
         p.s.left(R(margin, y, n, 21), label, 13, 550, t.muted);
         p.s.left(
-            R(margin + n, y, w - n - margin * 2 - right, 21),
-            &format!("·  {}", self.end),
+            R(margin + n + 4, y, w - n - margin * 2 - right - 4, 21),
+            &self.end,
             12,
             500,
             t.dim,

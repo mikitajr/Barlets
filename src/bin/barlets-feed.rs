@@ -130,7 +130,7 @@ fn print_line(snapshot: &Snapshot, now: i64) {
             "3p-weekly" => "Claude/GPT 7 д",
             _ => "Лимит",
         };
-        line.push_str(&format!(" · {period} {}", q.value(now)));
+        line.push_str(&format!("  {period} {}", q.value(now)));
     }
     println!("{line}");
 }

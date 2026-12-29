@@ -1,9 +1,11 @@
-use crate::model::{Accent, Backdrop, BatteryStyle, Density, Effect, Filter, Priority};
+use crate::model::{Accent, Appearance, BatteryStyle, Density, Effect, Filter, Priority};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub positions: crate::layout::Anchors,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub screens: crate::screens::Screens,
     pub locked: bool,
     pub density: [Density; 3],
     pub fit_title: bool,
@@ -12,15 +14,28 @@ pub struct Settings {
     pub effect: Effect,
     pub artwork_colors: bool,
     pub accent: Accent,
-    pub backdrop: Backdrop,
     pub simple_controls: bool,
     pub spotify_library: bool,
     pub spotify_key: String,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub spotify_shortcut: bool,
     pub gap: u8,
     pub light: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub follow_windows: bool,
     pub battery: bool,
     pub bluetooth: bool,
+    // Older programs ignore the new key rather than resetting their whole
+    // profile on a style name introduced after their release.
+    #[serde(
+        default,
+        rename = "battery_style",
+        alias = "style",
+        deserialize_with = "soft_setting"
+    )]
     pub style: BatteryStyle,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub charge: crate::charge::Design,
     pub enabled_devices: [bool; 3],
     #[serde(default, deserialize_with = "crate::devices::Profiles::read")]
     pub profiles: crate::devices::Profiles,
@@ -43,6 +58,10 @@ pub struct Settings {
     pub show_rates: bool,
     pub media: bool,
     pub filter: Filter,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub music_selection: Option<crate::music::Sources>,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub web_music: bool,
     pub motion: bool,
     pub ai: bool,
     pub clock: bool,
@@ -52,6 +71,24 @@ pub struct Settings {
     pub tray_only: bool,
 }
 impl Settings {
+    pub fn appearance(&self) -> Appearance {
+        if self.follow_windows {
+            Appearance::System
+        } else if self.light {
+            Appearance::Light
+        } else {
+            Appearance::Dark
+        }
+    }
+    pub fn set_appearance(&mut self, choice: Appearance, light_apps: bool) {
+        self.follow_windows = choice == Appearance::System;
+        self.light = choice == Appearance::Light || (self.follow_windows && light_apps);
+    }
+    pub fn resolve_windows(&mut self, light_apps: bool) {
+        if self.follow_windows {
+            self.light = light_apps
+        }
+    }
     pub fn notify_release(&self) -> bool {
         self.release_notice && self.check_updates
     }
@@ -73,23 +110,26 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             positions: Default::default(),
+            screens: Default::default(),
             locked: false,
             density: [Density::Full; 3],
             fit_title: true,
             control_gap: 0,
             title_limit: 144,
-            effect: Effect::Line,
+            effect: Effect::Light,
             artwork_colors: true,
             accent: Accent::White,
-            backdrop: Backdrop::Plain,
             simple_controls: false,
             spotify_library: false,
             spotify_key: String::new(),
+            spotify_shortcut: false,
             gap: 4,
             light: false,
+            follow_windows: false,
             battery: true,
             bluetooth: false,
             style: BatteryStyle::Under,
+            charge: Default::default(),
             enabled_devices: [true; 3],
             profiles: Default::default(),
             show_offline: true,
@@ -111,6 +151,8 @@ impl Default for Settings {
             show_rates: true,
             media: true,
             filter: Filter::All,
+            music_selection: None,
+            web_music: false,
             motion: true,
             ai: true,
             clock: false,
@@ -204,10 +246,29 @@ pub fn settings() -> Settings {
     };
     decode_settings(value)
 }
-fn decode_settings(value: serde_json::Value) -> Settings {
-    let legacy = value.get("enabled_devices").is_none();
+fn soft_setting<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
+}
+fn decode_settings(mut value: serde_json::Value) -> Settings {
+    if let Some(fields) = value.as_object_mut()
+        && fields.contains_key("battery_style")
+    {
+        fields.remove("style");
+    }
+    let legacy = value.get("enabled_devices").is_none() && value.get("battery_style").is_none();
+    // Preserve a previously chosen combination. Unconfigured desktop clients
+    // use their native Liked Songs button, independent of keyboard layout.
+    let keep_key = value.get("spotify_shortcut").is_none();
     let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
+    if keep_key && crate::shortcut::Chord::parse(&cfg.spotify_key).is_some() {
+        cfg.spotify_shortcut = true;
+    }
     // In v1 Ring was the only default. Preserve all explicit styles after this migration.
+    cfg.auto_install &= cfg.check_updates;
     if !matches!(cfg.notice_secs, 5 | 8 | 15) {
         cfg.notice_secs = 8;
     }
@@ -241,16 +302,172 @@ pub fn wide(s: &str) -> Vec<u16> {
 mod tests {
     use super::*;
     #[test]
+    fn screen_routing_survives_disconnect_reorder_and_legacy_settings() {
+        use crate::{
+            layout::{Preset, Widget},
+            screens::{NoticeScreen, Route, Screen},
+        };
+        let mut cfg = decode_settings(
+            serde_json::json!({"filter":"spotify","ai":false,"density":["full","mini","compact"]}),
+        );
+        let primary = Preset::Edges.anchors();
+        cfg.positions = primary;
+        let widths = [184, 102, 60, 54, 24, 0];
+        assert_eq!(cfg.screens.filter(Screen::Primary, true, widths), widths);
+        assert_eq!(cfg.screens.filter(Screen::Secondary, true, widths), [0; 6]);
+        cfg.route(Widget::Player, Route::Secondary);
+        cfg.route(Widget::Battery, Route::Both);
+        cfg.screens.notice = NoticeScreen::Secondary;
+        assert_eq!(cfg.positions_for(Screen::Secondary), primary);
+        assert_eq!(
+            cfg.screens.filter(Screen::Primary, true, widths),
+            [0, 102, 60, 54, 24, 0]
+        );
+        assert_eq!(
+            cfg.screens.filter(Screen::Secondary, true, widths),
+            [184, 0, 60, 0, 0, 0]
+        );
+        let second = Preset::Right.anchors();
+        cfg.place(Screen::Secondary, second);
+        assert_eq!(cfg.positions, primary);
+        let mut loaded = decode_settings(serde_json::to_value(&cfg).unwrap());
+        assert_eq!(loaded, cfg);
+        assert_eq!(
+            loaded.screens.filter(Screen::Primary, false, widths),
+            widths
+        );
+        assert_eq!(
+            loaded.screens.filter(Screen::Secondary, false, widths),
+            [0; 6]
+        );
+        loaded.place(Screen::Primary, Preset::Left.anchors());
+        assert_eq!(loaded.positions_for(Screen::Secondary), second);
+        assert_eq!(
+            loaded.screens.filter(Screen::Secondary, true, widths),
+            [184, 0, 60, 0, 0, 0]
+        );
+        let mut bad = serde_json::to_value(&loaded).unwrap();
+        bad["screens"]["routes"] = serde_json::json!(["some_future_destination"]);
+        let safe = decode_settings(bad);
+        assert_eq!(safe.filter, Filter::Spotify);
+        assert_eq!(safe.positions, loaded.positions);
+        assert_eq!(safe.screens.filter(Screen::Primary, true, widths), widths);
+    }
+    #[test]
+    fn charge_appearance_is_per_field_and_survives_restart_and_reordering() {
+        use crate::charge::{Change, Icon, Scope, Space, Weight};
+        use crate::devices::Peripheral::{Headset, Mouse};
+        let m = Scope::Device(Mouse);
+        let h = Scope::Device(Headset);
+        let mut cfg = decode_settings(
+            serde_json::json!({"style":"cells","filter":"spotify","enabled_devices":[true,true,true]}),
+        );
+        assert_eq!(cfg.look(m).style, BatteryStyle::Cells);
+        cfg.adjust(m, Change::Style(BatteryStyle::Frame));
+        cfg.adjust(Scope::Common, Change::Style(BatteryStyle::Contour));
+        cfg.adjust(Scope::Common, Change::Size(Density::Compact));
+        cfg.adjust(Scope::Common, Change::Weight(Weight::Bold));
+        cfg.adjust(Scope::Common, Change::Space(Space::Tight));
+        cfg.adjust(h, Change::Icon(Icon::Third));
+        cfg.adjust(Scope::Bluetooth, Change::Shine(false));
+        let mut order = cfg.profiles.edit(Headset);
+        order.rank = 0;
+        cfg.profiles.apply(order);
+        let value = serde_json::to_value(&cfg).unwrap();
+        // An older Barlets must not see an unsupported "style" and reset every preference on rollback.
+        assert_ne!(value["style"], "contour");
+        let mut new = decode_settings(value);
+        assert_eq!(cfg, new);
+        assert_eq!(new.look(m).style, BatteryStyle::Frame);
+        assert_eq!(new.look(m).size, Density::Compact);
+        assert_eq!(new.look(h).style, BatteryStyle::Contour);
+        assert_eq!(new.look(h).weight, Weight::Bold);
+        assert_eq!(new.look(h).space, Space::Tight);
+        assert_eq!(new.look(h).icon, Icon::Third);
+        assert_eq!(new.look(m).icon, Icon::Classic);
+        assert!(new.look(h).shine && !new.look(Scope::Bluetooth).shine);
+        new.adjust(m, Change::Reset);
+        assert!(!new.charge.custom(m));
+        assert_eq!(new.look(m), new.look(Scope::Common));
+        new.adjust(Scope::Common, Change::Reset);
+        assert_eq!(new.look(m), Settings::default().look(m));
+        assert_eq!(new.look(h).icon, Icon::Third);
+        assert_eq!(new.profiles.order()[0], Headset);
+        assert_eq!(new.filter, Filter::Spotify);
+    }
+    #[test]
+    fn malformed_or_future_charge_display_never_discards_unrelated_preferences() {
+        let cfg = decode_settings(
+            serde_json::json!({"style":"future_option","charge":{"tint":"custom_x", "individual": [3,0]},"filter":"spotify","ai":false,"media":false}),
+        );
+        assert_eq!(cfg.style, BatteryStyle::Under);
+        assert_eq!(cfg.filter, Filter::Spotify);
+        assert!(!cfg.ai && !cfg.media);
+    }
+    #[test]
     fn shortcut_is_default_even_in_preference_files_from_the_old_setup_screen() {
         let old = decode_settings(serde_json::json!({"spotify_quick":false,"media":false}));
         assert!(!old.media && !old.spotify_library);
         assert_eq!(old.chord().label(), "Alt + Shift + B");
         let custom = decode_settings(serde_json::json!({"spotify_key":"ctrl+alt+и","speed":true}));
-        assert!(custom.speed);
+        assert!(custom.speed && custom.spotify_shortcut);
+        let explicit = decode_settings(
+            serde_json::json!({"spotify_key":"ctrl+alt+и","spotify_shortcut":false}),
+        );
+        assert!(!explicit.spotify_shortcut);
+        assert!(!Settings::default().spotify_shortcut);
         assert_eq!(custom.chord().label(), "Ctrl + Alt + B");
         let bad = decode_settings(serde_json::json!({"spotify_key":"ctrl+v","speed":true}));
         assert!(bad.speed);
         assert_eq!(bad.chord().label(), "Alt + Shift + B");
+    }
+    #[test]
+    fn window_theme_remembers_explicit_choices_and_reacts_only_in_system_mode() {
+        use crate::model::Appearance;
+        for light in [false, true] {
+            let mut cfg = decode_settings(serde_json::json!({"light":light}));
+            assert_eq!(
+                cfg.appearance(),
+                if light {
+                    Appearance::Light
+                } else {
+                    Appearance::Dark
+                }
+            );
+            cfg.resolve_windows(!light);
+            assert_eq!(cfg.light, light);
+            cfg.set_appearance(Appearance::System, !light);
+            assert_eq!(cfg.light, !light);
+            let mut next = decode_settings(serde_json::to_value(&cfg).unwrap());
+            assert_eq!(next.appearance(), Appearance::System);
+            next.resolve_windows(light);
+            assert_eq!(next.light, light);
+            next.set_appearance(Appearance::Light, false);
+            next.resolve_windows(false);
+            assert!(next.light);
+            next.set_appearance(Appearance::Dark, true);
+            assert!(!next.light);
+        }
+    }
+    #[test]
+    fn obsolete_background_ignored_and_omitted_from_new_preferences() {
+        for value in ["plain", "soft", "tinted", "obsolete"] {
+            let cfg =
+                decode_settings(serde_json::json!({"backdrop":value,"accent":"blue","speed":true}));
+            assert_eq!(cfg.accent, Accent::Blue);
+            assert!(cfg.speed);
+            assert!(
+                serde_json::to_value(&cfg)
+                    .unwrap()
+                    .get("backdrop")
+                    .is_none()
+            );
+        }
+    }
+    #[test]
+    fn explicit_battery_style_is_never_an_old_default() {
+        let cfg = decode_settings(serde_json::json!({"battery_style":"ring","style":"number"}));
+        assert_eq!(cfg.style, BatteryStyle::Ring);
     }
     #[test]
     fn migrate_legacy_ring_once_without_touching_user_placement_or_filter() {

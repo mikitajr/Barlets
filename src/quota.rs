@@ -54,11 +54,12 @@ fn period(row: &Value) -> String {
             n => format!("{n} мин"),
         };
         return match key.split_once('/') {
-            Some((name, _)) if name != "codex" => format!("{name} · {duration}"),
+            Some((name, _)) if name != "codex" => format!("{name}  {duration}"),
             _ => duration,
         };
     }
-    text.to_owned()
+    // Older locally imported quota rows used a decorative separator.
+    text.replace(['\u{b7}', '\u{2022}'], " ")
 }
 fn timestamp(v: &Value) -> Option<i64> {
     let s = v

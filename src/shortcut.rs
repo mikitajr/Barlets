@@ -1,4 +1,28 @@
 //! A single Spotify command, never a macro or unbounded string.
+/// Observed on the current Spotify track only. Unconfirmed means a command
+/// was attempted and no trustworthy change was visible before the deadline.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Favorite {
+    #[default]
+    Unknown,
+    Saved,
+    Absent,
+    Unconfirmed,
+}
+impl Favorite {
+    pub fn from_observation(saved: bool) -> Self {
+        if saved { Self::Saved } else { Self::Absent }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "Статус недоступен",
+            Self::Saved => "В избранном Spotify",
+            Self::Absent => "Нет в избранном",
+            Self::Unconfirmed => "Не удалось подтвердить",
+        }
+    }
+}
+
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct Chord {
     ctrl: bool,

@@ -5,22 +5,11 @@ use std::fmt;
 // A distinct reply keeps older installations that return bool out of handoff.
 pub const PORTABLE: usize = 2;
 pub const HEALTH: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 57;
-pub fn idle() -> bool {
-    use windows_sys::Win32::{
-        System::SystemInformation::GetTickCount,
-        UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
-    };
-    let mut stamp = LASTINPUTINFO {
-        cbSize: size_of::<LASTINPUTINFO>() as u32,
-        dwTime: 0,
-    };
-    // Only the elapsed time since the last session input is used. Limit
-    // implausible differences in case the 32-bit clocks are out of sequence.
-    unsafe {
-        GetLastInputInfo(&mut stamp) != 0
-            && (120_000..i32::MAX as u32).contains(&GetTickCount().wrapping_sub(stamp.dwTime))
-    }
-}
+pub const PORTABLE_OWNER: &[u8] = b"Barlets / portable / schema 1\r\n";
+pub const INSTALLED_OWNER: &[u8] = b"Barlets / per-user / schema 1\r\n";
+/// Only the running portable app awaiting an authenticated update may hand
+/// its version tree to an installer. Separate from interactive migration.
+pub const PORTABLE_UPDATE: usize = 3;
 pub const REPOSITORY: &str = "mikitajr/Barlets";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Serialize, Deserialize)]
@@ -111,6 +100,12 @@ impl Record {
         self.status = match status {
             Check::Release(v) | Check::RolledBack(v) if v < self.floor() => Check::Invalid,
             Check::Release(v) | Check::RolledBack(v) => {
+                // The in-progress mark is persisted before handoff. A power loss
+                // must not suppress all subsequent attempts. Only a fresh check
+                // can re-arm this version. The helper filters rolled-back builds.
+                if matches!(status, Check::Release(_)) && self.status == Check::Waiting {
+                    self.attempted = None;
+                }
                 self.highest = Some(v);
                 status
             }
@@ -148,6 +143,7 @@ pub struct Dashboard {
     pub record: Record,
     pub helper: bool,
     pub installed: bool,
+    pub portable: bool,
     pub activity: Activity,
 }
 
@@ -234,6 +230,15 @@ impl Reply {
     }
 }
 impl Dashboard {
+    pub fn managed(self) -> bool {
+        self.installed || self.portable
+    }
+    pub fn automatic_ready(self, enabled: bool, auto: bool, now: i64) -> bool {
+        enabled
+            && self.helper
+            && self.activity == Activity::Idle
+            && self.record.may_apply(auto, self.managed(), now)
+    }
     pub fn next(
         &self,
         clock: &Scheduler,
@@ -241,14 +246,14 @@ impl Dashboard {
         auto: bool,
         now: i64,
         startup: i64,
-        idle_at: i64,
+        retry_at: i64,
     ) -> Option<i64> {
         if !self.helper || self.activity != Activity::Idle {
             return None;
         }
         let due = clock.deadline(enabled, now)?;
-        let next = if self.record.may_apply(auto, self.installed, now) {
-            due.min(idle_at.max(now))
+        let next = if self.automatic_ready(enabled, auto, now) {
+            due.min(retry_at.max(now))
         } else {
             due
         };
@@ -443,7 +448,7 @@ mod channel_tests {
         assert!(!r.should_notify());
     }
     #[test]
-    fn installing_requires_an_explicit_opt_in_a_fresh_check_and_idle_time() {
+    fn automatic_install_requires_an_explicit_opt_in_and_fresh_check() {
         let mut r = Record {
             last: Some(500),
             ..Record::default()
@@ -463,7 +468,7 @@ mod channel_tests {
     }
 
     #[test]
-    fn only_a_fresh_verified_offer_schedules_idle_checks() {
+    fn an_available_offer_schedules_immediate_install_or_a_bounded_retry() {
         let mut view = Dashboard::default();
         let clock = Scheduler::new(None);
         assert!(view.next(&clock, true, true, 1000, 1012, 1018).is_none());
@@ -472,7 +477,7 @@ mod channel_tests {
         let clock = Scheduler::new(Some(1000));
         view.record.last = Some(1000);
         view.record.complete(Check::Release(future()));
-        // A portable installation only checks releases.
+        // An unmarked developer folder can only check for releases.
         assert_eq!(view.next(&clock, true, true, 1013, 1012, 1018), Some(2800));
         view.installed = true;
         assert_eq!(view.next(&clock, true, true, 1013, 1012, 1018), Some(1018));
@@ -481,6 +486,62 @@ mod channel_tests {
         assert_eq!(view.next(&clock, true, true, 3050, 1012, 1018), Some(3050));
         view.activity = Activity::Downloading;
         assert_eq!(view.next(&clock, true, true, 3050, 1012, 1018), None);
+    }
+
+    #[test]
+    fn auto_install_starts_on_manual_and_background_checks_in_both_supported_packages() {
+        for portable in [true, false] {
+            for trigger in [Trigger::Manual, Trigger::Automatic] {
+                let mut view = Dashboard {
+                    helper: true,
+                    installed: !portable,
+                    portable,
+                    ..Dashboard::default()
+                };
+                let mut clock = Scheduler::new(None);
+                assert!(clock.begin(trigger, true, 3000));
+                view.record.last = clock.last();
+                view.record.complete(Check::Release(future()));
+                clock.finish();
+                assert!(view.automatic_ready(true, true, 3000));
+                assert_eq!(view.next(&clock, true, true, 3000, 0, 3000), Some(3000));
+                assert!(!view.automatic_ready(false, true, 3000));
+                assert!(!view.automatic_ready(true, false, 3000));
+                assert_eq!(view.next(&clock, true, false, 3000, 0, 3000), Some(4800));
+                view.activity = Activity::Downloading;
+                assert!(!view.automatic_ready(true, true, 3000));
+                view.activity = Activity::Idle;
+                view.record.attempted = Some(future());
+                assert!(!view.automatic_ready(true, true, 3000));
+                view.record.complete(Check::RolledBack(future()));
+                assert!(!view.automatic_ready(true, true, 3000));
+            }
+        }
+    }
+
+    #[test]
+    fn interrupted_installs_retry_only_after_a_fresh_verified_check() {
+        let v = future();
+        let mut r = Record {
+            status: Check::Release(v),
+            highest: Some(v),
+            last: Some(50),
+            attempted: Some(v),
+            ..Record::default()
+        };
+        assert!(!r.may_apply(true, true, 80));
+        r.complete(Check::Failed);
+        assert!(r.offer().is_none());
+        r.status = Check::Waiting;
+        r.last = Some(1900);
+        r.complete(Check::Release(v));
+        assert!(r.may_apply(true, true, 1901));
+        r.attempted = Some(v);
+        assert!(!r.may_apply(true, true, 1902));
+        r.status = Check::Waiting;
+        r.complete(Check::RolledBack(v));
+        assert!(!r.may_apply(true, true, 1903));
+        assert_eq!(r.attempted, Some(v));
     }
 
     #[test]

@@ -151,7 +151,7 @@ fn run() -> Result<()> {
 }
 fn main() {
     match run() {
-        Ok(()) => println!("Barlets {} • Готово", Version::current()),
+        Ok(()) => println!("Выпуск Barlets {} готов", Version::current()),
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(1)

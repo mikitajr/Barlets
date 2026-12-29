@@ -1,106 +1,54 @@
-# Установка и обновления Barlets
+[Barlets](../README.md) / Delivery
 
-## Для пользователя
+# Installation and updates
 
-Для Windows 11 x64 предназначен файл `BarletsSetup-x64.exe`. Он содержит все компоненты, работает без подключения к сети и устанавливает их только для текущей учётной записи. Права администратора при обычной установке не нужны.
+**Installer** — `BarletsSetup-x64.exe` installs under `%LOCALAPPDATA%\Programs\Barlets` for the current Windows user. Startup and the desktop shortcut are optional. Settings live separately in `%LOCALAPPDATA%\Barlets`.
 
-1. Запустите мастер. Если уже работает переносная копия той же сборки, мастер предупредит о перезапуске. До нажатия «Установить» она остаётся открытой. Другую версию закройте через «Выйти из Barlets».
-2. При желании включите «Запускать вместе с Windows» и «Создать ярлык на рабочем столе». При первой установке оба переключателя выключены. Выберите «Установить».
-3. Barlets сам запустится. Нажмите «Настроить» или откройте нужный раздел правой кнопкой на индикаторе.
+**Portable** — Extract the complete `Barlets-portable-x64.zip` into a writable folder and use the top-level `Barlets.exe`. The launcher, marker, `current.json` and version folders belong together. This layout supports in-place updates and rollback. A standalone executable outside the managed layout cannot update itself.
 
-Ярлык в меню «Пуск» создаётся автоматически. Повторный запуск мастера той же версии восстанавливает файлы и позволяет изменить два параметра установки. Удаление выполняется через «Параметры → Приложения → Установленные приложения → Barlets». Удаляются известные файлы программы и принадлежащие ей ярлыки. Настройки, показания, история и состояние подключения Spotify остаются в `%LOCALAPPDATA%\Barlets`. Для удаления локального доступа Spotify сначала отключите подключение в карточке Spotify. Временная копия мастера удаления может остаться в отдельной папке `%TEMP%\Barlets-…` до очистки временных файлов Windows.
+## Update controls
 
-Для переносного варианта распакуйте весь `Barlets-portable-x64.zip` в отдельную папку, запустите `barlets.exe`. Параметры сохраняются в профиле Windows. При обновлении закройте программу и замените весь комплект. Установленная и переносная сборки используют один профиль.
+Periodic checks are enabled by default and run every 30 minutes. Manual checks work with scheduling disabled. A check starts a short-lived worker.
 
-При переходе с переносной копии проверяются идентификатор процесса, состояние приложения и полное совпадение запущенного `barlets.exe` с распакованным файлом. Если запущены авторизация Spotify, ручной замер сети или редактирование данных, завершите их перед открытием мастера. Неизвестный процесс, другая сборка и неподтверждённое переключение не получают команду выхода. При штатном отказе новой установки мастер пробует вернуть ранее открытую переносную копию. Содержимое переносной папки остаётся на месте.
+- **Manual install** shows the available version and an Update button. Checking alone leaves the running version in place.
+- **Automatic install** is opt-in. Enabling it also enables scheduled checks. An update found by either kind of check downloads, verifies, installs and restarts Barlets. Pending edits, a speed test or a playback command can briefly defer the restart. Disabling checks turns off automatic installation.
 
-![Одностраничный мастер](preview/setup-dark-96.png)
+## One GitHub release channel
 
-## Управление обновлениями
+The updater uses [stable releases of this repository](https://github.com/mikitajr/Barlets/releases). It carries no GitHub credentials. A draft can be tested locally. Anonymous clients need the assets of a [public release](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
 
-Откройте «Настройки → Обновления» или нажмите Ctrl+8 в настройках. В командной строке доступен параметр `--updates`.
+The [manifest verifier](../delivery/src/manifest.rs) checks the Ed25519 signature against the embedded public key before accepting the payload. It checks the repository, channel, platform, version, timestamps, installer name and size. The helper verifies the offer again before downloading from the fixed release location. It verifies the installer length and SHA-256 before launch.
 
-| Параметр | Поведение |
-|---|---|
-| Проверять каждые 30 минут | Включено по умолчанию. Один запрос манифеста на попытку с учётом переходов GitHub. Ближайшая автоматическая проверка после запуска откладывается как минимум на 12 секунд. |
-| Проверить | Работает и с отключённой автоматической проверкой. Повторный запрос возможен через 30 секунд. Отсчёт получаса начинается с последней попытки. |
-| Спросить | Обычный режим. Уведомление об одной версии появляется один раз, если Windows разрешает уведомления и другая карточка не открыта. Для установки нажмите на уведомление, затем «Установить». |
-| В простое | Выбирается вручную для установленной копии. При наличии проверенного выпуска Barlets ждёт минимум две минуты без ввода, закрытых карточек, отсутствия перетаскивания, проигрывания выбранной медиасессии и теста скорости. Повторно проверяет простой перед перезапуском. |
-| Переносная версия | Сверяет манифест и открывает страницу конкретного выпуска по нажатию. Автоустановка доступна после установки через мастер. |
+Updates are staged in a separate version directory. The [installer transaction](../delivery/src/transaction.rs) checks whether the new process starts and responds. Failure restores the previous build and blocks the failed version. A fresh check can retry an interrupted transfer. Preferences survive both paths.
 
-Показ уведомлений о новых версиях можно отключить отдельно в «Уведомлениях». Это не меняет интервал проверки или выбранный режим установки. Положение и длительность общие для обоих типов уведомлений.
+## Build and verify
 
-Между проверками отдельного процесса обновлений нет. Одноразовый таймер учитывает время предыдущей попытки в `updates.json`. После долгого сна выполняется одна просроченная проверка. Ошибки сети, отсутствие доступного файла и отказ проверки подписи различаются. Ошибка не вызывает частых повторов. В режиме «В простое» проверка возможности установки раз в минуту появляется только на время ожидания свежего выпуска. Возвращение к работе во время загрузки откладывает установку. Сценарии `--demo`, `--smoke` и `--sample` не обращаются к GitHub.
-
-![Обновления, демонстрационный выпуск](preview/settings-updates-dark-96.png)
-
-## Один репозиторий
-
-Используется [GitHub Releases того же проекта](https://github.com/mikitajr/Barlets/releases). Сервер проекта, постоянно работающая служба, токен в приложении и второй репозиторий не требуются. У закрытого проекта анонимный клиент [не получает закрытые файлы](https://docs.github.com/en/rest/releases/assets#get-a-release-asset). До появления публичного стабильного выпуска нормальный ответ — «Нет доступного выпуска». Публичность исходников и публикация релиза остаются отдельными решениями владельца.
-
-Один канал, одна платформа, строго числовая версия `major.minor.patch`. Приложение обращается к [постоянной ссылке GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) на метаданные. После подтверждения пакет скачивается по адресу конкретного тега.
-
-```text
-https://github.com/mikitajr/Barlets/releases/latest/download/barlets-stable.json
-https://github.com/mikitajr/Barlets/releases/download/v<версия>/BarletsSetup-x64.exe
-```
-
-Запросы выполняет короткоживущий `barlets-update.exe` через WinHTTP. Клиент отправляет стандартный HTTPS-запрос с именем и версией приложения. Данные устройств, история музыки, лимиты и идентификаторы профилей в запрос не попадают. GitHub видит сетевой адрес клиента. Клиент отключает авторизацию, cookies и автоматические переадресации. Допускаются только HTTPS, порт 443, ожидаемый путь тега в этом проекте и хосты `release-assets.githubusercontent.com` и `objects.githubusercontent.com`. Лимит цепочки — четыре запроса. При изменении схемы GitHub проверка прекращается.
-
-## Проверка и восстановление
-
-1. Размер `barlets-stable.json` ограничен 16 КиБ. Внешний JSON содержит текст `payload` и подпись `signature`. [Ed25519 verify_strict](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict) проверяет точные байты UTF-8 декодированной строки до разбора выпуска. Доверенный открытый ключ зафиксирован в `delivery/release.pub` при сборке.
-2. Проверяются схема, репозиторий, канал, платформа, даты, версия, имя файла, длина и SHA‑256. Срок действия составляет 180 дней. Допуск для времени выпуска — 5 минут. Версия ниже установленной или ранее подтверждённой отклоняется. Перед установкой манифест проверяется заново. Если опубликована другая версия, предыдущего согласия недостаточно.
-3. Файл до 64 МиБ загружается в новый временный каталог. Размер и SHA‑256 сверяются с подписанными метаданными через открытый дескриптор, запрещающий запись и удаление до запуска. Ссылок, путей и команд из сети установщик не принимает.
-4. Каталог установки — `%LOCALAPPDATA%\Programs\Barlets`. Постоянный `Barlets.exe` читает указатель `current.json`. Путь к `barlets-feed.exe` в том же каталоге сохраняется при смене версий. Для [источников AI](providers.md) используйте именно эту копию. Файлы лежат в `versions\<версия>-<случайный номер>`. Отдельные потоки DEFLATE проверяются по длине и SHA‑256. Никаких путей из архива. Замена указателя выполняется через соседний временный файл, сброс на диск и `MoveFileExW`.
-5. На время операции каталог блокируется. Запись `trial.json` хранит старое и предполагаемое состояние. Прежняя программа получает обычный запрос закрытия после сверки окна, PID и пути. Чужой процесс сохраняется. Кандидат должен дважды ответить из своего цикла обработки сообщений в пределах интервала запуска около 12 секунд. Лишь после этого меняется указатель активной версии.
-6. При ошибке запуска восстанавливаются прежние ярлыки, регистрация, указатель и, если приложение было открыто, рабочий процесс. Проблемная версия помечается локально. При обрыве питания очередной запуск проверяет журнал и отличает завершённую смену версии от пробной. Предыдущая рабочая копия сохраняется до следующего успешного обновления. Проверка готовности покрывает запуск. Сбой через несколько часов после запуска она предсказать не может.
-
-[Ярлыки](https://learn.microsoft.com/en-us/windows/win32/shell/links) создаются через COM. Для регистрации используются разделы текущего пользователя `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Barlets` и, при выборе автозапуска, значение `Barlets` раздела `Run`. Программа не требует службы Windows или задачи в планировщике.
-
-## Сборка для разработчика
-
-Используйте Rust MSVC x64, Windows SDK и PowerShell 7.2+. Код программы и мастера — Rust. Скрипт вызывает Cargo для трёх манифестов, сверяет версии манифестов и метаданные Windows, собирает тексты лицензий и упаковывает известные файлы. У каждой записи ZIP проверяются имя, размер и SHA‑256. Издательский инструмент собирается только при подписании. Сборка в клоне не требует ключа издателя.
+Run from the root of a Windows x64 checkout with Rust MSVC and the Windows SDK.
 
 ```powershell
-pwsh -NoProfile -File ./tools/package.ps1
-cargo test --manifest-path delivery/Cargo.toml --locked --all-targets --features bundle
-cargo clippy --manifest-path delivery/Cargo.toml --locked --all-targets --features bundle -- -D warnings
+pwsh -File ./tools/package.ps1
+cargo test --locked --manifest-path delivery/Cargo.toml --features bundle --all-targets
 ```
 
-В отдельном сеансе с видимым рабочим столом можно дополнительно проверить реальное создание окон, обработку ввода и жизненный цикл установки. Остановите прочие тестовые экземпляры Barlets. Тест использует изолированные временные каталоги, свои ярлыки и случайные тестовые ключи реестра. Действующие настройки автозапуска не затрагиваются.
+Local packages go to `dist/local`. They require no publisher key. The bundle tests use the files staged by the packaging command.
+
+### Release check for maintainers
+
+Set matching versions in all three manifests and lockfiles. On the publisher machine, use the existing signing identity. Replacing it breaks trust for installed clients.
 
 ```powershell
-cargo test --manifest-path delivery/Cargo.toml --release --locked --features bundle --lib -- --ignored --nocapture --test-threads=1
+pwsh -File ./tools/package.ps1 -SignManifest
+./delivery/target/release/barlets-publish.exe verify
+pwsh -File ./tools/rehearse-update.ps1
 ```
 
-Обычная сборка создаёт установщик и архив в `dist/local`. Флаг `bundle` требует подготовленных файлов в `delivery/target/payload`. Для тестов без пакета можно выполнить `cargo test --manifest-path delivery/Cargo.toml --locked --all-targets` сразу после клонирования.
+The rehearsal needs an interactive desktop with Barlets closed. It builds an isolated predecessor that reads the local release files in place of HTTP. It exercises manual and scheduled checks, opt-in, restart and rollback. Only the test predecessor uses this transport.
 
-При упаковке запускается сам собранный мастер с параметром `--verify-payload`. Он распаковывает семь вложений потоково без сохранения на диск, сверяет длины и SHA‑256, затем возвращает код 0 в случае успеха. Окно, ярлыки, изменения профиля и обращения к сети для этой проверки не нужны. Так можно повторно проверить свою локальную сборку. Запускайте только доверенный файл. Самопроверка выявляет повреждение содержимого и не удостоверяет происхождение EXE.
+Attach these four files from `dist` to a draft tagged with the matching version.
 
-При сборке с `-SignManifest` [отдельный тест](../delivery/src/package.rs) сначала проверяет подпись открытым ключом из обновлятора. Затем он пропускает готовый установщик через тот же временный каталог, контроль длины и хеша, блокировку записи и запуск процесса, что и при загрузке обновления. Проверяется также очистка временного каталога после закрытия. Файл берётся из локального `dist`. Протокол HTTPS и переключение двух опубликованных версий требуют отдельного испытания.
+- `BarletsSetup-x64.exe`
+- `Barlets-portable-x64.zip`
+- `barlets-stable.json`
+- `SHA256SUMS.txt`
 
-### Зависимости Windows
-
-Для x64 MSVC в [конфигурации Cargo](../.cargo/config.toml) включена [статическая компоновка среды выполнения](https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes). Это относится и к первому запускаемому EXE. Мастер не устанавливает пакеты Visual C++ от имени администратора. Цена — дополнительные байты в каждом файле и обязанность пересобирать программу при обновлении библиотек среды выполнения. См. [рекомендации Microsoft по распространению](https://learn.microsoft.com/en-us/cpp/windows/choosing-a-deployment-method). При наличии `dumpbin.exe` упаковщик проверяет прямые зависимости всех семи EXE и отклоняет случайную зависимость от динамического VC Runtime. Перед публикацией предусмотрен отдельный прогон на чистой Windows.
-
-Сборщик передаёт Rust [замены префиксов исходных путей](https://doc.rust-lang.org/rustc/command-line-arguments.html#--remap-path-prefix-remap-source-paths-in-output) для профиля, каталога Cargo и проекта через [CARGO_ENCODED_RUSTFLAGS](https://doc.rust-lang.org/cargo/reference/environment-variables.html). Это сохраняет пути с пробелами как единый аргумент. Перед упаковкой и подписанием он проверяет каждый EXE на полные локальные префиксы в UTF-8 и UTF-16. Проверка распространяется только на перечисленные пути. Отдельно проверяйте любые новые ресурсы и переменные сборки. После выполнения скрипта окружение вызывающего процесса восстанавливается.
-
-### Локальная подпись манифеста
-
-Команда `barlets-publish init` предназначена для первоначальной инициализации совершенно нового канала без ключей. Она откажется перезаписывать существующий ключ. Для Barlets открытая часть уже хранится в репозитории. Закрытая часть в этой сборке защищена [DPAPI текущей учётной записи Windows](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) в `%LOCALAPPDATA%\BarletsPublisher\release-key.dpapi`. Удаление приложения не касается ключа издателя. Копии файла DPAPI недостаточно для переноса в другую учётную запись Windows. Издательский инструмент в установщик и ZIP не включается.
-
-```powershell
-pwsh -NoProfile -File ./tools/package.ps1 -SignManifest
-& ./delivery/target/release/barlets-publish.exe verify
-```
-
-Выходные файлы находятся в `dist`. В обоих вариантах сборки рядом с ними лежит `SHA256SUMS.txt` с контрольными суммами файлов. При подписании в список входит и `barlets-stable.json`. Сверяйте суммы с доверенным источником. Список сам по себе не подтверждает личность издателя. Манифест подписывает только установщик. Встроенный механизм проверки обновлений не удостоверяет происхождение первой скачанной копии. Для первичной раздачи нужен независимый доверенный источник. Сертификат Authenticode в проект не включён. Если он появится, подпишите готовый EXE средствами Windows перед последним вызовом `barlets-publish sign`, затем выполните `verify` повторно. Любое последующее изменение байтов делает подпись манифеста непригодной.
-
-### Перед публичным выпуском
-
-- Утвердите лицензию кода, разрешённые интеграции и постоянный процесс хранения ключа издателя. Текущий локальный ключ предназначен для испытаний. Установленные клиенты доверяют ровно своему встроенному ключу. Замена ключа без переходной версии потребует ручной переустановки с доверенного носителя.
-- Обновите номер во всех трёх `Cargo.toml` и соответствующих lock-файлах. Проверьте релиз на чистой Windows и обновление с предыдущей сборки. Запустите проверку подписи именно тех байтов, которые будете распространять.
-- В этом же репозитории подготовьте черновик стабильного выпуска с тегом вида `v0.1.0`. Приложите `BarletsSetup-x64.exe`, `barlets-stable.json` и при необходимости `Barlets-portable-x64.zip`. Приложите актуальный `SHA256SUMS.txt` и укажите контрольные суммы установщика и переносного архива в описании. Проверьте файлы черновика и только после решения владельца публикуйте как Latest.
-- Для защиты опубликованных файлов предусмотрены [неизменяемые выпуски GitHub](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases). Сначала загрузите все вложения черновика. Новый стабильный выпуск понадобится до истечения 180 дней даже при редких изменениях. После истечения срока клиент перестанет принимать старые метаданные.
-- Проверьте с отдельной установки анонимную ссылку, переход с предыдущей версии, выпуск с неверной подписью и поведение без сети. Сборочные команды сами не изменяют видимость репозитория и не публикуют файлы.
+Verify the uploaded bytes before publication. The signed manifest authenticates the installer for the updater. It is separate from Windows Authenticode. The manifest expires after 180 days. The publisher tool and its private key stay off the distribution path.

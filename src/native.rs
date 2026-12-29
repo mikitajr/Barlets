@@ -1,7 +1,7 @@
 //! Native resources live on the window thread and are never passed to data providers.
 pub mod clipboard;
 use barlets::{
-    canvas::{Surface, dip, px},
+    canvas::{PageSlide, Surface, dip, px},
     model::anchor,
     storage::wide,
     view::{Action, Hits, Page, Ui},
@@ -24,6 +24,7 @@ pub struct Window {
     pub hits: Hits,
     pub focus: Option<Action>,
     canvas: Option<Surface>,
+    turn: Option<Box<(PageSlide, std::time::Instant)>>,
     queued: Cell<bool>,
     opacity: u8,
     embedded: bool,
@@ -62,9 +63,9 @@ impl Window {
                     },
                 name.as_ptr(),
                 wide(if notice {
-                    "Barlets • Уведомление"
+                    "Уведомление Barlets"
                 } else if popup {
-                    "Barlets • Подробности"
+                    "Подробности Barlets"
                 } else {
                     "Barlets"
                 })
@@ -89,6 +90,7 @@ impl Window {
             hits: Default::default(),
             focus: None,
             canvas: None,
+            turn: None,
             queued: Cell::new(false),
             opacity: 255,
             embedded: false,
@@ -113,6 +115,7 @@ impl Window {
             hits: Default::default(),
             focus: None,
             canvas: None,
+            turn: None,
             queued: Cell::new(false),
             opacity: 255,
             embedded: true,
@@ -198,8 +201,9 @@ impl Window {
         }
         self.raw = null_mut();
         self.queued.set(false);
+        self.turn = None;
         self.canvas = None;
-        self.hits.0.clear();
+        self.hits = Hits::default();
     }
     pub fn rect(&self) -> RECT {
         let mut r = RECT::default();
@@ -227,13 +231,14 @@ impl Window {
         )
     }
     pub fn hide(&mut self) {
-        if self.visible() {
+        if self.valid() && unsafe { GetWindowLongW(self.raw, GWL_STYLE) } as u32 & WS_VISIBLE != 0 {
             unsafe {
                 ShowWindow(self.raw, SW_HIDE);
             }
         }
+        self.turn = None;
         self.canvas = None;
-        self.hits.0.clear();
+        self.hits = Hits::default();
         self.focus = None;
     }
     pub fn repaint(&self) {
@@ -257,6 +262,78 @@ impl Window {
                 return true;
             }
             self.repaint();
+        }
+        false
+    }
+    pub fn start_turn(&mut self, ui: &Ui, forward: bool, now: i64) -> bool {
+        self.turn = None;
+        if !self.visible() {
+            return false;
+        }
+        let (w, h) = ui.size(Some(Page::Settings));
+        let expected = (px(w, self.dpi) as usize, px(h, self.dpi) as usize);
+        if self
+            .canvas
+            .as_ref()
+            .is_none_or(|s| s.size() != expected || s.dpi != self.dpi)
+        {
+            // Opening the full gallery from a compact device card changes the
+            // window size. Render the outgoing settings pane without flashing it.
+            self.canvas = Surface::new(w, h, self.dpi);
+            if let Some(s) = self.canvas.as_mut() {
+                ui.draw(s, Some(Page::Settings), now, None);
+            }
+        }
+        let Some(slide) = self
+            .canvas
+            .as_ref()
+            .and_then(|s| PageSlide::start(s, ui.settings_pane(), forward))
+        else {
+            return false;
+        };
+        self.turn = Some(Box::new((slide, std::time::Instant::now())));
+        true
+    }
+    pub fn turning(&self) -> bool {
+        self.turn.is_some()
+    }
+    pub fn end_turn(&mut self) -> bool {
+        if let Some(turn) = self.turn.take() {
+            if let Some(s) = self.canvas.as_mut() {
+                turn.0.frame(s, u32::MAX);
+            }
+            return true;
+        }
+        false
+    }
+    pub fn step_turn(&mut self) -> bool {
+        if self.queued.get() {
+            return true;
+        }
+        if !self.visible() {
+            return false;
+        }
+        if let Some(turn) = &self.turn
+            && let Some(s) = &mut self.canvas
+        {
+            let running = turn
+                .0
+                .frame(s, turn.1.elapsed().as_millis().min(1000) as u32);
+            // The UI thread owns both handles. No text layout on animation ticks.
+            return unsafe { s.present_alpha(self.raw, self.opacity) } && running;
+        }
+        false
+    }
+    pub fn selection(&mut self, thumb: (f32, f32)) -> bool {
+        if self.queued.get() {
+            return true;
+        }
+        if self.visible()
+            && let Some(s) = self.canvas.as_mut()
+            && s.step_selector(thumb)
+        {
+            // The window and the small cached mask both belong to the UI thread.
+            return unsafe { s.present(self.raw) };
         }
         false
     }
@@ -303,6 +380,13 @@ impl Window {
         }
         if let Some(s) = self.canvas.as_mut() {
             self.hits = ui.draw(s, page, now, self.focus);
+            if let Some(turn) = self.turn.as_mut()
+                && page == Some(Page::Settings)
+                && turn.0.target(s)
+            {
+                turn.0
+                    .frame(s, turn.1.elapsed().as_millis().min(1000) as u32);
+            }
             // Both the card and the taskbar elements are always layered, owned by this thread.
             if !unsafe { s.present_alpha(self.raw, self.opacity) } {
                 eprintln!(
@@ -338,104 +422,24 @@ impl Window {
         self.repaint();
     }
 }
-pub struct Taskbar {
-    pub raw: HWND,
-    pub dpi: u32,
-    pub height: i32,
-    pub bounds: RECT,
-    blocked: Vec<barlets::layout::Span>,
-}
-impl Taskbar {
-    pub fn inspect() -> Option<Self> {
-        // Read direct child rectangles only. No UI Automation, input hooks or hidden item titles.
-        unsafe {
-            let raw = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
-            if raw.is_null() {
-                return None;
-            }
-            let dpi = GetDpiForWindow(raw);
-            let mut bounds = RECT::default();
-            if GetWindowRect(raw, &mut bounds) == 0 || dpi == 0 {
-                return None;
-            }
-            let height = bounds.bottom - bounds.top;
-            let width = bounds.right - bounds.left;
-            if width < height || height < px(32, dpi) || height > px(110, dpi) {
-                return None;
-            }
-            let mut blocked = Vec::new();
-            let mut center = false;
-            let mut tray = false;
-            let mut next = GetWindow(raw, GW_CHILD);
-            for _ in 0..256 {
-                let hwnd = next;
-                if hwnd.is_null() {
-                    break;
-                }
-                next = GetWindow(hwnd, GW_HWNDNEXT);
-                let mut pid = 0;
-                GetWindowThreadProcessId(hwnd, &mut pid);
-                if pid == std::process::id() || IsWindowVisible(hwnd) == 0 {
-                    continue;
-                }
-                let mut r = RECT::default();
-                if GetWindowRect(hwnd, &mut r) == 0
-                    || r.right <= r.left
-                    || r.bottom <= bounds.top
-                    || r.top >= bounds.bottom
-                {
-                    continue;
-                }
-                let mut class = [0u16; 128];
-                let len = GetClassNameW(hwnd, class.as_mut_ptr(), 128) as usize;
-                let name = String::from_utf16_lossy(&class[..len]);
-                let (l, r) = (r.left - bounds.left, r.right - bounds.left);
-                let mut guard = 0;
-                match name.as_str() {
-                    "Windows.UI.Composition.DesktopWindowContentBridge"
-                    | "Windows.UI.Input.InputSite.WindowClass" => continue,
-                    "TrayNotifyWnd" => tray = true,
-                    "ReBarWindow32" => {
-                        // ReBar excludes Start, Search and overflow controls on Windows 11.
-                        // Leave a conservative guard on both sides of the reported task list.
-                        center = true;
-                        guard = px(164, dpi);
-                    }
-                    _ => {}
-                }
-                blocked.push(barlets::layout::Span(l - guard, r + guard));
-            }
-            if !center || !tray {
-                return None;
-            }
-            Some(Self {
-                raw,
-                dpi,
-                height,
-                bounds,
-                blocked,
-            })
-        }
-    }
-    pub fn rail(&self, gap: u8) -> barlets::layout::Rail {
-        barlets::layout::Rail::new(
-            self.bounds.right - self.bounds.left,
-            self.dpi,
-            i32::from(gap),
-            self.blocked.clone(),
-        )
-    }
-}
+mod desktop;
+pub use desktop::{Desktop, Taskbar};
 pub fn light_taskbar() -> bool {
+    light_setting("SystemUsesLightTheme")
+}
+pub fn light_apps() -> bool {
+    light_setting("AppsUseLightTheme")
+}
+fn light_setting(name: &str) -> bool {
     use windows_sys::Win32::System::Registry::*;
     let mut value = 0u32;
     let mut size = size_of::<u32>() as u32;
-    // Query only Windows' system colour preference, with a dark fallback.
+    // Windows separates the taskbar and app preferences. Default to dark if unavailable.
     let ok = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(),
-            wide("SystemUsesLightTheme").as_ptr(),
+            wide(name).as_ptr(),
             RRF_RT_REG_DWORD,
             null_mut(),
             (&raw mut value).cast(),
@@ -475,37 +479,6 @@ pub fn flyout_position(target: RECT, size: (i32, i32)) -> (POINT, u32) {
     };
     let y = y.clamp(area.top + gap, (area.bottom - h - gap).max(area.top + gap));
     (POINT { x, y }, dpi)
-}
-/// Called on shell events, never on a frame tick. No window text is inspected.
-pub fn taskbar_exposed() -> bool {
-    unsafe {
-        let bar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
-        let mut r = RECT::default();
-        if bar.is_null() || IsWindowVisible(bar) == 0 || GetWindowRect(bar, &mut r) == 0 {
-            return false;
-        }
-        let (screen, _) = monitor(POINT {
-            x: (r.left + r.right) / 2,
-            y: (r.top + r.bottom) / 2,
-        });
-        if !barlets::model::on_screen(
-            r.top,
-            r.bottom,
-            screen.rcMonitor.top,
-            screen.rcMonitor.bottom,
-        ) {
-            return false;
-        }
-        let mut state = 0;
-        SHQueryUserNotificationState(&mut state) < 0
-            || !matches!(
-                state,
-                QUNS_BUSY
-                    | QUNS_RUNNING_D3D_FULL_SCREEN
-                    | QUNS_NOT_PRESENT
-                    | QUNS_PRESENTATION_MODE
-            )
-    }
 }
 pub fn notifications_allowed() -> bool {
     let mut state = 0;
@@ -567,7 +540,7 @@ impl Tray {
             uCallbackMessage: TRAY,
             ..Default::default()
         };
-        let tip = wide("Barlets  ·  Лимиты, музыка и заряд");
+        let tip = wide("Barlets");
         data.szTip[..tip.len()].copy_from_slice(&tip);
         // Resource 1 contains native small sizes. LoadIconMetric returns a caller-owned icon.
         unsafe {

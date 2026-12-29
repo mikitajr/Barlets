@@ -37,6 +37,9 @@ impl Drop for Handle {
 fn error() -> Failure {
     match unsafe { GetLastError() } {
         ERROR_WINHTTP_TIMEOUT => Failure::TimedOut,
+        ERROR_WINHTTP_CONNECTION_ERROR
+        | ERROR_WINHTTP_CANNOT_CONNECT
+        | ERROR_WINHTTP_RESEND_REQUEST => Failure::Connection,
         _ => Failure::Unavailable,
     }
 }
@@ -54,7 +57,8 @@ fn status(value: u32, upload: bool) -> Result<()> {
         200 => Ok(()),
         204 if upload => Ok(()),
         403 | 401 | 429 => Err(Failure::Limit),
-        408 | 504 => Err(Failure::TimedOut),
+        408 | 504 | 524 => Err(Failure::TimedOut),
+        502 | 503 => Err(Failure::Connection),
         _ => Err(Failure::Unavailable),
     }
 }
@@ -108,6 +112,16 @@ fn transfer(connection: &Handle, phase: Phase, bytes: u32, deadline: Instant) ->
             if upload { bytes } else { 0 },
             0,
         ))?;
+        let mut last = Instant::now();
+        let mut progress = |count| {
+            if last.elapsed() >= Duration::from_millis(180) {
+                last = Instant::now();
+                if !send(Event::Bytes(phase, count)) {
+                    return Err(Failure::Cancelled);
+                }
+            }
+            Ok(())
+        };
         let mut sent = 0;
         while upload && sent < bytes {
             if Instant::now() >= deadline {
@@ -125,6 +139,7 @@ fn transfer(connection: &Handle, phase: Phase, bytes: u32, deadline: Instant) ->
                 return Err(Failure::Invalid);
             }
             sent += n;
+            progress(sent)?;
         }
         ok(WinHttpReceiveResponse(request.0, null_mut()))?;
         let mut http = 0u32;
@@ -154,6 +169,9 @@ fn transfer(connection: &Handle, phase: Phase, bytes: u32, deadline: Instant) ->
                 break;
             }
             read = read.checked_add(n).ok_or(Failure::Invalid)?;
+            if !upload {
+                progress(read)?;
+            }
             if read > if upload { 16 * 1024 } else { bytes } {
                 return Err(Failure::Invalid);
             }
@@ -168,8 +186,12 @@ fn transfer(connection: &Handle, phase: Phase, bytes: u32, deadline: Instant) ->
         })
     }
 }
-fn run(large: bool) -> Result<Report> {
-    let deadline = Instant::now() + MAX_TIME;
+struct Transport {
+    connection: Handle,
+    // Struct fields drop in declaration order. The connection must close first.
+    _session: Handle,
+}
+fn connect() -> Result<Transport> {
     // Use the system's normal TLS validation and proxy configuration.
     let session = Handle::new(unsafe {
         WinHttpOpen(
@@ -182,17 +204,39 @@ fn run(large: bool) -> Result<Report> {
     })?;
     ok(unsafe { WinHttpSetTimeouts(session.0, 4000, 5000, 7000, 7000) })?;
     let conn = Handle::new(unsafe { WinHttpConnect(session.0, wide(SITE).as_ptr(), 443, 0) })?;
+
+    Ok(Transport {
+        connection: conn,
+        _session: session,
+    })
+}
+fn run(large: bool) -> Result<Report> {
+    let deadline = Instant::now() + MAX_TIME;
     let closed = std::cell::Cell::new(false);
-    speed::measure(
+    let mut transport: Option<Transport> = None;
+    speed::measure_live(
         large,
         |phase, size| {
-            if closed.get() {
+            if closed.get() || !send(Event::Started(phase, size)) {
                 return Err(Failure::Cancelled);
             }
-            transfer(&conn, phase, size, deadline)
+            if Instant::now() >= deadline {
+                return Err(Failure::TimedOut);
+            }
+            let session = match &mut transport {
+                Some(current) => current,
+                empty => empty.insert(connect()?),
+            };
+            let result = transfer(&session.connection, phase, size, deadline);
+            if result.is_err() {
+                // A stalled connection, including a proxy tunnel, must not be
+                // reused by the bounded retry. Keep normal OS proxy and TLS policy.
+                transport = None;
+            }
+            result
         },
-        |phase, pct| {
-            if !send(Event::Progress(phase, pct)) {
+        |event| {
+            if !send(event) {
                 closed.set(true)
             }
         },
@@ -218,6 +262,8 @@ mod tests {
         assert_eq!(path(Phase::Upload, 777), ("POST", "/__up?bytes=777".into()));
         assert_eq!(status(403, false), Err(Failure::Limit));
         assert_eq!(status(429, true), Err(Failure::Limit));
+        assert_eq!(status(524, true), Err(Failure::TimedOut));
+        assert_eq!(status(502, false), Err(Failure::Connection));
         assert_eq!(status(302, true), Err(Failure::Unavailable));
         assert!(status(204, false).is_err());
     }

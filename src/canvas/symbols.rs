@@ -14,7 +14,47 @@ impl Surface {
         self.mark(r, mark, ink)
     }
 
+    pub(crate) fn theme_glyph(&mut self, r: R, theme: crate::model::Appearance, ink: Color) {
+        use crate::model::Appearance::{Dark, Light, System};
+        let cx = r.0 + r.2 / 2;
+        let cy = r.1 + r.3 / 2;
+        match theme {
+            Dark => self.mark(R(cx - 10, cy - 10, 20, 20), Mark::Moon, ink),
+            Light => self.mark(R(cx - 10, cy - 10, 20, 20), Mark::Sun, ink),
+            System => {
+                let (x, y) = (cx as f32, cy as f32);
+                let mut p = PathBuilder::new();
+                p.move_to(x - 6., y - 7.);
+                p.line_to(x + 6., y - 7.);
+                p.quad_to(x + 8.5, y - 7., x + 8.5, y - 4.5);
+                p.line_to(x + 8.5, y + 2.);
+                p.quad_to(x + 8.5, y + 4.5, x + 6., y + 4.5);
+                p.line_to(x - 6., y + 4.5);
+                p.quad_to(x - 8.5, y + 4.5, x - 8.5, y + 2.);
+                p.line_to(x - 8.5, y - 4.5);
+                p.quad_to(x - 8.5, y - 7., x - 6., y - 7.);
+                p.close();
+                p.move_to(x, y + 4.5);
+                p.line_to(x, y + 8.);
+                p.move_to(x - 4., y + 8.);
+                p.line_to(x + 4., y + 8.);
+                self.path(p, ink, 1.6);
+            }
+        }
+    }
+
     pub fn mark(&mut self, r: R, mark: Mark, ink: Color) {
+        self.styled_mark(r, mark, ink, 1., None)
+    }
+
+    pub(crate) fn styled_mark(
+        &mut self,
+        r: R,
+        mark: Mark,
+        ink: Color,
+        weight: f32,
+        lower: Option<(f32, Color)>,
+    ) {
         let side = r.2.min(r.3) as f32;
         if side <= 0. {
             return;
@@ -40,7 +80,7 @@ impl Surface {
             .finish()
             .and_then(|path| path.transform(Transform::from_row(scale, 0., 0., scale, left, top)))
         {
-            self.draw_path(&path, ink, (scale * 1.95).max(1.3));
+            self.paint_path(&path, ink, (scale * 1.95).max(1.3) * weight, lower);
         }
     }
 }

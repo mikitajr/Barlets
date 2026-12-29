@@ -3,6 +3,7 @@
 use super::*;
 use barlets::layout::{Landing, Lane};
 pub(super) struct Drag {
+    screen: Screen,
     part: Widget,
     lane: Lane,
     base: i32,
@@ -11,19 +12,17 @@ pub(super) struct Drag {
     last: Option<Landing>,
 }
 impl Host {
-    pub(super) fn widget(&self, item: Widget) -> &Window {
-        &self.slots[item as usize]
-    }
-    pub(super) fn press(&mut self, part: Widget, local: i32) {
+    pub(super) fn press(&mut self, screen: Screen, part: Widget, local: i32) {
+        self.origin = screen;
         self.anchor = Some(part);
         if self.ui.cfg.locked || self.drag.is_some() {
             return;
         }
-        let Some(bar) = native::Taskbar::inspect() else {
+        let Some(bar) = &self.desktop.bars[screen as usize] else {
             return;
         };
         let positions = barlets::layout::ALL.map(|item| {
-            let win = self.widget(item);
+            let win = self.widget_at(screen, item);
             win.visible().then(|| win.rect().left - bar.bounds.left)
         });
         let Some(origin) = positions[part as usize] else {
@@ -33,13 +32,14 @@ impl Host {
         let Some(lane) = rail.lane(part, self.ui.widths(bar.dpi), positions) else {
             return;
         };
-        let hwnd = self.widget(part).raw;
+        let hwnd = self.widget_at(screen, part).raw;
         let base = bar.bounds.left + local;
         // SetCapture can be limited to the visible area for a background taskbar child.
         // The temporary timer covers gaps between windows only while a press is held.
         unsafe {
             let threshold = GetSystemMetricsForDpi(SM_CXDRAG, bar.dpi).max(4);
             self.drag = Some(Drag {
+                screen,
                 part,
                 lane,
                 base,
@@ -63,6 +63,7 @@ impl Host {
         }
         let magnet = self.mode.smoke || unsafe { GetKeyState(VK_SHIFT as i32) >= 0 };
         let hit = drag.lane.project(raw, magnet);
+        let screen = drag.screen;
         let part = drag.part;
         let first = drag.last.is_none();
         if drag.last == Some(hit) {
@@ -75,9 +76,9 @@ impl Host {
                 self.close();
             }
             self.ui.moving = Some(part);
-            self.widget(part).repaint();
+            self.widget_at(screen, part).repaint();
         }
-        self.widget(part).slide(hit.x);
+        self.widget_at(screen, part).slide(hit.x);
         unsafe {
             SetCursor(LoadCursorW(null_mut(), IDC_SIZEWE));
         }
@@ -104,7 +105,7 @@ impl Host {
         };
         unsafe {
             KillTimer(self.control.raw, T_DRAG);
-            if GetCapture() == self.widget(drag.part).raw {
+            if GetCapture() == self.widget_at(drag.screen, drag.part).raw {
                 ReleaseCapture();
             }
         }
@@ -117,9 +118,10 @@ impl Host {
         self.ui.moving = None;
         self.down = None;
         if commit {
-            let next = drag.lane.finish(self.ui.cfg.positions, hit);
-            if next != self.ui.cfg.positions {
-                self.ui.cfg.positions = next;
+            let current = self.ui.cfg.positions_for(drag.screen);
+            let next = drag.lane.finish(current, hit);
+            if next != current {
+                self.ui.cfg.place(drag.screen, next);
                 self.save();
             }
         }

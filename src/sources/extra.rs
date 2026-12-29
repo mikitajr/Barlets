@@ -45,8 +45,8 @@ pub(super) fn gemini(root: &Json, rows: &mut Vec<Json>) {
             None => "",
             Some(v) => match v.as_str() {
                 Some("REQUESTS") => "",
-                Some("INPUT_TOKENS") => " · вход",
-                Some("OUTPUT_TOKENS") => " · выход",
+                Some("INPUT_TOKENS") => " (вход)",
+                Some("OUTPUT_TOKENS") => " (выход)",
                 _ => continue,
             },
         };
@@ -131,12 +131,12 @@ mod tests {
         assert_eq!(rows[1], percentage("gemini-2.5-lite", 50.0, &Json::Null));
         assert_eq!(
             rows[2],
-            json!({"bucket":"gemini-2.5-pro · вход","remainingCount":42,"reset":reset(&json!("2026-03-01T04:05:06Z"))})
+            json!({"bucket":"gemini-2.5-pro (вход)","remainingCount":42,"reset":reset(&json!("2026-03-01T04:05:06Z"))})
         );
         assert_eq!(rows[2].as_object().unwrap().len(), 3);
         assert_eq!(
             rows[3],
-            json!({"bucket":"gemini-2.5-pro · выход","remainingCount":0,"reset":reset(&Json::Null)})
+            json!({"bucket":"gemini-2.5-pro (выход)","remainingCount":0,"reset":reset(&Json::Null)})
         );
     }
     #[test]

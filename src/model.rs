@@ -17,6 +17,13 @@ pub enum BatteryStyle {
     Ring,
     Bar,
     Number,
+    Contour,
+    Frame,
+    Arc,
+    Side,
+    Dots,
+    Fill,
+    Stack,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -224,19 +231,18 @@ pub enum Density {
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
     #[default]
-    #[serde(alias = "both", alias = "wave")]
-    Line,
-    Dashes,
+    #[serde(rename = "line", alias = "both", alias = "wave")]
+    Light,
+    #[serde(rename = "dashes")]
+    Rhythm,
     #[serde(alias = "halo")]
     Sweep,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Backdrop {
-    #[default]
-    Plain,
-    Soft,
-    Tinted,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Appearance {
+    Dark,
+    Light,
+    System,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

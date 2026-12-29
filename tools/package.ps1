@@ -70,20 +70,49 @@ function Assert-BarletsArchive([string]$Path, [string[]]$Names, [string]$Stage) 
     } finally { $zip.Dispose() }
 }
 
+function Write-BarletsPortable([string]$Version, [string[]]$Components) {
+    # The stable launcher stays put. Each upgrade stages a complete sibling
+    # version and only commits current.json after the new window is healthy.
+    $base = Join-Path $Root "delivery/target/portable-$Version"
+    $slot = "versions/$Version-0000000000000000"
+    $directory = Join-Path $base $slot
+    $null = New-Item -ItemType Directory -Force -Path $directory
+    $names = [Collections.Generic.List[string]]::new()
+    foreach ($component in $Components) {
+        Copy-Item -LiteralPath (Join-Path $Stage $component) -Destination (Join-Path $directory $component)
+        $names.Add("$slot/$component")
+    }
+    Copy-Item -LiteralPath (Join-Path $Stage 'barlets-launch.exe') -Destination (Join-Path $base 'Barlets.exe')
+    Copy-Item -LiteralPath (Join-Path $Stage 'barlets-feed.exe') -Destination (Join-Path $base 'barlets-feed.exe')
+    $state = [ordered]@{
+        schema = 1
+        active = [ordered]@{ version = $Version; id = 0 }
+        previous = $null
+        options = [ordered]@{ startup = $false; desktop = $false }
+        blocked = $null
+    } | ConvertTo-Json -Compress -Depth 4
+    [IO.File]::WriteAllText((Join-Path $base 'current.json'), $state)
+    [IO.File]::WriteAllText((Join-Path $base '.barlets'), "Barlets / portable / schema 1`r`n")
+    foreach ($entry in @('Barlets.exe','barlets-feed.exe','.barlets','current.json')) { $names.Add($entry) }
+    $stream = [IO.File]::Open($Portable,[IO.FileMode]::Create,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {
+        $zip = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($name in $names) {
+                $source = Join-Path $base $name
+                $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$source,$name,[IO.Compression.CompressionLevel]::Optimal)
+            }
+        } finally { $zip.Dispose() }
+    } finally { $stream.Dispose() }
+    Assert-BarletsArchive $Portable $names.ToArray() $base
+}
+
 function Write-BarletsNotices([object[]]$Packages) {
     $out = [Text.StringBuilder]::new()
-    [void]$out.AppendLine('Barlets • Third-party notices')
+    [void]$out.AppendLine('Barlets / Third-party notices')
     [void]$out.AppendLine('Includes locked build and test dependencies for Windows x64.')
-    $assets = [ordered]@{
-        'Onest • Google Fonts • SIL OFL 1.1' = 'licenses/Onest.txt'
-        'Lucide • ISC and MIT' = 'licenses/Lucide.txt'
-        'LobeHub Icons • MIT' = 'assets/providers/LICENSE'
-        'HyperBatteryMonitor • MIT' = 'licenses/HyperBatteryMonitor.txt'
-        'HaloBattery • MIT' = 'licenses/HaloBattery.txt'
-    }
-    foreach ($asset in $assets.GetEnumerator()) {
-        [void]$out.AppendLine().AppendLine($asset.Key).AppendLine([IO.File]::ReadAllText((Join-Path $Root $asset.Value)))
-    }
+    $notices = [IO.File]::ReadAllText((Join-Path $Root 'assets/NOTICE.txt'))
+    [void]$out.AppendLine().AppendLine($notices)
     # Keep every distinct notice verbatim and reference identical copies by group.
     $groups = [ordered]@{}
     foreach ($package in ($Packages | Where-Object { $_.source } | Sort-Object -Property id -Unique)) {
@@ -91,7 +120,8 @@ function Write-BarletsNotices([object[]]$Packages) {
         $files = @(Get-ChildItem -LiteralPath $folder -File | Where-Object {
             $_.Name -match '^(LICENSE|LICENCE|COPYING|NOTICE|COPYRIGHT)' } | Sort-Object -Property Name)
         if ($package.name -eq 'oauth2' -and $package.version -eq '5.1.0' -and -not $files.Count) {
-            $files = @(Get-Item -LiteralPath 'licenses/oauth2-5.1.0.txt')
+            if (!$notices.Contains('oauth2 5.1.0 / MIT')) { throw 'Missing oauth2 notice.' }
+            continue
         }
         if (-not $files.Count) { throw "Missing license file for $($package.name) $($package.version)" }
         foreach ($file in $files) {
@@ -99,7 +129,7 @@ function Write-BarletsNotices([object[]]$Packages) {
             if (-not $groups.Contains($hash)) {
                 $groups[$hash] = @{ body = [IO.File]::ReadAllText($file.FullName); names = [Collections.Generic.List[string]]::new() }
             }
-            $groups[$hash].names.Add("$($package.name) $($package.version) • $($package.license) • $($file.Name)")
+            $groups[$hash].names.Add("$($package.name) $($package.version) / $($package.license) / $($file.Name)")
         }
     }
     foreach ($group in $groups.Values) {
@@ -153,10 +183,8 @@ try {
     Invoke-BarletsCargo (@('test','--release') + $features)
     Copy-Item -LiteralPath 'delivery/target/release/barlets-setup.exe' -Destination $Installer
     Assert-BarletsVersion $Installer 'BarletsSetup-x64.exe' $versions[0]
-    $files = @($copy.Keys | Where-Object { $_ -ne 'barlets-launch.exe' }) + @('THIRD-PARTY-NOTICES.txt')
-    $paths = @($files | ForEach-Object { Join-Path $Stage $_ })
-    Compress-Archive -LiteralPath $paths -CompressionLevel Optimal -DestinationPath $Portable -Force
-    Assert-BarletsArchive $Portable $files $Stage
+    $files = @($copy.Keys) + @('THIRD-PARTY-NOTICES.txt')
+    Write-BarletsPortable $versions[0] $files
     if ($SignManifest) {
         $publisher = Join-Path $Root 'delivery/target/release/barlets-publish.exe'
         & $publisher sign

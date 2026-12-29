@@ -4,15 +4,16 @@ use super::*;
 
 pub(super) const VISIBILITY: u32 = WM_APP + 6;
 pub(super) const T_EXPOSURE: usize = 9;
+pub(super) const T_SELECTOR: usize = 12;
 const STATUS: [Widget; 2] = [Widget::Battery, Widget::Limits];
 pub(super) struct Exposure {
     event: HWINEVENTHOOK,
     hwnd: HWND,
     session: bool,
-    exposed: bool,
+    exposed: [bool; 2],
 }
 impl Exposure {
-    pub(super) fn attach(hwnd: HWND) -> Self {
+    pub(super) fn attach(hwnd: HWND, desktop: &native::Desktop) -> Self {
         // Windows delivers these notifications on the registering UI thread, without
         // injecting code or subscribing to user input. The window outlives this guard.
         let event = unsafe {
@@ -33,7 +34,7 @@ impl Exposure {
             event,
             hwnd,
             session,
-            exposed: native::taskbar_exposed(),
+            exposed: desktop.exposed(),
         }
     }
 }
@@ -71,28 +72,89 @@ unsafe extern "system" fn changed(
     });
 }
 impl Host {
+    pub(super) fn turn_detail(&mut self, detail: Detail) {
+        let forward = self.ui.detail.depth() < detail.depth();
+        if self.ui.cfg.eco || !self.system_motion || self.ui.detail.depth() == detail.depth() {
+            return;
+        }
+        self.end_slide();
+        if self.fly.start_turn(&self.ui, forward, now())
+            && unsafe { SetTimer(self.control.raw, T_SELECTOR, 15, None) } == 0
+        {
+            self.fly.end_turn();
+        }
+    }
+    pub(super) fn start_slide(&mut self, action: Action) {
+        if self.fly.turning() {
+            self.end_slide();
+        }
+        if self.page.is_none() || self.ui.cfg.eco || !self.system_motion {
+            self.end_slide();
+            return;
+        }
+        let Some(next) = self.fly.hits.slide(action, self.ui.slide) else {
+            self.end_slide();
+            return;
+        };
+        self.slide_start = std::time::Instant::now();
+        if unsafe { SetTimer(self.control.raw, T_SELECTOR, 15, None) } != 0 {
+            self.ui.slide = Some(next);
+            self.fly.repaint();
+        } else {
+            self.end_slide()
+        }
+    }
+    pub(super) fn end_slide(&mut self) {
+        let turning = self.fly.end_turn();
+        if self.ui.slide.take().is_some() || turning {
+            unsafe {
+                KillTimer(self.control.raw, T_SELECTOR);
+            }
+            self.fly.repaint();
+        }
+    }
+    pub(super) fn tick_slide(&mut self) {
+        if self.fly.turning() {
+            if !self.fly.step_turn() {
+                self.end_slide();
+            }
+            return;
+        }
+        let Some(slide) = self.ui.slide.as_mut() else {
+            return;
+        };
+        let elapsed = self.slide_start.elapsed().as_millis().min(1000) as u32;
+        if !slide.advance(elapsed) || !self.fly.selection(slide.thumb()) {
+            self.end_slide();
+        }
+    }
     pub(super) fn exposure_changed(&mut self) {
         if let Some(tracker) = self.exposure.as_mut() {
-            tracker.exposed = native::taskbar_exposed();
+            tracker.exposed = self.desktop.exposed();
             self.motion();
         }
     }
     pub(super) fn motion(&mut self) {
         let enabled = !self.ui.cfg.eco && self.system_motion;
-        let music = animate(
-            self.ui.track.playing,
-            self.ui.cfg.motion && self.ui.cfg.media,
-            self.widget(Widget::Player).visible(),
-        );
-        let sheen = STATUS.iter().any(|&w| self.widget(w).has_sheen());
-        if enabled && (music || sheen) {
+        let music = Screen::ALL.map(|s| {
+            enabled
+                && animate(
+                    self.ui.track.playing,
+                    self.ui.cfg.motion && self.ui.cfg.media,
+                    self.widget_at(s, Widget::Player).visible(),
+                )
+        });
+        let sheen = Screen::ALL
+            .map(|s| enabled && STATUS.iter().any(|&w| self.widget_at(s, w).has_sheen()));
+        if music.contains(&true) || sheen.contains(&true) {
             self.exposure
-                .get_or_insert_with(|| Exposure::attach(self.control.raw));
+                .get_or_insert_with(|| Exposure::attach(self.control.raw, &self.desktop));
         } else {
-            self.exposure = None;
+            self.exposure = None
         }
-        let exposed = self.exposure.as_ref().is_some_and(|t| t.exposed);
-        let period = barlets::model::frame_period(exposed, music, sheen);
+        let exposed = self.exposure.as_ref().map_or([false; 2], |t| t.exposed);
+        let active = |effect: [bool; 2]| (0..2).any(|i| exposed[i] && effect[i]);
+        let period = barlets::model::frame_period(enabled, active(music), active(sheen));
         if self.period != period {
             // SetTimer with an existing ID changes the period in place.
             unsafe {
@@ -109,22 +171,31 @@ impl Host {
         if self.period == 0 {
             return;
         }
+        let Some(tracker) = &self.exposure else {
+            return;
+        };
+        let exposed = tracker.exposed;
         self.ticks = self.ticks.wrapping_add(1);
         if self.period == 32 {
             self.frames += 1;
             self.ui.frame = self.ui.frame.wrapping_add(1);
-            if !self.mode.demo {
-                self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
+            for (row, shown) in self.slots.iter_mut().zip(exposed) {
+                if shown {
+                    row[Widget::Player as usize].animate(&self.ui);
+                }
             }
-            self.slots[Widget::Player as usize].animate(&self.ui);
             if self.ticks % 2 != 0 {
                 return;
             }
         }
         self.ui.ambient_frame = self.ui.ambient_frame.wrapping_add(1);
-        for w in STATUS {
-            if self.slots[w as usize].shimmer(self.ui.ambient_frame) {
-                self.highlights += 1;
+        for (row, shown) in self.slots.iter_mut().zip(exposed) {
+            if shown {
+                for w in STATUS {
+                    if row[w as usize].shimmer(self.ui.ambient_frame) {
+                        self.highlights += 1;
+                    }
+                }
             }
         }
     }

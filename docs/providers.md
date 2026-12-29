@@ -1,51 +1,36 @@
-# Источники лимитов AI
+[Barlets](../README.md) / AI limits
 
-Barlets показывает остаток ровно в тех единицах, которые вернул источник. Окно на пять часов, неделя и другие интервалы выводятся независимо. Приоритет в настройках выбирает остаток для компактного индикатора. По нажатию открывается подробная карточка. Щелчок по часам меняет обратный отсчёт на местное время сброса. Для длинного списка и невысокого экрана доступна следующая страница.
+# What each indicator means
 
-![Компактные лимиты](preview/limits-dark-96.png)
+Barlets displays the remaining quota for a real usage window. Pick a short window, weekly window or the smallest remaining percentage for the taskbar. Open the card to compare all reported windows. The clock switches between time remaining and the local reset time.
 
-## Что подключается
+A detected app alone never creates a percentage. A stale report keeps its age, and reaching the reset time does not create a full quota. A zero balance is different from missing data.
 
-| Источник | Как приходят данные |
-|---|---|
-| Codex | Штатный [App Server](https://learn.chatgpt.com/docs/app-server), запрос `account/rateLimits/read`. Автоматическое и ручное обновление при наличии поддерживаемой установки. Продолжительность берётся из ответа. |
-| Antigravity | Официальная команда [agy usage --json](https://antigravity.google/docs/cli/commands/usage/) или вход [statusLine](https://antigravity.google/docs/cli/statusline/). Доступны процент и абсолютное число, в зависимости от группы. |
-| Claude Code | Поток [statusLine](https://code.claude.com/docs/en/statusline) при наличии поля `rate_limits`. Отдельное включение владельцем клиента. |
-| Grok, Kimi | Ручной импорт формата `usedPercent` при `status=ok` и [снимка Kimi](https://github.com/MoonshotAI/kimi-code/blob/ad911e31486e695c4ef496067519862e6fd22c2b/packages/kap-server/schema/contract.txt#L530-L565) с `usedRatio`. Форматы проверены на тестовых данных. |
-| DeepSeek | Ручной импорт [баланса](https://api-docs.deepseek.com/api/get-user-balance/). Выводится сумма USD или CNY. Из остатка денег процент не рассчитывается. |
-| Gemini CLI, OpenRouter | Ручной импорт доли квоты и [оставшегося лимита ключа OpenRouter](https://www.openrouter.ai/docs/api_reference/limits). Только подготовленные данные о лимите. |
-| Copilot, Cursor, OpenCode, Qwen Code, Windsurf, Zed, Z.ai, Mistral и Perplexity | Пользовательский адаптер может передать нормализованный снимок по схеме ниже. Встроенной автоматической загрузки у этих клиентов пока нет. |
+## Automatic sources
 
-В каталоге 17 источников. Обнаружение программы не подтверждает вход и наличие данных. Barlets не рисует индикатор до получения снимка. Установка редактора со встроенной средой Claude сама по себе не создаёт плитку Claude Code. Запуск внешних команд ограничен обычными путями установки Codex и Antigravity. Обнаруженные в `PATH` сценарии, сетевые пути и вложенные агенты Orca не запускаются.
+- **Codex** uses `account/rateLimits/read` from the local [app server](https://developers.openai.com/codex/app-server/).
+- **Antigravity** reads the local [usage command](https://antigravity.google/docs/cli/commands/usage/) or a configured [status line](https://antigravity.google/docs/cli/statusline/).
+- **Claude Code** can supply [status line data](https://code.claude.com/docs/en/statusline) containing `rate_limits`. The client must be configured by its owner.
 
-Для Zed [официальная справка](https://zed.dev/docs/account/plans-and-pricing) направляет пользователя на страницу Billing в личном кабинете. В [общедоступном списке команд Zed](https://zed.dev/docs/reference/cli) нет команды для чтения остатка. При наличии только установленного Zed Barlets оставляет индикатор скрытым. Снимок для Zed можно передать явно, если доступен собственный источник данных.
+The default refresh interval for supported commands is ten minutes. You can switch to thirty minutes or manual refresh. Commands run sequentially and close after each check. A status line can still send updates when scheduled checks are off. [Process measurements](performance.md)
 
-## Расписание и расходы
+## Local adapter
 
-По умолчанию поддерживаемые клиенты обновляются последовательно раз в 10 минут. Можно выбрать 30 минут или ручной режим. Скрытый источник, выключенные лимиты и демонстрационные окна автоматические запросы не выполняют. Неудачная попытка тоже учитывается в периоде ожидания работающей программы. Внешняя команда ограничена 25 секундами. Чересчур частые одинаковые события statusLine объединяются на минуту. Чтение снимка старше часа не выдаётся за свежую информацию. После наступления времени сброса новый процент появится только из следующего ответа.
-
-Запуск официальных клиентов кратковременно требует значительно больше памяти, чем сама панель. Сравнение есть в [измерениях](performance.md). В режиме «Вручную» статистика от настроенной пользователем строки состояния по-прежнему может поступать по инициативе самого клиента.
-
-## Локальный адаптер
-
-Установщик сохраняет постоянный путь к адаптеру при обновлениях и откате. В переносной сборке используйте `barlets-feed.exe` рядом с основной программой. Команды для PowerShell выполняются от того же пользователя Windows.
+The installed and portable builds keep `barlets-feed.exe` next to the launcher. Run the following in that folder to list recognized clients and refresh a supported installation.
 
 ```powershell
-$feed = Join-Path $env:LOCALAPPDATA 'Programs/Barlets/barlets-feed.exe'
-& $feed --detect
-& $feed --refresh codex
-& $feed --refresh antigravity
+./barlets-feed.exe --detect
+./barlets-feed.exe --refresh codex
+./barlets-feed.exe --refresh antigravity
 ```
 
-Команда `--detect` печатает только названия локальных клиентов. `--refresh` обращается к уже установленному клиенту и заменяет локальный снимок только после успешного разбора. Barlets не извлекает чужие токены, историю диалогов или данные браузера.
+For a client status line, pipe the JSON to `barlets-feed.exe --statusline claude` or `barlets-feed.exe --statusline antigravity`. Barlets leaves your existing client configuration alone.
 
-Для пользовательской строки состояния настройте передачу JSON через стандартный ввод в одну из команд `barlets-feed.exe --statusline claude` или `barlets-feed.exe --statusline antigravity`. Используйте полный путь в кавычках. Команда возвращает короткую строку для самого клиента. Если строка уже настроена, сохраните её поведение в своём адаптере. Barlets не перезаписывает настройки другого приложения.
+The `--stdin` importer accepts quota data for `codex`, `antigravity`, `claude`, `grok`, `kimi`, `deepseek`, `gemini` and `openrouter`. Imports require a source of your own. The [DeepSeek balance](https://api-docs.deepseek.com/api/get-user-balance/) stays in USD or CNY.
 
-Режим `--stdin` понимает идентификаторы `codex`, `antigravity`, `claude`, `grok`, `kimi`, `deepseek`, `gemini` и `openrouter`. На вход передавайте только поля, описывающие остатки. Вход ограничен 256 КиБ. Хранимые файлы в `%LOCALAPPDATA%\Barlets` содержат нормализованные периоды, остатки и время. В программу отправляется уведомление об изменении без содержимого ответа.
+## A quota-only snapshot
 
-## Общая схема снимка
-
-Если клиент уже предоставляет локальную команду или экспорт квоты, адаптер может передать от одного до пяти разных периодов. Используйте `barlets-feed.exe --snapshot <идентификатор>` со стандартным вводом. Пример структуры условный. Подставляйте фактически полученные значения, иначе пример заменит рабочие данные клиента.
+For other supported clients, pass the actual quota JSON to `barlets-feed.exe --snapshot <provider>`. Use an ID from the [provider catalog](../src/providers.rs). This example illustrates the format. Importing it would replace an existing reading.
 
 ```json
 {
@@ -56,6 +41,6 @@ $feed = Join-Path $env:LOCALAPPDATA 'Programs/Barlets/barlets-feed.exe'
 }
 ```
 
-Периоды — `5h`, `daily`, `weekly`, `monthly` и `total`. У каждой записи ровно одно значение — процент от 0 до 100 либо целый неотрицательный остаток. `resetsAt` и общее поле `capturedAt` необязательны. Время принимается как RFC 3339 либо Unix в секундах или миллисекундах. Слишком старый по отношению к кэшу снимок, дубликат периода или неправильная строка отклоняют всю операцию. Для `deepseek` используется только формат баланса.
+Supply one to five distinct periods from `5h`, `daily`, `weekly`, `monthly` and `total`. Each needs either a percentage from 0 to 100 or a nonnegative integer count. Optional `capturedAt` and `resetsAt` accept RFC 3339 or Unix seconds or milliseconds. Use the balance importer for DeepSeek.
 
-Поддерживаемые идентификаторы перечислены в [каталоге](../src/providers.rs). Импорт не добавляет команды, URL или код в Barlets.
+Input is limited to 256 KiB. Only normalized readings and timestamps are saved under `%LOCALAPPDATA%\Barlets`. Keep credentials and conversation content out of the input.

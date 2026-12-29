@@ -1,6 +1,0 @@
-scenario=media
-barlets n=3 elapsed=10.00s cpu=0.000000s cpu_all_cores=0.00000% logical_processors=12
-  privateWS MiB   min=3.902 median=3.992 p95=4.008 max=4.008
-  workingSet MiB   min=20.426 median=20.520 p95=20.539 max=20.539
-  privateCommit MiB   min=5.625 median=5.703 p95=5.703 max=5.703
-frames=455 highlights=454 strip_paints=3 card_paints=20 hid_attempts=0 session=true playing=true quotas=3 player_visible=true metrics_visible=true battery_visible=true tray=false

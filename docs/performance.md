@@ -1,71 +1,49 @@
-# Производительность Barlets
+[Barlets](../README.md) / Measurements
 
-## Методика
+# What runs in the background
 
-Одна рабочая машина с Windows 11 x64 и 12 логическими процессорами. Сборка Rust MSVC release. Бюджет основного процесса при закрытых карточках — частный рабочий набор p95 до 7 МиБ, средняя доля CPU машины ниже 0,1%. Это ориентир разработки. Значение в столбце памяти любой другой программы нельзя сравнивать без проверки счётчика, набора функций и условий.
+The resident Windows process uses Rust, Win32 child windows, DirectWrite for text and tiny-skia for vector drawing. It sleeps between messages. The artwork animation repaints the cover. Battery highlights reuse the existing pixels. Energy saving and Windows reduced motion disable decorative effects.
 
-Встроенный [инструмент измерения](../src/bin/measure.rs) записывает счётчики процесса после четырёх секунд прогрева, затем раз в пять секунд до конца интервала включительно. В [каталоге измерений](../measurements) лежат CSV и сводки. Частный рабочий набор — находящиеся в памяти страницы, принадлежащие процессу. Общий рабочий набор включает и общие страницы библиотек. Private commit показывает объём зафиксированной частной памяти. Цифры в этих трёх столбцах приведены в МиБ и относятся к 95-му процентилю по отсчётам. Принудительного сокращения рабочего набора нет.
+The player subscribes to media changes. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
 
-Для CPU разность пользовательского и системного процессорного времени суммарно делится на длительность и число логических процессоров. Нулевое значение на коротком интервале означает, что разрешения счётчика оказалось недостаточно. Пятисекундный шаг не показывает короткие пики при запуске. Затраты помощников измерены отдельно.
+## Measured on Windows 11 x64
 
-## Основной процесс
+The idle target is a private working set at or below 7 MiB at the 95th percentile and average CPU below 0.1% of the machine. Total working set includes shared pages. Private commit includes private allocations that can be paged out.
 
-| Сценарий | Время | Частный p95 | Общий p95 | Commit p95 | CPU машины |
-|---|---:|---:|---:|---:|---:|
-| [Панель из готовой переносной сборки 0.1.0](../measurements/final-600.txt) | 600 с | 4,238 | 31,648 | 6,410 | 0,01497% |
-| [Панель со статически подключённой средой MSVC](../measurements/msvc-static-600.txt) | 600 с | 4,102 | 31,770 | 6,137 | 0,01237% |
-| [Панель с динамической средой MSVC](../measurements/msvc-dynamic-180.txt) | 180 с | 4,398 | 32,605 | 6,266 | 0,01085% |
-| [Рабочая панель с проверкой GitHub и обновлением лимитов](../measurements/attached-1800.txt) | 1 800 с | 4,258 | 31,895 | 6,297 | 0,01251% |
-| [Рабочая панель после закрытия настроек с вкладками уведомлений и обновлений](../measurements/after-settings-600.txt) | 600 с | 4,711 | 33,203 | 6,613 | 0,00955% |
-| [Открывали настройки, оставили рабочую панель](../measurements/attached-600.txt) | 600 с | 4,781 | 34,859 | 6,828 | 0,01063% |
-| [Закреплён микрофон, включена анимация](../measurements/microphone-600.txt) | 600 с | 4,383 | 32,602 | 6,320 | 0,01411% |
-| [Энергосбережение](../measurements/idle-600.txt) | 600 с | 4,207 | 30,957 | 6,184 | 0,00043% |
-| [Реальный микшер открыт](../measurements/mixer-20.txt) | 20 с | 5,461 | 34,754 | 7,551 | 0,00651% |
-| [Демо, плеер играет](../measurements/animation-45.txt) | 45 с | 3,262 | 19,289 | 5,090 | 0,02315% |
-| [Демо, плеер на паузе, блики работают](../measurements/ambient-45.txt) | 45 с | 3,254 | 19,273 | 4,988 | 0,01447% |
-| [Демо, анимация выключена](../measurements/static-30.txt) | 30 с | 3,266 | 18,961 | 4,996 | < разрешения |
-| [Демо, настройки открыты](../measurements/settings-15.txt) | 15 с | 5,008 | 22,598 | 6,738 | < разрешения |
-| [Демо, лимиты открыты](../measurements/limits-10.txt) | 10 с | 4,125 | 20,891 | 5,883 | < разрешения |
-| [Демо, плеер открыт](../measurements/media-10.txt) | 10 с | 4,008 | 20,539 | 5,703 | < разрешения |
+The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-up, then every five seconds. A ten-minute run contains 121 samples. Process CPU time is the sum of user and kernel time. CPU share divides that time by elapsed wall time and the number of logical processors. No working set trimming is performed.
 
-Для готовой сборки 0.1.0 измерялся процесс из того же файла, который попал в ZIP и установщик. За 600 секунд получен 121 отсчёт. Процесс занял 1,078125 с CPU, максимальный замеренный частный рабочий набор составил 4,246 МиБ. Панель работала с пользовательскими параметрами во время обычной работы и параллельной сборки. Следующая плановая проверка обновлений была за пределами этого интервала. Стоимость самой проверки вынесена отдельно.
+| Build and activity | Duration | Private p95 | Total p95 | Commit p95 | CPU time | Machine CPU |
+|:--|--:|--:|--:|--:|--:|--:|
+| 0.1.3, live taskbar | 600 s | 6.89 MiB | 35.94 MiB | 9.32 MiB | 0.219 s | 0.0030% |
+| 0.1.3, same process later | 600 s | 5.10 MiB | 34.06 MiB | 9.44 MiB | 0.188 s | 0.0026% |
+| 0.1.2, live taskbar | 600 s | 6.02 MiB | 34.90 MiB | 8.02 MiB | 0.516 s | 0.0072% |
 
-Для предыдущего десятиминутного замера со статической средой MSVC получен 121 отсчёт. Панель работала с приостановленным Spotify, двумя источниками AI и включённой проверкой выпуска. На основной процесс пришлось 0,890625 с CPU. Максимальный из замеренных частных рабочих наборов составил 4,121 МиБ. Оба замера MSVC сделаны до замены локальных путей при сборке. Продолжительность и активность различались. Приписывать разницу в потреблении самой компоновке по этим данным нельзя.
+The two 0.1.3 runs used the same resident process on a PC with 12 logical processors and two 1080p displays at 100% scale. The controls were on the primary taskbar. Animation was enabled. The music filter selected Spotify. The browser adapter and mixer were off. Device connectivity, artwork, open windows and Windows memory management all affect the result.
 
-За получасовой тест получен 361 отсчёт. Основной процесс занял 2,703125 с CPU, максимальный из замеренных частных рабочих наборов составил 4,305 МиБ. [Три автоматические проверки обновлений](../measurements/update-interval.txt) начались с интервалами ровно по 1 800 с. Между второй и третьей программа несколько раз перезапускалась. Расписание сохранилось. Это наблюдение на одной машине без сна. При сне и высокой загрузке возможна задержка.
+## Playback on two screens
 
-В режиме `attached` измерялся работающий процесс с пользовательскими параметрами и разрешёнными фоновыми проверками. В изолированных профилях `idle` и `microphone` использовались настоящие датчики и приостановленная медиасессия, два источника квот, без запуска внешних команд. За 600 секунд экономичный профиль не отрисовал ни одного кадра анимации. Короткие тесты дают ориентир цены отдельных операций. Среды демо и реальной сессии имеют разный состав, вычитать одну из другой для оценки стоимости функции нельзя.
+The `dual-play` scenario shows a simulated track, battery outlines and AI readings on both taskbars. In a separate 45-second measurement, p95 was 3.91 MiB private, 20.29 MiB total and 5.61 MiB committed. The process CPU counter did not advance between samples. The animation ran throughout, so this cannot establish zero CPU use. This scenario uses sample data and excludes live device queries and client commands.
 
-## Короткоживущие процессы
+## Optional browser adapter
 
-| Операция | Время | CPU помощника | Пик частного набора помощника | Пик внешнего клиента |
-|---|---:|---:|---:|---:|
-| [Проверка обновлений](../measurements/updater-cost.txt) | 838 мс | 15,625 мс | 2,082 МиБ | — |
-| [Codex](../measurements/codex-cost.txt) | 1 019 мс | 15,625 мс | 0,684 МиБ | 20,359 МиБ |
-| [Antigravity](../measurements/antigravity-cost.txt) | 2 597 мс | 0 мс по счётчику | 0,676 МиБ | 88,320 МиБ |
+A standalone Rust test measured the listener and a simulated local player. The test process used 0.66 MiB of private working set at p95 while listening and 0.85 MiB during simulated playback, including the test client. Each interval lasted 45 seconds. The 52 routine position updates triggered no additional player notifications. This test excludes the browser, extension and main Barlets window.
 
-Это максимумы отдельных запусков по более частым отсчётам. Для проверки обновлений GitHub вернул отсутствие доступного выпуска закрытого репозитория. Время загрузки полного установщика сюда не входит. Внешние клиенты AI потратили дополнительно 250 и 578,125 мс CPU соответственно. Их пики превышают 7 МиБ. У клиента есть вариант без автоматических запусков через ручное обновление или поддерживаемый [statusLine](providers.md). Тест сети проводится исключительно по явной команде.
+## Temporary work
 
-[Эксперимент с эквалайзером](../measurements/eq-dsp.txt) измеряет только арифметику обработки синтетического сигнала. Он не включает драйвер, чтение реального звука или перенаправление приложений. Подробности в [заметке о звуке](audio.md).
+Client commands have their own process costs. In earlier individual runs on this PC, Codex peaked at 20.36 MiB of private working set and Antigravity at 88.32 MiB. Both exited after refreshing the quota. These peaks are outside the resident figures above. Use manual refresh or a supported [status line](providers.md) to avoid scheduled client launches.
 
-## Установщик
+The [Cloudflare speed test](https://github.com/cloudflare/speedtest) starts only on request. The Rust helper transfers synthetic data. Quick and extended runs budget up to 12 MB and 40 MB of payload respectively, before network overhead. A bounded retry can use the remaining budget. The helper has 42 seconds and the parent enforces a 46-second limit.
 
-При сравнении одинаковых 6 847 344 байт содержимого сжатие DEFLATE уменьшило установщик с 8 791 552 до 4 471 808 байт. Медиана семи извлечений выросла с [58,886 мс](../measurements/stage-raw.txt) до [80,346 мс](../measurements/stage-deflate.txt), максимальный рабочий набор тестового процесса снизился с 11,08 до 7,01 МиБ. Для итогового пакета с 7 516 016 байт содержимого [медиана составила 66,624 мс](../measurements/stage-final.txt). Диапазон семи замеров во время параллельной компиляции — от 64,138 до 312,839 мс. Все эти цифры относятся к распаковке с проверкой файлов. Подготовка ярлыков и запуск самого Barlets в это время не входят.
+The taskbar shows the last successful measurement. The history keeps up to 512 successful tests in `%LOCALAPPDATA%\Barlets\speed.json`. An interrupted run leaves the previous result intact. Latency and jitter describe HTTP requests. Short transfer tests can differ from [the full browser test](https://speed.cloudflare.com/).
 
-Для локального пакета 0.1.0 со статической средой MSVC и заменой путей размер мастера составил 4 942 848 байт (4,71 МиБ), архива — 2 731 443 байта (2,60 МиБ). В предыдущей сборке с динамической средой файлы занимали 4 496 384 и 2 450 231 байт соответственно.
+## Repeat a measurement
 
-## Повторение
-
-После сборки с `tools/package.ps1` используйте PowerShell 7 в корне репозитория. Для измерения работающей панели укажите PID текущего экземпляра. Утилита не завершает присоединённый процесс. Изолированные профили создают временную копию окна и завершают её сами.
+With a single Barlets instance running, execute the following from the project root.
 
 ```powershell
 cargo build --locked --release --bin measure
 $barlets = Get-Process -Name barlets
-& ./target/release/measure.exe attached 600 $barlets.Id > attached.csv 2> attached.txt
-& ./target/release/measure.exe idle 600 > idle.csv 2> idle.txt
-& ./target/release/measure.exe animation 45 > animation.csv 2> animation.txt
-& ./target/release/barlets-feed.exe --profile codex
-cargo test --manifest-path delivery/Cargo.toml --release --locked --features bundle --bin barlets-setup measure_stage -- --ignored --nocapture
+./target/release/measure.exe attached 600 $barlets.Id
 ```
 
-Команда профиля AI вызывает установленный официальный клиент. Утилита `measure update` ожидает `barlets-update.exe` рядом с собой и выполняет один сетевой запрос проверки. Между измерениями дождитесь завершения тестовой копии. Для прямого сравнения со сторонней программой последний необязательный аргумент профиля `idle` — PID процесса сравнения.
+The tool writes samples to standard output and a summary to standard error. Attached mode leaves the monitored process running.

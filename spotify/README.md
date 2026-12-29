@@ -1,34 +1,25 @@
-# Spotify в Barlets
+[Barlets](../README.md) / [Music](../docs/music.md) / Spotify
 
-Выбор источника и кнопки назад, пауза, вперёд и перемотка работают через Windows. Для этого не нужно создавать приложение Spotify. Набор кнопок зависит от доступных команд выбранной медиасессии. Звезда доступна для трека Spotify с названием и исполнителем. В минимальном режиме и при выборе одной кнопки откройте карточку плеера.
+# Favorites in Spotify
 
-## Без регистрации приложения
+The star belongs to a Spotify desktop session. Browser playback has the usual media controls. Sign in to Spotify itself before using favorites.
 
-По умолчанию одно нажатие звезды отправляет [сочетание Spotify для Windows](https://support.spotify.com/us/article/keyboard-shortcuts/) **Alt + Shift + B**. Окно настольного клиента выйдет на передний план. У уже сохранённого трека повторное действие **снимет отметку**. Spotify не подтверждает результат локальной команды, поэтому звезда не загорается как при подтверждённом добавлении через API. Режим работает и без `barlets-spotify.exe`.
+## Desktop button
 
-Чтобы настроить команду, нажмите правой кнопкой на виджет, затем выберите кнопку напротив «Избранное Spotify».
+The default path needs no additional login. Barlets checks the title and artists in the playback bar against the selected Windows session. It uses [Windows UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementinginvoke) to activate a single explicit **Add to Liked Songs** or **Remove from Liked Songs** button.
 
-- Нажмите на комбинацию и введите свою. Поддерживаются Ctrl или Alt, необязательный Shift и буква или цифра. Русские буквы сопоставляются с физическими клавишами QWERTY. Esc отменяет запись. Регистрации общесистемных горячих клавиш нет.
-- «Вставить» принимает одну комбинацию из буфера обмена, например `Ctrl + Alt + P`. Вставка текста не исполняет команду. Сценарии, клавиши Windows и сочетания закрытия окна не поддерживаются.
-- «Найти» однократно запрашивает [AcceleratorKey](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-get_currentacceleratorkey) и подсказку известной кнопки избранного в окне Spotify. Распознаются некоторые русские и английские названия. Многие версии Spotify и сторонние переназначения не публикуют эту информацию. Если поиск не дал результата, настройка остаётся прежней.
-- «Сбросить» возвращает стандартную команду. Перед применением проверяйте назначение в Spotify, особенно если используете стороннее переназначение. Команда «Переключить отметку в Spotify» выполняет действие сразу.
+Barlets checks the resulting state for a short time. Some client versions expose only a generic playlist menu after saving. Without an explicit status Barlets shows that the change is unconfirmed and leaves the library alone. A changed track cancels pending feedback.
 
-Barlets проверяет сессию, приложение, активное окно и состояние клавиш. Команда отменяется при неоднозначном выборе окна, смене трека, смене активного окна или недоступном приложении. Если клиент скрыт в трее, сначала откройте его окно. Двойной щелчок защищён от повтора в течение 750 мс. Для Spotify Web в браузере кнопка скрыта.
+## Keyboard shortcut
 
-## Только добавлять
+The alternative uses [Spotify's Windows shortcut](https://support.spotify.com/us/article/keyboard-shortcuts/) or your own combination. **Find** looks for a shortcut on the favorite control in the current playback bar. If Spotify exposes none, or the hints disagree, enter your binding manually. The client window needs to be available and may come to the foreground.
 
-Для этого режима требуется личное приложение Spotify или сборка с разрешённым публичным идентификатором приложения. Учитывайте [режимы доступа Spotify](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers) и [правила платформы](https://developer.spotify.com/policy). Проверяйте доступность личного приложения и условия тарифа в кабинете перед подключением. Публичный выпуск с такой интеграцией требует отдельной проверки.
+## Optional account connection
 
-1. В настройках плеера нажмите кнопку напротив «Избранное Spotify». На экране подключения нажмите «Кабинет Spotify». В [Dashboard](https://developer.spotify.com/dashboard) создайте или выберите приложение с доступом к Web API.
-2. Кнопкой «Копировать URI» скопируйте `http://127.0.0.1:8000/callback` и добавьте его в Redirect URIs. Сохраните изменения. Используйте IP, включая путь и порт. Spotify [разрешает динамический порт для PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/redirect_uri) при неизменном пути.
-3. Скопируйте **Client ID**. Нужен публичный идентификатор из 32 шестнадцатеричных символов. Секрет приложения нигде вводить не нужно. Нажмите «Вставить Client ID и войти». Идентификатор считывается из буфера обмена только при этом действии.
-4. Подтвердите доступ в открывшемся браузере. Для входа используется Authorization Code с PKCE и одноразовым состоянием. Возврат принимается только на IPv4 loopback в течение трёх минут. При наличии `BARLETS_SPOTIFY_CLIENT_ID` во время сборки основного приложения шаг ввода идентификатора пропускается.
-5. После успешного входа активируется «Только добавлять». Можно вернуться к варианту «Горячая клавиша» без выхода. Нажмите звезду на нужном треке. На успешное добавление указывает сообщение в карточке. Повторный запрос сохранения не снимает отметку. При смене трека подтверждённый локальный статус сбрасывается.
+Use this route for add-only behavior. The account flow runs in a separate Rust helper.
 
-Используются `user-read-currently-playing` для [получения текущего трека](https://developer.spotify.com/personal/documentation/web-api/reference/get-the-users-currently-playing-track) и `user-library-modify` для [добавления в библиотеку](https://developer.spotify.com/personal/documentation/web-api/reference/save-library-items). URI берётся только из текущего официального ответа Spotify. Windows и Spotify должны вернуть совпадающие название и исполнителей. Локальные файлы, подкасты, реклама и несовпадающие записи пропускаются. Код 204 при чтении означает отсутствие текущего трека. Успешная запись может не содержать тела ответа. При ограничении запросов нет автоматических повторов.
+1. Create a Spotify application in the [developer dashboard](https://developer.spotify.com/dashboard) and register `http://127.0.0.1:8000/callback` exactly.
+2. Enter the public client ID in the Spotify settings in Barlets. A distributor can supply a public ID at build time through `BARLETS_SPOTIFY_CLIENT_ID`. Never enter an application secret.
+3. Approve access in the browser. The helper uses PKCE and a one-time state value. It stores the authorization under the current Windows user's DPAPI protection.
 
-Доступ хранится в `%LOCALAPPDATA%\Barlets\spotify.dpapi` под защитой DPAPI текущего пользователя Windows. Приложение обращается к Spotify только по запросу пользователя через короткоживущий `barlets-spotify.exe`. Токены не передаются в аргументах. Отключение в настройках удаляет локальное разрешение. Для отзыва разрешения на стороне Spotify используйте [управление приложениями](https://www.spotify.com/account/apps/).
-
-## Проверка без входа
-
-В каталоге `spotify` можно запустить `cargo test --locked`. Тесты проверяют в том числе локальный возврат из браузера, синтетическую запись DPAPI, сопоставление исполнителей, отклонение неверного типа записи и обработку отказов. Они не добавляют треки. Для проверки реальной записи нужно осознанное действие владельца аккаунта.
+The helper requests `user-read-currently-playing` to [match the playing track](https://developer.spotify.com/personal/documentation/web-api/reference/get-the-users-currently-playing-track) and `user-library-modify` to [save it](https://developer.spotify.com/personal/documentation/web-api/reference/save-library-items). It skips mismatched tracks, local files, ads and podcasts. It does not remove existing items.

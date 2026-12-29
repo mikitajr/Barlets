@@ -16,9 +16,13 @@ fn run(args: &[String]) -> Result<()> {
     match args {
         [] => wizard::show(Job::Install(b)),
         [cmd] if cmd == "--verify-payload" => barlets_delivery::embedded::verify_payload(),
-        [cmd, raw] if matches!(cmd.as_str(), "--update" | "--update-idle") => {
+        [cmd, raw] if matches!(cmd.as_str(), "--portable-update" | "--portable-auto") => {
             let current = Version::parse(raw).ok_or(Error::Invalid)?;
-            let mut sys = Windows::updater(cmd == "--update-idle");
+            desktop::update_portable(b, current, cmd == "--portable-auto")
+        }
+        [cmd, raw] if matches!(cmd.as_str(), "--update" | "--update-idle" | "--update-auto") => {
+            let current = Version::parse(raw).ok_or(Error::Invalid)?;
+            let mut sys = Windows::updater(cmd != "--update");
             transaction::install(&shell::tree()?, &mut sys, b, Request::Update(current)).map(|_| ())
         }
         _ => Err(Error::Invalid),

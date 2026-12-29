@@ -1,4 +1,7 @@
-use crate::model::{Filter, Kind};
+use crate::{
+    model::{Filter, Kind},
+    music::{self, Policy, Source, Sources},
+};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Track {
@@ -28,6 +31,18 @@ pub struct Selection {
     artist: String,
 }
 impl Selection {
+    /// UIA exposes the title followed by the artist links in the player region.
+    /// Require both fields, preserving order and punctuation. Never accept a
+    /// prefix of a long title or an album version with the same artist.
+    pub fn matches_links(&self, links: &[String]) -> bool {
+        let Some((title, artists)) = links.split_first() else {
+            return false;
+        };
+        let same = |full: &str, shown: &str| {
+            full.chars().count() < 160 && !shown.is_empty() && clean(full) == shown
+        };
+        !artists.is_empty() && same(title, &self.title) && same(&artists.join(", "), &self.artist)
+    }
     pub fn matches(&self, track: &Track) -> bool {
         track.can_select() && self.title == track.title && self.artist == track.artist
     }
@@ -289,6 +304,7 @@ pub struct Watch {
     current: i64,
     notify: Notify,
     items: Vec<Watched>,
+    seen: Sources,
     active: Option<Session>,
     last: Track,
     _runtime: Runtime,
@@ -321,20 +337,39 @@ impl Watch {
             current,
             notify,
             items: Vec::new(),
+            seen: Default::default(),
             active: None,
             last: Track::default(),
             _runtime: runtime,
         })
     }
-    fn select(&mut self, filter: Filter) -> Result<(Option<Session>, Track)> {
+    pub fn sources(&self) -> Sources {
+        self.seen
+    }
+    fn select(&mut self, filter: Policy) -> Result<(Option<Session>, Track)> {
+        self.seen = Sources::default();
         let list = self.mgr.GetSessions()?;
         let current = self.mgr.GetCurrentSession().ok();
         let mut old = std::mem::take(&mut self.items);
         let mut choices = Vec::new();
+        let mut inactive = Vec::new();
         for index in 0..list.Size()?.min(128) {
             let Ok(session) = list.GetAt(index) else {
                 continue;
             };
+            let Some(player) = session
+                .SourceAppUserModelId()
+                .ok()
+                .and_then(|id| music::native(&id.to_string_lossy()))
+            else {
+                // In particular, never infer a website from a browser name.
+                continue;
+            };
+            let source = Source::app(player);
+            self.seen.include(source);
+            if !filter.allows(source) {
+                continue;
+            }
             let Ok(info) = session.GetPlaybackInfo() else {
                 continue;
             };
@@ -345,6 +380,17 @@ impl Watch {
             } else {
                 continue;
             };
+            // A player can switch from a movie to a song without replacing its
+            // Windows session. Keep its change subscription, never its metadata.
+            if player.video_capable()
+                && info
+                    .PlaybackType()
+                    .and_then(|t| t.Value())
+                    .is_ok_and(|t| t == windows::Media::MediaPlaybackType::Video)
+            {
+                inactive.push(item);
+                continue;
+            }
             choices.push(Candidate {
                 kind: item.kind,
                 playing: info.PlaybackStatus()? == Status::Playing,
@@ -352,7 +398,8 @@ impl Watch {
             });
             self.items.push(item);
         }
-        let Some(i) = choose(filter, &choices) else {
+        self.items.append(&mut inactive);
+        let Some(i) = choose(Filter::All, &choices) else {
             return Ok((None, Track::default()));
         };
         let selected = &self.items[i];
@@ -390,8 +437,8 @@ impl Watch {
             },
         ))
     }
-    pub fn refresh(&mut self, filter: Filter) -> Result<Track> {
-        let (active, mut track) = self.select(filter)?;
+    pub fn refresh(&mut self, filter: impl Into<Policy>) -> Result<Track> {
+        let (active, mut track) = self.select(filter.into())?;
         track.revision = self.last.revision;
         if active != self.active || track != self.last {
             track.revision = track.revision.wrapping_add(1);
@@ -399,6 +446,9 @@ impl Watch {
         self.active = active;
         self.last = track.clone();
         Ok(track)
+    }
+    pub fn stop_position(&mut self) {
+        self.unbind_position();
     }
     fn unbind_position(&mut self) {
         if let Some((old, token)) = self.progress.take() {
@@ -422,7 +472,7 @@ impl Watch {
     pub fn timeline(&self) -> Option<Timeline> {
         Timeline::for_session(self.active.as_ref()?)
     }
-    pub fn control(&mut self, filter: Filter, revision: u64, action: Transport) -> Result<bool> {
+    pub fn control(&mut self, filter: Policy, revision: u64, action: Transport) -> Result<bool> {
         if !self.refresh(filter)?.allows(revision, action) {
             return Ok(false);
         }
@@ -514,8 +564,8 @@ fn art_size(w: u32, h: u32, bytes: u64) -> bool {
         && (1..=5 * 1024 * 1024).contains(&bytes)
 }
 fn source_name(id: &str, kind: Kind) -> &'static str {
-    if kind == Kind::Spotify {
-        return "Spotify";
+    if let Some(player) = music::native(id) {
+        return player.name();
     }
     let key = id
         .rsplit(['\\', '/'])
@@ -546,16 +596,50 @@ fn source_name(id: &str, kind: Kind) -> &'static str {
 fn art(
     props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties,
 ) -> Result<Option<Vec<u8>>> {
-    use windows::Graphics::Imaging::{
-        BitmapAlphaMode, BitmapBounds, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat,
-        BitmapTransform, ColorManagementMode, ExifOrientationMode,
-    };
     let stream = props.Thumbnail()?.OpenReadAsync()?.join()?;
     let size = stream.Size()?;
     if size == 0 || size > 5 * 1024 * 1024 {
         return Ok(None);
     }
-    let decoder = BitmapDecoder::CreateAsync(&stream)?.join()?;
+    decode_cover(
+        windows::Graphics::Imaging::BitmapDecoder::CreateAsync(&stream)?.join()?,
+        size,
+    )
+}
+pub(crate) fn web_art(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
+    use windows::Graphics::Imaging::BitmapDecoder;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
+    if bytes.len() < 24
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || &bytes[12..16] != b"IHDR"
+        || !art_size(
+            u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
+            u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
+            bytes.len() as u64,
+        )
+    {
+        return Ok(None);
+    }
+    let _runtime = Runtime::new()?;
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(bytes)?;
+    writer.StoreAsync()?.join()?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
+    decode_cover(
+        BitmapDecoder::CreateWithIdAsync(BitmapDecoder::PngDecoderId()?, &stream)?.join()?,
+        bytes.len() as u64,
+    )
+}
+fn decode_cover(
+    decoder: windows::Graphics::Imaging::BitmapDecoder,
+    size: u64,
+) -> Result<Option<Vec<u8>>> {
+    use windows::Graphics::Imaging::{
+        BitmapAlphaMode, BitmapBounds, BitmapInterpolationMode, BitmapPixelFormat, BitmapTransform,
+        ColorManagementMode, ExifOrientationMode,
+    };
     let w = decoder.PixelWidth()?;
     let h = decoder.PixelHeight()?;
     if !art_size(w, h, size) || w.max(h) > 4 * w.min(h) {

@@ -1,9 +1,10 @@
 //! Blocking sources and explicit imports, never run in a window callback.
+mod browser;
 mod mixer;
 use barlets::{
     devices::{DeviceBook, History, Sample, poll_devices},
     media::{Selection, Timeline, Track, Transport, Watch},
-    model::Filter,
+    music::{self, Policy, web::Link},
 };
 pub use mixer::Mixer;
 use std::{
@@ -31,13 +32,23 @@ pub enum Update {
     ),
     Speed(barlets::speed::Event),
     Mixer(usize, u64, barlets::mixer::Snapshot, bool),
+    Outputs(
+        usize,
+        u64,
+        barlets::mixer::Outputs,
+        Option<barlets::mixer::SwitchResult>,
+    ),
     Music(MediaBinding, Track, Option<Timeline>),
+    Players(MediaBinding, music::Sources, Link),
+    Inventory(music::Inventory),
+    WebFailure(MediaBinding, u64),
     Progress(MediaBinding, u64, Option<Timeline>),
     Message(&'static str),
     Refreshed(bool),
     Release(crate::updater::Task, barlets::updates::Reply),
     Discovered(Vec<&'static str>, [bool; 2]),
     Favorite(Selection, Option<i32>),
+    DesktopFavorite(crate::spotify::local::Reply),
     SpotifyAccount(bool, Option<i32>),
     DetectedShortcut(usize, Option<barlets::shortcut::Chord>),
     Shortcut(MediaBinding, u64, bool),
@@ -55,6 +66,14 @@ impl Relay {
     pub(super) fn post(&self, event: Update) -> bool {
         // Only a wake-up crosses the window boundary. No memory address is sent to Win32.
         self.tx.send(event).is_ok() && unsafe { PostMessageW(self.hwnd as _, WAKE, 0, 0) != 0 }
+    }
+    pub fn discover_players(&self) {
+        let relay = self.clone();
+        let _ = thread::Builder::new()
+            .name("music-list".into())
+            .spawn(move || {
+                relay.post(Update::Inventory(music::detect()));
+            });
     }
     pub fn detect_spotify_key(&self, epoch: usize) {
         let relay = self.clone();
@@ -83,6 +102,26 @@ impl Relay {
             });
             relay.post(Update::SpotifyAccount(login, code));
         });
+    }
+    pub fn desktop_favorite(&self, request: crate::spotify::local::Request) {
+        let relay = self.clone();
+        let id = request.id;
+        let revision = request.revision;
+        let task = request.task;
+        if thread::Builder::new()
+            .name("spotify-button".into())
+            .spawn(move || {
+                relay.post(Update::DesktopFavorite(crate::spotify::local::run(request)));
+            })
+            .is_err()
+        {
+            self.post(Update::DesktopFavorite(crate::spotify::local::Reply {
+                id,
+                revision,
+                task,
+                outcome: crate::spotify::local::Outcome::Unavailable,
+            }));
+        }
     }
     pub fn favorite(&self, request: Selection) {
         let relay = self.clone();
@@ -146,11 +185,12 @@ fn save_song(request: &Selection) -> Option<i32> {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaBinding {
-    filter: Filter,
+    filter: Policy,
     epoch: u64,
 }
 impl MediaBinding {
-    fn new(filter: Filter) -> Self {
+    fn new(filter: impl Into<Policy>) -> Self {
+        let filter = filter.into();
         use std::sync::atomic::AtomicU64;
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
@@ -158,7 +198,8 @@ impl MediaBinding {
             epoch: NEXT.fetch_add(1, Ordering::Relaxed),
         }
     }
-    fn select(&mut self, filter: Filter) -> bool {
+    fn select(&mut self, filter: impl Into<Policy>) -> bool {
+        let filter = filter.into();
         if self.filter == filter {
             return false;
         }
@@ -182,7 +223,23 @@ fn announce(
     *previous = Some((binding, track.clone()));
     true
 }
+fn select_site(native: &Track, web: &Track, was_site: bool) -> bool {
+    // Keep a paused web track selectable if the desktop app was already idle.
+    native.source.is_none() || (!native.playing && (web.playing || was_site))
+}
+fn correct_browser_time(before: Option<Timeline>, next: Option<Timeline>, playing: bool) -> bool {
+    match (before, next) {
+        (Some(a), Some(b)) => {
+            a.total_ms != b.total_ms
+                || a.seek != b.seek
+                || a.elapsed(b.updated_ms, playing).abs_diff(b.at_ms)
+                    > if playing { 1250 } else { 0 }
+        }
+        _ => before != next,
+    }
+}
 enum MediaCommand {
+    Web,
     Position,
     Changed,
     Filter(MediaBinding),
@@ -195,11 +252,22 @@ pub struct Media {
     cmd: Sender<MediaCommand>,
 }
 impl Media {
-    pub fn start(out: Relay, initial: Filter) -> Self {
+    pub fn start(out: Relay, initial: Policy) -> Self {
+        Self::spawn(out, initial, music::web::PORT, |notify| {
+            Watch::new(notify).ok()
+        })
+    }
+    fn spawn(
+        out: Relay,
+        initial: Policy,
+        port: u16,
+        open: fn(Arc<dyn Fn() + Send + Sync>) -> Option<Watch>,
+    ) -> Self {
         let binding = MediaBinding::new(initial);
         let (cmd, rx) = mpsc::channel();
         let signal = cmd.clone();
         let progress = cmd.clone();
+        let web_signal = cmd.clone();
         thread::spawn(move || {
             let queued = Arc::new(AtomicBool::new(false));
             let pending = queued.clone();
@@ -208,10 +276,10 @@ impl Media {
                     let _ = signal.send(MediaCommand::Changed);
                 }
             });
-            let Ok(mut watch) = Watch::new(callback) else {
+            let mut watch = open(callback.clone());
+            if watch.is_none() {
                 out.post(Update::Message("Нет доступа к медиасессиям"));
-                return;
-            };
+            }
             let moving = Arc::new(AtomicBool::new(false));
             let queue = moving.clone();
             let position = Arc::new(move || {
@@ -219,15 +287,97 @@ impl Media {
                     let _ = progress.send(MediaCommand::Position);
                 }
             });
+            let browser_pending = Arc::new(AtomicBool::new(false));
+            let queue = browser_pending.clone();
+            let browser_changed: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+                if !queue.swap(true, Ordering::Relaxed) {
+                    let _ = web_signal.send(MediaCommand::Web);
+                }
+            });
+            let mut web: Option<browser::Bridge> = None;
+            let mut was_on = false;
             let mut key = binding;
             let mut previous = None;
+            let mut devices = None;
+            let mut refresh = true;
+            let mut native = Track::default();
+            let mut old_line: Option<Timeline> = None;
             'sessions: loop {
                 let filter = key.filter;
-                let track = watch.refresh(filter).unwrap_or_default();
+                if was_on != filter.browser {
+                    was_on = filter.browser;
+                    web = if was_on {
+                        browser::Bridge::create(port, browser_changed.clone())
+                    } else {
+                        None
+                    };
+                }
+                if refresh {
+                    native = watch
+                        .as_mut()
+                        .and_then(|w| w.refresh(filter).ok())
+                        .unwrap_or_default();
+                }
+                refresh = false;
+                let state = web.as_ref().map_or_else(
+                    || browser::Snapshot {
+                        link: if filter.browser {
+                            Link::Busy
+                        } else {
+                            Link::Off
+                        },
+                        ..Default::default()
+                    },
+                    |w| w.view(filter),
+                );
+                let sources = (
+                    key,
+                    watch
+                        .as_ref()
+                        .map(Watch::sources)
+                        .unwrap_or_default()
+                        .merge(state.sources),
+                    state.link,
+                );
+                if devices != Some(sources) {
+                    devices = Some(sources);
+                    if !out.post(Update::Players(key, sources.1, sources.2)) {
+                        break;
+                    }
+                }
+                let was_site = previous
+                    .as_ref()
+                    .is_some_and(|(k, t): &(MediaBinding, Track)| {
+                        *k == key && music::web::is_web(t.revision)
+                    });
+                let song = state
+                    .song
+                    .filter(|(t, _)| select_site(&native, t, was_site));
+                let site = song.is_some();
+                let (track, position_web) = song.unwrap_or_else(|| (native.clone(), None));
                 let revision = track.revision;
+                if site && state.failed == Some(revision) {
+                    out.post(Update::WebFailure(key, revision));
+                }
                 if announce(&mut previous, key, &track) {
-                    watch.watch_position(position.clone());
-                    if !out.post(Update::Music(key, track, watch.timeline())) {
+                    let line = if site {
+                        if let Some(w) = &mut watch {
+                            w.stop_position();
+                        }
+                        position_web
+                    } else {
+                        watch.as_mut().and_then(|w| {
+                            w.watch_position(position.clone());
+                            w.timeline()
+                        })
+                    };
+                    old_line = line;
+                    if !out.post(Update::Music(key, track, line)) {
+                        break;
+                    }
+                } else if site && correct_browser_time(old_line, position_web, track.playing) {
+                    old_line = position_web;
+                    if !out.post(Update::Progress(key, revision, position_web)) {
                         break;
                     }
                 }
@@ -235,7 +385,13 @@ impl Media {
                     match rx.recv() {
                         Ok(MediaCommand::Position) => {
                             moving.store(false, Ordering::Relaxed);
-                            if !out.post(Update::Progress(key, revision, watch.timeline())) {
+                            if !site
+                                && !out.post(Update::Progress(
+                                    key,
+                                    revision,
+                                    watch.as_ref().and_then(Watch::timeline),
+                                ))
+                            {
                                 break 'sessions;
                             }
                         }
@@ -244,21 +400,51 @@ impl Media {
                 };
                 match next {
                     Ok(MediaCommand::Position) => unreachable!(),
-                    Ok(MediaCommand::Changed) => queued.store(false, Ordering::Relaxed),
-                    Ok(MediaCommand::ConfirmSpotify(revision)) => {
-                        let matches = watch
-                            .refresh(filter)
-                            .is_ok_and(|t| t.revision == revision && t.can_select());
-                        out.post(Update::Shortcut(key, revision, matches));
+                    Ok(MediaCommand::Web) => {
+                        browser_pending.store(false, Ordering::Relaxed);
                     }
-                    Ok(MediaCommand::Control(revision, action)) => {
-                        if !watch.control(filter, revision, action).unwrap_or(false) {
+                    Ok(MediaCommand::Changed) => {
+                        queued.store(false, Ordering::Relaxed);
+                        refresh = true;
+                    }
+                    Ok(MediaCommand::ConfirmSpotify(request)) => {
+                        let matches = !site
+                            && request == revision
+                            && watch
+                                .as_mut()
+                                .and_then(|w| w.refresh(filter).ok())
+                                .is_some_and(|t| t.revision == request && t.can_select());
+                        refresh = true;
+                        out.post(Update::Shortcut(key, request, matches));
+                    }
+                    Ok(MediaCommand::Control(request, action)) => {
+                        let sent = request == revision
+                            && if site {
+                                web.as_ref()
+                                    .is_some_and(|s| s.control(filter, request, action))
+                            } else {
+                                refresh = true;
+                                watch.as_mut().is_some_and(|w| {
+                                    w.control(filter, request, action).unwrap_or(false)
+                                })
+                            };
+                        if !sent {
                             out.post(Update::Message("Источник сменился или команда недоступна"));
-                        } else if matches!(action, Transport::Seek(_, _)) {
-                            out.post(Update::Progress(key, revision, watch.timeline()));
+                        } else if !site && matches!(action, Transport::Seek(_, _)) {
+                            out.post(Update::Progress(
+                                key,
+                                request,
+                                watch.as_ref().and_then(Watch::timeline),
+                            ));
                         }
                     }
-                    Ok(MediaCommand::Filter(next)) => key = next,
+                    Ok(MediaCommand::Filter(next)) => {
+                        key = next;
+                        refresh = true;
+                        if watch.is_none() {
+                            watch = open(callback.clone());
+                        }
+                    }
                     Ok(MediaCommand::Stop) | Err(_) => break,
                 }
             }
@@ -273,7 +459,7 @@ impl Media {
     pub fn control(&self, id: u64, a: Transport) {
         let _ = self.cmd.send(MediaCommand::Control(id, a));
     }
-    pub fn filter(&mut self, f: Filter) {
+    pub fn filter(&mut self, f: Policy) {
         if self.binding.select(f) {
             let _ = self.cmd.send(MediaCommand::Filter(self.binding));
         }
@@ -493,13 +679,15 @@ impl SpeedJob {
                 let updates = out.clone();
                 let reader = thread::spawn(move || {
                     let result = (|| {
-                        for line in BufReader::new(pipe.take(8192)).lines().take(32) {
+                        // At most 22 requests plus one byte-count signal per 180 ms
+                        // for 42 seconds. Bound malformed or runaway output as well.
+                        for line in BufReader::new(pipe.take(64 * 1024)).lines().take(512) {
                             let line = line.map_err(|_| Failure::Invalid)?;
                             match serde_json::from_str::<Event>(&line)
                                 .map_err(|_| Failure::Invalid)?
                             {
                                 Event::Finished(result) => return result,
-                                ev @ Event::Progress(_, _) => {
+                                ev => {
                                     if !updates.post(Update::Speed(ev)) {
                                         return Err(Failure::Cancelled);
                                     }
@@ -556,6 +744,48 @@ impl Drop for SpeedJob {
 mod tests {
     use super::*;
     use barlets::devices::LastReading;
+    use barlets::model::Filter;
+    #[test]
+    fn unavailable_windows_media_does_not_disable_browser_playback() {
+        let (out, rx) = Relay::channel(0);
+        let mut policy = Policy::from(Filter::All);
+        policy.browser = true;
+        let mut media = Media::spawn(out, policy, 0, |_| None);
+        let next = || loop {
+            match rx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Update::Players(key, _, link) => break (key, link),
+                Update::Message(_) | Update::Music(..) => {}
+                _ => panic!("unexpected update"),
+            }
+        };
+        assert_eq!(next(), (media.binding, Link::Listening));
+        media.filter(Filter::All.into());
+        assert_eq!(next(), (media.binding, Link::Off));
+        media.filter(policy);
+        assert_eq!(next(), (media.binding, Link::Listening));
+    }
+    #[test]
+    fn pausing_on_the_web_keeps_controls_on_the_song_that_was_playing() {
+        use barlets::model::Kind;
+        let mut desktop = Track {
+            source: Some(Kind::Spotify),
+            ..Default::default()
+        };
+        let mut site = Track {
+            source: Some(Kind::Browser),
+            playing: true,
+            ..Default::default()
+        };
+        assert!(select_site(&desktop, &site, false));
+        site.playing = false;
+        assert!(select_site(&desktop, &site, true));
+        assert!(!select_site(&desktop, &site, false));
+        desktop.playing = true;
+        assert!(!select_site(&desktop, &site, true));
+        site.playing = true;
+        assert!(!select_site(&desktop, &site, false));
+        assert!(select_site(&Track::default(), &site, false));
+    }
     #[test]
     fn changing_filter_republishes_unmodified_tracks_and_invalidates_old_replies() {
         let mut last = None;

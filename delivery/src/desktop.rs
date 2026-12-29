@@ -1,6 +1,8 @@
 //! Close a verified installed process, or an explicitly confirmed portable
 //! copy that matches the exact staged application. Other processes stay open.
 mod portable;
+#[cfg(all(test, feature = "bundle"))]
+mod rehearsal;
 use crate::{
     files::{Error, Options, Result, Slot, State, Tree},
     shell,
@@ -50,8 +52,8 @@ fn anchor(class: &str) -> Option<(HWND, u32)> {
         (pid != 0).then_some((window, pid))
     }
 }
-fn query(window: HWND, idle: bool) -> bool {
-    probe(window, usize::from(idle)) == 1
+fn query(window: HWND, automatic: bool) -> bool {
+    probe(window, usize::from(automatic)) == 1
 }
 fn probe(window: HWND, kind: usize) -> usize {
     let mut mapped = 0;
@@ -79,7 +81,7 @@ fn same_path(real: &Path, expected: &Path) -> bool {
         _ => false,
     }
 }
-pub(crate) fn stop_named(class: &str, expected: Option<&Path>, idle: bool) -> Result<bool> {
+pub(crate) fn stop_named(class: &str, expected: Option<&Path>, automatic: bool) -> Result<bool> {
     let Some((window, pid)) = anchor(class) else {
         return Ok(false);
     };
@@ -88,7 +90,7 @@ pub(crate) fn stop_named(class: &str, expected: Option<&Path>, idle: bool) -> Re
     if !same_path(&image, path) {
         return Err(Error::Conflict);
     }
-    if idle && !query(window, true) {
+    if automatic && !query(window, true) {
         return Err(Error::Cancelled);
     }
     stop_checked(class, window, pid, process)?;
@@ -161,14 +163,22 @@ pub(crate) fn process(tree: &Tree, slot: Slot) -> Result<Command> {
 }
 #[derive(Default)]
 pub struct Windows {
-    idle: bool,
+    automatic: bool,
+    portable_tree: bool,
     portable_pid: Option<u32>,
     paused: Option<Portable>,
 }
 impl Windows {
-    pub fn updater(idle: bool) -> Self {
+    pub fn updater(automatic: bool) -> Self {
         Self {
-            idle,
+            automatic,
+            ..Self::default()
+        }
+    }
+    fn portable(automatic: bool) -> Self {
+        Self {
+            portable_tree: true,
+            automatic,
             ..Self::default()
         }
     }
@@ -190,6 +200,16 @@ impl Windows {
 }
 impl System for Windows {
     fn preflight(&self, tree: &Tree, before: Option<State>, opts: Option<Options>) -> Result<()> {
+        if tree.portable() != self.portable_tree {
+            return Err(Error::Foreign);
+        }
+        if self.portable_tree {
+            return if opts == Some(Options::default()) && before.is_some() {
+                Ok(())
+            } else {
+                Err(Error::Invalid)
+            };
+        }
         shell::preflight(tree, before, opts)
     }
     fn configure(
@@ -198,6 +218,12 @@ impl System for Windows {
         before: Option<State>,
         after: Option<State>,
     ) -> Result<()> {
+        if tree.portable() != self.portable_tree {
+            return Err(Error::Foreign);
+        }
+        if self.portable_tree {
+            return Ok(());
+        }
         shell::configure(tree, before, after)
     }
     fn stop(&mut self, tree: &Tree, expected: Option<Slot>) -> Result<bool> {
@@ -214,12 +240,12 @@ impl System for Windows {
         let answer = stop_named(
             CLASS,
             expected.map(|s| tree.program(s)).as_deref(),
-            self.idle,
+            self.automatic,
         );
-        if self.idle && answer == Ok(false) {
+        if self.automatic && answer == Ok(false) {
             return Err(Error::Cancelled);
         }
-        self.idle = false;
+        self.automatic = false;
         answer
     }
     fn start(&mut self, tree: &Tree, slot: Slot) -> Result<()> {
@@ -251,13 +277,62 @@ fn forwarded(value: &str) -> bool {
             | "--quit"
     )
 }
+/// Resolve only the running member of a versioned portable archive. A flat
+/// developer directory, stale slot or unrelated executable never qualifies.
+pub(crate) fn portable_from(image: &Path, file: &str) -> Result<(Tree, State)> {
+    let base = image.ancestors().nth(3).ok_or(Error::Invalid)?;
+    let tree = Tree {
+        base: base.to_owned(),
+    };
+    if !tree.portable() {
+        return Err(Error::Foreign);
+    }
+    let state = tree.read()?.ok_or(Error::Invalid)?;
+    tree.check(state.active)?;
+    if state.options != Options::default() || !same_path(image, &tree.dir(state.active).join(file))
+    {
+        return Err(Error::Conflict);
+    }
+    Ok((tree, state))
+}
+/// No CLI argument chooses the ZIP location. Require the exact resident
+/// process and an active update handoff for that same version.
+pub fn update_portable(
+    payload: &crate::files::Bundle<'_>,
+    expected: barlets::updates::Version,
+    automatic: bool,
+) -> Result<()> {
+    let (window, pid) = anchor(CLASS).ok_or(Error::Cancelled)?;
+    let (_handle, image) = inspect(pid)?;
+    let (tree, state) = portable_from(&image, crate::files::MAIN)?;
+    if state.active.version != expected || probe(window, barlets::updates::PORTABLE_UPDATE) != 1 {
+        return Err(Error::Cancelled);
+    }
+    transaction::install(
+        &tree,
+        &mut Windows::portable(automatic),
+        payload,
+        transaction::Request::Update(expected),
+    )
+    .map(|_| ())
+}
 pub fn launch() -> Result<()> {
-    let tree = shell::tree()?;
-    if !same_path(&std::env::current_exe()?, &tree.launcher()) {
+    let exe = std::env::current_exe()?;
+    let local = Tree {
+        base: exe.parent().ok_or(Error::Invalid)?.to_owned(),
+    };
+    let portable = local.portable();
+    let tree = if portable { local } else { shell::tree()? };
+    if !same_path(&exe, &tree.launcher()) {
         return Err(Error::Invalid);
     }
     let _guard = tree.lock(false)?;
-    transaction::recover(&tree, &mut Windows::default())?;
+    let mut system = if portable {
+        Windows::portable(false)
+    } else {
+        Windows::default()
+    };
+    transaction::recover(&tree, &mut system)?;
     let state = tree.read()?.ok_or(Error::Invalid)?;
     let mut cmd = process(&tree, state.active)?;
     if let Some(value) = std::env::args().nth(1).filter(|v| forwarded(v)) {
@@ -281,6 +356,59 @@ pub fn report(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn portable_paths_require_the_active_slot_and_skip_shell_configuration() {
+        use crate::files::{
+            self,
+            tests::{Temp, bundle},
+        };
+        let temp = Temp::new();
+        let tree = &temp.0;
+        let _guard = tree.lock(true).unwrap();
+        fs::write(tree.base.join(".barlets"), barlets::updates::PORTABLE_OWNER).unwrap();
+        let active = tree.stage(&bundle("1.0.0")).unwrap();
+        let stale = tree.stage(&bundle("0.9.9")).unwrap();
+        let state = State {
+            schema: 1,
+            active,
+            previous: Some(stale),
+            options: Options::default(),
+            blocked: None,
+        };
+        tree.record(&state).unwrap();
+        tree.replace_entry_points(active).unwrap();
+        assert_eq!(
+            portable_from(&tree.program(active), files::MAIN).unwrap().1,
+            state
+        );
+        assert!(portable_from(&tree.program(stale), files::MAIN).is_err());
+        assert!(portable_from(&tree.program(active), files::UPDATER).is_err());
+        assert!(portable_from(&tree.launcher(), files::MAIN).is_err());
+        let mut portable = Windows::portable(true);
+        assert_eq!(
+            portable.preflight(tree, Some(state), Some(state.options)),
+            Ok(())
+        );
+        assert_eq!(portable.configure(tree, Some(state), Some(state)), Ok(()));
+        assert_eq!(
+            Windows::default().preflight(tree, Some(state), Some(state.options)),
+            Err(Error::Foreign)
+        );
+        assert_eq!(
+            portable.preflight(
+                tree,
+                Some(state),
+                Some(Options {
+                    startup: true,
+                    desktop: false
+                })
+            ),
+            Err(Error::Invalid)
+        );
+        tree.delete(stale).unwrap();
+        tree.delete(active).unwrap();
+        tree.clear().unwrap();
+    }
     #[test]
     fn launcher_does_not_forward_setup_or_unknown_arguments() {
         for flag in ["--battery", "--updates", "--settings", "--quit"] {

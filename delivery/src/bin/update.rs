@@ -8,8 +8,8 @@ use std::io::Write;
 fn dispatch(command: &str, value: Version) -> Reply {
     match command {
         "--check" => Reply::State(package::check(value)),
-        "--apply" | "--apply-idle" => {
-            package::apply(value, command == "--apply-idle").unwrap_or_else(Reply::State)
+        "--apply" | "--apply-idle" | "--apply-auto" => {
+            package::apply(value, command != "--apply").unwrap_or_else(Reply::State)
         }
         _ => Reply::State(Check::Failed),
     }

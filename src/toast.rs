@@ -14,6 +14,7 @@ pub(super) struct Toast {
     pub window: Option<Window>,
     started: Option<Instant>,
     down: Option<Action>,
+    pointer: Option<POINT>,
 }
 impl Host {
     pub(super) fn show_notice(&mut self, notice: Notice) {
@@ -29,6 +30,7 @@ impl Host {
         let animate = self.system_motion && !self.ui.cfg.eco;
         win.opacity(if animate { 1 } else { 255 });
         self.ui.notice = Some(notice);
+        self.toast.pointer = None;
         self.toast.started = Some(Instant::now());
         self.toast.down = None;
         self.place_notice();
@@ -48,13 +50,18 @@ impl Host {
             return;
         };
         let size = notice.size();
-        let screen = native::Taskbar::inspect()
-            .map(|b| b.bounds)
-            .unwrap_or_default();
-        let (monitor, dpi) = native::monitor(POINT {
-            x: (screen.left + screen.right) / 2,
-            y: (screen.top + screen.bottom) / 2,
-        });
+        use barlets::screens::NoticeScreen;
+        let point = match self.ui.cfg.screens.notice {
+            NoticeScreen::Cursor => *self.toast.pointer.get_or_insert_with(native::cursor),
+            destination => {
+                self.toast.pointer = None;
+                let second =
+                    destination == NoticeScreen::Secondary && self.desktop.displays[1].connected();
+                let (x, y) = self.desktop.displays[usize::from(second)].midpoint();
+                POINT { x, y }
+            }
+        };
+        let (monitor, dpi) = native::monitor(point);
         let a = monitor.rcWork;
         let (x, y) = self.ui.cfg.corner.origin(
             (a.left, a.top, a.right, a.bottom),

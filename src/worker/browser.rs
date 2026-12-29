@@ -1,0 +1,451 @@
+//! Optional WebNowPlaying v3 adapter. One local origin, one connected client.
+//! The socket and command event block in the same Windows wait. This thread
+//! exists only while the user has enabled music sites and the player.
+use barlets::{
+    media::{Timeline, Track, Transport},
+    music::{
+        Policy, Sources,
+        web::{Link, Session},
+    },
+};
+use std::{
+    io::ErrorKind,
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    os::windows::io::AsRawSocket,
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, SyncSender, TryRecvError},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+use tungstenite::{
+    Message, WebSocket, accept_hdr_with_config,
+    handshake::server::{Request, Response},
+    protocol::WebSocketConfig,
+};
+use windows_sys::Win32::{
+    Networking::WinSock::*,
+    System::Threading::{INFINITE, WaitForMultipleObjects},
+};
+const ORIGIN: &str = "chrome-extension://jfakgfcdgpghbbefmdfjkbdlibjgnbli";
+type Notify = Arc<dyn Fn() + Send + Sync>;
+struct Event(WSAEVENT);
+impl Event {
+    fn new() -> Option<Self> {
+        // Created only after TcpListener initialized Winsock for this process.
+        let e = unsafe { WSACreateEvent() };
+        (e != 0).then_some(Self(e))
+    }
+    fn observe(&self, stream: &impl AsRawSocket, flags: u32) -> bool {
+        unsafe { WSAEventSelect(stream.as_raw_socket() as usize, self.0, flags as i32) == 0 }
+    }
+    fn flags(&self, stream: &impl AsRawSocket) -> Option<u32> {
+        let mut events = WSANETWORKEVENTS::default();
+        (unsafe { WSAEnumNetworkEvents(stream.as_raw_socket() as usize, self.0, &mut events) } == 0)
+            .then_some(events.lNetworkEvents as u32)
+    }
+    fn wake(&self) -> bool {
+        unsafe { WSASetEvent(self.0) != 0 }
+    }
+}
+impl Drop for Event {
+    fn drop(&mut self) {
+        unsafe {
+            WSACloseEvent(self.0);
+        }
+    }
+}
+#[derive(Default)]
+struct State {
+    link: Link,
+    session: Session,
+    pending: Option<(u32, u64)>,
+    failed: Option<u64>,
+}
+impl State {
+    fn message(&mut self, text: &str, now: i64) -> bool {
+        if let Some(result) = text.strip_prefix("3 ") {
+            let Some((id, status)) = result.split_once(' ') else {
+                return false;
+            };
+            let Some((event, revision)) = self.pending else {
+                return false;
+            };
+            if id.parse() != Ok(event) || !matches!(status, "1" | "2") {
+                return false;
+            }
+            self.pending = None;
+            if status == "2" {
+                self.failed = Some(revision);
+                return true;
+            }
+            return false;
+        }
+        self.session.ingest(text, now)
+    }
+}
+#[derive(Default, Clone, PartialEq, Eq)]
+pub(super) struct Snapshot {
+    pub link: Link,
+    pub sources: Sources,
+    pub failed: Option<u64>,
+    pub song: Option<(Track, Option<Timeline>)>,
+}
+type Job = (Policy, u64, Transport);
+pub(super) struct Bridge {
+    #[cfg(test)]
+    address: SocketAddr,
+    state: Arc<Mutex<State>>,
+    tx: Option<SyncSender<Job>>,
+    wake: Arc<Event>,
+    thread: Option<JoinHandle<()>>,
+}
+impl Bridge {
+    pub fn create(port: u16, notify: Notify) -> Option<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?;
+        #[cfg(test)]
+        let address = listener.local_addr().ok()?;
+        let (tx, rx) = mpsc::sync_channel(8);
+        let state = Arc::new(Mutex::new(State {
+            link: Link::Listening,
+            ..Default::default()
+        }));
+        let wake = Arc::new(Event::new()?);
+        let signal = wake.clone();
+        let data = state.clone();
+        let thread = thread::Builder::new()
+            .name("music-web".into())
+            .spawn(move || {
+                serve(listener, &signal, rx, &data, &notify);
+                if let Ok(mut state) = data.lock() {
+                    state.link = Link::Busy;
+                    state.session = Session::default();
+                }
+                notify();
+            })
+            .ok()?;
+        Some(Self {
+            #[cfg(test)]
+            address,
+            state,
+            tx: Some(tx),
+            wake,
+            thread: Some(thread),
+        })
+    }
+    pub fn view(&self, policy: Policy) -> Snapshot {
+        let Ok(mut state) = self.state.lock() else {
+            return Snapshot {
+                link: Link::Busy,
+                ..Snapshot::default()
+            };
+        };
+        Snapshot {
+            link: state.link,
+            failed: state.failed.take(),
+            sources: state.session.sources(),
+            song: state.session.select(policy),
+        }
+    }
+    pub fn control(&self, policy: Policy, revision: u64, action: Transport) -> bool {
+        self.tx
+            .as_ref()
+            .is_some_and(|tx| tx.try_send((policy, revision, action)).is_ok())
+            && self.wake.wake()
+    }
+}
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        self.tx.take();
+        self.wake.wake();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+fn accept(stream: TcpStream, address: SocketAddr, event: &Event) -> Option<WebSocket<TcpStream>> {
+    // An accepted socket inherits WSAEventSelect. Detach it for the bounded
+    // opening handshake before attaching the read/close event below.
+    if unsafe { WSAEventSelect(stream.as_raw_socket() as usize, 0, 0) } != 0 {
+        return None;
+    }
+    stream.set_nonblocking(false).ok()?;
+    let limit = Some(Duration::from_millis(1200));
+    stream.set_read_timeout(limit).ok()?;
+    stream.set_write_timeout(limit).ok()?;
+    stream.set_nodelay(true).ok()?;
+    let config = WebSocketConfig::default()
+        .read_buffer_size(8192)
+        .write_buffer_size(0)
+        .max_write_buffer_size(32768)
+        .max_message_size(Some(5 * 1024 * 1024))
+        .max_frame_size(Some(5 * 1024 * 1024));
+    let host = address.to_string();
+    let mut ws = accept_hdr_with_config(
+        stream,
+        |req: &Request, res: Response| {
+            let valid = req.uri().path() == "/"
+                && req.uri().query().is_none()
+                && req
+                    .headers()
+                    .get("Host")
+                    .is_some_and(|s| s.as_bytes() == host.as_bytes())
+                && req
+                    .headers()
+                    .get("Origin")
+                    .is_some_and(|s| s.as_bytes() == ORIGIN.as_bytes());
+            if valid {
+                Ok(res)
+            } else {
+                Err(tungstenite::http::Response::builder()
+                    .status(403)
+                    .body(None)
+                    .unwrap())
+            }
+        },
+        Some(config),
+    )
+    .ok()?;
+    ws.send(Message::text(concat!(
+        "ADAPTER_VERSION ",
+        env!("CARGO_PKG_VERSION"),
+        ";WNPLIB_REVISION 3"
+    )))
+    .ok()?;
+    if !event.observe(ws.get_ref(), FD_READ | FD_CLOSE) {
+        return None;
+    }
+    Some(ws)
+}
+
+fn receive(ws: &mut WebSocket<TcpStream>, state: &Mutex<State>, notify: &Notify) -> bool {
+    for _ in 0..64 {
+        match ws.read() {
+            Ok(Message::Text(text)) => {
+                if text.len() > 65536 {
+                    return false;
+                }
+                let changed = state
+                    .lock()
+                    .is_ok_and(|mut s| s.message(&text, chrono::Utc::now().timestamp_millis()));
+                if changed {
+                    notify();
+                }
+            }
+            Ok(Message::Binary(data)) => {
+                if let Ok(mut s) = state.lock() {
+                    s.session.picture(&data);
+                }
+            }
+            Ok(Message::Close(_)) => return false,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => return true,
+            Err(_) => return false,
+        }
+    }
+    // A continuous flood should not starve shutdown requests or the player.
+    false
+}
+fn serve(
+    listener: TcpListener,
+    wake: &Event,
+    rx: Receiver<Job>,
+    state: &Mutex<State>,
+    notify: &Notify,
+) -> Option<()> {
+    let address = listener.local_addr().ok()?;
+    let opened = Event::new()?;
+    let readable = Event::new()?;
+    if !opened.observe(&listener, FD_ACCEPT) {
+        return None;
+    }
+    let mut socket: Option<WebSocket<TcpStream>> = None;
+    let mut sequence = 0u32;
+    let handles = [wake.0 as _, opened.0 as _, readable.0 as _];
+    loop {
+        let count = if socket.is_some() { 3 } else { 2 };
+        // Handles outlive this loop. Order gives the command queue priority.
+        let mut close = false;
+        match unsafe { WaitForMultipleObjects(count, handles.as_ptr(), 0, INFINITE) } {
+            0 => {
+                unsafe {
+                    WSAResetEvent(wake.0);
+                }
+                loop {
+                    let (policy, revision, action) = match rx.try_recv() {
+                        Ok(task) => task,
+                        Err(TryRecvError::Disconnected) => return Some(()),
+                        Err(TryRecvError::Empty) => break,
+                    };
+                    sequence = sequence.wrapping_add(1);
+                    let command = state
+                        .lock()
+                        .ok()?
+                        .session
+                        .command(policy, revision, action, sequence);
+                    if let Some(ws) = &mut socket
+                        && let Some(data) = command
+                    {
+                        if ws.send(Message::text(data)).is_err() {
+                            close = true;
+                            break;
+                        }
+                        state.lock().ok()?.pending = Some((sequence, revision));
+                    } else {
+                        state.lock().ok()?.failed = Some(revision);
+                        notify();
+                    }
+                }
+            }
+            1 => {
+                opened.flags(&listener)?;
+                if let Ok((stream, peer)) = listener.accept()
+                    && peer.ip().is_loopback()
+                    && socket.is_none()
+                {
+                    unsafe {
+                        WSAResetEvent(readable.0);
+                    }
+                    if let Some(mut ws) = accept(stream, address, &readable) {
+                        state.lock().ok()?.link = Link::Connected;
+                        notify();
+                        close = !receive(&mut ws, state, notify);
+                        socket = Some(ws);
+                    }
+                }
+            }
+            2 => {
+                let ws = socket.as_mut()?;
+                let flags = readable.flags(ws.get_ref()).unwrap_or(FD_CLOSE);
+                close = flags & FD_CLOSE != 0 || !receive(ws, state, notify);
+            }
+            _ => return None,
+        }
+        if close {
+            socket = None;
+            *state.lock().ok()? = State {
+                link: Link::Listening,
+                ..Default::default()
+            };
+            notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use barlets::{
+        model::Filter,
+        music::{Player, Source},
+    };
+    use std::sync::mpsc;
+    use tungstenite::{client, client::IntoClientRequest};
+    #[test]
+    fn loopback_only_and_the_selected_song_owns_every_control() {
+        let (tx, rx) = mpsc::channel();
+        let server = Bridge::create(
+            0,
+            Arc::new(move || {
+                let _ = tx.send(());
+            }),
+        )
+        .unwrap();
+        let addr = server.address;
+        assert_eq!(addr.ip(), std::net::Ipv4Addr::LOCALHOST);
+        let connect = |origin: &'static str| {
+            let socket = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut req = format!("ws://{addr}/").into_client_request().unwrap();
+            req.headers_mut().insert("Origin", origin.parse().unwrap());
+            client(req, socket)
+        };
+        assert!(connect("https://music.youtube.com").is_err());
+        assert!(connect("chrome-extension://other").is_err());
+        let (mut client, _) = connect(ORIGIN).unwrap();
+        assert!(
+            client
+                .read()
+                .unwrap()
+                .to_text()
+                .unwrap()
+                .ends_with(";WNPLIB_REVISION 3")
+        );
+        let mut policy = Policy::from(Filter::All);
+        policy.browser = true;
+        let receive = |stage: u8| {
+            let limit = std::time::Instant::now() + Duration::from_secs(3);
+            loop {
+                let view = server.view(policy);
+                if match stage {
+                    0 => view.link == Link::Connected,
+                    1 => view.song.is_some(),
+                    _ => view.link == Link::Listening && view.sources.is_empty(),
+                } {
+                    return view;
+                }
+                rx.recv_timeout(limit.saturating_duration_since(std::time::Instant::now()))
+                    .unwrap();
+            }
+        };
+        let row = |id: u32, name: &str| {
+            Message::text(format!(
+                "0 {id} {id}|{name}|Session|Artist|Album||0|1|95|60|0|1|0|1|3|1|1|1|1|0|0|0|0|4|8|9|"
+            ))
+        };
+        assert!(receive(0).sources.is_empty());
+        client.send(row(1, "YouTube")).unwrap();
+        client.send(row(22, "YouTube Music")).unwrap();
+        let seen = receive(1);
+        assert!(seen.sources.has(Source::site(Player::Youtube)));
+        assert_eq!(seen.sources.count(), 1);
+        let rev = seen.song.unwrap().0.revision;
+        assert!(server.control(policy, rev, Transport::Toggle));
+        let next = client.read().unwrap();
+        let command = next.to_text().unwrap();
+        assert!(
+            command.starts_with("22 ") && command.ends_with(" 0 1"),
+            "{command}"
+        );
+        let event = command.split_whitespace().nth(1).unwrap();
+        client.send(Message::text("3 999999 2")).unwrap();
+        client.send(Message::text(format!("3 {event} 2"))).unwrap();
+        let limit = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let view = server.view(policy);
+            if let Some(failed) = view.failed {
+                assert_eq!(failed, rev);
+                assert!(server.view(policy).failed.is_none());
+                break;
+            }
+            rx.recv_timeout(limit.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+        }
+        assert!(server.control(policy, rev, Transport::Next));
+        let next = client.read().unwrap();
+        let token = next.to_text().unwrap().split_whitespace().nth(1).unwrap();
+        client.send(Message::text(format!("3 {token} 1"))).unwrap();
+        client.send(Message::text(format!("3 {token} 2"))).unwrap();
+        client.send(row(23, "Apple Music")).unwrap();
+        let limit = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let view = server.view(policy);
+            assert!(view.failed.is_none());
+            if view.sources.count() == 2 {
+                break;
+            }
+            rx.recv_timeout(limit.saturating_duration_since(std::time::Instant::now()))
+                .unwrap();
+        }
+        client.close(None).unwrap();
+        drop(client);
+        assert!(receive(2).song.is_none());
+        let before = std::time::Instant::now();
+        drop(server);
+        assert!(before.elapsed() < Duration::from_secs(1));
+        assert!(TcpListener::bind(addr).is_ok());
+    }
+}

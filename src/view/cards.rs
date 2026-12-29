@@ -1,10 +1,4 @@
 use super::*;
-pub(super) const FILTERS: [(&str, Action); 4] = [
-    ("Все", Action::SetFilter(Filter::All)),
-    ("Spotify", Action::SetFilter(Filter::Spotify)),
-    ("Приложения", Action::SetFilter(Filter::NoBrowsers)),
-    ("Браузеры", Action::SetFilter(Filter::Browsers)),
-];
 fn clock(ms: i64) -> String {
     let secs = ms.max(0) / 1000;
     if secs >= 3600 {
@@ -22,8 +16,15 @@ impl Ui {
         } else {
             track.name
         });
-        let empty = if self.cfg.filter == Filter::Spotify {
+        let music = self.cfg.music();
+        let empty = if self.spotify_installed()
+            && music.only(crate::music::Source::app(crate::music::Player::Spotify))
+        {
             "Откройте Spotify"
+        } else if self.cfg.filter == Filter::Browsers && !self.cfg.web_music {
+            "Подключите браузер"
+        } else if self.cfg.music_selection.is_some_and(|s| s.is_empty()) {
+            "Выберите плеер"
         } else {
             "Включите музыку"
         };
@@ -35,7 +36,7 @@ impl Ui {
             &track.title
         };
         let artist = if track.source.is_none() {
-            "Или измените фильтр ниже"
+            "Настройки в разделе «Источники»"
         } else if track.artist.is_empty() {
             if track.playing {
                 "Воспроизводится"
@@ -97,17 +98,39 @@ impl Ui {
         let note = if !self.status.is_empty() {
             &self.status
         } else if self.demo {
-            "Демонстрация · управление отключено"
+            "Управление в примере отключено"
         } else if self.spotify_track() && !self.cfg.spotify_library {
-            "Звезда · повторное нажатие снимет отметку"
+            if self.checking_liked {
+                "Проверяем избранное…"
+            } else if self.favorite == Favorite::Unknown && self.cfg.spotify_shortcut {
+                "Клавиши меняют статус в избранном"
+            } else {
+                self.favorite.label()
+            }
         } else {
-            "Источники воспроизведения"
+            "Выбор источников"
         };
-        p.s.left(R(18, 180 + dy, 323, 22), note, 12, 500, t.dim);
-        p.choices(
-            R(16, 210 + dy, 324, 36),
-            &FILTERS,
-            Some(Action::SetFilter(self.cfg.filter)),
+        let can_check = self.spotify_track()
+            && !self.cfg.spotify_library
+            && !self.demo
+            && !self.saving
+            && !self.checking_liked
+            && self.status.is_empty();
+        p.s.left(
+            R(18, 180 + dy, if can_check { 279 } else { 323 }, 22),
+            note,
+            12,
+            500,
+            t.dim,
         );
+        if can_check {
+            p.head_icon(
+                R(302, 177 + dy, 28, 28),
+                Action::CheckLiked,
+                Mark::Refresh,
+                16,
+            );
+        }
+        self.music_picker(p, R(16, 210 + dy, 324, 36));
     }
 }

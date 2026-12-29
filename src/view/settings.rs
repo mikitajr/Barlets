@@ -6,6 +6,35 @@ use crate::{
     model::{Accent, QuotaStyle},
 };
 
+mod charge;
+mod music;
+mod screens;
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Detail {
+    #[default]
+    Main,
+    Screens,
+    Battery(crate::charge::Scope),
+    Music,
+    Sites,
+}
+impl Detail {
+    pub fn parent(self) -> Self {
+        if self == Self::Sites {
+            Self::Music
+        } else {
+            Self::Main
+        }
+    }
+    pub fn depth(self) -> u8 {
+        match self {
+            Self::Main => 0,
+            Self::Sites => 2,
+            _ => 1,
+        }
+    }
+}
+
 const FULL: i32 = 706;
 const HEIGHT: i32 = 536;
 const SIDE: i32 = 194;
@@ -137,37 +166,6 @@ impl Paint<'_> {
         self.s
             .left(R(b.x, b.y + y, b.w, 22), label, 12, 500, self.t.dim);
     }
-    pub(super) fn choices(&mut self, r: R, choices: &[(&str, Action)], active: Option<Action>) {
-        let R(x, y, w, h) = r;
-        let n = choices.len() as i32;
-        let t = self.t;
-        self.s.fill(r, h / 2, t.surface);
-        for (i, &(caption, a)) in choices.iter().enumerate() {
-            let l = 3 + (w - 6) * i as i32 / n;
-            let right = 3 + (w - 6) * (i as i32 + 1) / n;
-            let rect = R(x + l, y + 3, right - l, h - 6);
-            let chosen = active == Some(a);
-            let c = if chosen { t.accent } else { t.surface };
-            self.target(rect, a);
-            let fill = if self.hover == Some(a) {
-                if chosen {
-                    blend(c, t.bg, 0.12)
-                } else {
-                    blend(c, t.ink, 0.1)
-                }
-            } else {
-                c
-            };
-            self.s.fill(rect, (h - 6) / 2, fill);
-            self.s.center(
-                rect,
-                caption,
-                if w / n < 83 { 12 } else { 13 },
-                if chosen { 650 } else { 500 },
-                if chosen { t.contrast } else { t.muted },
-            );
-        }
-    }
     fn row(&mut self, b: Body, y: i32, label: &str, entries: &[(&str, Action)], active: Action) {
         self.label(b, y, label);
         self.choices(b.end(y, b.width()), entries, Some(active))
@@ -189,7 +187,7 @@ impl Paint<'_> {
         self.button(r, a, self.t.surface, r.3 / 2);
         self.s.center(r, label, 13, 550, self.t.ink);
     }
-    fn link(&mut self, r: R, a: Action, label: &str, icon: Mark) {
+    pub(super) fn link(&mut self, r: R, a: Action, label: &str, icon: Mark) {
         self.button(r, a, self.t.surface, r.3 / 2);
         self.s
             .center(R(r.0 + 3, r.1, r.2 - 24, r.3), label, 13, 550, self.t.ink);
@@ -214,6 +212,11 @@ impl Ui {
             HEIGHT
         };
         (w, h)
+    }
+    pub fn settings_pane(&self) -> R {
+        let (w, h) = self.settings_size();
+        let side = if w < 624 { NARROW } else { SIDE };
+        R(side + 8, 9, w - side - 17, h - 18)
     }
     pub fn max_scroll(&self) -> i32 {
         HEIGHT - self.settings_size().1
@@ -243,8 +246,9 @@ impl Ui {
         let edge = if compact { 10 } else { 13 };
         for section in Section::ALL {
             let (title, icon, _) = section.info();
-            let y = offset + 72 + section as i32 * 42;
-            let rect = R(edge, y, side - edge * 2, 40);
+            let (top, step) = if compact { (62, 37) } else { (72, 42) };
+            let y = offset + top + section as i32 * step;
+            let rect = R(edge, y, side - edge * 2, step - 2);
             let action = Action::Tab(section);
             let chosen = self.section == section;
             let hover = p.hover == Some(action);
@@ -267,7 +271,11 @@ impl Ui {
                     ),
                 );
             }
-            p.s.mark(R(if compact { 21 } else { 26 }, y + 10, 20, 20), icon, tone);
+            p.s.mark(
+                R(if compact { 21 } else { 26 }, y + (rect.3 - 20) / 2, 20, 20),
+                icon,
+                tone,
+            );
             if !compact {
                 p.s.left(
                     R(57, y, 119, 40),
@@ -279,38 +287,38 @@ impl Ui {
             }
         }
         let y = offset + HEIGHT - 111;
+        use crate::model::Appearance::{Dark, Light, System};
+        let theme = self.cfg.appearance();
         if compact {
-            let r = R(12, y, 38, 38);
-            p.button(r, Action::Light(!self.cfg.light), t.raised, 19);
-            p.s.mark(
-                r.inset(10),
-                if self.cfg.light {
-                    Mark::Moon
+            let frame = R(12, y - 60, 38, 102);
+            let rail = blend(t.bg, t.ink, 0.055);
+            p.s.fill(frame, 19, blend(rail, t.ink, 0.072));
+            p.s.fill(frame.inset(1), 18, rail);
+            for (i, choice) in [Dark, Light, System].into_iter().enumerate() {
+                let slot = R(15, frame.1 + 3 + 32 * i as i32, 32, 32);
+                let action = Action::Theme(choice);
+                p.target(slot, action);
+                let ink = if theme == choice {
+                    p.s.fill(slot, 16, t.accent);
+                    t.contrast
+                } else if p.hover == Some(action) {
+                    p.s.fill(slot, 16, blend(rail, t.ink, 0.084));
+                    t.ink
                 } else {
-                    Mark::Sun
-                },
-                t.ink,
-            );
-        } else {
-            let r = R(18, y, side - 36, 36);
-            p.s.fill(r, 18, t.bg);
-            for (i, (light, mark, label)) in
-                [(false, Mark::Moon, "Тёмная"), (true, Mark::Sun, "Светлая")]
-                    .into_iter()
-                    .enumerate()
-            {
-                let item = R(21 + i as i32 * 76, y + 3, 76, 30);
-                let on = self.cfg.light == light;
-                let ink = if on { t.ink } else { t.dim };
-                p.button(
-                    item,
-                    Action::Light(light),
-                    if on { t.raised } else { t.bg },
-                    15,
-                );
-                p.s.mark(R(item.0 + 6, y + 11, 14, 14), mark, ink);
-                p.s.center(R(item.0 + 21, y + 3, 51, 30), label, 11, 600, ink);
+                    t.muted
+                };
+                p.s.theme_glyph(slot, choice, ink);
             }
+        } else {
+            p.choices(
+                R(13, y + 2, side - 26, 40),
+                &[
+                    ("", Action::Theme(Dark)),
+                    ("", Action::Theme(Light)),
+                    ("", Action::Theme(System)),
+                ],
+                Some(Action::Theme(theme)),
+            );
         }
         let exit = R(edge, y + 48, side - edge * 2, 38);
         p.target(exit, Action::Quit);
@@ -325,68 +333,128 @@ impl Ui {
         if !compact {
             p.s.left(R(57, y + 48, 120, 38), "Выйти из Barlets", 13, 500, t.dim);
         }
-        let (title, _, page) = self.section.info();
         let close = R(w - pad - 24, offset + 20, 32, 32);
-        p.s.left(
-            R(
-                b.x,
-                offset + 16,
-                b.w - if self.section == Section::Devices {
-                    184
-                } else {
-                    144
-                },
-                40,
-            ),
-            title,
-            if w < 500 { 19 } else { 22 },
-            700,
-            t.ink,
-        );
-        if let Some(page) = page {
-            let (caption, ww) = match page {
-                Page::Mixer => ("Микшер", 99),
-                Page::Speed => ("Замер", 87),
-                _ => ("Открыть", 103),
+        if self.detail != Detail::Main {
+            p.head_icon(
+                R(b.x - 5, offset + 20, 32, 32),
+                Action::Detail(self.detail.parent()),
+                Mark::Back,
+                20,
+            );
+            let name = match self.detail {
+                Detail::Battery(_) => "Вид заряда",
+                Detail::Screens => "Экраны",
+                Detail::Music => "Источники",
+                Detail::Sites => "В браузере",
+                Detail::Main => unreachable!(),
             };
-            if page == Page::Battery && self.cfg.battery {
-                let r = R(close.0 - ww - 52, offset + 20, 32, 32);
-                if self.probing {
-                    p.s.mark(r.inset(7), Mark::Clock, t.dim);
-                } else {
-                    p.head_icon(r, Action::ReadDevices, Mark::Refresh, 18);
-                }
+            p.s.left(
+                R(b.x + 34, offset + 16, b.w - 180, 40),
+                name,
+                if b.w < 360 { 18 } else { 22 },
+                700,
+                t.ink,
+            );
+            if self.detail == Detail::Music {
+                p.text_button(
+                    R(close.0 - 112, offset + 20, 104, 32),
+                    Action::SetFilter(Filter::All),
+                    "Выбрать все",
+                );
             }
-            p.link(
-                R(close.0 - ww - 12, offset + 20, ww, 32),
-                Action::Open(page),
-                caption,
-                Mark::Open,
+            if self.detail == Detail::Screens {
+                p.text_button(
+                    R(close.0 - 112, offset + 20, 104, 32),
+                    Action::AllPrimary,
+                    "Всё на 1",
+                );
+            }
+            if let Detail::Battery(scope) = self.detail {
+                let button = if scope == crate::charge::Scope::Common {
+                    "Сбросить"
+                } else {
+                    "Как у всех"
+                };
+                p.text_button(
+                    R(close.0 - 112, offset + 20, 104, 32),
+                    Action::Tune(crate::charge::Change::Reset),
+                    button,
+                );
+            }
+        } else {
+            let (title, _, page) = self.section.info();
+            p.s.left(
+                R(
+                    b.x,
+                    offset + 16,
+                    b.w - if self.section == Section::Devices {
+                        184
+                    } else {
+                        144
+                    },
+                    40,
+                ),
+                title,
+                if w < 500 { 19 } else { 22 },
+                700,
+                t.ink,
             );
-        }
-        if self.section == Section::App
-            && self.program.helper
-            && self.program.activity == crate::updates::Activity::Idle
-        {
-            p.link(
-                R(close.0 - 130, offset + 20, 118, 32),
-                Action::CheckNow,
-                "Проверить",
-                Mark::Refresh,
-            );
-        }
-        if self.section == Section::Alerts {
-            p.link(
-                R(close.0 - 114, offset + 20, 102, 32),
-                Action::TestNotice,
-                "Пример",
-                Mark::Bell,
-            );
+            if self.section == Section::General {
+                p.link(
+                    R(close.0 - 117, offset + 20, 105, 32),
+                    Action::Detail(Detail::Screens),
+                    "Экраны",
+                    Mark::Right,
+                );
+            }
+            if let Some(page) = page {
+                let (caption, ww) = match page {
+                    Page::Mixer => ("Микшер", 99),
+                    Page::Speed => ("Замер", 87),
+                    _ => ("Открыть", 103),
+                };
+                if page == Page::Battery && self.cfg.battery {
+                    let r = R(close.0 - ww - 52, offset + 20, 32, 32);
+                    if self.probing {
+                        p.s.mark(r.inset(7), Mark::Clock, t.dim);
+                    } else {
+                        p.head_icon(r, Action::ReadDevices, Mark::Refresh, 18);
+                    }
+                }
+                p.link(
+                    R(close.0 - ww - 12, offset + 20, ww, 32),
+                    Action::Open(page),
+                    caption,
+                    Mark::Open,
+                );
+            }
+            if self.section == Section::App
+                && self.program.helper
+                && self.program.activity == crate::updates::Activity::Idle
+            {
+                p.link(
+                    R(close.0 - 130, offset + 20, 118, 32),
+                    Action::CheckNow,
+                    "Проверить",
+                    Mark::Refresh,
+                );
+            }
+            if self.section == Section::Alerts {
+                p.link(
+                    R(close.0 - 114, offset + 20, 102, 32),
+                    Action::TestNotice,
+                    "Пример",
+                    Mark::Bell,
+                );
+            }
         }
         p.head_icon(close, Action::Close, Mark::Close, 19);
         p.rule(b.x, offset + 68, b.w);
         match self.section {
+            Section::General if self.detail == Detail::Screens => self.screen_options(p, b),
             Section::General => self.layout_options(p, b),
+            Section::Player if self.detail == Detail::Music => self.music_options(p, b),
+            Section::Player if self.detail == Detail::Sites => self.site_help(p, b),
             Section::Player => self.media_options(p, b),
             Section::Limits => self.ai_options(p, b),
             Section::Devices => self.device_options(p, b),
@@ -403,6 +471,21 @@ impl Ui {
                 500,
                 t.muted,
             );
+        }
+        if let Some(Action::Theme(choice)) = p.hover {
+            let (label, idx) = match choice {
+                Dark => ("Тёмная тема", 0),
+                Light => ("Светлая тема", 1),
+                System => ("Как в системе", 2),
+            };
+            if compact {
+                let bubble = R(side + 4, y - 56 + idx * 32, 116, 29);
+                p.s.finish();
+                p.s.fill(bubble, 14, t.accent);
+                p.s.center(bubble, label, 12, 600, t.contrast);
+            } else {
+                p.s.center(R(12, y - 20, side - 24, 20), label, 12, 550, t.dim);
+            }
         }
         if self.max_scroll() > 0 {
             let thumb = ((h - 30) * h / HEIGHT).max(24);
@@ -465,16 +548,16 @@ impl Ui {
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
         {
             format!(
-                "Проверка  ·  {}",
-                time.with_timezone(&chrono::Local).format("%d.%m  ·  %H:%M")
+                "Проверка  {}",
+                time.with_timezone(&chrono::Local).format("%d.%m   %H:%M")
             )
         } else {
             "Стабильный канал".into()
         };
         p.s.left(R(x + 61, ty + 28, avail, 20), &stamp, 12, 520, t.dim);
         if offer.is_some() {
-            let (action, label) = if u.installed {
-                (Action::InstallUpdate, "Установить")
+            let (action, label) = if u.managed() {
+                (Action::InstallUpdate, "Обновить")
             } else {
                 (Action::OpenRelease, "К выпуску")
             };
@@ -495,47 +578,28 @@ impl Ui {
                 Action::UpdateChecks,
                 self.cfg.check_updates,
             );
-            if u.installed && self.cfg.check_updates {
-                p.row(
+            if u.managed() {
+                p.check(
                     b,
-                    base + 49,
-                    "Установка",
-                    &[
-                        ("Спросить", Action::Automatic(false)),
-                        ("В простое", Action::Automatic(true)),
-                    ],
-                    Action::Automatic(self.cfg.auto_install),
+                    base + 48,
+                    "Обновлять автоматически",
+                    Action::Automatic(!self.cfg.auto_install),
+                    self.cfg.auto_install,
                 );
-                p.small(
-                    b,
-                    base + 92,
-                    if self.cfg.auto_install {
-                        if slim {
-                            "Через 2 мин без ввода, когда плеер на паузе."
-                        } else {
-                            "Через 2 минуты без ввода, когда плеер на паузе."
-                        }
-                    } else if !self.cfg.release_notice {
-                        "Уведомления о новых версиях выключены."
-                    } else if slim {
-                        "Установка только после подтверждения."
-                    } else {
-                        "При новом выпуске Barlets покажет уведомление."
-                    },
-                );
-            } else if !self.cfg.check_updates {
-                p.small(b, base + 46, "Доступна ручная проверка вверху окна.");
-            } else {
-                p.small(b, base + 46, "Вы используете переносную версию.");
-                p.small(
-                    b,
-                    base + 69,
+                let hint = if self.cfg.auto_install {
                     if slim {
-                        "Для автоустановки нужен установщик."
+                        "Barlets сам обновится и перезапустится."
                     } else {
-                        "Установите Barlets для автоматической замены и отката."
-                    },
-                );
+                        "При выходе версии Barlets обновится и перезапустится."
+                    }
+                } else if self.cfg.check_updates {
+                    "Установку запускает кнопка «Обновить»."
+                } else {
+                    "Проверка и установка вручную."
+                };
+                p.small(b, base + 89, hint);
+            } else {
+                p.small(b, base + 44, "Откройте Barlets.exe из полного комплекта.");
             }
         } else if u.helper {
             p.small(b, base, "Проверим подпись и перезапустим Barlets.");
@@ -562,9 +626,9 @@ impl Ui {
             b,
             406,
             if u.installed {
-                "Windows x64  ·  Стабильный канал"
+                "Стабильный канал для Windows x64"
             } else {
-                "Windows x64  ·  Переносная версия"
+                "Переносная версия для Windows x64"
             },
         );
         p.s.mark(R(x, y + 453, 19, 19), Mark::Shield, t.muted);
@@ -675,7 +739,7 @@ impl Ui {
         p.rule(b.x, b.y + 393, b.w);
         p.s.left(
             R(b.x, b.y + 408, b.w - 132, 35),
-            &format!("Общий порог · {}%", c.low_level),
+            &format!("Общий порог {}%", c.low_level),
             b.text(),
             550,
             t.ink,
@@ -689,21 +753,13 @@ impl Ui {
         p.check(
             b,
             451,
-            "Новые версии Barlets",
+            "Обновление Barlets",
             Action::ReleaseNotice,
             c.release_notice,
         );
-        p.small(
-            b,
-            494,
-            if !c.check_updates && c.release_notice {
-                "Автопроверка обновлений выключена."
-            } else if small {
-                "Без звука и смены фокуса."
-            } else {
-                "Тихие уведомления не отвлекают от ввода."
-            },
-        );
+        if !c.check_updates && c.release_notice && self.status.is_empty() {
+            p.small(b, 494, "Автопроверка обновлений выключена.");
+        }
     }
     fn layout_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
@@ -739,27 +795,24 @@ impl Ui {
             ],
             Action::Gap(c.gap),
         );
-        p.row(
+        p.label(
             b,
-            219,
-            "Подложка",
-            &[
-                ("Нет", Action::Backdrop(Backdrop::Plain)),
-                ("Мягкая", Action::Backdrop(Backdrop::Soft)),
-                ("Цветная", Action::Backdrop(Backdrop::Tinted)),
-            ],
-            Action::Backdrop(c.backdrop),
+            223,
+            if b.w < 400 {
+                "Цвет"
+            } else {
+                "Цвет индикаторов"
+            },
         );
-        p.label(b, 266, "Акцент");
         let colors = Accent::ALL;
         let gap = (b.width() / colors.len() as i32).min(42);
         for (i, color) in colors.iter().enumerate() {
             let x = b.x + b.w - gap * (colors.len() - i) as i32;
-            let r = R(x, b.y + 266, gap, 36);
+            let r = R(x, b.y + 223, gap, 36);
             let ink = color.rgb(c.light);
             p.target(r, Action::Accent(*color));
             let x = x + gap / 2;
-            let y = b.y + 284;
+            let y = b.y + 241;
             if p.hover == Some(Action::Accent(*color)) {
                 p.s.fill(R(x - 15, y - 15, 30, 30), 15, t.raised);
             }
@@ -768,43 +821,47 @@ impl Ui {
                 p.s.mark(R(x - 7, y - 7, 14, 14), Mark::Check, t.contrast);
             }
         }
-        p.rule(b.x, b.y + 320, b.w);
-        p.check(b, 335, "Закрепить расположение", Action::Lock, c.locked);
-        p.check(b, 379, "Только значок в трее", Action::Tray, c.tray_only);
-        p.check(b, 423, "Энергосбережение", Action::Eco, c.eco);
+        p.rule(b.x, b.y + 281, b.w);
+        p.check(b, 300, "Закрепить расположение", Action::Lock, c.locked);
+        p.check(b, 350, "Только значок в трее", Action::Tray, c.tray_only);
+        p.check(b, 400, "Энергосбережение", Action::Eco, c.eco);
         if self.status.is_empty() {
             let note = if c.eco {
-                "Без анимаций · опрос устройств раз в 3 минуты"
+                "Опрос раз в 3 минуты, без анимаций"
             } else if c.locked {
                 "Снимите блокировку для перетаскивания"
             } else if b.w < 400 {
-                "Shift без привязки · Esc отмена"
+                "Shift без привязки, Esc для отмены"
             } else {
-                "Перетаскивайте виджеты на панели. Shift без привязки · Esc отмена"
+                "Перетаскивайте виджеты на панели. Shift без привязки, Esc для отмены"
             };
-            p.small(b, 473, note);
+            p.small(b, 459, note);
         }
     }
     fn media_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         p.check(b, 80, "Показывать на панели", Action::Media, c.media);
-        p.choices(
-            b.row(122),
-            &cards::FILTERS,
-            Some(Action::SetFilter(c.filter)),
-        );
+        self.music_picker(p, b.row(122));
         p.density(b, 165, Widget::Player, c.density[0]);
         p.check(
             b,
             207,
-            "Ширина по названию трека",
+            if c.density[Widget::Player as usize] == Density::Compact {
+                "Ширина по названию"
+            } else {
+                "Ширина по треку и исполнителю"
+            },
             Action::FitTitle,
             c.fit_title,
         );
         p.row(
             b,
             249,
-            "Ширина",
+            if c.fit_title {
+                "Предел текста"
+            } else {
+                "Ширина"
+            },
             &[
                 ("96 px", Action::TitleLimit(96)),
                 ("144 px", Action::TitleLimit(144)),
@@ -815,7 +872,11 @@ impl Ui {
         p.row(
             b,
             291,
-            "До кнопок",
+            if c.fit_title {
+                "К отступу 10%"
+            } else {
+                "До кнопок"
+            },
             &[
                 ("0 px", Action::ControlGap(0)),
                 ("4 px", Action::ControlGap(4)),
@@ -837,8 +898,8 @@ impl Ui {
             "Анимация",
             &[
                 ("Выкл", Action::Motion(None)),
-                ("Линия", Action::Motion(Some(Effect::Line))),
-                ("Штрихи", Action::Motion(Some(Effect::Dashes))),
+                ("Свет", Action::Motion(Some(Effect::Light))),
+                ("Ритм", Action::Motion(Some(Effect::Rhythm))),
                 ("Блик", Action::Motion(Some(Effect::Sweep))),
             ],
             Action::Motion(c.motion.then_some(c.effect)),
@@ -850,9 +911,12 @@ impl Ui {
             Action::Artwork,
             c.artwork_colors,
         );
+        if !self.spotify_installed() {
+            return;
+        }
         p.s.left(
             R(b.x, b.y + 460, b.w - 170, 36),
-            "Звезда Spotify",
+            "Избранное Spotify",
             b.text(),
             500,
             p.t.ink,
@@ -864,8 +928,10 @@ impl Ui {
             } else {
                 "Настроить вход"
             }
-        } else {
+        } else if c.spotify_shortcut {
             &label
+        } else {
+            "Кнопка плеера"
         };
         p.link(b.end(460, 166), Action::Spotify, mode, Mark::Right);
     }
@@ -963,7 +1029,7 @@ impl Ui {
         if b.w >= 380 {
             p.s.left(
                 R(b.x, b.y + y, b.w - 208, 36),
-                &format!("Общий порог · {}%", self.cfg.low_level),
+                &format!("Общий порог {}%", self.cfg.low_level),
                 12,
                 500,
                 t.dim,
@@ -988,6 +1054,10 @@ impl Ui {
         p.s.center(apply, "Готово", 14, 650, t.contrast);
     }
     fn device_options(&self, p: &mut Paint, b: Body) {
+        if let Detail::Battery(scope) = self.detail {
+            self.charge_options(p, b, scope);
+            return;
+        }
         let t = p.t;
         let c = &self.cfg;
         p.check(b, 80, "Показывать на панели", Action::Battery, c.battery);
@@ -1026,7 +1096,14 @@ impl Ui {
                     },
                 );
             }
-            p.s.peripheral(R(b.x + 3, row.1 + 8, 20, 20), device, ink);
+            p.s.mark(
+                R(b.x + 3, row.1 + 8, 20, 20),
+                equipment::icon_mark(
+                    Some(device),
+                    self.cfg.look(crate::charge::Scope::Device(device)).icon,
+                ),
+                ink,
+            );
             p.s.left(
                 R(b.x + 33, row.1, b.w - 187, 36),
                 c.profiles.label(device),
@@ -1068,11 +1145,7 @@ impl Ui {
             self.profile_controls(p, b, draft);
             return;
         }
-        p.choices(
-            b.row(305),
-            &equipment::STYLES.map(|(style, label)| (label, Action::Style(style))),
-            Some(Action::Style(c.style)),
-        );
+        p.quick_styles(b.row(305), c.style);
         p.density(b, 348, Widget::Battery, c.density[2]);
         p.row(
             b,
@@ -1304,12 +1377,11 @@ impl Ui {
     }
     fn speed_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
-        let t = p.t;
         p.check(b, 85, "Показывать на панели", Action::Speed, c.speed);
         p.check(
             b,
             136,
-            "Выводить последний результат",
+            "Значения вместо значка",
             Action::ShowRates,
             c.show_rates,
         );
@@ -1323,24 +1395,8 @@ impl Ui {
             ],
             Action::Extended(c.extended),
         );
-        p.rule(b.x, b.y + 245, b.w);
-        p.s.left(b.row(261), "Последний замер", 18, 650, t.ink);
-        let item = self.speed.history.first();
-        for (i, (label, value)) in [
-            ("Загрузка", item.map(|v| v.report.down_mbps)),
-            ("Отдача", item.map(|v| v.report.up_mbps)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = b.x + (b.w + 16) * i as i32 / 2;
-            let number = value.map(speed::rate).unwrap_or_else(|| "—".into());
-            p.s.left(R(x, b.y + 312, b.w / 2 - 8, 20), label, 13, 500, t.dim);
-            p.s.left(R(x, b.y + 335, b.w / 2 - 8, 39), &number, 28, 680, t.ink);
-            p.s.left(R(x, b.y + 376, b.w / 2 - 8, 20), "Мбит/с", 12, 500, t.dim);
-        }
-        p.small(b, 430, "Запускается вручную в окне замера.");
-        p.small(b, 452, "Запросы к speed.cloudflare.com видны Cloudflare.");
+        p.rule(b.x, b.y + 238, b.w);
+        self.history_table(p, Page::Settings, b.row(252));
     }
     pub(super) fn spotify_options(&self, p: &mut Paint) {
         let t = p.t;
@@ -1351,7 +1407,7 @@ impl Ui {
             Mark::Back,
             18,
         );
-        p.s.left(R(48, 9, 246, 32), "Звезда Spotify", 19, 700, t.ink);
+        p.s.left(R(48, 9, 246, 32), "Избранное Spotify", 19, 700, t.ink);
         p.head_icon(R(W - 40, 9, 32, 32), Action::Close, Mark::Close, 17);
         let busy = self.authorizing || self.saving || self.detecting_shortcut;
         let library = self.cfg.spotify_library;
@@ -1365,75 +1421,121 @@ impl Ui {
             }
         };
         p.rule(18, 50, W - 36);
-        p.s.left(R(28, 60, 205, 26), "Горячая клавиша", 15, 600, t.ink);
-        mode(p, 60, !library);
-        let key = R(28, 93, 300, 32);
-        if !busy {
-            p.button(
-                key,
-                Action::RecordShortcut,
-                blend(
-                    t.raised,
-                    t.accent,
-                    if self.recording_shortcut { 0.22 } else { 0.02 },
-                ),
-                8,
-            );
-        }
-        let label = self.cfg.chord().label();
-        p.s.center(
-            key,
-            if self.recording_shortcut {
-                "Нажмите сочетание · Esc для отмены"
-            } else {
-                &label
-            },
-            13,
-            600,
-            t.accent,
+        let keys = self.cfg.spotify_shortcut;
+        p.choices(
+            R(20, 59, 316, 34),
+            &[
+                ("Кнопка плеера", Action::LocalKeys(false)),
+                ("Клавиши", Action::LocalKeys(true)),
+            ],
+            (!library).then_some(Action::LocalKeys(keys)),
         );
-        if !self.recording_shortcut {
-            p.s.mark(R(300, 101, 16, 16), Mark::Edit, t.accent);
-        }
-        if !busy {
-            for (x, w, action, label) in [
-                (28, 92, Action::DetectShortcut, "Найти"),
-                (126, 102, Action::PasteShortcut, "Вставить"),
-                (234, 94, Action::ResetShortcut, "Сбросить"),
-            ] {
-                p.text_button(R(x, 132, w, 28), action, label);
+        if keys {
+            let key = R(28, 99, 300, 31);
+            if !busy {
+                p.button(
+                    key,
+                    Action::RecordShortcut,
+                    blend(
+                        t.raised,
+                        t.accent,
+                        if self.recording_shortcut { 0.22 } else { 0.02 },
+                    ),
+                    8,
+                );
             }
-        } else {
+            let label = self.cfg.chord().label();
             p.s.center(
-                R(28, 132, 300, 28),
-                if self.detecting_shortcut {
-                    "Ищу команду в Spotify…"
+                key,
+                if self.recording_shortcut {
+                    "Нажмите сочетание или Esc для отмены"
                 } else {
-                    "Подождите…"
+                    &label
                 },
-                12,
-                500,
-                t.dim,
+                13,
+                600,
+                t.accent,
             );
-        }
-        p.s.left(
-            R(28, 165, 302, 26),
-            "Повторное нажатие снимет отметку",
-            13,
-            500,
-            t.warning,
-        );
-        let button = R(28, 199, 300, 34);
-        if self.spotify_track() && !busy && !self.recording_shortcut {
-            let (fill, ink) = if library {
-                (t.surface, t.ink)
+            if !self.recording_shortcut {
+                p.s.mark(R(300, 101, 16, 16), Mark::Edit, t.accent);
+            }
+            if !busy {
+                for (x, w, action, label) in [
+                    (28, 92, Action::DetectShortcut, "Найти"),
+                    (126, 102, Action::PasteShortcut, "Вставить"),
+                    (234, 94, Action::ResetShortcut, "Сбросить"),
+                ] {
+                    p.text_button(R(x, 132, w, 28), action, label);
+                }
             } else {
-                (primary, t.contrast)
-            };
-            p.button(button, Action::LikeHere, fill, 17);
-            p.s.center(button, "Переключить отметку в Spotify", 13, 650, ink);
+                p.s.center(
+                    R(28, 132, 300, 28),
+                    if self.detecting_shortcut {
+                        "Ищу команду в Spotify…"
+                    } else {
+                        "Подождите…"
+                    },
+                    12,
+                    500,
+                    t.dim,
+                );
+            }
+            p.s.left(
+                R(28, 165, 302, 26),
+                "Повторный клик уберёт трек из избранного",
+                13,
+                500,
+                t.warning,
+            );
         } else {
-            let tip = if self.recording_shortcut {
+            p.s.left(
+                R(28, 102, 300, 24),
+                "Через приложение Spotify",
+                15,
+                650,
+                t.ink,
+            );
+            p.s.left(
+                R(28, 127, 300, 22),
+                "Сверяем название трека и исполнителя",
+                13,
+                500,
+                t.muted,
+            );
+            p.s.left(
+                R(28, 154, 198, 32),
+                if self.checking_liked {
+                    "Проверка…"
+                } else {
+                    self.favorite.label()
+                },
+                13,
+                550,
+                if self.favorite == Favorite::Unconfirmed {
+                    t.warning
+                } else {
+                    t.muted
+                },
+            );
+            if self.spotify_track() && !busy && !self.checking_liked && !library {
+                p.text_button(R(229, 155, 99, 30), Action::CheckLiked, "Проверить");
+            }
+        }
+        let button = R(28, 199, 300, 34);
+        if self.spotify_track() && !busy && !self.recording_shortcut && !library {
+            let title = if keys {
+                "Отправить сочетание"
+            } else if self.favorite == Favorite::Saved {
+                "Убрать из избранного"
+            } else {
+                "Добавить в избранное"
+            };
+            p.button(button, Action::LikeHere, primary, 17);
+            p.s.center(button, title, 13, 650, t.contrast);
+        } else {
+            let tip = if library {
+                "Выберите локальный способ выше"
+            } else if self.recording_shortcut {
                 "Ctrl или Alt и буква или цифра"
             } else if busy {
                 "Проверка…"
@@ -1527,11 +1629,15 @@ impl Ui {
         } else if !self.spotify_notice.is_empty() {
             self.spotify_notice.as_str()
         } else if self.demo {
-            "Пример · команды отключены"
+            "Команды в примере отключены"
         } else if library {
             "Добавление через Spotify Web API"
-        } else {
+        } else if keys && self.cfg.spotify_key.is_empty() {
+            "Стандарт Spotify. Проверьте свои клавиши"
+        } else if keys {
             "Сочетание активирует окно Spotify"
+        } else {
+            "Вход в Barlets не требуется"
         };
         let y = self.size(Some(Page::Spotify)).1 - 39;
         p.s.left(R(18, y, 324, 26), notice, 12, 500, t.muted);

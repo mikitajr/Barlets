@@ -1,68 +1,51 @@
-# Barlets
+<p align="center">
+  <img src="docs/images/barlets.webp" alt="Barlets" width="100%">
+</p>
 
-Barlets показывает заряд беспроводных устройств, лимиты AI и плеер прямо на основной панели задач Windows 11 x64. Можно добавить микшер приложений, кнопку микрофона и последний результат теста сети. Нажмите на индикатор, чтобы открыть подробности над панелью. Интерфейс на русском языке.
+<h3 align="center">Six small controls for the Windows taskbar</h3>
 
-![Панель, настройки и раскрытая карточка лимитов на демонстрационных данных](docs/preview/overview.png)
+<p align="center">
+  <a href="docs/gallery.md">Explore the interface</a> &nbsp; / &nbsp;
+  <a href="https://github.com/mikitajr/Barlets/releases">Releases</a> &nbsp; / &nbsp;
+  <a href="docs/performance.md">Performance</a>
+</p>
 
-## Начало работы
+![A playing track, three AI quotas, wireless batteries, download and upload speeds, mixer and microphone](docs/images/taskbar.gif)
 
-1. Запустите **BarletsSetup-x64.exe**, выберите нужные параметры и нажмите «Установить». Для открытой переносной копии той же сборки мастер предложит перезапуск с сохранением настроек. Установка выполняется для текущего пользователя. При первом запуске автозапуск и ярлык на рабочем столе выключены. Для переносного запуска распакуйте весь **Barlets-portable-x64.zip** и откройте `barlets.exe`.
-2. Нажмите правой кнопкой на виджет, чтобы перейти сразу к его настройкам. Для доступа ко всем настройкам используйте также правую кнопку на значке Barlets в трее. Если значок скрыт, откройте переполнение области уведомлений.
-3. Перетащите виджет в свободное место по горизонтали. Соседние индикаторы можно поставить рядом. Удерживайте Shift при перетаскивании для свободного перемещения. Esc отменяет перенос. В разделе «Панель задач» можно выбрать готовое расположение и закрепить его.
-4. Открытая карточка закрывается по Esc или клику снаружи. В настройках переключайте разделы комбинациями Ctrl+1…8. Tab и Shift+Tab перемещают фокус, Enter или пробел активируют выбранный элемент.
+Drag each control along the taskbar. Keep music on your second screen, put battery levels next to the clock and show AI limits on both. Each screen remembers its own layout.
 
-В репозитории есть [инструкция по установке, восстановлению и удалению](docs/updates.md). Готовая локальная сборка не означает публикацию на GitHub. Пока проект закрыт, анонимные проверки обновлений не получат файлы выпусков.
+### Between tracks
 
-## Настройки
+**Music** follows the players you choose. Skip, pause or seek from the taskbar. With [browser music](docs/music.md) enabled, YouTube Music can take over while regular YouTube stays out.
 
-| Клавиши | Раздел | Возможности |
-|---|---|---|
-| Ctrl+1 | Панель задач | Расположение, зазоры, подложка, акцент, режим трея, энергосбережение и выбор темы |
-| Ctrl+2 | Плеер | Все источники, Spotify, приложения или браузеры. Адаптивная ширина, зазор вплоть до 0 px, три горизонтальных эффекта, цвета обложки и [звезда Spotify](spotify/README.md) |
-| Ctrl+3 | [Устройства](docs/devices.md) | Пять видов заряда, имена, порядок, пороги и выбор датчиков. USB остаются в списке устройств |
-| Ctrl+4 | [Лимиты AI](docs/providers.md) | Остатки, сбросы и период для панели. Codex и Antigravity обновляются каждые 10 минут по умолчанию. Остальные источники требуют поддерживаемого ввода |
-| Ctrl+5 | [Звук](docs/audio.md) | Громкость и выключение звука для приложений, мастер-канал и состояние основного микрофона. Опциональная отдельная кнопка микрофона |
-| Ctrl+6 | [Скорость сети](docs/speed.md) | Ручной тест через speed.cloudflare.com, лимит трафика, задержка, джиттер и история. Открытие окна само по себе тест не запускает |
-| Ctrl+7 | [Уведомления](docs/devices.md#настройка-уведомлений) | Тихий тост при низком заряде, оповещения о новых версиях, выбор угла, длительность и пример |
-| Ctrl+8 | [Обновления](docs/updates.md) | Проверка GitHub Releases каждые 30 минут. Установка по подтверждению, у установленной версии также доступен режим «В простое» |
+**Mixer and microphone** give you separate volume controls for apps, a quick output picker and a mic mute button.
 
-## Что зависит от Windows и внешних приложений
+### Before the next reset
 
-- Barlets использует собственные дочерние окна в свободной области панели. Структура панели задач может меняться при обновлениях Windows. Нет вмешательства в код Explorer. При нехватке места используйте значок в трее.
-- В списке AI можно увидеть обнаруженное приложение без доступного остатка. Индикатор появляется только при наличии данных. Сроки и единицы измерения берутся у провайдера.
-- Windows передаёт источник медиасессии. У браузерной сессии это обычно название браузера. Выбор Spotify исключает все браузеры, в том числе YouTube. Перемотка доступна только при поддержке со стороны источника.
-- По умолчанию звезда вызывает сочетание клавиш Spotify. Оно может как добавить, так и убрать трек из избранного. Для режима «Только добавлять» требуется явная авторизация. Реальная комбинация зависит от версии клиента и настроек пользователя.
-- Некоторые клавиатуры не передают процент заряда по кабелю. Состояние микрофона в Barlets относится к основному устройству записи Windows. Приложение с другим микрофоном или собственным выключателем может показывать другое состояние. Эквалайзер изучен отдельно, драйверы и перенаправление звука в Barlets не входят.
+**AI limits** show what you have left. Open the card to compare five-hour and weekly windows and see when each resets. [Supported providers](docs/providers.md)
 
-## Сборка
+**Network speed** runs a Cloudflare test on demand. Compare download, upload and jitter with the small graph saved alongside each result.
 
-Нужны Windows x64, актуальный Rust MSVC с поддержкой edition 2024, Windows SDK и средства сборки Visual Studio. Для упаковки нужен PowerShell 7.2+. Приложение, установщик и вспомогательные программы написаны на Rust. Выполняйте команды из корня репозитория.
+### Twelve ways to read a battery
 
-```powershell
-cargo test --locked --all-targets
-cargo test --locked --manifest-path spotify/Cargo.toml --all-targets
-cargo test --locked --manifest-path delivery/Cargo.toml --all-targets
-pwsh -NoProfile -File ./tools/package.ps1
-```
+![Twelve live battery styles move from 68 percent to a low level and back](docs/images/styles.gif)
 
-Команда упаковки создаёт установщик и переносной архив в `dist/local`. Она не требует ключа издателя и ничего не публикует. Подробные проверки пакета описаны в [руководстве по обновлениям](docs/updates.md).
+Pick a style, then change the icon, outline and percentage for each device. A wired keyboard stays in the device list. [Supported hardware and alerts](docs/devices.md)
 
-### Быстрый просмотр
+---
+
+**Windows 11 x64** &nbsp; / &nbsp; **Native Rust** &nbsp; / &nbsp; **Russian interface**
+
+<details>
+<summary>Build locally</summary>
+
+Use Rust MSVC and the Windows SDK.
 
 ```powershell
-cargo run --locked --release -- --demo --settings
-cargo test --locked --lib export_gallery -- --ignored
-cargo run --locked --release --example preview -- overview
+cargo build --release --locked --bin barlets
+pwsh -File ./tools/package.ps1
 ```
 
-В деморежиме используются примеры данных. Последняя команда требует FFmpeg с libx264. Галерея и видео создаются в `target/previews`. Для открытия карточки в обычном режиме можно передать `--settings`, `--limits`, `--media`, `--battery`, `--mixer`, `--speed` или `--updates`. Команда `--quit` закрывает Barlets.
+The second command builds the installer and portable ZIP in `dist/local`. [Packaging and updates](docs/updates.md)
 
-## Данные и производительность
-
-Настройки, состояние уведомлений, короткая история и нормализованные показатели хранятся в `%LOCALAPPDATA%\Barlets`. Эти файлы остаются после удаления программы. Дополнительный доступ Spotify защищён DPAPI текущего пользователя. Доступ можно отключить в интерфейсе. В проекте нет службы отслеживания активности. Сеть может использоваться для проверки обновлений, запросов официальных клиентов AI, выбранной интеграции Spotify и ручного теста Cloudflare.
-
-[Галерея](docs/gallery.md) · [Архитектура](docs/stack.md) · [Результаты и методика измерений](docs/performance.md) · [План и статус проверки](docs/plan.md) · [Правила разработки](AGENTS.md)
-
-## Благодарности и лицензии
-
-[BatteryHub](https://github.com/krisgfx9/Wireless-Device-Battery-Monitor) использован как пример поведения на панели. Barlets реализован самостоятельно. Векторные значки [LobeHub](assets/providers/LICENSE) и [Lucide](licenses/Lucide.txt), шрифт [Onest](licenses/Onest.txt), материалы [HyperBatteryMonitor](licenses/HyperBatteryMonitor.txt) и [HaloBattery](licenses/HaloBattery.txt) имеют собственные условия. `THIRD-PARTY-NOTICES.txt` включён в обе поставки. Перед публичным выпуском требуется решение владельца о лицензии исходного кода Barlets.
+</details>

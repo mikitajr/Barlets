@@ -1,112 +1,58 @@
-# Barlets в работе
+[Barlets](../README.md) / Interface
 
-Изображения подготовлены тем же кодом, который рисует настоящие окна. Трек, показания, аккаунты и доступная версия — демонстрационные. Монтаж первого кадра показывает рядом настройки, карточку и индикаторы. В обычном режиме одновременно открыта одна основная карточка.
+# A closer look
 
-![Обзор интерфейса](preview/overview.png)
+The Windows interface is in Russian. These images come from the native renderer with sample tracks, devices and usage data.
 
-## Панель задач
+## Two taskbars, one layout per screen
 
-| Тема | Плеер | Лимиты и устройства |
-|---|---|---|
-| Тёмная | ![Плеер](preview/playing-dark-96.png) | ![Индикаторы](preview/strip-dark-96.png) |
-| Светлая | ![Плеер](preview/playing-light-96.png) | ![Индикаторы](preview/strip-light-96.png) |
+Here the player and batteries live on the right display. AI limits appear on both. Alerts follow the pointer. The settings window stays in place while you change the layout.
 
-Расположите лимиты рядом с плеером перетаскиванием или выберите «AI к плееру». Размер каждого индикатора меняется в его разделе.
+<p align="center">
+  <img src="images/displays.png" alt="Each taskbar control has a primary, secondary and mirror option" width="740">
+</p>
 
-<details>
-<summary>Оформление и энергосбережение</summary>
+## A player that follows your music
 
-![Тёмная тема](preview/settings-dark-96.png)
+Set one source as the only player, or enable several. Installed applications and connected music sites have independent switches. [How music sources work](music.md)
 
-![Светлая тема](preview/settings-light-96.png)
+<p align="center">
+  <img src="images/sources.png" alt="Playback sources with separate desktop and browser controls" width="60%">
+  <img src="images/player.png" alt="Now playing with artwork, a seek bar, transport controls and Spotify favorites" width="35%">
+</p>
 
-</details>
+## Usage and speed
 
-## Карточки
+Check the time left in each quota window. Run a speed test when you need one and compare earlier results in the same card.
 
-| Остатки и обратный отсчёт | Дата и время сброса |
-|---|---|
-| ![Лимиты](preview/limits-dark-96.png) | ![Сроки](preview/clock-dark-96.png) |
+<p align="center">
+  <img src="images/limits.png" alt="Codex, Antigravity and Claude Code quota windows with time to reset" width="48%">
+  <img src="images/speed.png" alt="Network test with two graphs and a scrollable history of runs" width="44%">
+</p>
 
-| Плеер с перемоткой | Заряд и список устройств |
-|---|---|
-| ![Медиа](preview/media-dark-96.png) | ![Устройства](preview/battery-light-96.png) |
+## Your audio mix
 
-| Микшер и микрофон | Ручной тест сети |
-|---|---|
-| ![Микшер](preview/mixer-dark-96.png) | ![Скорость сети](preview/speed-dark-96.png) |
+Turn down a game while keeping chat audible. Switch playback to headphones without changing the selected microphone.
 
-<details>
-<summary>Адаптивная ширина и звезда Spotify</summary>
+<p align="center">
+  <img src="images/mixer.png" alt="Volume and mute for the active Windows audio sessions" width="46%">
+  <img src="images/output.png" alt="Switch the Windows media output between headphones, speakers and a monitor" width="46%">
+</p>
 
-![Варианты плеера](preview/settings-player-dark-96.png)
+## One style for each device
 
-![Режимы работы звезды](preview/spotify-dark-96.png)
+Adjust a single detail on one device. The other options continue to follow the shared style. [Battery readings and notifications](devices.md)
 
-</details>
+<p align="center">
+  <img src="images/charge.png" alt="Battery style gallery with icon shapes, progress outlines and percentage placement" width="60%">
+  <img src="images/devices.png" alt="Wireless readings and a wired keyboard in the device list" width="35%">
+</p>
 
-<details>
-<summary>Имена устройств и пороги заряда</summary>
+## Updates
 
-![Список устройств](preview/settings-devices-dark-96.png)
+The installer and portable build share the same update controls. Choose between reviewing an offer yourself and letting Barlets install and restart automatically. [How updates work](updates.md)
 
-![Имя, позиция и личный порог](preview/settings-edit-dark-96.png)
-
-</details>
-
-<details>
-<summary>Период обновления и источники AI</summary>
-
-![Источники AI](preview/settings-limits-dark-96.png)
-
-</details>
-
-<details>
-<summary>Настройки звука и сети</summary>
-
-![Настройки звука](preview/settings-sound-dark-96.png)
-
-![Ограничение трафика](preview/settings-network-dark-96.png)
-
-</details>
-
-## Уведомления
-
-![Выбор угла экрана](preview/settings-alerts-dark-96.png)
-
-| Заряд | Новая версия |
-|---|---|
-| ![Пример заряда](preview/toast-dark-96.png) | ![Пример обновления](preview/toast-update-dark-96.png) |
-
-## Установка
-
-| Первый запуск | Переход с переносной копии |
-|---|---|
-| ![Мастер](preview/setup-dark-96.png) | ![Тот же выпуск уже запущен](preview/migrate-dark-96.png) |
-| **Готово** | **Другая копия требует внимания** |
-| ![Установлено](preview/installed-dark-96.png) | ![Повторить](preview/setup-failed-dark-96.png) |
-| **Восстановление** | **Удаление** |
-| ![Восстановить](preview/repair-dark-96.png) | ![Удалить](preview/uninstall-dark-96.png) |
-
-<details>
-<summary>Проверка обновлений</summary>
-
-![Установленная версия](preview/settings-updates-dark-96.png)
-
-![Переносной режим](preview/settings-update-portable-dark-96.png)
-
-</details>
-
-## Масштаб и компактная ширина
-
-| 100% | 150% |
-|---|---|
-| ![Светлая тема при 96 DPI](preview/limits-light-96.png) | ![Светлая тема при 144 DPI](preview/limits-light-144.png) |
-
-При нехватке ширины боковая панель сворачивается до пиктограмм. Быстрые переходы Ctrl+1…8 продолжают работать.
-
-| Устройства | Обновления |
-|---|---|
-| ![Узкий экран](preview/settings-narrow-dark-96.png) | ![Перенос кнопки установки](preview/settings-update-narrow-dark-96.png) |
-
-[Как запустить и сгенерировать примеры](../README.md#быстрый-просмотр) · [Установка и обновления](updates.md) · [Измерения](performance.md)
+<p align="center">
+  <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
+  <img src="images/updates.png" alt="Check for updates and enable automatic installation" width="55%">
+</p>

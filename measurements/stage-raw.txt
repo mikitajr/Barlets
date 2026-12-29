@@ -1,1 +1,0 @@
-extract samples=7 bytes=6847344 first_us=64240 median_us=58886 min_us=54438 max_us=64240 peak_working_set_bytes=11620352 peak_commit_bytes=831488

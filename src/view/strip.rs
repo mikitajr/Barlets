@@ -10,15 +10,30 @@ pub(super) struct PlayerGeometry {
     cell: i32,
     count: i32,
     star: bool,
-    line: R,
     compact: bool,
 }
 impl Ui {
     fn title(&self) -> &str {
-        if self.track.title.is_empty() {
+        if self.track.title.trim().is_empty() {
             "Медиа"
         } else {
             &self.track.title
+        }
+    }
+    fn subtitle(&self) -> &str {
+        if self.track.source.is_none() {
+            "Нет воспроизведения"
+        } else if self.track.artist.trim().is_empty() {
+            self.track.name
+        } else {
+            &self.track.artist
+        }
+    }
+    fn cover_rect(mode: Density) -> R {
+        match mode {
+            Density::Full => R(3, 3, 34, 34),
+            Density::Compact => R(5, 6, 28, 28),
+            Density::Mini => R(5, 5, 30, 30),
         }
     }
     pub(super) fn player_geometry(&self) -> PlayerGeometry {
@@ -29,12 +44,11 @@ impl Ui {
                 text_x: 0,
                 text_w: 0,
                 controls: 39,
-                art: R(5, 3, 30, 30),
+                art: Self::cover_rect(mode),
                 size: 0,
                 cell: 25,
                 count: 1,
                 star: false,
-                line: R(5, 35, 30, 4),
                 compact: true,
             };
         }
@@ -47,25 +61,29 @@ impl Ui {
         } else {
             limit
         };
-        let fit = self.cfg.fit_title && !self.track.title.trim().is_empty();
+        let fit = self.cfg.fit_title;
         let text_w = if fit {
-            (crate::canvas::label_width(self.title(), size, 600) + 2).clamp(12, max)
+            let title = crate::canvas::label_width(self.title(), size, 600);
+            let visible = if compact {
+                title
+            } else {
+                title.max(crate::canvas::label_width(self.subtitle(), 12, 500))
+            };
+            // Leave room for fractional glyph advances at mixed DPI.
+            (visible + 2).clamp(12, max)
         } else {
             max
         };
-        let controls = text_x + text_w + i32::from(self.cfg.control_gap.min(32));
+        // The extra space is outside the text box, so it never consumes the artist's width.
+        let breathing = if fit { (text_w + 9) / 10 } else { 0 };
+        let controls = text_x + text_w + breathing + i32::from(self.cfg.control_gap.min(32));
         let cell = if compact || fit { 22 } else { 28 };
         let count = if self.cfg.simple_controls { 1 } else { 3 };
         let star = self.spotify_track() && !self.cfg.simple_controls;
         let width = controls + cell * (count + i32::from(star)) + 2;
-        let line = R(text_x, if compact { 25 } else { 33 }, text_w, 6);
         PlayerGeometry {
             width,
-            art: if compact {
-                R(5, 6, 28, 28)
-            } else {
-                R(3, 3, 34, 34)
-            },
+            art: Self::cover_rect(mode),
             text_x,
             text_w,
             size,
@@ -73,7 +91,6 @@ impl Ui {
             cell,
             count,
             star,
-            line,
             compact,
         }
     }
@@ -81,7 +98,7 @@ impl Ui {
         if !self.track.playing || !self.cfg.motion || self.cfg.eco || self.reduced {
             return;
         }
-        let g = self.player_geometry();
+        let art = Self::cover_rect(self.cfg.density[Widget::Player as usize]);
         let cover = if self.cfg.artwork_colors {
             self.track.cover.as_deref().map(Vec::as_slice)
         } else {
@@ -89,7 +106,7 @@ impl Ui {
         };
         s.prepare_effect(
             crate::canvas::EffectSpec {
-                line: g.line,
+                art,
                 style: self.cfg.effect,
                 accent: t.accent,
                 light: self.light_bar,
@@ -100,11 +117,7 @@ impl Ui {
     }
     pub fn draw_motion(&self, s: &mut Surface, _hover: Option<Action>) {
         if self.track.playing && self.cfg.motion && !self.cfg.eco && !self.reduced {
-            s.play_effect(
-                self.frame,
-                self.timeline
-                    .map(|v| v.fraction(self.clock_ms, self.track.playing)),
-            );
+            s.play_effect(self.frame);
         }
     }
     pub(super) fn now_playing(&self, p: &mut Paint) {
@@ -112,9 +125,8 @@ impl Ui {
         let track = &self.track;
         let g = self.player_geometry();
         p.bare(R(0, 0, g.controls, 40), Action::Open(Page::Media));
-        let line = track.playing && self.cfg.motion && !self.cfg.eco && !self.reduced;
-        if line
-            && self.cfg.artwork_colors
+        if self.cfg.artwork_colors
+            && track.playing
             && let Some(data) = track.cover.as_ref()
         {
             p.s.glow(g.art, data, t.accent, self.light_bar);
@@ -122,22 +134,15 @@ impl Ui {
         self.art(p, g.art);
         if g.text_w > 0 {
             let title = if g.compact {
-                R(g.text_x, if line { 5 } else { 10 }, g.text_w, 19)
+                R(g.text_x, 10, g.text_w, 19)
             } else {
-                R(g.text_x, if line { 0 } else { 1 }, g.text_w, 19)
+                R(g.text_x, 1, g.text_w, 19)
             };
             p.s.left(title, self.title(), g.size, 600, t.ink);
-            if !g.compact && g.text_w >= 19 {
-                let subtitle = if track.source.is_none() {
-                    "Нет воспроизведения"
-                } else if track.artist.is_empty() {
-                    track.name
-                } else {
-                    &track.artist
-                };
+            if !g.compact {
                 p.s.left(
-                    R(g.text_x, if line { 16 } else { 19 }, g.text_w, 17),
-                    subtitle,
+                    R(g.text_x, 19, g.text_w, 17),
+                    self.subtitle(),
                     12,
                     500,
                     t.muted,

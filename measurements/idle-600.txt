@@ -1,6 +1,0 @@
-scenario=idle
-barlets n=121 elapsed=600.00s cpu=0.031250s cpu_all_cores=0.00043% logical_processors=12
-  privateWS MiB   min=3.898 median=3.941 p95=4.207 max=4.328
-  workingSet MiB   min=30.508 median=30.859 p95=30.957 max=31.016
-  privateCommit MiB   min=6.055 median=6.129 p95=6.184 max=6.258
-frames=0 highlights=0 strip_paints=9 card_paints=0 hid_attempts=4 session=true playing=false quotas=2 player_visible=true metrics_visible=true battery_visible=true tray=true

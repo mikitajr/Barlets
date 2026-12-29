@@ -1,5 +1,6 @@
 //! Explicit desktop commands. No background clipboard watch, input hooks or private API.
 //! The client ID is public. Refresh and access credentials stay inside the OAuth helper.
+pub(crate) mod local;
 use super::*;
 use barlets::shortcut::Chord;
 use native::clipboard::paste;
@@ -133,7 +134,7 @@ fn binding(s: &str) -> Option<Chord> {
         COMMANDS.iter().find_map(|name| {
             let rest = s
                 .strip_prefix(name)?
-                .trim_start_matches([' ', ':', '\t', '·']);
+                .trim_start_matches([' ', ':', '\t', '\u{b7}']);
             let key = rest
                 .strip_prefix('(')
                 .and_then(|v| v.strip_suffix(')'))
@@ -142,57 +143,26 @@ fn binding(s: &str) -> Option<Chord> {
         })
     })
 }
-/// Requested by the user. Match only a known command in the verified Spotify window.
-/// Never inspect the rest of the accessibility tree, client profiles or song text.
-pub fn discover() -> Option<Chord> {
-    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
-    let hwnd = desktop()?;
-    // This worker owns a fresh MTA and releases the COM interfaces before uninitializing.
-    unsafe {
-        CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
-        let key = accelerator(hwnd).ok().flatten();
-        CoUninitialize();
-        key.filter(|_| verify_client(hwnd))
-    }
+/// Only compare explicit bindings reported by the verified playback bar.
+/// A disagreement between accelerator and tooltip needs user input.
+fn consistent_binding(mut keys: impl Iterator<Item = Chord>) -> Option<Chord> {
+    let first = keys.next()?;
+    keys.all(|other| other == first).then_some(first)
 }
-fn accelerator(hwnd: HWND) -> windows::core::Result<Option<Chord>> {
-    use windows::Win32::{
-        Foundation::HWND as Handle,
-        System::{
-            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
-            Variant::VARIANT,
-        },
-        UI::Accessibility::*,
-    };
-    // UI Automation is created only for this direct request, never polled or kept alive.
-    unsafe {
-        let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
-        uia.SetConnectionTimeout(800)?;
-        uia.SetTransactionTimeout(1200)?;
-        let root = uia.ElementFromHandle(Handle(hwnd))?;
-        let mut names = Vec::with_capacity(COMMANDS.len());
-        for &name in COMMANDS {
-            names.push(Some(uia.CreatePropertyCondition(
-                UIA_NamePropertyId,
-                &VARIANT::from(name),
-            )?));
-        }
-        let name = uia.CreateOrConditionFromNativeArray(&names)?;
-        let button = uia.CreatePropertyCondition(
-            UIA_ControlTypePropertyId,
-            &VARIANT::from(UIA_ButtonControlTypeId.0),
-        )?;
-        let condition = uia.CreateAndCondition(&name, &button)?;
-        let command = root.FindFirst(TreeScope_Descendants, &condition)?;
-        for value in [command.CurrentAcceleratorKey(), command.CurrentHelpText()]
-            .into_iter()
-            .flatten()
-        {
-            if let Some(key) = binding(&value.to_string()) {
-                return Ok(Some(key));
-            }
-        }
-        Ok(None)
+pub fn discover() -> Option<Chord> {
+    local::discover(desktop()? as usize)
+}
+
+/// A late desktop response can update the icon. Only a click directly in
+/// the strip may present a problem, while the same window still has focus.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Feedback(Option<(usize, usize)>);
+impl Feedback {
+    fn capture(strip: bool, epoch: usize, foreground: usize) -> Self {
+        Self((strip && foreground != 0).then_some((epoch, foreground)))
+    }
+    fn may_open(self, epoch: usize, foreground: usize) -> bool {
+        self.0 == Some((epoch, foreground))
     }
 }
 /// Read held modifiers only for the focused shortcut editor or at the instant
@@ -309,6 +279,114 @@ impl Dispatch {
     }
 }
 impl Host {
+    pub(super) fn invalidate_favorite(&mut self) {
+        self.liked.advance();
+        self.ui.checking_liked = false;
+        self.ui.favorite = Favorite::Unknown;
+        self.ui.spotify_notice.clear();
+        if !self.ui.cfg.spotify_library {
+            self.ui.saving = false;
+            self.shortcut = None;
+            self.delivery = None;
+            unsafe {
+                KillTimer(self.control.raw, T_SHORTCUT);
+            }
+        }
+    }
+    pub(super) fn read_liked(&mut self) {
+        if self.ui.saving
+            || self.ui.authorizing
+            || self.ui.checking_liked
+            || self.ui.cfg.spotify_library
+            || !self.ui.spotify_track()
+            || self.mode.isolated()
+        {
+            return;
+        }
+        self.local_favorite(local::Task::Read);
+    }
+    pub(super) fn local_favorite(&mut self, task: local::Task) {
+        let Some(selection) = self.ui.track.selection() else {
+            return;
+        };
+        if self.mode.isolated() || self.ui.cfg.spotify_library {
+            return;
+        }
+        self.favorite_feedback = Feedback::capture(
+            self.page.is_none() && matches!(task, local::Task::Set(_)),
+            self.popup_epoch,
+            unsafe { GetForegroundWindow() } as usize,
+        );
+        self.ui.checking_liked = task == local::Task::Read;
+        self.ui.saving = !self.ui.checking_liked;
+        self.tx.desktop_favorite(local::Request {
+            id: self.liked.advance(),
+            revision: self.ui.track.revision,
+            gate: self.liked.clone(),
+            selection,
+            task,
+        });
+        self.repaint_widget(Widget::Player);
+        if matches!(self.page, Some(Page::Media | Page::Spotify)) {
+            self.fly.repaint();
+        }
+    }
+    pub(super) fn apply_liked(&mut self, reply: local::Reply) {
+        use local::{Outcome, Task};
+        if !self.liked.applies(&reply, self.ui.track.revision)
+            || self.ui.cfg.spotify_library
+            || !self.ui.spotify_track()
+        {
+            return;
+        }
+        self.liked.advance();
+        self.ui.checking_liked = false;
+        self.ui.saving = false;
+        self.ui.favorite = reply.outcome.state();
+        if reply.task == Task::BeforeKey {
+            if let Some((id, _, _, _)) = self.shortcut {
+                if !matches!(reply.outcome, Outcome::Mismatch | Outcome::Cancelled)
+                    && self.media.as_ref().is_some_and(|m| m.check_spotify(id))
+                {
+                    self.ui.saving = true;
+                    return;
+                }
+                self.shortcut = None;
+                self.key_error("Не удалось сверить трек со Spotify");
+            }
+            return;
+        }
+        if reply.task != Task::Read {
+            self.last_shortcut = Some(std::time::Instant::now());
+        }
+        let note = reply.outcome.note();
+        if !self.ui.detecting_shortcut && !self.ui.recording_shortcut {
+            self.ui.spotify_notice = note.into();
+        }
+        if self.page == Some(Page::Media) && reply.task != Task::Read {
+            self.message(note);
+        }
+        if matches!(reply.task, Task::Set(_))
+            && matches!(
+                reply.outcome,
+                Outcome::Unavailable
+                    | Outcome::Mismatch
+                    | Outcome::Ambiguous
+                    | Outcome::Unconfirmed
+            )
+            && self.page.is_none()
+            && self
+                .favorite_feedback
+                .may_open(self.popup_epoch, unsafe { GetForegroundWindow() } as usize)
+        {
+            self.open(Page::Media);
+            self.message(note);
+        }
+        self.repaint_widget(Widget::Player);
+        if matches!(self.page, Some(Page::Media | Page::Spotify)) {
+            self.fly.repaint();
+        }
+    }
     fn key_error(&mut self, issue: &str) {
         self.ui.saving = false;
         if self.page != Some(Page::Spotify) {
@@ -352,10 +430,16 @@ impl Host {
             }
             Ok(Step::Send) => {
                 self.last_shortcut = Some(std::time::Instant::now());
-                self.ui.saving = false;
-                self.ui.saved = false;
+                let before = match self.ui.favorite {
+                    Favorite::Saved => Some(true),
+                    Favorite::Absent => Some(false),
+                    _ => None,
+                };
                 self.close();
-                self.repaint();
+                self.local_favorite(local::Task::AfterKey {
+                    before,
+                    window: delivery.target as usize,
+                });
             }
             Ok(Step::Cancel) => {
                 self.ui.saving = false;
@@ -401,6 +485,39 @@ mod tests {
                 assert_eq!(keys[7 - i].Anonymous.ki.dwFlags, KEYEVENTF_KEYUP);
             }
         }
+    }
+    #[test]
+    fn shortcut_discovery_requires_a_single_consistent_binding() {
+        let one = Chord::parse("Ctrl+Shift+L");
+        assert_eq!(
+            consistent_binding(["", "Like song"].into_iter().filter_map(binding)),
+            None
+        );
+        assert_eq!(
+            consistent_binding(
+                ["Ctrl+Shift+L", "Like song (Ctrl+Shift+L)"]
+                    .into_iter()
+                    .filter_map(binding)
+            ),
+            one
+        );
+        assert_eq!(
+            consistent_binding(
+                ["Alt+Shift+B", "Ctrl+Shift+L"]
+                    .into_iter()
+                    .filter_map(binding)
+            ),
+            None
+        );
+    }
+    #[test]
+    fn late_favorite_errors_never_reopen_dismissed_or_replaced_windows() {
+        let strip = Feedback::capture(true, 3, 101);
+        assert!(strip.may_open(3, 101));
+        assert!(!strip.may_open(4, 101));
+        assert!(!strip.may_open(3, 102));
+        assert!(!Feedback::capture(false, 3, 101).may_open(3, 101));
+        assert!(!Feedback::capture(true, 3, 0).may_open(3, 0));
     }
     #[test]
     fn parse_only_the_verified_windows_action_or_plain_shortcut() {

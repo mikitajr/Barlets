@@ -1,6 +1,7 @@
 //! Audio interactions are scoped to a binding generation. Only a pinned mic or
 //! the Sound page keeps a capture-volume callback after closing the mixer.
 mod binding;
+mod outputs;
 use super::*;
 use barlets::{
     canvas::{R, dip},
@@ -26,6 +27,9 @@ impl Host {
         }
     }
     pub(super) fn sync_audio(&mut self) {
+        if self.page != Some(Page::Mixer) {
+            self.ui.outputs = None;
+        }
         let sound = self.page == Some(Page::Settings) && self.ui.section == Section::Sound;
         let Some((epoch, scope)) = self.controls.binding.reconcile(
             self.page == Some(Page::Mixer),
@@ -51,7 +55,7 @@ impl Host {
             ));
         }
         if self.ui.cfg.microphone {
-            self.widget(Widget::Microphone).repaint();
+            self.repaint_widget(Widget::Microphone);
         }
     }
     pub(super) fn audio_update(
@@ -88,7 +92,7 @@ impl Host {
             self.place_card(false)
         }
         if self.ui.cfg.microphone {
-            self.widget(Widget::Microphone).repaint();
+            self.repaint_widget(Widget::Microphone);
         }
         if !(mixer || self.page == Some(Page::Settings) && self.ui.section == Section::Sound) {
             return;
@@ -128,7 +132,7 @@ impl Host {
             } else if self.page.is_some() {
                 self.message("Микрофон недоступен");
             }
-            self.widget(Widget::Microphone).repaint();
+            self.repaint_widget(Widget::Microphone);
             self.fly.repaint();
             return;
         }
@@ -150,7 +154,7 @@ impl Host {
             self.message("Микшер недоступен");
         }
         if mic {
-            self.widget(Widget::Microphone).repaint();
+            self.repaint_widget(Widget::Microphone);
         }
         self.fly.repaint();
     }

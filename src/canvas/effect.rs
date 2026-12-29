@@ -1,10 +1,9 @@
-//! Horizontal transport line and a static cover tint. One small cached pixel strip,
-//! without album borders, audio analysis or resource allocations on an animation tick.
+//! Tiny precomputed artwork-only effects. Never sample audio or redraw the title.
 use super::{Color, R, Surface, blend, over};
 use crate::model::Effect;
 
 pub struct EffectSpec {
-    pub line: R,
+    pub art: R,
     pub style: Effect,
     pub accent: Color,
     pub light: bool,
@@ -50,6 +49,20 @@ fn palette(cover: Option<&[u8]>, accent: u32, light: bool) -> [Color; 3] {
     let top = (0..24)
         .max_by(|&a, &b| bins[a].total_cmp(&bins[b]))
         .unwrap_or(0);
+    // A neutral cover on a white-accent panel must not be interpreted as red.
+    let spread = hue(
+        (accent >> 16) as f32,
+        ((accent >> 8) & 255) as f32,
+        (accent & 255) as f32,
+    )
+    .1;
+    if bins[top] <= 11000. && spread < 18. {
+        return if light {
+            [0x395270, 0x405775, 0x687a90]
+        } else {
+            [0xbdd5fa, 0xe1e7f2, 0xf1edff]
+        };
+    }
     let h = if bins[top] > 11000. {
         top as f32 / 24.
     } else {
@@ -75,13 +88,15 @@ fn palette(cover: Option<&[u8]>, accent: u32, light: bool) -> [Color; 3] {
     }
 }
 
+struct Point {
+    index: u32,
+    base: Color,
+    tint: Color,
+    amplitude: u8,
+    position: u8,
+}
 pub(super) struct Layer {
-    start: usize,
-    width: usize,
-    height: usize,
-    original: Vec<u32>,
-    colors: [Color; 3],
-    highlight: Color,
+    points: Vec<Point>,
     style: Effect,
 }
 fn color_at(p: [Color; 3], t: f32) -> Color {
@@ -131,83 +146,109 @@ impl Surface {
         }
     }
     pub fn prepare_effect(&mut self, spec: EffectSpec, cover: Option<&[u8]>) {
-        let r = spec.line.scaled(self.dpi);
-        if r.left < 0 || r.top < 0 || r.right > self.w as i32 || r.bottom > self.h as i32 {
+        let art = spec.art;
+        let bounds = art.inset(-4).scaled(self.dpi);
+        let R(x, y, w, h) = art;
+        if w < 12 || h < 12 {
             return;
         }
-        let width = (r.right - r.left) as usize;
-        let height = (r.bottom - r.top) as usize;
-        if width < 2 || height < 2 {
-            return;
-        }
-        let start = r.top as usize * self.w + r.left as usize;
-        let mut original = Vec::with_capacity(width * height);
-        for row in 0..height {
-            let i = start + row * self.w;
-            original.extend_from_slice(&self.pixels()[i..i + width]);
+        let colors = palette(cover, spec.accent, spec.light);
+        let radius = super::cover_radius(art);
+        let (half_x, half_y) = (w as f32 * 0.5, h as f32 * 0.5);
+        let mut points = Vec::new();
+        let scale = 96. / self.dpi as f32;
+        // Cache only affected pixels. No hard contour or full-rectangle overlay.
+        for row in bounds.top.max(0)..bounds.bottom.min(self.h as i32) {
+            let v = (row as f32 + 0.5) * scale - y as f32 - half_y;
+            for col in bounds.left.max(0)..bounds.right.min(self.w as i32) {
+                let u = (col as f32 + 0.5) * scale - x as f32 - half_x;
+                let dx = u.abs() - half_x + radius;
+                let dy = v.abs() - half_y + radius;
+                let edge =
+                    (dx.max(0.).powi(2) + dy.max(0.).powi(2)).sqrt() + dx.max(dy).min(0.) - radius;
+                let horizontal = (u * 0.5 / half_x + 0.5).clamp(0., 1.);
+                let (gain, pos, tint) = match spec.style {
+                    Effect::Light => {
+                        // Warm light flows horizontally under the cover, rolling off
+                        // both sides so it does not draw a frame around the artwork.
+                        let fade = pulse(edge - 0.8, 4.0);
+                        let boundary =
+                            (row.min(self.h as i32 - row - 1).min(col) as f32 + 0.5) * scale;
+                        let fade = fade * (boundary / 2.5).clamp(0., 1.);
+                        let strength = 0.25 + 0.75 * (v / half_y * 0.6 + 0.55).clamp(0., 1.);
+                        (
+                            fade * strength * 136.,
+                            horizontal * 255.,
+                            color_at(colors, horizontal),
+                        )
+                    }
+                    Effect::Sweep => {
+                        let diag = ((u + v * 0.38) / (half_x * 2.85) + 0.5).clamp(0., 1.);
+                        (
+                            42. * (-edge * 0.7).clamp(0., 1.),
+                            diag * 255.,
+                            blend(colors[1], 0xffffff, 0.78),
+                        )
+                    }
+                    Effect::Rhythm => {
+                        // Five round-ended meter strokes stay inside the lower cover.
+                        // Their timing is decorative; no audio stream is opened.
+                        let column = (u / 3.8).round();
+                        let across = (u - 3.8 * column).abs();
+                        let rise = half_y - v - 3.5;
+                        if column.abs() > 2. || !(-1.0..=9.0).contains(&rise) {
+                            continue;
+                        }
+                        let mask = ((1.08 - across) / scale + 0.5).clamp(0., 1.)
+                            * ((rise + 0.5) / scale + 0.5).clamp(0., 1.);
+                        let lane = (column + 2.) * 32. + (rise * 3.).clamp(0., 31.);
+                        (mask * 245., lane, blend(colors[2], 0xffffff, 0.8))
+                    }
+                };
+                if gain >= 1. {
+                    let index = row as usize * self.w + col as usize;
+                    points.push(Point {
+                        index: index as u32,
+                        base: self.pixels()[index],
+                        tint,
+                        amplitude: gain as u8,
+                        position: pos.round() as u8,
+                    })
+                }
+            }
         }
         self.effect = Some(Layer {
-            start,
-            width,
-            height,
-            original,
+            points,
             style: spec.style,
-            colors: palette(cover, spec.accent, spec.light),
-            highlight: if spec.light { 0x151930 } else { 0xffffff },
         });
     }
-    pub fn play_effect(&mut self, frame: u32, fraction: Option<f32>) {
+    pub fn play_effect(&mut self, frame: u32) {
         let Some(layer) = self.effect.take() else {
             return;
         };
-        let stride = self.w;
-        let dip = self.dpi as f32 / 96.;
-        let dst = self.buf();
-        let phase = (frame % 120) as f32 / 120.;
-        let width = layer.width as f32;
-        let progress = fraction
-            .filter(|_| layer.style != Effect::Sweep)
-            .map(|p| p.clamp(0., 1.));
-        let end = progress.unwrap_or(1.) * width;
-        let center = (phase * 1.48 - 0.24) * end.max(4.);
-        let radius = if progress.is_none() {
-            0.23 * width
-        } else {
-            (0.35 * end).max(5. * dip)
-        };
-        for x in 0..layer.width {
-            let q = x as f32 + 0.5;
-            let u = q / width;
-            let pos = (end - q + 0.5).clamp(0., 1.);
-            let glint = pulse(q - center, radius);
-            let tint = blend(color_at(layer.colors, u), layer.highlight, glint * 0.57);
-            let ink = if progress.is_some() {
-                blend(0x858893, tint, pos)
-            } else {
-                tint
+        let cycle = (frame % 120) as f32 / 120.;
+        let angle = std::f32::consts::TAU * cycle;
+        let mut levels = [0u32; 256];
+        let center = 0.5 - 0.59 * angle.cos();
+        let beats: [f32; 5] = std::array::from_fn(|i| {
+            let x = i as f32;
+            4.7 + 2.25 * (angle * 5. - x * 1.35).sin() + 1.3 * (angle * 8. + x * 0.79).sin()
+        });
+        for (i, power) in levels.iter_mut().enumerate() {
+            let u = i as f32 / 255.;
+            let weight = match layer.style {
+                Effect::Light => 0.12 + 0.88 * pulse(u - center, 0.47),
+                Effect::Sweep => pulse(u - (cycle * 1.75 - 0.29), 0.23),
+                Effect::Rhythm => {
+                    ((beats[(i / 32).min(4)] - ((i % 32) as f32 / 3.)) * 1.5 + 0.5).clamp(0., 1.)
+                }
             };
-            let intensity = if progress.is_some() {
-                0.38 + pos * (0.39 + glint * 0.23)
-            } else {
-                0.25 + glint * 0.72
-            };
-            let edge = (q.min(width - q) / dip).clamp(0., 1.);
-            let dash = if layer.style == Effect::Dashes {
-                let n = (width / (7. * dip)).round().max(2.);
-                let cell = width / n;
-                ((cell - q % cell) - dip + 0.5).clamp(0., 1.)
-            } else {
-                1.
-            };
-            let mut index = layer.start + x;
-            for y in 0..layer.height {
-                let dy = (y as f32 + 0.5 - layer.height as f32 * 0.5).abs();
-                let core = (dip + 0.5 - dy).clamp(0., 1.);
-                let veil = pulse(dy, 2.7 * dip) * 0.23 * glint;
-                let alpha = ((core + veil).min(1.) * edge * dash * intensity * 255.) as u32;
-                dst[index] = over(layer.original[y * layer.width + x], ink, alpha);
-                index += stride;
-            }
+            *power = (weight * 256.) as u32;
+        }
+        let buf = self.buf();
+        for spot in &layer.points {
+            let alpha = (levels[spot.position as usize] * u32::from(spot.amplitude) + 128) >> 8;
+            buf[spot.index as usize] = over(spot.base, spot.tint, alpha);
         }
         self.effect = Some(layer);
     }

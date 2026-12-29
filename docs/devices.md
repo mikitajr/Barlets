@@ -1,38 +1,26 @@
-# Заряд устройств и уведомления
+[Barlets](../README.md) / Battery
 
-На панели видны беспроводные устройства. Подключение устройства по кабелю переводит его в список в карточке. USB-приёмник беспроводной мыши или гарнитуры сам по себе не означает, что устройство подключено проводом.
+# A battery indicator per device
 
-![Настройки устройств](preview/settings-devices-dark-96.png)
+Choose one of twelve starting styles, then adjust the percentage, outline, icon, scale, stroke and spacing. A device inherits every field you have left untouched. Reset a device to restore the shared look.
 
-## Вид и опрос
+![Animated battery layout examples](images/styles.gif)
 
-В «Настройки → Устройства» доступны пять вариантов. По умолчанию у «Линии» под пиктограммой проходит тонкая полоса. «Деления» показывают сегменты, «Число» — процент, «Шкала» — шкалу уровня, «Кольцо» — дугу. Предпросмотр помогает сравнить варианты без выхода из настроек. Устройство можно переименовать, переместить, отключить или задать ему свой порог. Опрос, история и предупреждения привязаны к устройству независимо от места в списке.
+The taskbar shows wireless devices. Wired devices stay in the list. A USB radio receiver can still report a wireless device. A missing reading stays unknown, and `≈` marks an estimate. A disconnected device can show its last reading and age for up to seven days. Only the latest reading is kept.
 
-На панели символ ≈ означает оценку по напряжению. Знак ~ и время в карточке отмечают последнее известное показание. Сохранённое значение доступно до семи дней. При отсутствии данных Barlets не подставляет ноль. Нет ответа приёмника и разряженная батарея требуют разных действий.
+## Hardware
 
-Рабочий поток читает данные примерно раз в минуту. В режиме экономии интервал составляет три минуты. Ручная проверка, подключение и выход из сна могут вызвать дополнительный запрос. Короткая серия одинаковых системных событий объединяется. Для молчащей клавиатуры используется пауза до 15 минут. Barlets получает перечень HID-коллекций и обращается только к разрешённым моделям. Приложение не подписывается на сырые нажатия кнопок.
+- **COMPX mouse receiver** (`373B:11FE`) reports a percentage and charging status. [Protocol notes](https://github.com/S1berla/vxe-r1-pro-max-battery/blob/main/docs/protocol.md)
+- **HyperX Cloud Core Wireless** (`0951:173F`) supplies a radio link status and battery voltage. The percentage is estimated. [Device report](https://github.com/LennardKittner/HyperHeadset/issues/59) and [voltage curve reference](https://github.com/davidsantanaalves/HyperBatteryMonitor/blob/e8c324b6aef4b7c5e441b2faf78c210b07048238/Devices/CloudStingerCoreWirelessDevice.cs)
+- **WOBKEY Rainy75** (`320F:5055` wired, `320F:5088` receiver) reports a wired connection on the tested USB revision. [Echoed requests](https://github.com/battery-hub/battery-hub/issues/407) are discarded. The wireless query still needs validation with this keyboard unplugged.
+- **Bluetooth** is optional. Barlets reads the [battery property](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-batterylife) of connected accessories when their driver publishes it.
 
-## Поддержка
+Barlets queries known devices about once a minute, or once every three minutes with energy saving enabled. Reconnects, wake and a manual refresh can trigger an earlier read. Repeated failures on the keyboard slow subsequent attempts.
 
-| Модель | Подключение | Что можно проверить |
-|---|---|---|
-| Мышь семейства COMPX | Радиоприёмник `373B:11FE` | Процент и состояние зарядки. [Описание протокола](https://github.com/S1berla/vxe-r1-pro-max-battery/blob/main/docs/protocol.md). |
-| HyperX Cloud Core Wireless | Радиоприёмник `0951:173F` | Состояние связи и оценка по напряжению. Гарнитура должна быть включена. [Пример обмена](https://github.com/LennardKittner/HyperHeadset/issues/59) и [кривая оценки](https://github.com/davidsantanaalves/HyperBatteryMonitor/blob/e8c324b6aef4b7c5e441b2faf78c210b07048238/Devices/CloudStingerCoreWirelessDevice.cs). |
-| WOBKEY Rainy75 | Кабель `320F:5055` и радиоприёмник `320F:5088` | На проверенной ревизии кабель даёт статус USB без достоверного процента. Воспользуйтесь [Fn + Пробел](https://wiki.wobkey.com/en/Products/Rainy-75/Quick-Start). Для радио поддерживается запрос уровня. [Отражённый запрос](https://github.com/battery-hub/battery-hub/issues/407) отбрасывается. Показание в режиме 2,4 ГГц на этой ревизии требует подтверждения с отключённым кабелем. |
-| Bluetooth | Отдельный переключатель, по умолчанию выключен | Читается [BatteryLife](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-batterylife) подключённых устройств из свойств Windows. Показатель доступен только если его публикует драйвер. Нет сканирования эфира или запроса на сопряжение. |
+## Low battery
 
-Вклад исходных проектов описан в [лицензиях](../licenses). Протоколы и тесты находятся в [src/devices.rs](../src/devices.rs) и [src/devices](../src/devices).
+<img src="images/alert.png" width="326" alt="A sample mouse warning at 12 percent">
 
-## Настройка уведомлений
+Choose the screen, corner and duration. The default is eight seconds in the lower right, with a threshold of 20%. Device-specific thresholds take precedence. A preview never counts as a real warning.
 
-![Параметры уведомлений](preview/settings-alerts-dark-96.png)
-
-Откройте «Уведомления» в боковой панели или нажмите Ctrl+7 в настройках. Здесь можно независимо выключить предупреждения о заряде и сообщения о новых версиях, выбрать общий угол экрана и длительность 5, 8 или 15 секунд. Проверьте расположение на примере. При первом запуске включено тихое уведомление в правом нижнем углу на восемь секунд. Общий порог составляет 20%. Индивидуальный порог имеет приоритет. Предпросмотр не создаёт запись об оповещении. Светлая и тёмная темы совпадают с оформлением Barlets.
-
-![Тихое предупреждение с примером заряда](preview/toast-dark-96.png)
-
-- Используется свободная область монитора основной панели задач. Уведомление не активирует окно и не перехватывает ввод с клавиатуры. Щелчок по настоящему предупреждению открывает карточку устройств.
-- Тост появляется по свежему показанию на уровне порога или ниже. История, устройства на кабеле и известное состояние зарядки не вызывают предупреждение. Из нескольких низких показаний за один опрос получается одна карточка. Для Bluetooth используется один общий индикатор с самым низким уровнем.
-- Если оболочка сообщает, что пользователь отсутствует, идёт полноэкранная игра или презентация, очередной опрос пропускает показ. При следующем подходящем опросе уровень проверяется заново. Предупреждение не выдаётся задним числом за уже заряженное устройство.
-- После предупреждения повтор возможен, когда уровень поднимется хотя бы на пять процентных пунктов выше порога, а затем снова снизится. Изменение порога пересматривает условие для конкретного устройства. Короткий обрыв связи не вызывает повтор.
-- При перезапуске Barlets восстанавливает состояние предупреждения, если ему меньше суток. В `%LOCALAPPDATA%\Barlets\alerts.json` сохраняются только время и порог по четырём группам. Путей, имён устройств и идентификаторов Bluetooth там нет. При отключении оповещений записи очищаются.
+Alerts use fresh readings and skip devices known to be charging. After a warning, the level must recover by at least five percentage points above its threshold before a new drop can trigger another. Brief disconnects do not cause duplicate alerts.

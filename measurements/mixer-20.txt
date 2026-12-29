@@ -1,6 +1,0 @@
-scenario=mixer
-barlets n=5 elapsed=20.00s cpu=0.015625s cpu_all_cores=0.00651% logical_processors=12
-  privateWS MiB   min=5.445 median=5.461 p95=5.461 max=5.461
-  workingSet MiB   min=34.734 median=34.750 p95=34.754 max=34.754
-  privateCommit MiB   min=7.523 median=7.551 p95=7.551 max=7.551
-frames=0 highlights=370 strip_paints=9 card_paints=4 hid_attempts=1 session=true playing=false quotas=2 player_visible=true metrics_visible=true battery_visible=true tray=true

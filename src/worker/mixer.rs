@@ -1,6 +1,6 @@
 //! Watch only the capture endpoint for microphone controls. Bind render sessions only for an open mixer.
 use super::{Relay, Update};
-use barlets::mixer::{Audio, Edit, Value};
+use barlets::mixer::{Audio, Edit, OutputRequest, Value};
 use std::{
     sync::{
         Arc,
@@ -13,11 +13,14 @@ use std::{
 enum Request {
     Changed,
     Apply(u64, Edit),
+    Browse(Option<u64>),
+    Select(u64, OutputRequest),
     Close,
 }
 pub struct Mixer {
     tx: Sender<Request>,
     serial: u64,
+    browse: u64,
 }
 impl Mixer {
     pub fn start(out: Relay, epoch: usize, capture_only: bool) -> Self {
@@ -44,13 +47,25 @@ impl Mixer {
                 return;
             }
             let mut serial = 0;
+            let mut browsing = None;
             while let Ok(first) = rx.recv() {
                 let mut rebind = false;
+                let mut refresh = false;
+                let mut selection = None;
                 let mut close = false;
                 let mut edits = Vec::new();
                 for msg in std::iter::once(first).chain(rx.try_iter().take(63)) {
                     match msg {
                         Request::Changed => rebind |= flags.swap(0, Ordering::AcqRel) == 2,
+                        Request::Browse(ticket) => {
+                            browsing = ticket;
+                            refresh = true;
+                            selection = None;
+                        }
+                        Request::Select(ticket, req) if Some(ticket) == browsing => {
+                            selection = Some(req)
+                        }
+                        Request::Select(_, _) => {}
                         Request::Apply(i, op) => {
                             serial = i;
                             combine(&mut edits, op);
@@ -71,16 +86,44 @@ impl Mixer {
                 if close {
                     break;
                 }
+                // Enumerating every active render device is needed only during selection.
+                // Coalesce hotplug requests and re-check the endpoint identity before writing.
+                let result = selection.map(|req| audio.switch_output(req));
+                if result.is_some() {
+                    audio.rebind()
+                }
                 let snapshot = audio.snapshot();
-                if !edits.is_empty() || snapshot != last {
+                if result.is_some() || !edits.is_empty() || snapshot != last {
                     last = snapshot.clone();
                     if !out.post(Update::Mixer(epoch, serial, snapshot, ok)) {
                         break;
                     }
                 }
+                if let Some(ticket) = browsing
+                    && (result.is_some() || refresh || rebind)
+                    && !out.post(Update::Outputs(epoch, ticket, audio.outputs(), result))
+                {
+                    break;
+                }
             }
         });
-        Self { tx, serial: 0 }
+        Self {
+            tx,
+            serial: 0,
+            browse: 0,
+        }
+    }
+    pub fn browse(&mut self, open: bool) -> bool {
+        self.browse = self.browse.wrapping_add(1).max(1);
+        self.tx
+            .send(Request::Browse(open.then_some(self.browse)))
+            .is_ok()
+    }
+    pub fn browsing(&self, ticket: u64) -> bool {
+        self.browse == ticket && ticket != 0
+    }
+    pub fn select(&self, req: OutputRequest) -> bool {
+        self.tx.send(Request::Select(self.browse, req)).is_ok()
     }
     pub fn change(&mut self, edit: Edit) -> bool {
         self.serial = self.serial.wrapping_add(1);

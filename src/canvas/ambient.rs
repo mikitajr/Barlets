@@ -54,6 +54,28 @@ impl Surface {
         intensity: f32,
         offset: u8,
     ) {
+        self.predict_sheen(r, ink, tint, intensity, offset, None)
+    }
+    pub(crate) fn sheen_around(
+        &mut self,
+        r: R,
+        ink: Color,
+        tint: Color,
+        intensity: f32,
+        offset: u8,
+        rounded: bool,
+    ) {
+        self.predict_sheen(r, Some(ink), tint, intensity, offset, Some(rounded))
+    }
+    fn predict_sheen(
+        &mut self,
+        r: R,
+        ink: Option<Color>,
+        tint: Color,
+        intensity: f32,
+        offset: u8,
+        orbit: Option<bool>,
+    ) {
         let area = r.scaled(self.dpi);
         let x0 = area.left.clamp(0, self.w as i32) as usize;
         let x1 = area.right.clamp(0, self.w as i32) as usize;
@@ -81,6 +103,21 @@ impl Surface {
                 if !keep {
                     continue;
                 }
+                let delay = if let Some(square) = orbit {
+                    // Evaluate the angle once while building the mask. Skip the
+                    // centre glyph, including when both the icon and rim are white.
+                    let dx = x as f32 + 0.5 - (area.left + area.right) as f32 / 2.;
+                    let dy = y as f32 + 0.5 - (area.top + area.bottom) as f32 / 2.;
+                    let radius = (area.right - area.left) as f32 / 2.;
+                    let edge = if square { radius * 0.44 } else { 0. };
+                    let d = (dx.abs() - edge).max(0.).hypot((dy.abs() - edge).max(0.));
+                    if d < radius - edge - 3.45 * self.dpi as f32 / 96. {
+                        continue;
+                    }
+                    ((dx.atan2(-dy) / std::f32::consts::TAU + 1.) * 64.) as u8
+                } else {
+                    ((x - x0) * 30 / (x1 - x0) + (y - y0) * 4 / (y1 - y0)) as u8
+                };
                 let target = premul(tint);
                 // White-on-white (or black-on-black) has no headroom for a glint.
                 // Keep the crest at the selected colour, cool the resting state gently.
@@ -99,7 +136,6 @@ impl Surface {
                 if (base & 0xffffff) == (lit & 0xffffff) {
                     continue;
                 }
-                let delay = ((x - x0) * 30 / (x1 - x0) + (y - y0) * 4 / (y1 - y0)) as u8;
                 layer.points.push(Point {
                     index: i as u32,
                     base,

@@ -1,9 +1,9 @@
 //! All Core Audio objects belong to one non-UI MTA thread. No samples are captured.
 use super::{
-    Channel, Edit, Icon, Id, Snapshot, Value,
+    Channel, Edit, Icon, Id, Output, OutputRequest, Outputs, Snapshot, SwitchResult, Value,
     app_icon::Icons,
     notify::{PKEY_DEVICE_FRIENDLY_NAME, Sinks},
-    percentage,
+    percentage, policy,
 };
 use std::{
     hash::{BuildHasher, RandomState},
@@ -162,6 +162,81 @@ impl Audio {
             Some((dev, key))
         }
     }
+    // Never transport a Windows endpoint key to a window, cache or log.
+    // The random identity scope is shared with the volume binding, not persisted.
+    fn playback(&self) -> (Outputs, Vec<String>) {
+        let mut list = Outputs::default();
+        let mut keys = Vec::new();
+        if self.capture_only {
+            return (list, keys);
+        }
+        // SAFETY: enumerate active render endpoints only, in the owning MTA.
+        // Removal between Count, Item and GetId just omits the missing row.
+        unsafe {
+            if let Ok(devices) = self
+                .devices
+                .EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)
+            {
+                for i in 0..devices.GetCount().unwrap_or(0).min(256) {
+                    let Ok(device) = devices.Item(i) else {
+                        continue;
+                    };
+                    if device.GetState().ok() != Some(DEVICE_STATE_ACTIVE) {
+                        continue;
+                    }
+                    let Some(key) = device.GetId().ok().and_then(|v| consume(v)) else {
+                        continue;
+                    };
+                    let name = friendly_name(&device)
+                        .filter(|n| !n.trim().is_empty())
+                        .map(|s| {
+                            s.trim()
+                                .chars()
+                                .filter(|c| !c.is_control())
+                                .take(160)
+                                .collect::<String>()
+                        })
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| format!("Устройство вывода {}", i + 1));
+                    let id = Id(self.keys.hash_one((eRender.0, &key)));
+                    list.entries.push(Output { id, name });
+                    keys.push(key);
+                }
+            }
+        }
+        list.current = self
+            .default_device(eRender)
+            .map(|(_, key)| Id(self.keys.hash_one((eRender.0, &key))));
+        (list, keys)
+    }
+    pub fn outputs(&self) -> Outputs {
+        self.playback().0
+    }
+    pub fn switch_output(&self, req: OutputRequest) -> SwitchResult {
+        let (live, keys) = self.playback();
+        if !live.accepts(req) {
+            return SwitchResult::Changed;
+        }
+        let Some((_, key)) = live
+            .entries
+            .iter()
+            .zip(&keys)
+            .find(|(output, _)| output.id == req.target)
+        else {
+            return SwitchResult::Changed;
+        };
+        match policy::select(key) {
+            None => SwitchResult::Unsupported,
+            Some(true)
+                if self
+                    .default_device(eRender)
+                    .is_some_and(|(_, new)| new == *key) =>
+            {
+                SwitchResult::Applied
+            }
+            Some(_) => SwitchResult::Failed,
+        }
+    }
     fn endpoint(&self, flow: EDataFlow) -> Option<(IMMDevice, Device)> {
         let (dev, key) = self.default_device(flow)?;
         let name = friendly_name(&dev).unwrap_or_else(|| {
@@ -280,7 +355,7 @@ impl Audio {
                 .take_while(|a| a.name == self.apps[i].name)
                 .count();
             if n > 0 {
-                self.apps[i].name.push_str(&format!(" · {}", n + 1));
+                self.apps[i].name.push_str(&format!(" ({})", n + 1));
             }
         }
     }
@@ -396,6 +471,7 @@ mod tests {
             let mut mic = Audio::open_scoped(true, Arc::new(|_| {})).unwrap();
             for _ in 0..2 {
                 let state = mic.snapshot();
+                assert!(mic.outputs().entries.is_empty());
                 assert!(
                     state.sessions.is_empty() && state.output.is_none() && mic.manager.is_none()
                 );
@@ -408,6 +484,22 @@ mod tests {
         std::thread::spawn(|| {
             let mut audio = Audio::open_scoped(false, Arc::new(|_| {})).unwrap();
             let state = audio.snapshot();
+            let list = audio.outputs();
+            let available = super::super::policy::available();
+            eprintln!(
+                "render_endpoints={} selected_known={} switch_interface={available}",
+                list.entries.len(),
+                list.current.is_some()
+            );
+            assert_eq!(state.output.as_ref().map(|c| c.id), list.current);
+            assert!(
+                list.entries
+                    .iter()
+                    .any(|entry| Some(entry.id) == list.current)
+            );
+            assert!(list.entries.iter().all(|entry| !entry.name.is_empty()
+                && state.mic.as_ref().is_none_or(|mic| mic.id != entry.id)));
+            assert_eq!(list, audio.outputs());
             eprintln!(
                 "output={} microphone={} sessions={} icons={} active={} spotify={} browser={}",
                 state.output.is_some(),

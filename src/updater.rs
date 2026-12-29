@@ -29,12 +29,12 @@ pub(super) const T_UPDATE: usize = 21;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Task {
     Check(Trigger),
-    Apply { idle: bool },
+    Apply { automatic: bool },
 }
 pub(super) struct Controller {
     clock: Scheduler,
     boot: i64,
-    idle_at: i64,
+    retry_at: i64,
     armed: Option<i64>,
 }
 fn helper() -> Option<PathBuf> {
@@ -43,18 +43,28 @@ fn helper() -> Option<PathBuf> {
         .with_file_name("barlets-update.exe");
     file.is_file().then_some(file)
 }
-fn installed(path: &std::path::Path) -> bool {
+fn deployment(path: &std::path::Path) -> (bool, bool) {
+    use barlets::updates::{INSTALLED_OWNER, PORTABLE_OWNER};
     let Some(versions) = path.parent().and_then(|p| p.parent()) else {
-        return false;
+        return (false, false);
     };
-    if versions.file_name().and_then(|s| s.to_str()) != Some("versions") {
-        return false;
+    let Some(root) = versions.parent() else {
+        return (false, false);
+    };
+    if versions.file_name().and_then(|s| s.to_str()) != Some("versions")
+        || !root.join("Barlets.exe").is_file()
+        || !(root.join("current.json").is_file() || root.join("trial.json").is_file())
+    {
+        return (false, false);
     }
-    versions.parent().is_some_and(|p| {
-        p.join("Barlets.exe").is_file()
-            && p.join(".barlets").is_file()
-            && (p.join("current.json").is_file() || p.join("trial.json").is_file())
-    })
+    let mut tag = Vec::new();
+    if std::fs::File::open(root.join(".barlets"))
+        .and_then(|f| f.take(129).read_to_end(&mut tag))
+        .is_err()
+    {
+        return (false, false);
+    }
+    (tag == INSTALLED_OWNER, tag == PORTABLE_OWNER)
 }
 fn blocked_version(helper: &std::path::Path) -> Option<Version> {
     // This local marker can only suppress a failed candidate. The helper
@@ -79,9 +89,9 @@ impl Controller {
     pub(super) fn new(view: &mut Dashboard, isolated: bool) -> Self {
         if !isolated && let Some(path) = helper() {
             view.helper = true;
-            view.installed = installed(&path);
+            (view.installed, view.portable) = deployment(&path);
             view.record = storage::updates();
-            if view.installed {
+            if view.managed() {
                 view.record.reconcile(blocked_version(&path));
             }
             if matches!(view.record.status, Check::Release(v)|Check::RolledBack(v) if v<Version::current())
@@ -96,7 +106,7 @@ impl Controller {
         Self {
             clock: Scheduler::new(view.record.last),
             boot,
-            idle_at: boot,
+            retry_at: boot,
             armed: None,
         }
     }
@@ -107,8 +117,8 @@ fn run(task: Task, version: Version) -> Option<Reply> {
 fn run_file(file: PathBuf, task: Task, version: Version) -> Option<Reply> {
     let verb = match task {
         Task::Check(_) => "--check",
-        Task::Apply { idle: true } => "--apply-idle",
-        Task::Apply { idle: false } => "--apply",
+        Task::Apply { automatic: true } => "--apply-auto",
+        Task::Apply { automatic: false } => "--apply",
     };
     let mut child = Command::new(&file)
         .current_dir(file.parent()?)
@@ -163,7 +173,7 @@ impl Host {
         let c = &mut self.updater;
         if reset {
             c.boot = t;
-            c.idle_at = t;
+            c.retry_at = t;
         }
         let next = self.ui.program.next(
             &c.clock,
@@ -171,7 +181,7 @@ impl Host {
             cfg.auto_install,
             t,
             c.boot,
-            c.idle_at,
+            c.retry_at,
         );
         if !reset && next == c.armed {
             return;
@@ -199,16 +209,42 @@ impl Host {
         {
             if self.updater.clock.deadline(true, t) == Some(t) {
                 self.check_release(Trigger::Automatic);
-            } else if self.ui.program.record.may_apply(
-                cfg.auto_install,
-                self.ui.program.installed,
-                t,
-            ) {
-                self.updater.idle_at = t + 60;
-                if self.idle_update_allowed() {
-                    self.install_release(true);
-                }
+            } else if t >= self.updater.retry_at {
+                self.auto_release(t);
             }
+        }
+        self.release_timer(false);
+    }
+    fn auto_release(&mut self, t: i64) -> bool {
+        let cfg = &self.ui.cfg;
+        if self.mode.isolated()
+            || !self
+                .ui
+                .program
+                .automatic_ready(cfg.check_updates, cfg.auto_install, t)
+        {
+            return false;
+        }
+        // Only unfinished Barlets actions can defer a restart. Playback, user
+        // input and an open settings window do not delay an accepted update.
+        if self.ready_to_restart() {
+            self.install_release(true);
+        } else {
+            self.updater.retry_at = t + 5;
+        }
+        true
+    }
+    pub(super) fn enable_automatic(&mut self) {
+        let t = now();
+        self.updater.retry_at = t;
+        if !self.auto_release(t)
+            && self
+                .updater
+                .clock
+                .last()
+                .is_none_or(|last| last > t || t - last >= 30)
+        {
+            self.check_release(Trigger::Manual);
         }
         self.release_timer(false);
     }
@@ -240,11 +276,17 @@ impl Host {
             self.fly.repaint();
         }
     }
-    fn install_release(&mut self, idle: bool) {
+    fn install_release(&mut self, automatic: bool) {
+        if !self.ready_to_restart() {
+            if !automatic {
+                self.message("Завершите текущее действие в Barlets");
+            }
+            return;
+        }
         let view = &mut self.ui.program;
         if self.mode.isolated()
             || !view.helper
-            || !view.installed
+            || !view.managed()
             || view.activity != Activity::Idle
         {
             return;
@@ -254,13 +296,15 @@ impl Host {
         };
         view.record.attempted = Some(version);
         if storage::save("updates", &view.record).is_err() {
-            if !idle {
+            view.record.attempted = None;
+            view.record.complete(Check::Failed);
+            if !automatic {
                 self.message("Не удалось сохранить состояние обновления");
             }
             return;
         }
         view.activity = Activity::Downloading;
-        let task = Task::Apply { idle };
+        let task = Task::Apply { automatic };
         if !submit(&self.tx, task, version) {
             self.release_result(task, Reply::State(Check::Failed));
         }
@@ -277,8 +321,9 @@ impl Host {
         match (task, response) {
             (Task::Check(trigger), Reply::State(result)) => {
                 view.record.complete(result);
-                self.updater.idle_at = now() + 15;
+                self.updater.retry_at = now();
                 if trigger == Trigger::Automatic
+                    && !(view.managed() && self.ui.cfg.auto_install)
                     && self.ui.cfg.notify_release()
                     && view.record.should_notify()
                     && self.ui.notice.is_none()
@@ -290,16 +335,15 @@ impl Host {
                 }
             }
             (Task::Apply { .. }, Reply::Cancelled) => {
-                // Input resumed while downloading. Recheck idle later instead of
-                // interrupting the user or running a second download immediately.
+                // The user began a local transaction during the download.
                 view.record.attempted = None;
-                self.updater.idle_at = now() + 180;
+                self.updater.retry_at = now() + 15;
             }
             (Task::Apply { .. }, Reply::Applied) => {
                 view.activity = Activity::Started;
             }
             (Task::Apply { .. }, Reply::State(status)) => {
-                if matches!(status, Check::Offline | Check::Unpublished) {
+                if matches!(status, Check::Offline | Check::Unpublished | Check::Failed) {
                     view.record.attempted = None;
                 }
                 view.record.complete(status);
@@ -307,6 +351,9 @@ impl Host {
             _ => view.record.complete(Check::Failed),
         }
         let _ = storage::save("updates", &view.record);
+        if matches!(task, Task::Check(_)) {
+            self.auto_release(now());
+        }
         if let Some(v) = notify {
             self.show_notice(Notice::Update {
                 version: v.to_string(),
@@ -322,7 +369,7 @@ impl Host {
             return;
         }
         if self.mode.isolated() {
-            self.message("Пример · без запросов и установки");
+            self.message("В примере нет запросов и установки");
             return;
         }
         match action {
@@ -363,9 +410,9 @@ impl Host {
 mod tests {
     use super::*;
     #[test]
-    fn portable_folder_never_enables_silent_updates() {
+    fn an_unmarked_developer_folder_never_enables_silent_updates() {
         let path = std::env::current_exe().unwrap();
-        assert!(!installed(&path));
+        assert_eq!(deployment(&path), (false, false));
         let mut view = Dashboard::default();
         let _ = Controller::new(&mut view, true);
         assert!(!view.helper);

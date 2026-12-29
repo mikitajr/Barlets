@@ -87,7 +87,7 @@ mod tests {
     fn text(items: &[Charge]) -> String {
         items
             .iter()
-            .map(|d| format!("{} · {}", d.label(), d.value()))
+            .map(|d| format!("{}  {}", d.label(), d.value()))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -167,7 +167,7 @@ mod tests {
                 .as_deref()
                 .map(text)
                 .as_deref(),
-            Some("HyperX Cloud Core Wireless · 23%")
+            Some("HyperX Cloud Core Wireless  23%")
         );
         // Raising the mouse threshold must not unlock an unrelated notification.
         assert_eq!(
@@ -175,7 +175,7 @@ mod tests {
                 .as_deref()
                 .map(text)
                 .as_deref(),
-            Some("Беспроводная мышь · 19%")
+            Some("Беспроводная мышь  19%")
         );
         assert!(a.observe([20, 20, 30, 20], &samples, &[]).is_none());
     }
@@ -186,7 +186,7 @@ mod tests {
         assert!(read(low(55)).is_none());
         assert_eq!(
             read(low(20)).as_deref().map(text).as_deref(),
-            Some("Беспроводная мышь · 20%")
+            Some("Беспроводная мышь  20%")
         );
         for s in [
             low(20),
@@ -229,7 +229,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             text(&msg),
-            "Беспроводная мышь · 7%\nHyperX Cloud Core Wireless · ≈15%\nBluetooth · 13%"
+            "Беспроводная мышь  7%\nHyperX Cloud Core Wireless  ≈15%\nBluetooth  13%"
         );
         assert!(a.observe([20; 4], &devices, &[bt]).is_none());
     }

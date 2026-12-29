@@ -1,12 +1,15 @@
 pub mod canvas;
+pub mod charge;
 pub mod devices;
 pub mod layout;
 pub mod media;
 pub mod mixer;
 pub mod model;
+pub mod music;
 pub mod notice;
 mod providers;
 pub mod quota;
+pub mod screens;
 pub mod shortcut;
 pub mod sources;
 pub mod speed;

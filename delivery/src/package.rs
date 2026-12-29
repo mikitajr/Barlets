@@ -118,29 +118,42 @@ pub fn installed() -> Option<State> {
         && path == tree.dir(state.active).join(UPDATER).canonicalize().ok()?)
     .then_some(state)
 }
+fn managed() -> Option<(State, bool)> {
+    if let Some(state) = installed() {
+        return Some((state, false));
+    }
+    let path = std::env::current_exe().ok()?;
+    let (_, state) = crate::desktop::portable_from(&path, UPDATER).ok()?;
+    (state.active.version == Version::current()).then_some((state, true))
+}
 pub fn check(floor: Version) -> Check {
     match network::check(floor) {
         Err(status) => status,
-        Ok(item) if installed().and_then(|s| s.blocked) == Some(item.version) => {
+        Ok(item) if managed().and_then(|(s, _)| s.blocked) == Some(item.version) => {
             Check::RolledBack(item.version)
         }
         Ok(item) => Check::Release(item.version),
     }
 }
-pub fn apply(target: Version, idle: bool) -> Result<Reply> {
-    let state = installed().ok_or(Check::Failed)?;
+pub fn apply(target: Version, automatic: bool) -> Result<Reply> {
+    let (state, portable) = managed().ok_or(Check::Failed)?;
     let item = network::check(target)?;
     approved(target, item.version, state.blocked)?;
     let mut files = Cache::new()?;
     files.write(|f| network::download(&item, f))?;
     let locked = files.verified(&item)?;
-    if installed() != Some(state) {
+    if managed() != Some((state, portable)) {
         return Ok(Reply::Cancelled);
     }
     let mut child = files
         .command()
         .args([
-            if idle { "--update-idle" } else { "--update" },
+            match (portable, automatic) {
+                (true, true) => "--portable-auto",
+                (true, false) => "--portable-update",
+                (false, true) => "--update-auto",
+                (false, false) => "--update",
+            },
             &state.active.version.to_string(),
         ])
         .spawn()

@@ -4,6 +4,11 @@ pub struct R(pub i32, pub i32, pub i32, pub i32);
 use crate::storage::wide;
 mod ambient;
 mod effect;
+mod gauge;
+mod selector;
+mod slide;
+pub(crate) use gauge::Profile;
+pub use slide::PageSlide;
 mod symbols;
 pub use symbols::Mark;
 mod typeface;
@@ -62,6 +67,9 @@ struct Label {
     align: u32,
     icon: bool,
 }
+fn cover_radius(rect: R) -> f32 {
+    (rect.2.min(rect.3) as f32 * 0.225).clamp(4.0, 14.0)
+}
 pub struct Surface {
     dc: HDC,
     bitmap: HBITMAP,
@@ -76,6 +84,7 @@ pub struct Surface {
     text_engine: typeface::Fonts,
     effect: Option<effect::Layer>,
     sheen: ambient::Sheen,
+    pill: Option<Box<selector::Layer>>,
 }
 impl Surface {
     pub fn new(w: i32, h: i32, dpi: u32) -> Option<Self> {
@@ -132,6 +141,7 @@ impl Surface {
                 text_engine: typeface::Fonts::new(),
                 effect: None,
                 sheen: Default::default(),
+                pill: None,
             })
         }
     }
@@ -210,6 +220,7 @@ impl Surface {
     }
     pub fn clear(&mut self, c: Color) {
         self.effect = None;
+        self.pill = None;
         self.reset_sheen();
         self.labels.clear();
         self.buf().fill(c)
@@ -219,6 +230,9 @@ impl Surface {
         self.draw_path(&path, c, stroke)
     }
     fn draw_path(&mut self, path: &Path, c: Color, stroke: f32) {
+        self.paint_path(path, c, stroke, None)
+    }
+    fn paint_path(&mut self, path: &Path, c: Color, stroke: f32, lower: Option<(f32, Color)>) {
         let (w, h) = (self.w as u32, self.h as u32);
         let mut paint = Paint {
             anti_alias: true,
@@ -227,6 +241,26 @@ impl Surface {
         // The DIB stores B,G,R,A. Swapping the paint channels lets tiny-skia draw into it directly.
         paint.set_color_rgba8(c as u8, (c >> 8) as u8, (c >> 16) as u8, 255);
         let ratio = self.dpi as f32 / 96.;
+        // A one-physical-pixel transition keeps the level and the matching
+        // inverse icon aligned, even on a fractional scale. No temporary bitmap.
+        if let Some((y, ink)) = lower {
+            use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
+            let rgb = |v: u32| {
+                tiny_skia::Color::from_rgba8(v as u8, (v >> 8) as u8, (v >> 16) as u8, 255)
+            };
+            if let Some(shader) = LinearGradient::new(
+                Point::from_xy(0., y - 0.5 / ratio),
+                Point::from_xy(0., y + 0.5 / ratio),
+                vec![
+                    GradientStop::new(0., rgb(c)),
+                    GradientStop::new(1., rgb(ink)),
+                ],
+                SpreadMode::Pad,
+                Transform::identity(),
+            ) {
+                paint.shader = shader;
+            }
+        }
         let tr = Transform::from_scale(ratio, ratio);
         // No simultaneous GDI access. A u32 pixel is exactly four adjacent bytes.
         let pixels =
@@ -252,6 +286,9 @@ impl Surface {
         }
     }
     pub fn fill(&mut self, r: R, radius: i32, c: Color) {
+        self.tank(r, radius, c, None)
+    }
+    pub(crate) fn tank(&mut self, r: R, radius: i32, c: Color, lower: Option<(f32, Color)>) {
         let R(x, y, w, h) = r;
         if w <= 0 || h <= 0 {
             return;
@@ -270,7 +307,34 @@ impl Surface {
         p.line_to(l, t + a);
         p.cubic_to(l, t + a - k, l + a - k, t, l + a, t);
         p.close();
-        self.path(p, c, 0.);
+        if let Some(path) = p.finish() {
+            self.paint_path(&path, c, 0., lower);
+        }
+    }
+    /// Fade under a measured series. Points have increasing x, in DIPs.
+    pub(crate) fn trace(&mut self, points: &[(f32, f32)], bottom: i32, ink: Color) {
+        let ratio = self.dpi as f32 / 96.;
+        let end = px(bottom, self.dpi).min(self.h as i32);
+        let width = self.w;
+        let target = self.buf();
+        for pair in points.windows(2) {
+            let (x0, y0) = pair[0];
+            let (x1, y1) = pair[1];
+            if x1 <= x0 {
+                continue;
+            }
+            let left = (x0 * ratio).round().max(0.) as i32;
+            let right = ((x1 * ratio).round() as i32).min(width as i32);
+            for x in left..right {
+                let at = ((x as f32 + 0.5) / ratio - x0) / (x1 - x0);
+                let top = ((y0 + (y1 - y0) * at) * ratio).round().max(0.) as i32;
+                for y in top..end {
+                    let opacity = (42 * (end - y) / (end - top)) as u32;
+                    let i = y as usize * width + x as usize;
+                    target[i] = over(target[i], ink, opacity);
+                }
+            }
+        }
     }
     pub fn line(&mut self, points: &[(f32, f32)], width: f32, c: Color) {
         if let Some((&(x, y), rest)) = points.split_first() {
@@ -308,7 +372,8 @@ impl Surface {
         }
         let rect = r.scaled(self.dpi);
         let size = rect.right - rect.left;
-        let rad = px(5, self.dpi) as f32;
+        let dpi_scale = 96. / self.dpi as f32;
+        let rad = cover_radius(r) / dpi_scale;
         let w = self.w;
         let h = self.h;
         let target = self.buf();
@@ -324,7 +389,12 @@ impl Surface {
                     continue;
                 }
                 let dx = (rad - (i.min(size - 1 - i) as f32 + 0.5)).max(0.);
-                let alpha = (rad + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0., 1.);
+                let distance = if dx > 0. || dy > 0. {
+                    rad - (dx * dx + dy * dy).sqrt()
+                } else {
+                    rad
+                };
+                let alpha = (distance + 0.5).clamp(0., 1.);
                 // Pixel-centred bilinear filtering. The same 80x80 cache serves a small
                 // taskbar tile and a larger media card on a high-DPI monitor.
                 let at = |q: i32| {
@@ -347,8 +417,14 @@ impl Surface {
                 let opacity = |row: usize, col: usize| image[(row * N + col) * 4 + 3] as f32;
                 let coverage = (1. - v) * ((1. - u) * opacity(top, l) + u * opacity(top, r))
                     + v * ((1. - u) * opacity(bottom, l) + u * opacity(bottom, r));
+                // Soft inner reflection on the upper-left edge, a shallow shadow
+                // underneath. Preserve image alpha rather than adding an opaque rim.
+                let rim = (0.86 - distance * dpi_scale).clamp(0., 1.);
+                let angle = 1. - (i + j) as f32 / (size.max(1)) as f32;
+                let tint = if angle > 0. { 0xffffff } else { 0 };
+                let shade = blend(color, tint, rim * angle.abs() * 0.43);
                 target[y * w + x] =
-                    over(target[y * w + x], color, (alpha * coverage).round() as u32);
+                    over(target[y * w + x], shade, (alpha * coverage).round() as u32);
             }
         }
     }
@@ -661,8 +737,8 @@ mod tests {
             let s = Surface::new(280, 40, dpi).unwrap();
             let text_width = |s1: &str| s.text_width(s1, 12, 600);
             assert!(text_width("WWW") > text_width("iii") * 2);
-            assert!((54..=72).contains(&text_width("Gemini · 5 ч")));
-            assert!(text_width("Claude/GPT · Неделя") < 146);
+            assert!((54..=72).contains(&text_width("Gemini  5 ч")));
+            assert!(text_width("Claude/GPT  Неделя") < 146);
         }
     }
 
@@ -709,7 +785,7 @@ mod tests {
         mask.clear(0);
         let label = Label {
             rect: R(0, 0, 145, 23),
-            text: "Лимиты · 81%".into(),
+            text: "Лимиты  81%".into(),
             size: 13,
             weight: 600,
             color: 0xffffff,

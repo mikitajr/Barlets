@@ -28,43 +28,46 @@ impl Ui {
             }
         }
         if part == Widget::Battery {
-            let style = self.cfg.style;
-            let density = self.cfg.density[2];
-            let unit = equipment::unit(style, density);
-            for (i, (device, d, _)) in self.devices_visible().enumerate() {
+            for (i, (r, device, d, look)) in self.battery_tiles().enumerate() {
                 let Some(b) = d.sample.battery else { continue };
-                let left = unit * i as i32;
+                if !look.shine {
+                    continue;
+                }
                 let color = equipment::charge_color(
                     t,
                     d,
                     self.cfg.profiles.threshold(device, self.cfg.low_level),
                     self.light_bar,
                 );
+                let tile = equipment::Tile::new(r, look);
                 let offset = (i * 17 + 8) as u8;
-                if style == BatteryStyle::Number {
-                    let right = match density {
-                        Density::Mini => unit,
-                        Density::Compact => 19,
-                        Density::Full => 25,
-                    };
-                    let ink = if b.charging && density == Density::Mini {
-                        color
-                    } else {
-                        t.ink
-                    };
-                    s.sheen(R(left, 6, right, 28), Some(ink), t.accent, 0.35, offset);
-                } else if b.percent > 0 {
-                    let region = match style {
-                        BatteryStyle::Ring => R(left, 4, unit.min(32), 32),
-                        _ => R(left, 29, unit, 4),
-                    };
-                    s.sheen(
-                        region,
-                        Some(color),
+                let strength = if self.light_bar { 0.42 } else { 0.70 };
+                use crate::charge::Border;
+                if look.border() != Border::Off && b.percent > 0 {
+                    s.sheen_around(
+                        tile.rim,
+                        color,
                         bright,
-                        if self.light_bar { 0.42 } else { 0.70 },
+                        strength,
                         offset,
+                        look.border() == Border::Frame,
                     );
+                } else if let Some(rail) = tile.rail {
+                    if b.percent > 0 {
+                        s.sheen(rail, Some(color), bright, strength, offset);
+                    }
+                } else if look.style == BatteryStyle::Fill {
+                    if b.percent > 0 {
+                        s.sheen(tile.rim, Some(color), bright, strength, offset);
+                    }
+                } else if tile.value.is_none() {
+                    if b.percent > 0 {
+                        s.sheen(tile.icon, Some(color), bright, strength, offset);
+                    }
+                } else if tile.icon.2 != 0 {
+                    s.sheen(tile.icon, Some(t.ink), t.accent, 0.35, offset);
+                } else if let Some((area, _)) = tile.value {
+                    s.sheen(area, Some(color), bright, 0.35, offset);
                 }
             }
         }

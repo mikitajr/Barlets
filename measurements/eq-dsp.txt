@@ -1,4 +1,0 @@
-Synthetic stereo, 48 kHz, f32, buffers=10ms, cores=12, filter_bytes=112
-gains=[0.0, 0.0, 0.0] sec_of_input=60 median_ms=0.163 one_core_pct=0.0003 total_normalized_pct=0.00002 observed=0.16440
-gains=[6.0, -2.0, 1.5] sec_of_input=60 median_ms=41.373 one_core_pct=0.0690 total_normalized_pct=0.00575 observed=0.11066
-gains=[9.0, -9.0, 9.0] sec_of_input=60 median_ms=42.470 one_core_pct=0.0708 total_normalized_pct=0.00590 observed=0.12018

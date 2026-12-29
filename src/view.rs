@@ -3,8 +3,9 @@ use crate::{
     devices::{Connection, DeviceBook, Display, Peripheral, Sample},
     layout::{Widget, Widths},
     media::{Track, Transport},
-    model::{Backdrop, BatteryStyle, Density, Effect, Filter, Kind, Priority},
+    model::{BatteryStyle, Density, Effect, Filter, Kind, Priority},
     quota::{Quota, Snapshot},
+    shortcut::Favorite,
     storage::Settings,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,13 @@ pub enum Page {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Tab(Section),
+    Detail(Detail),
+    Screen(crate::screens::Screen),
+    Route(Widget, crate::screens::Route),
+    ScreenPreset(crate::layout::Preset),
+    AllPrimary,
+    NoticeScreen(crate::screens::NoticeScreen),
+    Tune(crate::charge::Change),
     Microphone,
     Open(Page),
     Close,
@@ -39,6 +47,8 @@ pub enum Action {
     Spotify,
     LikeHere,
     UseLibrary(bool),
+    LocalKeys(bool),
+    CheckLiked,
     RecordShortcut,
     PasteShortcut,
     DetectShortcut,
@@ -52,16 +62,28 @@ pub enum Action {
     Level(crate::mixer::Id),
     Mute(crate::mixer::Id),
     AudioPage(usize),
+    Outputs(bool),
+    OutputPage(usize),
+    UseOutput(crate::mixer::Id),
+    SoundSettings,
     Speed,
     ShowRates,
     Extended(bool),
     RunSpeed,
     StopSpeed,
     SpeedSite,
+    SpeedPage(usize),
     SpotifyDisconnect,
     SetFilter(Filter),
+    Source(crate::music::Source),
+    Solo(crate::music::Source),
+    RefreshMusic,
+    MusicPage(usize),
+    WebMusic,
+    CopyPort,
+    OpenWebExtension,
     Style(BatteryStyle),
-    Light(bool),
+    Theme(crate::model::Appearance),
     Battery,
     Device(Peripheral),
     EditDevice(Peripheral),
@@ -100,7 +122,6 @@ pub enum Action {
     Simple,
     Artwork,
     Accent(crate::model::Accent),
-    Backdrop(Backdrop),
     Density(Widget, Density),
     Preset(crate::layout::Preset),
     Lock,
@@ -110,7 +131,7 @@ pub enum Action {
     Rescan,
 }
 #[derive(Clone, Debug, Default)]
-pub struct Hits(pub Vec<(R, Action)>);
+pub struct Hits(pub Vec<(R, Action)>, Vec<(R, R)>);
 impl Hits {
     pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
         self.0.iter().find(|(r, _)| r.hit(x, y)).map(|(_, a)| *a)
@@ -118,17 +139,27 @@ impl Hits {
 }
 #[derive(Default)]
 pub struct Ui {
+    pub slide: Option<Slide>,
+    pub displays: [crate::screens::Display; 2],
+    pub selected_screen: crate::screens::Screen,
     pub notice: Option<crate::notice::Notice>,
     pub program: crate::updates::Dashboard,
     pub section: Section,
+    pub detail: Detail,
     pub cfg: Settings,
     pub audio: crate::mixer::Snapshot,
     pub audio_page: usize,
+    pub outputs: Option<OutputMenu>,
     pub loading_audio: bool,
     pub mic_pending: bool,
     pub speed: crate::speed::State,
+    pub speed_page: usize,
     pub light_bar: bool,
     pub track: Track,
+    pub inventory: crate::music::Inventory,
+    pub sessions: crate::music::Sources,
+    pub web_link: crate::music::web::Link,
+    pub music_page: usize,
     pub timeline: Option<crate::media::Timeline>,
     pub clock_ms: i64,
     pub preview_time: Option<i64>,
@@ -158,7 +189,8 @@ pub struct Ui {
     pub spotify_notice: String,
     pub recording_shortcut: bool,
     pub detecting_shortcut: bool,
-    pub saved: bool,
+    pub favorite: Favorite,
+    pub checking_liked: bool,
     pub saving: bool,
     pub demo: bool,
 }
@@ -169,10 +201,13 @@ use chrome::{header_button, window_theme};
 mod equipment;
 mod limits;
 mod mixer;
+pub use mixer::OutputMenu;
 mod notice;
 pub mod sample;
+mod selector;
+pub use selector::Slide;
 mod settings;
-pub use settings::Section;
+pub use settings::{Detail, Section};
 mod speed;
 mod strip;
 use crate::canvas::{Color, Mark, blend};
@@ -183,9 +218,9 @@ const OVERFLOW: i32 = 36;
 
 fn caption(input: &str) -> &str {
     match input {
-        "gemini-5h" => "Gemini · 5 ч",
-        "gemini-weekly" => "Gemini · Неделя",
-        "3p-weekly" => "Claude/GPT · Неделя",
+        "gemini-5h" => "Gemini  5 ч",
+        "gemini-weekly" => "Gemini  Неделя",
+        "3p-weekly" => "Claude/GPT  Неделя",
         "5 часов" => "5 часов",
         _ => input,
     }
@@ -237,7 +272,9 @@ struct Paint<'a> {
     s: &'a mut Surface,
     t: Theme,
     hits: Hits,
+    slide: Option<Slide>,
     hover: Option<Action>,
+    device: Option<Peripheral>,
     now: i64,
 }
 impl Paint<'_> {
@@ -347,11 +384,23 @@ impl Ui {
             speed: crate::speed::State::from_history(
                 (0..4)
                     .map(|i| crate::speed::Reading {
+                        trace: crate::speed::Trace::from_samples([
+                            &[
+                                42.,
+                                67.,
+                                165. + i as f64 * 27.,
+                                333.,
+                                298. - i as f64 * 34.,
+                                459.,
+                                482.,
+                            ],
+                            &[29., 48., 143., 119. + i as f64 * 12., 193., 256.],
+                        ]),
                         report: crate::speed::Report {
                             down_mbps: 482.25 - i as f64 * 12.6,
                             up_mbps: 256.4 + i as f64 * 6.6,
                             latency_ms: 13.6,
-                            jitter_ms: 1.9,
+                            jitter_ms: 1.9 + i as f64 * 0.7,
                             bytes: 11700000,
                         },
                         finished: now - 600 - i * 7200,
@@ -365,6 +414,11 @@ impl Ui {
                 ..Settings::default()
             },
             has_spotify: true,
+            inventory: crate::music::Inventory {
+                installed: crate::music::Sources::example().apps(),
+                browser: true,
+            },
+            sessions: crate::music::Sources::default(),
             timeline: Some(crate::media::Timeline {
                 total_ms: 200000,
                 at_ms: 106000,
@@ -570,14 +624,7 @@ impl Ui {
             Some(Page::Strip(Widget::Microphone)) => (34, 40),
             Some(Page::Mixer) => (W, self.mixer_height()),
             Some(Page::Strip(Widget::Speed)) => (self.speed_width(), 40),
-            Some(Page::Speed) => (
-                W,
-                if self.speed.history.len() > 1 {
-                    379 + 24 * (self.speed.history.len().min(5) as i32 - 1)
-                } else {
-                    344
-                },
-            ),
+            Some(Page::Speed) => (W, self.speed_height()),
             Some(Page::Limits) => (self.cfg.quota_style.width(), self.limit_height()),
             Some(Page::Media) => (W, if self.timeline.is_some() { 308 } else { 264 }),
             Some(Page::Spotify) => (
@@ -622,20 +669,10 @@ impl Ui {
         };
         // Alpha 1 keeps the transparent area clickable without covering the taskbar material.
         s.clear(if strip { 0x01000000 } else { 0 });
-        if strip && self.cfg.backdrop != Backdrop::Plain {
-            let (w, h) = self.size(page);
-            let ink = if self.cfg.backdrop == Backdrop::Soft {
-                t.surface
-            } else {
-                blend(t.bg, t.accent, 0.17)
-            };
-            s.fill(R(0, 2, w, h - 4), 9, ink);
-        }
         if let Some(Page::Strip(part)) = page
             && self.moving == Some(part)
         {
-            let (w, h) = self.size(page);
-            s.fill(R(0, 0, w, h), 7, t.raised);
+            let (w, _) = self.size(page);
             s.fill(R(w / 2 - 9, 1, 18, 2), 1, t.accent);
         }
         if !strip {
@@ -647,7 +684,11 @@ impl Ui {
             s,
             t,
             hits: Hits::default(),
+            slide: self
+                .slide
+                .filter(|v| !strip && !self.reduced && !self.cfg.eco && v.running()),
             hover,
+            device: None,
             now,
         };
         match page {
@@ -688,19 +729,20 @@ impl Ui {
         }
     }
     fn star(&self, p: &mut Paint, r: R) {
-        if !self.saving && !self.saved {
+        let saved = self.favorite == Favorite::Saved;
+        if !self.saving && (!saved || !self.cfg.spotify_library) {
             p.bare(r, Action::Star);
         }
-        if !self.saved {
-            let size = if r.3 >= 40 { 22 } else { 17 };
-            p.s.mark(
-                R(r.0 + (r.2 - size) / 2, r.1 + (r.3 - size) / 2, size, size),
-                if self.saving { Mark::Clock } else { Mark::Star },
-                p.t.ink,
-            );
-            return;
+        let size = if r.3 >= 40 { 22 } else { 17 };
+        let glyph = R(r.0 + (r.2 - size) / 2, r.1 + (r.3 - size) / 2, size, size);
+        if self.saving {
+            p.s.mark(glyph, Mark::Clock, p.t.ink);
+        } else {
+            if saved {
+                p.s.styled_mark(glyph, Mark::Star, p.t.accent, 0., None);
+            }
+            p.s.mark(glyph, Mark::Star, if saved { p.t.accent } else { p.t.ink });
         }
-        p.s.icon(r, '\u{e735}', if r.3 >= 40 { 18 } else { 15 }, p.t.accent);
     }
 }
 #[cfg(test)]
@@ -714,21 +756,53 @@ mod tests {
         (s, hits)
     }
     #[test]
-    fn auto_width_follows_title_alone_clamps_long_titles_and_keeps_actions_clickable() {
+    fn auto_width_fits_the_longer_visible_line_and_leaves_ten_percent_before_actions() {
         let mut ui = Ui::demo(NOW);
         ui.cfg.fit_title = true;
         ui.cfg.control_gap = 0;
+        for (title, artist) in [
+            ("Конец", "Платина"),
+            ("Sky", "Северный ветер"),
+            ("Возвращение", "S"),
+            ("Я", ""),
+            ("", "Долгий путь"),
+        ] {
+            ui.track.title = title.into();
+            ui.track.artist = artist.into();
+            let title = crate::canvas::label_width(
+                if title.is_empty() {
+                    "Медиа"
+                } else {
+                    title
+                },
+                14,
+                600,
+            );
+            let artist = crate::canvas::label_width(
+                if artist.is_empty() {
+                    ui.track.name
+                } else {
+                    artist
+                },
+                12,
+                500,
+            );
+            let g = ui.player_geometry();
+            assert_eq!(g.text_w, (title.max(artist) + 2).max(12));
+            assert_eq!(g.controls - g.text_x - g.text_w, (g.text_w + 9) / 10);
+            ui.cfg.control_gap = 12;
+            assert_eq!(ui.player_geometry().controls, g.controls + 12);
+            ui.cfg.control_gap = 0;
+        }
         ui.track.title = "Sky".into();
-        let geometry = ui.player_geometry();
-        assert!(geometry.width < 200);
-        let x = geometry.controls;
-        assert!(
-            (1..=4).contains(&(x - geometry.text_x - crate::canvas::label_width("Sky", 14, 600)))
-        );
+        ui.cfg.density[Widget::Player as usize] = Density::Compact;
+        let x = ui.player_geometry().controls;
         ui.track.artist = "Very long artist ".repeat(10);
         assert_eq!(ui.player_geometry().controls, x);
-        ui.cfg.control_gap = 12;
-        assert_eq!(ui.player_geometry().controls, x + 12);
+        ui.cfg.density[Widget::Player as usize] = Density::Mini;
+        assert_eq!(ui.player_geometry().text_w, 0);
+        ui.cfg.density[Widget::Player as usize] = Density::Full;
+        assert_eq!(ui.player_geometry().text_w, 144);
         ui.track.title = "Песня одной длинной строкой ".repeat(9);
         let g = ui.player_geometry();
         assert_eq!(g.text_w, 144);
@@ -746,6 +820,38 @@ mod tests {
         ui.cfg.fit_title = false;
         ui.track.title = "Sky".into();
         assert_eq!(ui.player_geometry().text_w, 144);
+    }
+    #[test]
+    fn dynamic_artist_and_title_have_the_same_pixels_as_a_wide_text_box() {
+        let page = Some(Page::Strip(Widget::Player));
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.control_gap = 0;
+        ui.cfg.motion = false;
+        for (title, artist) in [
+            ("Конец", "Платина"),
+            ("А", "Северный ветер"),
+            ("Море", ""),
+            ("Возвращение", "S"),
+        ] {
+            ui.track.title = title.into();
+            ui.track.artist = artist.into();
+            for dpi in [96, 120, 144, 168, 192] {
+                ui.cfg.fit_title = true;
+                let g = ui.player_geometry();
+                let (fit, _) = render(&ui, page, dpi);
+                ui.cfg.fit_title = false;
+                let (wide, _) = render(&ui, page, dpi);
+                let from = crate::canvas::px(g.text_x, dpi) as usize;
+                let to = crate::canvas::px(g.controls, dpi) as usize;
+                for (a, b) in fit
+                    .pixels()
+                    .chunks_exact(fit.size().0)
+                    .zip(wide.pixels().chunks_exact(wide.size().0))
+                {
+                    assert_eq!(&a[from..to], &b[from..to], "{title}/{artist} at {dpi} dpi");
+                }
+            }
+        }
     }
     #[test]
     fn every_density_shrinks_each_widget_but_keeps_details_and_controls() {
@@ -779,31 +885,46 @@ mod tests {
         }
     }
     #[test]
-    fn horizontal_light_never_animates_album_edges_or_touches_text() {
+    fn artwork_motion_keeps_the_title_artist_and_controls_completely_still() {
         let mut ui = Ui::demo(NOW);
-        ui.cfg.effect = Effect::Line;
-        let (mut s, _) = render(&ui, Some(Page::Strip(Widget::Player)), 96);
-        let before = s.pixels().to_vec();
-        let w = s.size().0;
-        ui.frame += 25;
-        ui.draw_motion(&mut s, None);
-        let mut halo = 0;
-        let mut wave = 0;
-        for (i, (a, b)) in before.iter().zip(s.pixels()).enumerate() {
-            if a != b {
-                let (x, y) = (i % w, i / w);
-                if x < 41 {
-                    halo += 1;
-                } else {
-                    assert!(y >= 33 && x < 192);
-                    wave += 1;
+        let page = Some(Page::Strip(Widget::Player));
+        for mode in [Density::Full, Density::Compact, Density::Mini] {
+            ui.cfg.density[0] = mode;
+            for effect in [Effect::Light, Effect::Rhythm, Effect::Sweep] {
+                ui.cfg.effect = effect;
+                for dpi in [96, 120, 144, 192] {
+                    ui.frame = 0;
+                    let (mut s, _) = render(&ui, page, dpi);
+                    let before = s.pixels().to_vec();
+                    let w = s.size().0;
+                    ui.frame = 45;
+                    ui.draw_motion(&mut s, None);
+                    let mut changed = 0;
+                    let end = if mode == Density::Full { 44 } else { 39 };
+                    for (i, (a, b)) in before.iter().zip(s.pixels()).enumerate() {
+                        if a != b {
+                            assert!(
+                                (i % w) < crate::canvas::px(end, dpi) as usize,
+                                "{mode:?} {effect:?} column {}",
+                                i % w
+                            );
+                            changed += 1;
+                        }
+                    }
+                    assert!(changed >= 20, "{mode:?} {effect:?} {changed}");
+                    ui.frame = 120;
+                    ui.draw_motion(&mut s, None);
+                    assert!(s.pixels() == before);
+                    ui.cfg.motion = false;
+                    let (rest, _) = render(&ui, page, dpi);
+                    ui.cfg.motion = true;
+                    let edge = crate::canvas::px(end, dpi) as usize;
+                    for (a, b) in before.chunks_exact(w).zip(rest.pixels().chunks_exact(w)) {
+                        assert_eq!(&a[edge..], &b[edge..]);
+                    }
                 }
             }
         }
-        assert!(wave > 50 && halo == 0, "line={wave} border={halo}");
-        ui.frame = 120;
-        ui.draw_motion(&mut s, None);
-        assert!(s.pixels() == before);
     }
     #[test]
     fn device_states_never_invent_levels_and_honour_user_switches() {
@@ -832,6 +953,429 @@ mod tests {
         assert_eq!(ui.widths(96)[2], 42);
         ui.cfg.battery = false;
         assert_eq!(ui.widths(96)[2], 0);
+    }
+    fn disjoint_controls(ui: &Ui, dpi: u32) -> Hits {
+        let page = Some(Page::Settings);
+        let (w, h) = ui.size(page);
+        let (_, targets) = render(ui, page, dpi);
+        for (i, &(r, a)) in targets.0.iter().enumerate() {
+            assert!(
+                r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= w && r.1 + r.3 <= h,
+                "off screen {a:?}: {r:?}"
+            );
+            assert_eq!(targets.hit(r.0 + r.2 / 2, r.1 + r.3 / 2), Some(a));
+            for &(other, b) in &targets.0[..i] {
+                assert!(
+                    r.0 + r.2 <= other.0
+                        || other.0 + other.2 <= r.0
+                        || r.1 + r.3 <= other.1
+                        || other.1 + other.3 <= r.1,
+                    "overlap {a:?} {r:?} / {b:?} {other:?}"
+                );
+            }
+        }
+        targets
+    }
+    #[test]
+    fn theme_icons_allow_direct_choice_in_both_sidebar_widths() {
+        use crate::model::Appearance::{Dark, Light, System};
+        let mut ui = Ui::demo(NOW);
+        for width in [404, 706] {
+            ui.max_width = width;
+            for active in [Dark, Light, System] {
+                ui.cfg.set_appearance(active, false);
+                let hits = disjoint_controls(&ui, 144);
+                for theme in [Dark, Light, System] {
+                    let action = Action::Theme(theme);
+                    let rect = hits
+                        .0
+                        .iter()
+                        .find(|(_, a)| *a == action)
+                        .expect("all themes have a dedicated icon")
+                        .0;
+                    assert!(rect.2 >= 30 && rect.3 >= 30);
+                    assert_eq!(
+                        hits.hit(rect.0 + rect.2 / 2, rect.1 + rect.3 / 2),
+                        Some(action)
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn selector_motion_is_continuous_bounded_and_only_changes_one_row() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.eco = false;
+        ui.reduced = false;
+        let page = Some(Page::Battery);
+        for dpi in [96, 120, 144, 192] {
+            ui.cfg.style = BatteryStyle::Under;
+            ui.slide = None;
+            let (_, hits) = render(&ui, page, dpi);
+            let start = Action::Style(BatteryStyle::Under);
+            let goal = Action::Style(BatteryStyle::Number);
+            assert!(hits.slide(start, None).is_none());
+            assert!(hits.slide(Action::Close, None).is_none());
+            let mut slide = hits.slide(goal, None).unwrap();
+            let from = slide.thumb();
+            ui.cfg.style = BatteryStyle::Number;
+            ui.slide = Some(slide);
+            let (mut s, active) = render(&ui, page, dpi);
+            let (w, h) = s.size();
+            let original = s.pixels().to_vec();
+            assert!(slide.advance(67));
+            let mid = slide.thumb();
+            assert!(mid.0 > from.0);
+            let reverse = active.slide(start, Some(slide)).unwrap();
+            assert_eq!(reverse.thumb(), mid);
+            assert!(s.step_selector(slide.thumb()));
+            let after = s.pixels().to_vec();
+            assert_ne!(original, after);
+            for y in 0..h {
+                if y < (286 * dpi / 96) as usize || y >= (324 * dpi / 96) as usize {
+                    assert_eq!(&after[y * w..(y + 1) * w], &original[y * w..(y + 1) * w]);
+                }
+            }
+            assert!(!slide.advance(200));
+            assert!(slide.thumb().0 > mid.0);
+            ui.slide = Some(slide);
+            let resting = render(&ui, page, dpi).0;
+            ui.slide = None;
+            assert_eq!(resting.pixels(), render(&ui, page, dpi).0.pixels());
+        }
+    }
+    #[test]
+    fn selector_respects_energy_saving_and_windows_motion_preference() {
+        let mut ui = Ui::demo(NOW);
+        let page = Some(Page::Battery);
+        let (_, hits) = render(&ui, page, 96);
+        ui.cfg.style = BatteryStyle::Number;
+        let expected = render(&ui, page, 96).0;
+        ui.slide = Some(
+            hits.slide(Action::Style(BatteryStyle::Number), None)
+                .unwrap(),
+        );
+        for (eco, reduced) in [(true, false), (false, true)] {
+            ui.cfg.eco = eco;
+            ui.reduced = reduced;
+            let (mut s, _) = render(&ui, page, 96);
+            assert_eq!(s.pixels(), expected.pixels());
+            assert!(!s.step_selector(ui.slide.unwrap().thumb()));
+        }
+    }
+    #[test]
+    fn taskbar_surface_has_no_backplate_even_during_a_drag() {
+        let mut ui = Ui::demo(NOW);
+        let page = Some(Page::Strip(Widget::Battery));
+        for moving in [None, Some(Widget::Battery)] {
+            ui.moving = moving;
+            let (s, _) = render(&ui, page, 96);
+            let (w, h) = s.size();
+            for y in 4..h - 4 {
+                assert_eq!(s.pixels()[w * y + 1], 0x01000000);
+            }
+        }
+    }
+    #[test]
+    fn screen_routing_panel_has_every_choice_including_disabled_widgets() {
+        use crate::screens::{NoticeScreen, Route, Screen};
+        let mut ui = Ui::demo(NOW);
+        ui.detail = Detail::Screens;
+        for width in [404, 474, 623, 624, 706] {
+            ui.max_width = width;
+            for dpi in [96, 144] {
+                let targets = disjoint_controls(&ui, dpi);
+                let has = |a| targets.0.iter().any(|e| e.1 == a);
+                for w in crate::layout::ALL {
+                    for route in [Route::Primary, Route::Secondary, Route::Both] {
+                        assert!(has(Action::Route(w, route)));
+                    }
+                }
+                for screen in Screen::ALL {
+                    assert!(has(Action::Screen(screen)));
+                }
+                for target in [
+                    NoticeScreen::Primary,
+                    NoticeScreen::Secondary,
+                    NoticeScreen::Cursor,
+                ] {
+                    assert!(has(Action::NoticeScreen(target)));
+                }
+                assert!(has(Action::AllPrimary));
+                assert!(has(Action::ScreenPreset(crate::layout::Preset::Right)));
+                assert!(has(Action::Detail(Detail::Main)));
+            }
+        }
+    }
+    #[test]
+    fn only_installed_or_connected_sources_have_controls() {
+        use crate::music::{Player::*, Source, Sources};
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Player;
+        ui.inventory = Default::default();
+        ui.sessions = Sources::default();
+        ui.track = Default::default();
+        let hits = disjoint_controls(&ui, 96);
+        assert!(
+            hits.0
+                .iter()
+                .all(|(_, a)| !matches!(a, Action::SetFilter(Filter::Spotify) | Action::Spotify))
+        );
+        let spot = Source::app(Spotify);
+        let ytm = Source::site(Youtube);
+        ui.inventory.browser = true;
+        ui.inventory.installed.include(spot);
+        ui.sessions.include(spot);
+        ui.sessions.include(ytm);
+        ui.detail = Detail::Music;
+        let off = disjoint_controls(&ui, 96);
+        assert!(
+            off.0
+                .iter()
+                .all(|(_, a)| !matches!(a,Action::Source(s) if *s==ytm))
+        );
+        ui.cfg.web_music = true;
+        for width in [404, 474, 623, 624, 706] {
+            ui.max_width = width;
+            for dpi in [96, 144] {
+                ui.detail = Detail::Music;
+                let list = disjoint_controls(&ui, dpi);
+                let items: Vec<_> = list
+                    .0
+                    .iter()
+                    .filter_map(|&(_, a)| {
+                        if let Action::Source(v) = a {
+                            Some(v)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                assert_eq!(items, vec![spot, ytm]);
+                for action in [
+                    Action::Solo(spot),
+                    Action::Solo(ytm),
+                    Action::WebMusic,
+                    Action::Detail(Detail::Sites),
+                    Action::RefreshMusic,
+                    Action::SetFilter(Filter::All),
+                ] {
+                    assert!(list.0.iter().any(|e| e.1 == action), "{action:?}");
+                }
+                ui.detail = Detail::Sites;
+                let guide = disjoint_controls(&ui, dpi);
+                assert!(guide.0.iter().any(|e| e.1 == Action::Detail(Detail::Music)));
+                assert!(guide.0.iter().any(|e| e.1 == Action::CopyPort));
+            }
+        }
+        ui.detail = Detail::Music;
+        ui.inventory.installed = Sources::example().apps();
+        for player in [Vlc, Screenbox, Foobar, Deezer, Winamp, MediaPlayer, Tidal] {
+            ui.inventory.installed.include(Source::app(player));
+        }
+        let mut all = Vec::new();
+        for page in 0..ui.music_pages() {
+            ui.music_page = page;
+            for (_, a) in disjoint_controls(&ui, 120).0 {
+                if let Action::Source(s) = a {
+                    assert!(!all.contains(&s));
+                    all.push(s);
+                }
+            }
+        }
+        assert_eq!(all, ui.music_sources().iter().collect::<Vec<_>>());
+    }
+    #[test]
+    fn charge_gallery_has_all_variants_reachable_and_hover_preserves_configuration() {
+        use crate::charge::{Border, Change, Icon, Label, Scope, Space, Weight};
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Devices;
+        for page in [Page::Battery, Page::Settings] {
+            assert!(
+                render(&ui, Some(page), 96)
+                    .1
+                    .0
+                    .iter()
+                    .any(|e| e.1 == Action::Detail(Detail::Battery(Scope::Common)))
+            );
+        }
+        for width in [404, 474, 623, 624, 706] {
+            ui.max_width = width;
+            for scope in [
+                Scope::Common,
+                Scope::Bluetooth,
+                Scope::Device(Peripheral::Keyboard),
+            ] {
+                ui.detail = Detail::Battery(scope);
+                ui.cfg.adjust(scope, Change::Style(BatteryStyle::Contour));
+                ui.cfg.adjust(scope, Change::Weight(Weight::Bold));
+                for dpi in [96, 144] {
+                    let targets = disjoint_controls(&ui, dpi);
+                    let has = |a| targets.0.iter().any(|e| e.1 == a);
+                    for (s, _) in equipment::STYLES {
+                        assert!(has(Action::Tune(Change::Style(s))))
+                    }
+                    for ch in [
+                        Change::Size(Density::Mini),
+                        Change::Weight(Weight::Fine),
+                        Change::Space(Space::Airy),
+                        Change::Icon(Icon::Third),
+                        Change::Label(Label::Right),
+                        Change::Border(Border::Arc),
+                        Change::Shine(false),
+                        Change::Reset,
+                    ] {
+                        assert!(has(Action::Tune(ch)), "{scope:?} {ch:?}");
+                    }
+                    assert!(has(Action::Detail(Detail::Main)));
+                }
+            }
+        }
+        let before = ui.cfg.clone();
+        let page = Some(Page::Settings);
+        let (mut preview, _) = render(&ui, page, 96);
+        let w = preview.size().0;
+        let old = preview.pixels()[w * 117..w * 170].to_vec();
+        ui.draw(
+            &mut preview,
+            page,
+            NOW,
+            Some(Action::Tune(Change::Style(BatteryStyle::Fill))),
+        );
+        assert_ne!(preview.pixels()[w * 117..w * 170], old);
+        assert_eq!(ui.cfg, before);
+    }
+    #[test]
+    fn text_free_contours_obey_level_and_show_no_reading_as_a_distinct_state() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.eco = true;
+        ui.cfg.enabled_devices = [true, false, false];
+        let page = Some(Page::Strip(Widget::Battery));
+        for dpi in [96, 120, 144, 192] {
+            for size in [Density::Full, Density::Compact, Density::Mini] {
+                ui.cfg.density[2] = size;
+                for style in [
+                    BatteryStyle::Contour,
+                    BatteryStyle::Frame,
+                    BatteryStyle::Arc,
+                ] {
+                    ui.cfg.style = style;
+                    let mut unique = Vec::new();
+                    for level in [
+                        None,
+                        Some(0),
+                        Some(1),
+                        Some(25),
+                        Some(50),
+                        Some(99),
+                        Some(100),
+                    ] {
+                        ui.devices.0[0].last = None;
+                        ui.devices.0[0].sample.battery = level.map(|percent| Battery {
+                            percent,
+                            charging: false,
+                        });
+                        let (s, _) = render(&ui, page, dpi);
+                        let (w, h) = s.size();
+                        assert!(w <= crate::canvas::px(42, dpi) as usize && w > 0);
+                        assert!(
+                            s.pixels()[..w]
+                                .iter()
+                                .chain(&s.pixels()[(h - 1) * w..])
+                                .all(|x| *x == 0x01000000)
+                        );
+                        assert!(
+                            !unique
+                                .iter()
+                                .any(|img: &Vec<u32>| img.as_slice() == s.pixels()),
+                            "{style:?} {dpi} {size:?} {level:?}"
+                        );
+                        unique.push(s.pixels().to_vec());
+                    }
+                    // Changing "exact" to "estimated" must never insert a label on an icon-only gauge.
+                    ui.devices.0[0].sample.mv = Some(3850);
+                    assert_eq!(
+                        unique.last().unwrap().as_slice(),
+                        render(&ui, page, dpi).0.pixels()
+                    );
+                    ui.devices.0[0].sample.mv = None;
+                }
+            }
+        }
+        assert_eq!(equipment::STYLES.len(), 12);
+    }
+    #[test]
+    fn mixed_widget_widths_and_effects_follow_the_device_not_its_slot() {
+        use crate::charge::{Change, Scope, Space};
+        let mut ui = Ui::demo(NOW);
+        let page = Some(Page::Strip(Widget::Battery));
+        let m = Scope::Device(Peripheral::Mouse);
+        let h = Scope::Device(Peripheral::Headset);
+        ui.cfg.adjust(m, Change::Style(BatteryStyle::Frame));
+        ui.cfg.adjust(h, Change::Style(BatteryStyle::Number));
+        ui.cfg.adjust(m, Change::Shine(false));
+        let width = ui.battery_width();
+        assert_eq!(width, 42 + 74);
+        ui.cfg.adjust(h, Change::Shine(false));
+        assert!(!render(&ui, page, 96).0.has_sheen());
+        ui.cfg.adjust(m, Change::Space(Space::Tight));
+        let tight = ui.battery_width();
+        assert!(tight < width);
+        let mut draft = ui.cfg.profiles.edit(Peripheral::Headset);
+        draft.rank = 0;
+        ui.cfg.profiles.apply(draft);
+        assert_eq!(ui.battery_width(), tight);
+        ui.cfg.adjust(m, Change::Shine(true));
+        let (mut window, _) = render(&ui, page, 96);
+        assert!(window.has_sheen());
+        let before = window.pixels().to_vec();
+        assert!(window.shimmer(17));
+        for (i, p) in before.iter().enumerate() {
+            if *p != window.pixels()[i] {
+                assert!(i % window.size().0 >= 74)
+            }
+        }
+        ui.cfg.enabled_devices[0] = false;
+        assert_eq!(ui.battery_width(), 74);
+    }
+    #[test]
+    fn charge_icons_change_the_real_strip_for_each_physical_device() {
+        use crate::charge::{Border, Change, Icon, Label, Scope};
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.eco = true;
+        ui.cfg.bluetooth = false;
+        for device in Peripheral::ALL {
+            ui.cfg.enabled_devices = [false; 3];
+            ui.cfg.enabled_devices[device as usize] = true;
+            let sample = &mut ui.devices.0[device as usize].sample;
+            sample.connection = Connection::Wireless;
+            sample.battery = Some(Battery {
+                percent: 78,
+                charging: false,
+            });
+            let scope = Scope::Device(device);
+            let strip = Some(Page::Strip(Widget::Battery));
+            for dpi in [96, 144, 192] {
+                for border in [Border::Off, Border::Arc, Border::Circle, Border::Frame] {
+                    ui.cfg.adjust(scope, Change::Border(border));
+                    for label in [Label::Off, Label::Below, Label::Right] {
+                        ui.cfg.adjust(scope, Change::Label(label));
+                        let mut variants = Vec::new();
+                        for icon in [Icon::Classic, Icon::Second, Icon::Third, Icon::Fourth] {
+                            ui.cfg.adjust(scope, Change::Icon(icon));
+                            let (s, _) = render(&ui, strip, dpi);
+                            assert!(
+                                !variants
+                                    .iter()
+                                    .any(|old: &Vec<u32>| old.as_slice() == s.pixels()),
+                                "{device:?} {icon:?} {label:?} {border:?}"
+                            );
+                            variants.push(s.pixels().to_vec());
+                        }
+                    }
+                }
+            }
+        }
     }
     #[test]
     fn charge_modes_have_distinct_pixels_and_valid_sizes() {
@@ -1066,7 +1610,7 @@ mod tests {
         ui.data[1].rows[2].label = "3p-weekly".into();
         let rows = ui.ordered(1);
         assert_eq!(rows[0].label, "gemini-5h");
-        assert_eq!(caption(&rows[2].label), "Claude/GPT · Неделя");
+        assert_eq!(caption(&rows[2].label), "Claude/GPT  Неделя");
     }
     #[test]
     fn strip_opens_each_card_and_removes_hidden_targets() {
@@ -1115,7 +1659,7 @@ mod tests {
         assert!(ui.size(None).0 < full);
     }
     #[test]
-    fn shortcut_is_default_and_web_login_is_optional() {
+    fn local_button_is_default_and_shortcut_and_web_login_are_optional() {
         let mut ui = Ui::demo(NOW);
         let choices = |ui: &Ui| {
             render(ui, Some(Page::Spotify), 96)
@@ -1126,6 +1670,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert!(!ui.cfg.spotify_library);
+        assert!(choices(&ui).contains(&Action::CheckLiked));
+        assert!(choices(&ui).contains(&Action::LocalKeys(true)));
+        assert!(!choices(&ui).contains(&Action::RecordShortcut));
+        ui.cfg.spotify_shortcut = true;
         assert!(choices(&ui).contains(&Action::RecordShortcut));
         assert!(choices(&ui).contains(&Action::PasteShortcut));
         assert!(choices(&ui).contains(&Action::LikeHere));
@@ -1155,6 +1703,56 @@ mod tests {
         ui.audio.mic = None;
         let (_, hits) = render(&ui, page, 96);
         assert!(!hits.0.iter().any(|e| matches!(e.1, Action::Mute(_))));
+    }
+    #[test]
+    fn output_picker_never_shares_clicks_with_mute_or_session_levels() {
+        let mut ui = Ui::demo(NOW);
+        let page = Some(Page::Mixer);
+        let (_, targets) = render(&ui, page, 96);
+        assert_eq!(targets.hit(223, 26), Some(Action::Outputs(true)));
+        ui.outputs = Some(OutputMenu::example());
+        for height in [340, 440, 1080] {
+            ui.max_height = height;
+            for dpi in [96, 144] {
+                let (_, targets) = render(&ui, page, dpi);
+                let (w, h) = ui.size(page);
+                let items = &ui.outputs.as_ref().unwrap().data;
+                assert!(h <= height);
+                let has = |a| targets.0.iter().any(|p| p.1 == a);
+                assert!(
+                    has(Action::Outputs(false)) && has(Action::SoundSettings) && has(Action::Close)
+                );
+                assert!(has(Action::UseOutput(items.entries[1].id)));
+                assert!(!has(Action::UseOutput(items.current.unwrap())));
+                for (i, &(r, a)) in targets.0.iter().enumerate() {
+                    assert!(!matches!(a, Action::Mute(_) | Action::Level(_)));
+                    assert!(r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= w && r.1 + r.3 <= h);
+                    for &(other, b) in &targets.0[..i] {
+                        assert!(
+                            r.0 + r.2 <= other.0
+                                || other.0 + other.2 <= r.0
+                                || r.1 + r.3 <= other.1
+                                || other.1 + other.3 <= r.1,
+                            "overlap {a:?} {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+        let menu = ui.outputs.as_mut().unwrap();
+        menu.pending = Some(menu.data.entries[1].id);
+        let (_, hits) = render(&ui, page, 96);
+        assert!(
+            !hits
+                .0
+                .iter()
+                .any(|(_, a)| matches!(a, Action::UseOutput(_)))
+        );
+        let menu = ui.outputs.as_mut().unwrap();
+        menu.pending = None;
+        menu.data.entries.clear();
+        let (_, empty) = render(&ui, page, 96);
+        assert!(empty.0.iter().any(|(_, a)| *a == Action::SoundSettings));
     }
     #[test]
     fn mixer_is_lazy_and_limits_app_rows_on_short_monitors() {
@@ -1211,6 +1809,115 @@ mod tests {
                 .iter()
                 .any(|e| e.1 == Action::Level(ui.audio.sessions[3].id))
         );
+    }
+    #[test]
+    fn speed_strip_keeps_both_directions_on_one_line_and_separates_stale_values() {
+        use crate::speed::{Event, Failure, Phase};
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.speed = true;
+        ui.cfg.show_rates = true;
+        let strip = Some(Page::Strip(Widget::Speed));
+        for (down, up) in [
+            (0.01, 0.07),
+            (1.2, 12.4),
+            (100., 0.02),
+            (9999.9, 999.5),
+            (999_999., 10_000.),
+        ] {
+            let report = &mut ui.speed.history[0].report;
+            report.down_mbps = down;
+            report.up_mbps = up;
+            assert!(ui.size(strip).0 <= 145);
+            for dpi in [96, 120, 144, 192] {
+                let (s, _) = render(&ui, strip, dpi);
+                let (w, h) = s.size();
+                let mut halves = [0; 2];
+                for (i, pixel) in s.pixels().iter().enumerate() {
+                    if pixel >> 24 > 20 {
+                        assert!(
+                            i / w >= h / 5 && i / w < h - h / 5,
+                            "speed wrapped at {dpi} dpi"
+                        );
+                        halves[usize::from(i % w >= w / 2)] += 1;
+                    }
+                }
+                assert!(halves.iter().all(|n| *n > 40));
+            }
+        }
+        let page = Some(Page::Speed);
+        ui.speed.begin();
+        ui.speed.apply(Event::Retry(Phase::Latency), NOW);
+        assert!(ui.speed.live.retrying);
+        ui.speed.apply(Event::Finished(Err(Failure::TimedOut)), NOW);
+        let (failed, targets) = render(&ui, page, 96);
+        assert_eq!(targets.hit(170, 267), Some(Action::RunSpeed));
+        ui.speed.history[0].report.down_mbps = 3.;
+        let (next, _) = render(&ui, page, 96);
+        let hero = failed.size().0 * 208;
+        assert!(
+            failed.pixels()[..hero] == next.pixels()[..hero],
+            "an expired result leaked into the failed attempt"
+        );
+    }
+    #[test]
+    fn speed_settings_show_more_than_the_latest_test_and_include_jitter() {
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Network;
+        for width in [404, 706] {
+            ui.max_width = width;
+            for dpi in [96, 144] {
+                let (before, _) = render(&ui, Some(Page::Settings), dpi);
+                ui.speed.history[1].report.jitter_ms += 4.3;
+                let (after, _) = render(&ui, Some(Page::Settings), dpi);
+                assert!(
+                    before.pixels() != after.pixels(),
+                    "missing prior jitter in speed history"
+                );
+            }
+        }
+    }
+    #[test]
+    fn history_has_stable_height_and_every_valid_run_is_reachable_without_a_new_request() {
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Network;
+        let sample = ui.speed.history[0];
+        ui.speed.history = (0..23)
+            .map(|i| crate::speed::Reading {
+                finished: NOW - i * 600,
+                ..sample
+            })
+            .collect();
+        for page in [Page::Speed, Page::Settings] {
+            ui.speed_page = 0;
+            let size = ui.size(Some(page));
+            let mut rows = Vec::new();
+            for index in 0..ui.history_pages(page) {
+                ui.speed_page = index;
+                assert_eq!(size, ui.size(Some(page)));
+                let (_, hits) = render(&ui, Some(page), 96);
+                assert_eq!(
+                    hits.0.iter().any(|e| e.1 == Action::SpeedPage(index + 1)),
+                    index + 1 < ui.history_pages(page)
+                );
+                assert_eq!(
+                    hits.0
+                        .iter()
+                        .any(|e| e.1 == Action::SpeedPage(index.saturating_sub(1))),
+                    index != 0
+                );
+                if page == Page::Settings {
+                    disjoint_controls(&ui, 96);
+                }
+                rows.extend(ui.history_range(page));
+            }
+            assert_eq!(
+                rows,
+                (usize::from(page == Page::Speed)..23).collect::<Vec<_>>()
+            );
+            assert!(ui.speed.running.is_none());
+            ui.speed_page = usize::MAX;
+            assert_eq!(ui.history_range(page).end, 23);
+        }
     }
     #[test]
     fn speed_panel_never_starts_measurements_from_a_draw_or_settings_change() {
@@ -1357,7 +2064,36 @@ mod tests {
         }
     }
     #[test]
-    fn updates_have_one_install_button_only_for_an_installed_available_release() {
+    fn manual_check_and_automatic_update_toggle_are_separate_from_the_offer() {
+        use crate::updates::{Activity, Check, Version};
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::App;
+        ui.cfg.check_updates = false;
+        for version in [Version::current(), Version::parse("999.9.9").unwrap()] {
+            ui.program.record.complete(Check::Release(version));
+            for width in [404, 706] {
+                ui.max_width = width;
+                let hits = disjoint_controls(&ui, 144);
+                let has = |target| hits.0.iter().any(|e| e.1 == target);
+                assert!(has(Action::CheckNow));
+                assert!(has(Action::Automatic(true)));
+                assert!(!has(Action::Automatic(false)));
+                assert_eq!(has(Action::InstallUpdate), version > Version::current());
+            }
+        }
+        ui.cfg.auto_install = true;
+        ui.cfg.check_updates = true;
+        let hits = disjoint_controls(&ui, 96);
+        assert!(hits.0.iter().any(|v| v.1 == Action::Automatic(false)));
+        assert!(!hits.0.iter().any(|v| v.1 == Action::Automatic(true)));
+        ui.program.activity = Activity::Downloading;
+        assert!(disjoint_controls(&ui, 96).0.iter().all(|v| !matches!(
+            v.1,
+            Action::CheckNow | Action::InstallUpdate | Action::Automatic(_)
+        )));
+    }
+    #[test]
+    fn updates_have_one_install_button_only_for_a_managed_available_release() {
         use crate::updates::{Activity, Check, Version};
         let mut ui = Ui::demo(NOW);
         ui.section = Section::App;
@@ -1365,8 +2101,10 @@ mod tests {
         ui.program
             .record
             .complete(Check::Release(Version::parse("999.9.9").unwrap()));
-        for installed in [true, false] {
+        for (installed, portable) in [(true, false), (false, true), (false, false)] {
             ui.program.installed = installed;
+            ui.program.portable = portable;
+            let managed = installed || portable;
             for activity in [Activity::Idle, Activity::Checking, Activity::Downloading] {
                 ui.program.activity = activity;
                 for width in [404, 706] {
@@ -1376,15 +2114,15 @@ mod tests {
                     assert_eq!(has(Action::CheckNow), activity == Activity::Idle);
                     assert_eq!(
                         has(Action::Automatic(true)),
-                        installed && activity != Activity::Downloading
+                        managed && activity != Activity::Downloading
                     );
                     assert_eq!(
                         has(Action::InstallUpdate),
-                        installed && activity == Activity::Idle
+                        managed && activity == Activity::Idle
                     );
                     assert_eq!(
                         has(Action::OpenRelease),
-                        !installed && activity == Activity::Idle
+                        !managed && activity == Activity::Idle
                     );
                     assert_eq!(has(Action::UpdateChecks), activity != Activity::Downloading);
                 }
@@ -1536,8 +2274,9 @@ mod tests {
             Action::Rescan,
             Action::Tray,
             Action::Eco,
-            Action::Light(true),
-            Action::Light(false),
+            Action::Theme(crate::model::Appearance::Dark),
+            Action::Theme(crate::model::Appearance::Light),
+            Action::Theme(crate::model::Appearance::System),
         ] {
             assert!(reachable.contains(&a), "{a:?}");
         }
@@ -1719,9 +2458,14 @@ mod tests {
         ui.saving = true;
         assert!(!star(&ui));
         ui.saving = false;
-        ui.saved = true;
+        ui.favorite = Favorite::Saved;
+        assert!(star(&ui));
+        ui.cfg.spotify_library = true;
         assert!(!star(&ui));
-        ui.saved = false;
+        ui.cfg.spotify_library = false;
+        ui.favorite = Favorite::Unconfirmed;
+        assert!(star(&ui));
+        ui.favorite = Favorite::Unknown;
         ui.track.source = Some(Kind::Browser);
         assert!(ui.track.selection().is_none() && !star(&ui));
         ui.track.source = Some(Kind::Spotify);
@@ -1850,28 +2594,51 @@ mod tests {
         let dir = std::path::Path::new("target/previews");
         std::fs::create_dir_all(dir).unwrap();
         for light in [true, false] {
-            for dpi in [96, 144] {
+            for dpi in [96, 144, 192] {
                 for (name, page) in [
                     ("strip", None),
                     ("playing", Some(Page::Strip(Widget::Player))),
+                    ("playing-artist", Some(Page::Strip(Widget::Player))),
                     ("limits", Some(Page::Limits)),
                     ("media", Some(Page::Media)),
                     ("spotify", Some(Page::Spotify)),
+                    ("spotify-keys", Some(Page::Spotify)),
+                    ("spotify-saved", Some(Page::Spotify)),
                     ("speed", Some(Page::Speed)),
+                    ("speed-live", Some(Page::Speed)),
+                    ("speed-timeout", Some(Page::Speed)),
+                    ("speed-empty", Some(Page::Speed)),
+                    ("speed-strip", Some(Page::Strip(Widget::Speed))),
                     ("mixer", Some(Page::Mixer)),
+                    ("mixer-outputs", Some(Page::Mixer)),
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
+                    ("settings-sources", Some(Page::Settings)),
+                    ("settings-sources-narrow", Some(Page::Settings)),
+                    ("settings-browser", Some(Page::Settings)),
+                    ("settings-browser-narrow", Some(Page::Settings)),
                     ("settings-player", Some(Page::Settings)),
+                    ("settings-player-narrow", Some(Page::Settings)),
                     ("settings-devices", Some(Page::Settings)),
+                    ("settings-charge", Some(Page::Settings)),
+                    ("settings-screens", Some(Page::Settings)),
+                    ("settings-system", Some(Page::Settings)),
+                    ("settings-screens-narrow", Some(Page::Settings)),
+                    ("settings-screens-offline", Some(Page::Settings)),
+                    ("settings-charge-narrow", Some(Page::Settings)),
+                    ("settings-charge-device", Some(Page::Settings)),
                     ("settings-edit", Some(Page::Settings)),
                     ("settings-edit-narrow", Some(Page::Settings)),
                     ("settings-limits", Some(Page::Settings)),
                     ("settings-sound", Some(Page::Settings)),
                     ("settings-network", Some(Page::Settings)),
+                    ("settings-network-narrow", Some(Page::Settings)),
+                    ("settings-network-history", Some(Page::Settings)),
                     ("settings-alerts", Some(Page::Settings)),
                     ("settings-updates", Some(Page::Settings)),
                     ("settings-update-narrow", Some(Page::Settings)),
                     ("settings-update-portable", Some(Page::Settings)),
+                    ("settings-update-downloading", Some(Page::Settings)),
                     ("toast-update", Some(Page::Notice)),
                     ("toast", Some(Page::Notice)),
                     ("settings-narrow", Some(Page::Settings)),
@@ -1879,6 +2646,9 @@ mod tests {
                     ("clock", Some(Page::Limits)),
                     ("empty", Some(Page::Limits)),
                 ] {
+                    if dpi == 192 && !matches!(name, "playing-artist" | "speed-strip" | "playing") {
+                        continue;
+                    }
                     let mut ui = if name == "empty" {
                         Ui::default()
                     } else {
@@ -1886,7 +2656,127 @@ mod tests {
                     };
                     ui.cfg.light = light;
                     ui.section = match name {
-                        "settings-player" => Section::Player,
+                        "spotify-keys" => {
+                            ui.cfg.spotify_shortcut = true;
+                            Section::Player
+                        }
+                        "spotify-saved" => {
+                            ui.favorite = Favorite::Saved;
+                            Section::Player
+                        }
+                        "mixer-outputs" => {
+                            ui.outputs = Some(OutputMenu::example());
+                            Section::Sound
+                        }
+                        "settings-system" => {
+                            ui.cfg.follow_windows = true;
+                            Section::General
+                        }
+                        "speed-empty" => {
+                            ui.speed = Default::default();
+                            Section::Network
+                        }
+                        "speed-live" | "speed-timeout" => {
+                            use crate::speed::{Event, Failure, Phase};
+                            ui.speed.begin();
+                            ui.speed.live.started = std::time::Instant::now()
+                                .checked_sub(std::time::Duration::from_secs(3));
+                            ui.speed.apply(Event::Latency(22.8, 3.8), NOW);
+                            for v in [111., 174., 312., 288., 442., 502., 479.] {
+                                ui.speed.apply(Event::Rate(Phase::Download, v), NOW);
+                            }
+                            for v in [65., 188., 94., 203., 280.] {
+                                ui.speed.apply(Event::Rate(Phase::Upload, v), NOW);
+                            }
+                            ui.speed.apply(Event::Progress(Phase::Upload, 80), NOW);
+                            if name == "speed-timeout" {
+                                ui.speed.apply(Event::Finished(Err(Failure::TimedOut)), NOW);
+                            }
+                            Section::Network
+                        }
+                        "playing-artist" => {
+                            ui.cfg.fit_title = true;
+                            ui.cfg.control_gap = 0;
+                            ui.track.title = "Конец".into();
+                            ui.track.artist = "Платина".into();
+                            Section::Player
+                        }
+                        "settings-sources"
+                        | "settings-sources-narrow"
+                        | "settings-browser"
+                        | "settings-browser-narrow" => {
+                            ui.detail = if name.starts_with("settings-sources") {
+                                Detail::Music
+                            } else {
+                                Detail::Sites
+                            };
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            ui.cfg.web_music = true;
+                            ui.sessions = crate::music::Sources::example();
+                            ui.web_link = crate::music::web::Link::Connected;
+                            Section::Player
+                        }
+                        "settings-player" | "settings-player-narrow" => {
+                            ui.cfg.fit_title = true;
+                            ui.cfg.control_gap = 0;
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            Section::Player
+                        }
+                        "settings-screens"
+                        | "settings-screens-narrow"
+                        | "settings-screens-offline" => {
+                            use crate::screens::{Display, NoticeScreen, Route, Screen};
+                            ui.detail = Detail::Screens;
+                            ui.cfg.mixer = true;
+                            ui.cfg.route(Widget::Player, Route::Secondary);
+                            ui.cfg.route(Widget::Limits, Route::Both);
+                            ui.cfg.route(Widget::Battery, Route::Secondary);
+                            ui.cfg.screens.notice = NoticeScreen::Cursor;
+                            ui.displays[0] = Display {
+                                x: 0,
+                                y: 0,
+                                width: 1920,
+                                height: 1080,
+                                dpi: 96,
+                                taskbar: true,
+                            };
+                            ui.selected_screen = Screen::Secondary;
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404
+                            }
+                            if !name.ends_with("offline") {
+                                ui.displays[1] = Display {
+                                    x: 1920,
+                                    ..ui.displays[0]
+                                }
+                            }
+                            Section::General
+                        }
+                        "settings-charge" | "settings-charge-narrow" | "settings-charge-device" => {
+                            use crate::charge::{Change, Icon, Label, Scope, Weight};
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404
+                            }
+                            let scope = if name.ends_with("device") {
+                                Scope::Device(Peripheral::Headset)
+                            } else {
+                                Scope::Common
+                            };
+                            ui.detail = Detail::Battery(scope);
+                            ui.cfg
+                                .adjust(Scope::Common, Change::Style(BatteryStyle::Contour));
+                            if name.ends_with("device") {
+                                ui.cfg.adjust(scope, Change::Style(BatteryStyle::Frame));
+                                ui.cfg.adjust(scope, Change::Weight(Weight::Fine));
+                                ui.cfg.adjust(scope, Change::Icon(Icon::Third));
+                                ui.cfg.adjust(scope, Change::Label(Label::Right));
+                            }
+                            Section::Devices
+                        }
                         "settings-devices" => Section::Devices,
                         "settings-edit" | "settings-edit-narrow" => {
                             if name.ends_with("narrow") {
@@ -1902,6 +2792,20 @@ mod tests {
                         "settings-limits" => Section::Limits,
                         "settings-sound" => Section::Sound,
                         "settings-network" => Section::Network,
+                        "settings-network-narrow" | "settings-network-history" => {
+                            ui.cfg.speed = true;
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            let samples = ui.speed.history.clone();
+                            ui.speed.history = (0..23)
+                                .map(|i| crate::speed::Reading {
+                                    finished: NOW - i * 2580,
+                                    ..samples[i as usize % 4]
+                                })
+                                .collect();
+                            Section::Network
+                        }
                         "settings-alerts" => Section::Alerts,
                         "settings-updates" | "settings-update-narrow" | "toast-update" => {
                             let ver = crate::updates::Version::parse("0.2.0").unwrap();
@@ -1918,9 +2822,13 @@ mod tests {
                             }
                             Section::App
                         }
-                        "settings-update-portable" => {
+                        "settings-update-portable" | "settings-update-downloading" => {
                             ui.program.installed = false;
-                            ui.program.record.status = crate::updates::Check::Unpublished;
+                            ui.program.portable = true;
+                            ui.cfg.auto_install = true;
+                            if name.ends_with("downloading") {
+                                ui.program.activity = crate::updates::Activity::Downloading;
+                            }
                             Section::App
                         }
                         "toast" => {

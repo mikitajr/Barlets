@@ -75,7 +75,7 @@ fn statusline_can_supply_live_quotas_without_exposing_other_client_fields() {
     assert!(!file.exists());
     let data=br#"{"model":{"id":"do-not-log"},"rate_limits":{"five_hour":{"used_percentage":70},"seven_day":{"used_percentage":2}}}"#;
     let text = statusline(&root, "claude", data);
-    assert_eq!(text, "Claude Code · 5 ч 30% · 7 д 98%");
+    assert_eq!(text, "Claude Code  5 ч 30%  7 д 98%");
     let stored = fs::read_to_string(&file).unwrap();
     assert!(!stored.contains("do-not-log"));
     let first = fs::metadata(&file).unwrap().modified().unwrap();
@@ -87,7 +87,7 @@ fn statusline_can_supply_live_quotas_without_exposing_other_client_fields() {
     let agy=br#"{"quota":{"gemini-5h":{"remaining_fraction":0.55},"gemini-weekly":{"remaining_fraction":0.88}}}"#;
     assert_eq!(
         statusline(&root, "antigravity", agy),
-        "Antigravity · Gemini 5 ч 55% · Gemini 7 д 88%"
+        "Antigravity  Gemini 5 ч 55%  Gemini 7 д 88%"
     );
     fs::remove_dir_all(&root).unwrap();
 }

@@ -23,7 +23,7 @@ fn main() {
     }
 }
 
-/// Turn Lucide's stroke-only paths into small resolution-independent command
+/// Turn stroke-only icon paths into small resolution-independent command
 /// streams. One signed coordinate unit = 1/256 of a logical SVG unit.
 fn generate_controls() {
     use resvg::{tiny_skia::PathSegment, usvg};
@@ -56,6 +56,16 @@ fn generate_controls() {
         ("Right", "chevron-right"),
         ("Left", "chevron-left"),
         ("Mouse", "mouse"),
+        ("MouseSplit", "devices/mouse-split"),
+        ("MouseGame", "devices/mouse-game"),
+        ("MouseTrack", "devices/mouse-track"),
+        ("KeysSmall", "devices/keys-small"),
+        ("KeysLow", "devices/keys-low"),
+        ("KeysPad", "devices/keys-pad"),
+        ("Studio", "devices/studio"),
+        ("Headset", "devices/headset"),
+        ("Buds", "devices/buds"),
+        ("AudioBox", "devices/audio-box"),
         ("Keyboard", "keyboard"),
         ("Edit", "pencil"),
         ("Limits", "sparkles"),
@@ -77,11 +87,32 @@ fn generate_controls() {
         ("Package", "package"),
         ("Forward", "arrow-right"),
         ("Done", "circle-check"),
+        ("PlayerSpotify", "music/spotify"),
+        ("PlayerYandex", "music/yandex"),
+        ("PlayerApple", "music/apple"),
+        ("PlayerYoutube", "music/youtube"),
+        ("PlayerSoundcloud", "music/soundcloud"),
+        ("PlayerAimp", "music/aimp"),
+        ("PlayerVk", "music/vk"),
+        ("PlayerDeezer", "music/deezer"),
+        ("PlayerTidal", "music/tidal"),
+        ("PlayerVlc", "music/vlc"),
+        ("PlayerFoobar", "music/foobar"),
+        ("PlayerMediaPlayer", "music/media-player"),
+        ("PlayerScreenbox", "music/screenbox"),
+        ("PlayerAmazon", "music/amazon"),
+        ("PlayerMusicBee", "music/music-bee"),
+        ("PlayerWinamp", "music/winamp"),
+        ("PlayerBandcamp", "music/bandcamp"),
     ];
     let mut defs = String::from("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Mark {\n");
     let mut branches = String::from("impl Mark {fn data(self) -> &'static [i16] {match self {\n");
     for (name, file) in icons {
-        let path = format!("assets/lucide/{file}.svg");
+        let path = if file.contains('/') {
+            format!("assets/{file}.svg")
+        } else {
+            format!("assets/lucide/{file}.svg")
+        };
         println!("cargo:rerun-if-changed={path}");
         let xml = fs::read_to_string(path)
             .unwrap()
@@ -95,7 +126,7 @@ fn generate_controls() {
         };
         for node in tree.root().children() {
             let usvg::Node::Path(item) = node else {
-                panic!("unexpected Lucide node in {file}")
+                panic!("unexpected icon node in {file}")
             };
             assert!(
                 item.stroke().is_some()

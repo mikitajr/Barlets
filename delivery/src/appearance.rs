@@ -137,14 +137,14 @@ impl Screen {
         }
         s.prepare_effect(
             EffectSpec {
-                line: R(96, 128, 115, 3),
-                style: Effect::Line,
+                art,
+                style: Effect::Light,
                 accent: 0xff9a81,
                 light: false,
             },
             Some(&image),
         );
-        s.play_effect(11, Some(0.65));
+        s.play_effect(11);
         for x in [232, 373] {
             s.fill(R(x, 92, 1, 30), 0, 0x39393f);
         }

@@ -21,7 +21,7 @@ const VERSIONS: &str = "versions";
 const CURRENT: &str = "current.json";
 const TRIAL: &str = "trial.json";
 const MARKER: &str = ".barlets";
-const OWNER: &[u8] = b"Barlets / per-user / schema 1\r\n";
+use barlets::updates::{INSTALLED_OWNER as OWNER, PORTABLE_OWNER};
 const STATE_LIMIT: u64 = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +199,9 @@ impl Tree {
     pub fn launcher(&self) -> PathBuf {
         self.base.join(LAUNCHER)
     }
+    pub fn portable(&self) -> bool {
+        read_file(&self.base.join(MARKER), 128).is_ok_and(|v| v == PORTABLE_OWNER)
+    }
     fn owned(&self) -> Result<bool> {
         if !plain(&self.base, true)? {
             return Ok(false);
@@ -210,7 +213,8 @@ impl Tree {
             }
             return Err(Error::Foreign);
         }
-        if read_file(&marker, 128)? != OWNER {
+        let owner = read_file(&marker, 128)?;
+        if owner != OWNER && owner != PORTABLE_OWNER {
             return Err(Error::Foreign);
         }
         plain(&self.base.join(VERSIONS), true)?;
@@ -418,6 +422,19 @@ pub(crate) mod tests {
                 b"launch", b"main", b"feed", b"speed", b"spotify", b"update", b"notices",
             ],
         }
+    }
+    #[test]
+    fn portable_archive_owner_is_recognized_but_unrelated_markers_are_rejected() {
+        let temp = Temp::new();
+        let tree = &temp.0;
+        fs::create_dir(&tree.base).unwrap();
+        fs::write(tree.base.join(MARKER), b"Barlets / portable / schema 1\r\n").unwrap();
+        fs::create_dir(tree.base.join(VERSIONS)).unwrap();
+        assert!(tree.owned().unwrap());
+        fs::write(tree.base.join(MARKER), b"Other").unwrap();
+        assert_eq!(tree.owned(), Err(Error::Foreign));
+        fs::remove_file(tree.base.join(MARKER)).unwrap();
+        fs::remove_dir(tree.base.join(VERSIONS)).unwrap();
     }
     #[test]
     fn exclusive_install_root_and_no_unrelated_file_removal() {
