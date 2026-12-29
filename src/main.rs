@@ -28,7 +28,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     UI::{
-        Accessibility::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::NIN_SELECT,
+        Accessibility::*,
+        HiDpi::*,
+        Input::KeyboardAndMouse::*,
+        Shell::{NIN_BALLOONUSERCLICK, NIN_SELECT},
         WindowsAndMessaging::*,
     },
 };
@@ -153,6 +156,7 @@ struct Host {
     strip_paints: u64,
     card_paints: u64,
     readings: u32,
+    low_charge: barlets::devices::LowCharge,
     attempts: [i64; 2],
     report_refresh: bool,
     shortcut: Option<(u64, HWND, std::time::Instant, barlets::shortcut::Chord)>,
@@ -203,7 +207,7 @@ impl Host {
         if mode.demo
             && let Some(id) =
                 std::env::args().find_map(|s| s.strip_prefix("--look=").map(str::to_owned))
-            && let Some(look) = barlets::model::QuotaStyle::PREVIEWS
+            && let Some(look) = barlets::model::QuotaStyle::ALL
                 .into_iter()
                 .find(|t| t.slug() == id)
         {
@@ -255,6 +259,7 @@ impl Host {
             strip_paints: 0,
             card_paints: 0,
             readings: 0,
+            low_charge: Default::default(),
             attempts: [0; 2],
             report_refresh: false,
             shortcut: None,
@@ -587,6 +592,15 @@ impl Host {
                         && worker::Probes::from_settings(&self.ui.cfg) == enabled =>
                 {
                     self.readings += 1;
+                    if !self.mode.isolated()
+                        && self.ui.cfg.low_notice
+                        && let Some(tray) = &self.tray
+                        && let Some(msg) =
+                            self.low_charge
+                                .observe(self.ui.cfg.low_level, &samples, &accessories)
+                    {
+                        tray.low_notice(&msg);
+                    }
                     changed |= self.ui.devices.observe(samples, now())
                         || self.ui.probing
                         || self.ui.accessories != accessories;
@@ -865,6 +879,10 @@ impl Host {
                 return;
             }
             Action::SelectPriority(v) => cfg.priority = v,
+            Action::QuotaLayout(v) => {
+                self.ui.group = 0;
+                cfg.quota_style = v;
+            }
             Action::More => {
                 self.ui.group = self.ui.group.wrapping_add(1);
                 self.place_card(false)
@@ -1060,6 +1078,7 @@ impl Host {
                 *v = !*v;
             }
             Action::Low(level) => cfg.low_level = level,
+            Action::LowNotice => cfg.low_notice = !cfg.low_notice,
             Action::Offline => cfg.show_offline = !cfg.show_offline,
             Action::ReadDevices => {
                 if !self.ui.probing
@@ -1111,6 +1130,9 @@ impl Host {
             }
         }
         if old != self.ui.cfg {
+            if !self.ui.cfg.low_notice || old.low_level != self.ui.cfg.low_level {
+                self.low_charge = Default::default();
+            }
             if old.media != self.ui.cfg.media
                 || old.filter != self.ui.cfg.filter
                 || old.battery != self.ui.cfg.battery
@@ -1480,6 +1502,7 @@ impl Host {
             }
             worker::WAKE => self.updates(),
             native::TRAY => match l as u32 & 0xffff {
+                NIN_BALLOONUSERCLICK => self.open(Page::Battery),
                 WM_CONTEXTMENU | WM_RBUTTONUP => self.open(Page::Settings),
                 NIN_SELECT | WM_LBUTTONUP | 1025 => self.open(if self.ui.cfg.ai {
                     Page::Limits

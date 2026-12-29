@@ -1,113 +1,18 @@
 //! All styles share the same input model, freshness checks, pagination and commands.
 use super::*;
-use crate::canvas::Mark;
 use QuotaStyle::*;
 
-#[derive(Clone, Copy)]
-struct Palette {
-    theme: Theme,
-    head: Color,
-    title: Color,
-    inks: [Color; 3],
-    light: bool,
-    radius: i32,
-}
-impl Palette {
-    fn new(style: QuotaStyle, light: bool) -> Self {
-        let light = light || style == Paper;
-        let mut t = theme(light);
-        if light {
-            t.bg = 0xf9f8f5;
-            t.ink = 0x1a1b1e;
-            t.surface = 0xefeeeb;
-            t.raised = 0xe6e5e2;
-            t.edge = 0xdad9d6;
-            t.dim = 0x686b72;
-            t.muted = 0x454950;
-            t.accent = 0x11684f;
-            t.warning = 0xb53f18;
-        } else {
-            t.bg = 0x121316;
-            t.ink = 0xf8f8f7;
-            t.surface = 0x1d1e22;
-            t.raised = 0x33343a;
-            t.edge = 0x323339;
-            t.muted = 0xd5d5da;
-            t.dim = 0xa9abb3;
-            t.accent = 0xb9f364;
-            t.warning = 0xff876b;
-        }
-        let mut p = Self {
-            theme: t,
-            head: t.bg,
-            title: t.ink,
-            inks: [t.accent, t.warning, if light { 0x534098 } else { 0xb3a7f9 }],
-            light,
-            radius: 16,
-        };
-        match style {
-            Ink | Paper => {
-                p.head = if light { 0x17181b } else { 0xf6f0e7 };
-                p.title = if light { 0xf8f8f4 } else { 0x15151a };
-                if !light {
-                    p.theme.bg = 0x101013;
-                    p.theme.surface = 0x1a1a1f;
-                    p.theme.raised = 0x343338;
-                    p.inks = [0xc0fa68, 0xff8167, 0xbbacff];
-                } else {
-                    p.inks = [0x147957, 0xca4e29, 0x6453a0];
-                }
-            }
-            Slate => {
-                p.radius = 13;
-                if !light {
-                    p.theme.bg = 0x17181a;
-                    p.head = 0x17181a;
-                    p.inks = [0xe7ebf5, 0xabbbfa, 0xb6e5e6];
-                }
-            }
-            Grid => {
-                p.radius = 9;
-                if !light {
-                    p.theme.bg = 0x101113;
-                    p.head = 0x101113;
-                    p.inks = [0xffb565; 3];
-                } else {
-                    p.inks = [0xad550a; 3];
-                }
-            }
-            Pairs => {
-                p.radius = 17;
-                if !light {
-                    p.theme.surface = 0x222429;
-                    p.theme.raised = 0x3f424b;
-                    p.inks = [0xc1f67f, 0xbab0ff, 0x7be6d1];
-                }
-            }
-            Standard => {}
-        }
-        p
+fn inks(t: Theme, style: QuotaStyle, light: bool) -> [Color; 3] {
+    match (style, light) {
+        (Slate, false) => [0xe7ebf5, 0xabbbfa, 0xb6e5e6],
+        (Grid, false) => [0xffb565; 3],
+        (Grid, true) => [0xad550a; 3],
+        (Pairs, false) => [0xc1f67f, 0xbab0ff, 0x7be6d1],
+        (_, true) => [0x147957, 0xca4e29, 0x6453a0],
+        _ => [t.accent, t.warning, 0xbbacff],
     }
 }
-fn header_button(
-    p: &mut Paint,
-    r: R,
-    action: Action,
-    mark: Mark,
-    color: Color,
-    bg: Color,
-    size: i32,
-) {
-    p.target(r, action);
-    if p.hover == Some(action) {
-        p.s.fill(r.inset(1), 7, blend(bg, color, 0.12));
-    }
-    p.s.mark(
-        R(r.0 + (r.2 - size) / 2, r.1 + (r.3 - size) / 2, size, size),
-        mark,
-        color,
-    );
-}
+
 struct Row<'a> {
     label: &'a str,
     end: String,
@@ -133,35 +38,23 @@ impl Ui {
         pages: usize,
     ) {
         let style = self.cfg.quota_style;
-        let card = Palette::new(style, self.cfg.light);
-        let t = card.theme;
+        let t = p.t;
         let w = style.width();
-        let h = self.limit_height();
         let head = style.header();
-        let rad = card.radius;
-        p.t = t;
-        p.s.clear(0);
-        let bg = if card.head != t.bg { card.head } else { t.edge };
-        let backing_height = if card.head != t.bg { head + 2 * rad } else { h };
-        p.s.fill(R(0, 0, w, backing_height.min(h)), rad, bg);
-        if card.head != t.bg {
-            p.s.fill(R(0, head, w, h - head), rad, t.bg);
-        } else {
-            p.s.fill(R(1, 1, w - 2, h - 2), rad - 1, t.bg);
-        }
+        let inks = inks(t, style, self.cfg.light);
         let cy = head / 2;
         p.s.left(
             R(18, cy - 16, 143, 32),
             "Лимиты AI",
             if style == Grid { 17 } else { 19 },
             700,
-            card.title,
+            t.ink,
         );
         let clock = R(w - 218, cy - 15, 108, 30);
         p.target(clock, Action::Clock);
-        let subtle = blend(card.head, card.title, 0.76);
+        let subtle = blend(t.bg, t.ink, 0.76);
         if p.hover == Some(Action::Clock) {
-            p.s.fill(clock, 7, blend(card.head, card.title, 0.085));
+            p.s.fill(clock, 7, blend(t.bg, t.ink, 0.085));
         }
         p.s.mark(
             R(clock.0 + 7, cy - 8, 16, 16),
@@ -191,8 +84,8 @@ impl Ui {
                 R(w - 104, cy - 16, 32, 32),
                 Action::Refresh(usize::MAX),
                 Mark::Refresh,
-                card.title,
-                card.head,
+                t.ink,
+                t.bg,
                 18,
             );
         }
@@ -201,8 +94,8 @@ impl Ui {
             R(w - 72, cy - 16, 32, 32),
             Action::Open(Page::Settings),
             Mark::Settings,
-            card.title,
-            card.head,
+            t.ink,
+            t.bg,
             19,
         );
         header_button(
@@ -210,8 +103,8 @@ impl Ui {
             R(w - 40, cy - 16, 32, 32),
             Action::Close,
             Mark::Close,
-            card.title,
-            card.head,
+            t.ink,
+            t.bg,
             17,
         );
         if groups.is_empty() {
@@ -247,14 +140,14 @@ impl Ui {
                 None if id == "claude" => "Ждём statusLine".into(),
                 None => "Нет данных".into(),
             };
-            let brand = card.inks[provider % 3];
+            let brand = inks[provider % 3];
             if (y != head && style != Pairs) || style == Grid {
                 let x = if style == Grid { 1 } else { 17 };
                 p.s.fill(R(x, y, w - 2 * x, 1), 0, t.edge);
             }
             let center = y + if style == Grid { 20 } else { 23 };
             let icon = if style == Grid { 16 } else { 20 };
-            p.s.brand(R(18, center - icon / 2, icon, icon), id, card.light);
+            p.s.brand(R(18, center - icon / 2, icon, icon), id, self.cfg.light);
             p.s.left(
                 R(18 + icon + 9, center - 13, 160, 26),
                 name,
@@ -370,8 +263,8 @@ impl Row<'_> {
         let ink = if self.active { t.ink } else { t.dim };
         let size = if grid { 12 } else { 13 };
         p.s.left(R(18, y, 113, h), self.label, size, 550, t.muted);
-        let x = 135;
-        let width = w - x - if style == Paper { 182 } else { 165 };
+        let x = if style == Paper { 196 } else { 135 };
+        let width = if style == Paper { 78 } else { w - x - 165 };
         if self.pct.is_some() {
             let thick = if grid { 10 } else { 8 };
             self.meter(p, R(x, y + (h - thick) / 2, width, thick), grid);
@@ -381,8 +274,8 @@ impl Row<'_> {
         let value = R(right - number, y, number, h);
         let time = R(w - 108, y, 90, h);
         if style == Paper && self.pct.is_some() {
-            p.s.right(R(w - 172, y, 94, h), &self.end, 12, 500, t.dim);
-            p.s.right(R(w - 74, y, 56, h), &self.value, 14, 700, ink);
+            p.s.right(R(w - 107, y, 89, h), &self.end, 12, 500, t.dim);
+            p.s.right(R(130, y, 54, h), &self.value, 14, 700, ink);
         } else {
             p.s.right(value, &self.value, if grid { 13 } else { 14 }, 700, ink);
             p.s.right(time, &self.end, 12, 500, t.dim);

@@ -1,8 +1,5 @@
 use super::*;
-use crate::{
-    model::Accent,
-    speed::{Failure, Phase, Reading},
-};
+use crate::speed::{Failure, Phase, Reading};
 use chrono::{DateTime, Local};
 
 fn rate(v: f64) -> String {
@@ -86,25 +83,26 @@ impl Ui {
         let data = current.map(|r| r.report);
         let date = current.map(time);
         let busy = state.running.is_some();
-        let accent = Accent::Mint.rgb(self.cfg.light);
-        p.header(Page::Speed, "Скорость сети");
-        p.s.fill(R(15, 51, 326, 136), 12, t.surface);
-        p.s.left(R(29, 60, 158, 20), "Последний замер", 12, 500, t.muted);
+        p.header("Скорость сети");
+        p.rule(18, 50, W - 36);
+        p.s.fill(R(175, 88, 1, 86), 0, t.edge);
+        p.rule(18, 189, W - 36);
+        p.s.left(R(18, 60, 158, 20), "Последний замер", 12, 500, t.muted);
         p.s.right(
-            R(190, 60, 136, 20),
+            R(190, 60, 148, 20),
             date.as_deref().unwrap_or("Нет данных"),
             12,
             500,
             t.dim,
         );
         for (i, (label, reading, color)) in [
-            ("Загрузка", data.map(|d| d.down_mbps), accent),
-            ("Отдача", data.map(|d| d.up_mbps), t.accent),
+            ("Загрузка", data.map(|d| d.down_mbps), t.accent),
+            ("Отдача", data.map(|d| d.up_mbps), t.warning),
         ]
         .into_iter()
         .enumerate()
         {
-            let x = 28 + 155 * i as i32;
+            let x = 18 + 174 * i as i32;
             p.s.icon(
                 R(x, 86, 16, 20),
                 if i == 0 { '\u{e74b}' } else { '\u{e74a}' },
@@ -113,7 +111,7 @@ impl Ui {
             );
             p.s.left(R(x + 21, 86, 118, 20), label, 13, 600, t.ink);
             let value = reading.map(rate).unwrap_or_else(|| "—".into());
-            let sz = if value.len() > 5 { 21 } else { 25 };
+            let sz = if value.len() > 5 { 20 } else { 28 };
             p.s.left(R(x, 106, 100, 34), &value, sz, 650, color);
             let dx = (p.s.text_width(&value, sz, 650) + 7).min(98);
             p.s.left(R(x + dx, 112, 54, 30), "Мбит/с", 11, 500, t.dim);
@@ -123,14 +121,14 @@ impl Ui {
                 .unwrap_or_else(|| "—".into())
         };
         p.s.left(
-            R(29, 149, 150, 22),
+            R(18, 149, 150, 22),
             &format!("Пинг  {}", latency(data.map(|v| v.latency_ms))),
             12,
             500,
             t.muted,
         );
         p.s.left(
-            R(183, 149, 148, 22),
+            R(192, 149, 146, 22),
             &format!("Джиттер  {}", latency(data.map(|v| v.jitter_ms))),
             12,
             500,
@@ -197,22 +195,47 @@ impl Ui {
         p.bare(link, Action::SpeedSite);
         p.s.center(link, "Открыть speed.cloudflare.com  ↗", 12, 600, t.muted);
         if state.history.len() > 1 {
+            p.rule(18, 336, W - 36);
             p.s.left(R(18, 342, 216, 22), "Предыдущие замеры", 13, 600, t.ink);
             p.s.right(R(196, 342, 141, 22), "↓ / ↑  Мбит/с", 12, 500, t.muted);
+            let max = state
+                .history
+                .iter()
+                .take(5)
+                .map(|r| r.report.down_mbps.max(r.report.up_mbps))
+                .fold(1_f64, f64::max);
             for (i, item) in state.history.iter().skip(1).take(4).enumerate() {
                 let y = 368 + 24 * i as i32;
                 p.s.left(R(18, y, 125, 21), &time(*item), 12, 500, t.muted);
-                p.s.right(
-                    R(149, y, 188, 21),
-                    &format!(
-                        "{}  /  {}",
-                        rate(item.report.down_mbps),
-                        rate(item.report.up_mbps)
-                    ),
-                    13,
-                    600,
-                    t.ink,
-                );
+                for (j, (value, ink)) in [
+                    (item.report.down_mbps, t.accent),
+                    (item.report.up_mbps, t.warning),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let top = y + 5 + j as i32 * 7;
+                    p.s.fill(R(140, top, 82, 4), 2, t.raised);
+                    if value > 0. {
+                        p.s.fill(
+                            R(
+                                140,
+                                top,
+                                ((value / max * 82.).round() as i32).clamp(2, 82),
+                                4,
+                            ),
+                            2,
+                            ink,
+                        );
+                    }
+                    p.s.right(
+                        R(225 + j as i32 * 58, y, 54, 21),
+                        &rate(value),
+                        13,
+                        650,
+                        t.ink,
+                    );
+                }
             }
         }
     }

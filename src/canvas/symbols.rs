@@ -65,6 +65,18 @@ impl Surface {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
+    Star,
+    Speaker,
+    Muted,
+    Mic,
+    MicOff,
+    Back,
+    Music,
+    Power,
+    Layout,
+    Limits,
+    Dial,
+    Mix,
     Close,
     Settings,
     Refresh,
@@ -81,6 +93,132 @@ impl Surface {
         let mut path = PathBuilder::new();
         let mut stroke = 2.;
         match mark {
+            Mark::Star => {
+                for (i, (x, y)) in [
+                    (12., 2.3),
+                    (14.95, 8.4),
+                    (21.7, 9.3),
+                    (16.8, 14.05),
+                    (18., 20.8),
+                    (12., 17.65),
+                    (6., 20.8),
+                    (7.2, 14.05),
+                    (2.3, 9.3),
+                    (9.05, 8.4),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if i == 0 {
+                        path.move_to(x, y);
+                    } else {
+                        path.line_to(x, y);
+                    }
+                }
+                path.close();
+                stroke = 1.85;
+            }
+            Mark::Speaker | Mark::Muted => {
+                path.move_to(2., 9.);
+                path.line_to(6., 9.);
+                path.line_to(11., 4.5);
+                path.line_to(11., 19.5);
+                path.line_to(6., 15.);
+                path.line_to(2., 15.);
+                path.close();
+                if mark == Mark::Muted {
+                    path.move_to(16., 9.5);
+                    path.line_to(21., 14.5);
+                    path.move_to(21., 9.5);
+                    path.line_to(16., 14.5);
+                } else {
+                    path.move_to(15.7, 8.5);
+                    path.quad_to(19., 12., 15.7, 15.5);
+                    path.move_to(18.9, 5.3);
+                    path.quad_to(25., 12., 18.9, 18.7);
+                }
+            }
+            Mark::Mic | Mark::MicOff => {
+                path.move_to(8.7, 6.);
+                path.cubic_to(8.7, 1., 15.3, 1., 15.3, 6.);
+                path.line_to(15.3, 11.);
+                path.cubic_to(15.3, 16., 8.7, 16., 8.7, 11.);
+                path.close();
+                path.move_to(5.2, 11.);
+                path.cubic_to(5.2, 20., 18.8, 20., 18.8, 11.);
+                path.move_to(12., 18.);
+                path.line_to(12., 21.5);
+                if mark == Mark::MicOff {
+                    path.move_to(3., 3.);
+                    path.line_to(21., 21.);
+                }
+            }
+            Mark::Back => {
+                path.move_to(21., 12.);
+                path.line_to(3., 12.);
+                path.move_to(11., 4.);
+                path.line_to(3., 12.);
+                path.line_to(11., 20.);
+            }
+            Mark::Music => {
+                path.move_to(8., 17.9);
+                path.line_to(8., 5.8);
+                path.line_to(20., 3.2);
+                path.line_to(20., 15.4);
+                path.move_to(8., 9.2);
+                path.line_to(20., 6.6);
+                path.push_circle(5.1, 18., 2.9);
+                path.push_circle(17.1, 15.4, 2.9);
+            }
+            Mark::Power => {
+                path.move_to(13.6, 2.4);
+                path.line_to(4.5, 13.3);
+                path.line_to(11.4, 13.3);
+                path.line_to(10.2, 21.6);
+                path.line_to(19.5, 10.6);
+                path.line_to(12.5, 10.6);
+                path.close();
+            }
+            Mark::Layout => {
+                path.move_to(5., 4.);
+                path.line_to(19., 4.);
+                path.quad_to(22., 4., 22., 7.);
+                path.line_to(22., 17.);
+                path.quad_to(22., 20., 19., 20.);
+                path.line_to(5., 20.);
+                path.quad_to(2., 20., 2., 17.);
+                path.line_to(2., 7.);
+                path.quad_to(2., 4., 5., 4.);
+                path.close();
+                path.move_to(2., 14.);
+                path.line_to(22., 14.);
+                path.move_to(10., 17.);
+                path.line_to(14., 17.);
+            }
+            Mark::Limits => {
+                for (y, len) in [(5., 14.), (12., 9.), (19., 17.)] {
+                    path.move_to(3., y);
+                    path.line_to(3. + len, y);
+                }
+                stroke = 3.0;
+            }
+            Mark::Dial => {
+                path.move_to(4., 18.);
+                path.cubic_to(-2.2, 7., 12., -1., 19.1, 6.7);
+                path.cubic_to(22.1, 9.6, 22.4, 14.4, 20., 18.);
+                path.move_to(12., 14.);
+                path.line_to(18., 8.);
+                path.push_circle(12., 14., 1.4);
+            }
+            Mark::Mix => {
+                for (y, a) in [(5., 8.), (12., 16.), (19., 9.)] {
+                    path.move_to(2., y);
+                    path.line_to(a - 2.2, y);
+                    path.push_circle(a, y, 2.2);
+                    path.move_to(a + 2.2, y);
+                    path.line_to(22., y);
+                }
+            }
             Mark::Close => {
                 path.move_to(5., 5.);
                 path.line_to(19., 19.);

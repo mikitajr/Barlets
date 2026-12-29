@@ -11,58 +11,34 @@ const LEFT: i32 = PAD;
 const S: i32 = COL - 2 * PAD;
 
 impl Paint<'_> {
-    fn block(&mut self, r: R, title: &str, glyph: char, color: Color, on: Option<(Action, bool)>) {
+    fn block(&mut self, r: R, title: &str, icon: Mark, on: Option<(Action, bool)>) {
         let t = self.t;
         let R(x, y, w, _) = r;
-        self.s.fill(r, 14, t.surface);
-        let tag = R(x + 16, y + 12, 26, 26);
-        self.s.fill(tag, 8, blend(t.surface, color, 0.13));
-        if glyph == '◴' {
-            speed::meter(self, tag.inset(4), color);
-        } else if glyph == '≡' {
-            mixer::sliders(self, tag.inset(4), color);
-        } else if glyph == '✦' {
-            let star_color = color;
-            let (a, b) = ((x + 28) as f32, (y + 26) as f32);
-            for (dx, dy, size) in [(0., 0., 6.), (6., -6., 2.)] {
-                let (u, v) = (a + dx, b + dy);
-                self.s.line(
-                    &[
-                        (u, v - size),
-                        (u + size * 0.28, v - size * 0.28),
-                        (u + size, v),
-                        (u + size * 0.28, v + size * 0.28),
-                        (u, v + size),
-                        (u - size * 0.28, v + size * 0.28),
-                        (u - size, v),
-                        (u - size * 0.28, v - size * 0.28),
-                        (u, v - size),
-                    ],
-                    1.35,
-                    star_color,
-                );
-            }
-        } else {
-            self.s.icon(tag, glyph, 15, color)
-        }
+        self.rule(x + PAD, y, S);
+        let tag = R(x + PAD, y + 15, 20, 20);
+        let color = match icon {
+            Mark::Power | Mark::Music | Mark::Dial => t.accent,
+            _ => t.warning,
+        };
+        self.s.mark(tag, icon, color);
         self.s
-            .left(R(x + 52, y + 10, w - 120, 30), title, 16, 600, t.ink);
+            .left(R(x + 46, y + 10, w - 116, 30), title, 16, 650, t.ink);
         if let Some((action, value)) = on {
-            self.switch(R(x + w - 66, y + 9, 52, 32), action, value)
+            self.switch(R(x + w - 68, y + 9, 52, 32), action, value)
         }
     }
     fn switch(&mut self, r: R, a: Action, value: bool) {
         let t = self.t;
         self.target(r, a);
-        let x = r.0 + r.2 - 36;
-        let y = r.1 + (r.3 - 19) / 2;
+        let x = r.0 + r.2 - 33;
+        let y = r.1 + (r.3 - 18) / 2;
         let base = if value {
             t.accent
         } else {
-            blend(t.raised, t.ink, 0.16)
+            blend(t.raised, t.ink, 0.11)
         };
         self.s.fill(
-            R(x, y, 36, 19),
+            R(x, y, 33, 18),
             10,
             if self.hover == Some(a) {
                 blend(base, t.ink, 0.22)
@@ -71,9 +47,9 @@ impl Paint<'_> {
             },
         );
         self.s.fill(
-            R(x + if value { 20 } else { 3 }, y + 3, 13, 13),
+            R(x + if value { 18 } else { 3 }, y + 3, 12, 12),
             7,
-            if value { t.contrast } else { t.surface },
+            if value { t.contrast } else { t.bg },
         );
     }
     fn check(&mut self, x: i32, y: i32, label: &str, a: Action, on: bool) {
@@ -83,11 +59,11 @@ impl Paint<'_> {
     fn label(&mut self, x: i32, y: i32, label: &str) {
         self.s.left(R(x, y, 112, 30), label, 13, 500, self.t.muted);
     }
-    fn choices(&mut self, r: R, choices: &[(&str, Action)], active: Option<Action>) {
+    pub(super) fn choices(&mut self, r: R, choices: &[(&str, Action)], active: Option<Action>) {
         let R(x, y, w, h) = r;
         let t = self.t;
         let n = choices.len() as i32;
-        let bg = blend(t.surface, t.bg, 0.72);
+        let bg = t.surface;
         self.s.fill(r, 8, bg);
         for (i, &(caption, a)) in choices.iter().enumerate() {
             let l = 3 + (w - 6) * i as i32 / n;
@@ -95,7 +71,7 @@ impl Paint<'_> {
             let rect = R(x + l, y + 3, right - l, h - 6);
             let chosen = active == Some(a);
             let fill = if chosen {
-                blend(t.surface, t.accent, 0.18)
+                blend(t.surface, t.accent, 0.13)
             } else {
                 bg
             };
@@ -104,8 +80,8 @@ impl Paint<'_> {
                 rect,
                 caption,
                 12,
-                if chosen { 600 } else { 500 },
-                if chosen { t.accent } else { t.muted },
+                if chosen { 650 } else { 500 },
+                if chosen { t.accent } else { t.dim },
             );
         }
     }
@@ -121,18 +97,93 @@ impl Paint<'_> {
         ];
         self.row(x, y, "Размер", &entries, Action::Density(widget, active))
     }
+    fn quota_layouts(&mut self, r: R, selected: crate::model::QuotaStyle) {
+        use crate::model::QuotaStyle::*;
+        let R(x, y, w, h) = r;
+        let t = self.t;
+        for (i, (style, name)) in [
+            (Ink, "Строки"),
+            (Slate, "Линии"),
+            (Grid, "Деления"),
+            (Pairs, "Пары"),
+            (Paper, "Числа"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let left = x + (w + 4) * i as i32 / 5;
+            let rect = R(left, y, x + (w + 4) * (i + 1) as i32 / 5 - left - 4, h);
+            let cx = left + rect.2 / 2;
+            let on = selected == style;
+            let (ink, bg) = if on {
+                (t.accent, blend(t.surface, t.accent, 0.12))
+            } else {
+                (t.dim, t.surface)
+            };
+            self.button(rect, Action::QuotaLayout(style), bg, 8);
+            for (j, pct) in [(0, 72), (1, 41)] {
+                let row = y + 11 + j * 11;
+                let highlight = if j == 1 && on { t.warning } else { ink };
+                match style {
+                    Ink | Paper => {
+                        let (x2, v) = if style == Ink {
+                            (cx - 19, cx + 3)
+                        } else {
+                            (cx + 1, cx - 19)
+                        };
+                        self.s.fill(R(x2, row + 2, 18, 4), 2, t.raised);
+                        self.s.fill(R(x2, row + 2, 18 * pct / 100, 4), 2, highlight);
+                        self.s
+                            .right(R(v - 1, row - 3, 19, 14), &pct.to_string(), 10, 650, ink);
+                    }
+                    Slate => {
+                        self.s.fill(R(cx - 19, row + 2, 38, 4), 2, t.raised);
+                        self.s
+                            .fill(R(cx - 19, row + 2, 38 * pct / 100, 4), 2, highlight);
+                    }
+                    Grid => {
+                        for k in 0..10 {
+                            self.s.fill(
+                                R(cx - 19 + k * 4, row, 2, 7),
+                                1,
+                                if k * 10 < pct { highlight } else { t.raised },
+                            );
+                        }
+                    }
+                    Pairs => {
+                        let x2 = cx - 21 + j * 22;
+                        self.s
+                            .center(R(x2, y + 8, 20, 16), &pct.to_string(), 10, 650, ink);
+                        self.s.fill(R(x2 + 2, y + 25, 16, 3), 2, t.raised);
+                        self.s
+                            .fill(R(x2 + 2, y + 25, pct * 16 / 100, 3), 2, highlight);
+                    }
+                }
+            }
+            self.s.center(
+                R(left, y + h - 25, rect.2, 20),
+                name,
+                12,
+                600,
+                if on { t.ink } else { t.muted },
+            );
+        }
+    }
     fn text_button(&mut self, r: R, action: Action, label: &str) {
         let t = self.t;
-        self.button(r, action, t.raised, 8);
-        self.s.center(r, label, 13, 600, t.ink);
+        self.button(r, action, t.surface, 8);
+        self.s.center(r, label, 13, 550, t.ink);
     }
 }
 impl Ui {
     fn narrow(&self) -> bool {
         self.max_width > 0 && self.max_width < FULL
     }
+    fn provider_extra(&self) -> i32 {
+        if self.providers().len() > 3 { 34 } else { 0 }
+    }
     fn full_height(&self) -> i32 {
-        if self.narrow() { 1614 } else { 852 }
+        (if self.narrow() { 1688 } else { 889 }) + self.provider_extra()
     }
     pub(super) fn settings_size(&self) -> (i32, i32) {
         let h = self.full_height();
@@ -154,17 +205,12 @@ impl Ui {
         let single = self.narrow();
         let offset = -self.scroll.clamp(0, self.max_scroll());
         let brand_y = offset + 29;
-        let colors = [Accent::Lilac, Accent::Blue, Accent::Mint];
-        for (idx, hh) in [13, 24, 18].into_iter().enumerate() {
-            p.s.fill(
-                R(23 + 8 * idx as i32, brand_y - hh / 2, 6, hh),
-                3,
-                colors[idx].rgb(light),
-            );
-        }
-        p.s.left(R(55, offset + 9, 92, 38), "Barlets", 21, 650, t.ink);
+        // Two readings, one mark. Echo the horizontal bars on the limits panel.
+        p.s.fill(R(31, brand_y - 9, 24, 7), 4, t.accent);
+        p.s.fill(R(31, brand_y + 2, 16, 7), 4, t.warning);
+        p.s.left(R(63, offset + 9, 96, 38), "Barlets", 22, 750, t.ink);
         if !single {
-            p.s.left(R(139, offset + 11, 130, 38), "Настройки", 14, 500, t.muted);
+            p.s.left(R(157, offset + 11, 130, 38), "Настройки", 14, 500, t.dim);
         }
         let eco = R(
             if single { 20 } else { w - 446 },
@@ -172,7 +218,7 @@ impl Ui {
             184,
             32,
         );
-        p.s.left(eco, "Экономный режим", 13, 500, t.muted);
+        p.s.left(eco, "Энергосбережение", 13, 500, t.muted);
         p.switch(eco, Action::Eco, cfg.eco);
         p.choices(
             R(w - 231, offset + 13, 172, 32),
@@ -182,32 +228,37 @@ impl Ui {
             ],
             Some(Action::Light(light)),
         );
-        p.glyph(
-            R(w - 48, offset + 13, 32, 32),
+        p.head_icon(
+            R(w - 55, offset + 13, 32, 32),
             Action::Close,
-            '\u{e8bb}',
-            12,
+            Mark::Close,
+            17,
         );
         let (left, right) = (LEFT, if single { LEFT } else { LEFT + COL + PAD });
         let top = offset + if single { 96 } else { 60 };
-        let second = if single { top + 607 } else { top };
+        let extra = self.provider_extra();
+        let second = if single { top + 644 + extra } else { top };
+        if !single {
+            p.s.fill(R(w / 2, top + 2, 1, 753 + extra), 0, t.edge);
+        }
         self.media_options(p, left, top);
         self.ai_options(p, left, top + 362);
         self.device_options(p, right, second);
-        self.layout_options(p, right, second + 325);
-        let y = second + 607;
+        self.layout_options(p, right, second + 362);
+        let y = second + 644 + if single { 0 } else { extra };
         self.speed_options(p, left, y);
         self.mixer_options(p, right, y + if single { 132 } else { 0 });
         let bottom = self.full_height() + offset - 49;
+        p.rule(32, bottom - 13, w - 64);
         if !single {
             p.s.left(
-                R(23, bottom, 476, 32),
+                R(32, bottom, 474, 32),
                 if !self.status.is_empty() {
                     &self.status
                 } else if cfg.locked {
                     "Разблокируйте расположение, чтобы двигать виджеты"
                 } else {
-                    "Перетащите виджет на панели. Shift без привязки · Esc отмена"
+                    "Перетаскивайте на панели. Shift без привязки · Esc отмена"
                 },
                 12,
                 500,
@@ -230,15 +281,15 @@ impl Ui {
     }
     pub(super) fn spotify_options(&self, p: &mut Paint) {
         let t = p.t;
-        let green = Accent::Mint.rgb(self.cfg.light);
-        p.glyph(
-            R(10, 10, 32, 32),
+        let green = t.accent;
+        p.head_icon(
+            R(10, 9, 32, 32),
             Action::Open(Page::Settings),
-            '\u{e72b}',
-            14,
+            Mark::Back,
+            18,
         );
-        p.s.left(R(48, 9, 260, 32), "Звезда Spotify", 18, 600, t.ink);
-        p.glyph(R(312, 10, 32, 32), Action::Close, '\u{e8bb}', 12);
+        p.s.left(R(48, 9, 246, 32), "Звезда Spotify", 19, 700, t.ink);
+        p.head_icon(R(W - 40, 9, 32, 32), Action::Close, Mark::Close, 17);
         let busy = self.authorizing || self.saving || self.detecting_shortcut;
         let library = self.cfg.spotify_library;
         let mode = |p: &mut Paint, y, selected: bool| {
@@ -250,7 +301,7 @@ impl Ui {
                 p.text_button(r, Action::UseLibrary(!library), "Выбрать");
             }
         };
-        p.s.fill(R(15, 51, 326, 198), 11, t.surface);
+        p.rule(18, 50, W - 36);
         p.s.left(R(28, 60, 205, 26), "Горячая клавиша", 15, 600, t.ink);
         mode(p, 60, !library);
         let key = R(28, 93, 300, 32);
@@ -261,7 +312,7 @@ impl Ui {
                 blend(
                     t.raised,
                     t.accent,
-                    if self.recording_shortcut { 0.25 } else { 0.065 },
+                    if self.recording_shortcut { 0.22 } else { 0.02 },
                 ),
                 8,
             );
@@ -304,14 +355,20 @@ impl Ui {
         }
         p.s.left(
             R(28, 165, 302, 26),
-            "Повторное нажатие снимет отметку.",
+            "Повторное нажатие снимет отметку",
             13,
             500,
             t.warning,
         );
         let button = R(28, 199, 300, 34);
         if self.spotify_track() && !busy && !self.recording_shortcut {
-            p.text_button(button, Action::LikeHere, "Переключить отметку в Spotify");
+            let (fill, ink) = if library {
+                (t.surface, t.ink)
+            } else {
+                (green, t.contrast)
+            };
+            p.button(button, Action::LikeHere, fill, 9);
+            p.s.center(button, "Переключить отметку в Spotify", 13, 650, ink);
         } else {
             let tip = if self.recording_shortcut {
                 "Ctrl или Alt и буква или цифра"
@@ -331,11 +388,7 @@ impl Ui {
                 t.dim,
             );
         } else {
-            p.s.fill(
-                R(15, 259, 326, if self.connected { 102 } else { 188 }),
-                11,
-                t.surface,
-            );
+            p.rule(18, 249, W - 36);
             p.s.left(R(28, 268, 202, 26), "Только добавлять", 15, 600, t.ink);
             if self.connected {
                 mode(p, 268, library);
@@ -384,7 +437,7 @@ impl Ui {
                 }
                 let r = R(28, if self.can_bind { 365 } else { 388 }, 300, 38);
                 if !busy {
-                    p.button(r, Action::SpotifyLogin, green, 8);
+                    p.button(r, Action::SpotifyLogin, blend(t.surface, t.accent, 0.13), 8);
                     p.s.center(
                         r,
                         if self.can_bind {
@@ -394,7 +447,7 @@ impl Ui {
                         },
                         13,
                         600,
-                        t.contrast,
+                        t.accent,
                     );
                 } else if self.authorizing {
                     p.s.center(r, "Завершите вход в браузере…", 13, 600, t.dim)
@@ -419,8 +472,7 @@ impl Ui {
         p.block(
             R(x, y, COL, 120),
             "Скорость сети",
-            '◴',
-            Accent::Peach.rgb(self.cfg.light),
+            Mark::Dial,
             Some((Action::Speed, self.cfg.speed)),
         );
         p.text_button(
@@ -451,8 +503,7 @@ impl Ui {
         p.block(
             R(x, y, COL, 120),
             "Микшер",
-            '≡',
-            Accent::Lilac.rgb(self.cfg.light),
+            Mark::Mix,
             Some((Action::Mixer, self.cfg.mixer)),
         );
         p.text_button(
@@ -486,8 +537,7 @@ impl Ui {
         p.block(
             R(x, y, COL, 350),
             "Плеер",
-            '\u{e8d6}',
-            Accent::Rose.rgb(c.light),
+            Mark::Music,
             Some((Action::Media, c.media)),
         );
         let x = x + PAD;
@@ -507,7 +557,7 @@ impl Ui {
         p.row(
             x,
             y + 148,
-            "До кнопок",
+            "До кнопок, px",
             &[
                 ("0", Action::ControlGap(0)),
                 ("4", Action::ControlGap(4)),
@@ -519,7 +569,7 @@ impl Ui {
         p.row(
             x,
             y + 181,
-            "Макс. ширина",
+            "Ширина, px",
             &[
                 ("96", Action::TitleLimit(96)),
                 ("144", Action::TitleLimit(144)),
@@ -561,7 +611,7 @@ impl Ui {
             p.t.ink,
         );
         let r = R(x + 176, y + 312, 160, 25);
-        p.button(r, Action::Spotify, p.t.raised, 7);
+        p.button(r, Action::Spotify, p.t.surface, 7);
         let label = c.chord().label();
         let mode = if c.spotify_library {
             if self.connected && self.has_spotify {
@@ -588,10 +638,9 @@ impl Ui {
         let t = p.t;
         let c = &self.cfg;
         p.block(
-            R(x, y, COL, 233),
+            R(x, y, COL, 270),
             "Лимиты AI",
-            '✦',
-            Accent::Lilac.rgb(c.light),
+            Mark::Limits,
             Some((Action::Ai, c.ai)),
         );
         let x = x + PAD;
@@ -619,17 +668,19 @@ impl Ui {
             Action::RefreshInterval(c.refresh_mins),
         );
         let providers = self.providers();
+        let open = R(x + 200, y + 10, 84, 29);
+        p.text_button(open, Action::Open(Page::Limits), "Открыть");
         if providers.is_empty() {
             p.s.left(
-                R(x, y + 160, S, 20),
+                R(x, y + 150, S, 20),
                 "Клиенты пока не обнаружены",
                 13,
                 500,
                 t.muted,
             );
             p.s.left(
-                R(x, y + 182, S, 20),
-                "После установки обновите список",
+                R(x, y + 170, S, 18),
+                "Обновите список после установки",
                 12,
                 500,
                 t.dim,
@@ -638,7 +689,7 @@ impl Ui {
         let pages = providers.len().div_ceil(6).max(1);
         let page = self.provider_page % pages;
         if pages > 1 {
-            let r = R(x + 194, y + 10, 79, 29);
+            let r = R(x + 125, y + 10, 70, 29);
             p.button(r, Action::NextProviders, t.raised, 7);
             p.s.center(r, &format!("{} / {}  ›", page + 1, pages), 13, 500, t.ink);
         }
@@ -660,7 +711,7 @@ impl Ui {
                 rect,
                 Action::ShowProvider(i),
                 if on {
-                    blend(t.raised, t.accent, 0.10)
+                    blend(t.surface, t.accent, 0.07)
                 } else {
                     blend(t.surface, t.bg, 0.7)
                 },
@@ -675,37 +726,35 @@ impl Ui {
                 if on { t.ink } else { t.dim },
             );
             if on {
-                p.s.fill(R(left + 10, rect.1 + 27, rect.2 - 20, 2), 1, t.accent)
+                p.s.fill(
+                    R(left + 10, rect.1 + 27, rect.2 - 20, 2),
+                    1,
+                    blend(t.accent, t.surface, 0.25),
+                )
             }
         }
-        if (1..=3).contains(&total) {
-            p.s.left(
-                R(x, y + 189, S, 27),
-                "На панели видны клиенты с данными",
-                12,
-                500,
-                t.dim,
-            );
-        }
+        p.quota_layouts(
+            R(x, y + 193 + if total > 3 { 34 } else { 0 }, S, 59),
+            c.quota_style,
+        );
     }
     fn device_options(&self, p: &mut Paint, x: i32, y: i32) {
         let t = p.t;
         let c = &self.cfg;
         p.block(
-            R(x, y, COL, 313),
-            "Заряд устройств",
-            '\u{e95a}',
-            Accent::Mint.rgb(c.light),
+            R(x, y, COL, 350),
+            "Устройства",
+            Mark::Power,
             Some((Action::Battery, c.battery)),
         );
-        let bt = R(x + 189, y + 10, 79, 29);
+        let bt = R(x + 188, y + 10, 79, 29);
         p.button(
             bt,
             Action::Bluetooth,
             if c.bluetooth {
-                blend(t.raised, t.accent, 0.17)
+                blend(t.surface, t.accent, 0.13)
             } else {
-                t.raised
+                t.surface
             },
             7,
         );
@@ -717,11 +766,11 @@ impl Ui {
             if c.bluetooth { t.accent } else { t.muted },
         );
         if c.battery && !self.probing {
-            p.glyph(
+            p.head_icon(
                 R(x + 270, y + 9, 30, 30),
                 Action::ReadDevices,
-                '\u{e72c}',
-                13,
+                Mark::Refresh,
+                16,
             );
         }
         let x = x + PAD;
@@ -753,7 +802,7 @@ impl Ui {
         p.row(
             x,
             y + 235,
-            "Предупредить",
+            "Низкий заряд",
             &[
                 ("10%", Action::Low(10)),
                 ("20%", Action::Low(20)),
@@ -764,21 +813,21 @@ impl Ui {
         p.check(
             x,
             y + 269,
-            "Показывать без связи",
+            "Тихое уведомление о низком заряде",
+            Action::LowNotice,
+            c.low_notice,
+        );
+        p.check(
+            x,
+            y + 303,
+            "Показывать устройства без связи",
             Action::Offline,
             c.show_offline,
         );
     }
     fn layout_options(&self, p: &mut Paint, x: i32, y: i32) {
-        let t = p.t;
         let c = &self.cfg;
-        p.block(
-            R(x, y, COL, 270),
-            "Панель задач",
-            '\u{e771}',
-            t.accent,
-            None,
-        );
+        p.block(R(x, y, COL, 270), "Панель задач", Mark::Layout, None);
         let x = x + PAD;
         p.label(x, y + 45, "Акцент");
         for (idx, accent) in Accent::ALL.into_iter().enumerate() {
@@ -819,7 +868,7 @@ impl Ui {
         p.row(
             x,
             y + 157,
-            "Интервал",
+            "Интервал, px",
             &[
                 ("2", Action::Gap(2)),
                 ("4", Action::Gap(4)),

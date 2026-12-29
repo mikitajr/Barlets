@@ -29,6 +29,7 @@ pub enum Action {
     ShowProvider(usize),
     NextProviders,
     SelectPriority(Priority),
+    QuotaLayout(crate::model::QuotaStyle),
     Control(Transport),
     Seek(u64),
     Star,
@@ -62,6 +63,7 @@ pub enum Action {
     Device(Peripheral),
     Offline,
     Low(u8),
+    LowNotice,
     ReadDevices,
     Bluetooth,
     NextDevices,
@@ -134,6 +136,8 @@ pub struct Ui {
 }
 mod ambient;
 mod cards;
+mod chrome;
+use chrome::{header_button, window_theme};
 mod equipment;
 mod limits;
 mod mixer;
@@ -141,7 +145,7 @@ pub mod sample;
 mod settings;
 mod speed;
 mod strip;
-use crate::canvas::{Color, blend};
+use crate::canvas::{Color, Mark, blend};
 use crate::devices::Battery;
 use crate::quota::CLIENTS;
 const MAX_BADGES: usize = 4;
@@ -229,59 +233,38 @@ impl Paint<'_> {
         self.bare(r, a);
         self.s.icon(r, glyph, size, self.t.ink);
     }
-    fn segment(&mut self, r: R, choices: &[(&str, Action)], active: Action) {
-        self.s.fill(r, 7, self.t.surface);
-        let n = choices.len() as i32;
-        for (i, &(caption, a)) in choices.iter().enumerate() {
-            let l = 3 + (r.2 - 6) * i as i32 / n;
-            let right = 3 + (r.2 - 6) * (i as i32 + 1) / n;
-            let rect = R(r.0 + l, r.1 + 3, right - l, r.3 - 6);
-            let on = a == active;
-            self.button(rect, a, if on { self.t.raised } else { self.t.surface }, 5);
-            self.s.center(
-                rect,
-                caption,
-                if n == 4 { 12 } else { 13 },
-                if on { 600 } else { 400 },
-                if on { self.t.ink } else { self.t.muted },
-            );
-            if on {
-                self.s.fill(
-                    R(rect.0 + rect.2 / 2 - 9, rect.1 + rect.3 - 2, 18, 2),
-                    1,
-                    self.t.accent,
-                );
-            }
-        }
-    }
-    fn header(&mut self, page: Page, label: &str) {
-        self.s.left(R(19, 12, 220, 30), label, 18, 600, self.t.ink);
-        if page != Page::Settings {
-            self.glyph(
-                R(W - 80, 11, 32, 32),
-                Action::Open(Page::Settings),
-                '\u{e713}',
-                15,
-            );
-        }
-        self.glyph(R(W - 43, 11, 32, 32), Action::Close, '\u{e8bb}', 12);
-    }
     fn transport(&mut self, track: &Track, rect: R, a: Transport) {
         let enabled = track.allows(track.revision, a);
-        if enabled {
+        let primary = enabled && a == Transport::Toggle && rect.3 >= 40;
+        if primary {
+            let action = Action::Control(a);
+            self.target(rect, action);
+            let fill = if self.hover == Some(action) {
+                blend(self.t.accent, self.t.ink, 0.22)
+            } else {
+                self.t.accent
+            };
+            self.s.fill(rect.inset(-2), 22, fill);
+        } else if enabled {
             self.bare(rect, Action::Control(a));
         }
-        let color = if enabled { self.t.ink } else { self.t.dim };
+        let color = if primary {
+            self.t.contrast
+        } else if enabled {
+            self.t.ink
+        } else {
+            self.t.dim
+        };
         let cx = (rect.0 + rect.2 / 2) as f32;
         let cy = (rect.1 + rect.3 / 2) as f32;
         let factor = if rect.2 >= 34 { 1.25 } else { 1. };
         let width = 1.35 * factor;
         let mut line = |pts: &[(f32, f32)], w| {
-            let v = pts
-                .iter()
-                .map(|(x, y)| (cx + x * factor, cy + y * factor))
-                .collect::<Vec<_>>();
-            self.s.line(&v, w, color);
+            let mut v = [(0., 0.); 4];
+            for (dst, (x, y)) in v.iter_mut().zip(pts) {
+                *dst = (cx + x * factor, cy + y * factor);
+            }
+            self.s.line(&v[..pts.len()], w, color);
         };
         if a == Transport::Toggle && track.playing {
             for x in [-2.7, 2.7] {
@@ -584,35 +567,15 @@ impl Ui {
         hover: Option<Action>,
     ) -> Hits {
         let strip = matches!(page, None | Some(Page::Strip(_)));
-        let mut t = theme(if strip {
-            self.light_bar
+        let t = if strip {
+            let mut t = theme(self.light_bar);
+            t.accent = self.cfg.accent.rgb(self.light_bar);
+            t
         } else {
-            self.cfg.light
-        });
-        if page == Some(Page::Settings) {
-            if self.cfg.light {
-                t.bg = 0xeff1f5;
-                t.surface = 0xffffff;
-                t.raised = 0xeceff4;
-                t.edge = 0xcdd2db;
-                t.muted = 0x515968;
-                t.dim = 0x656e7d;
-            } else {
-                t.bg = 0x18191c;
-                t.surface = 0x23252a;
-                t.raised = 0x2e3138;
-                t.edge = 0x3e4148;
-                t.muted = 0xbec2cc;
-                t.dim = 0x9da3af;
-            }
-        }
+            window_theme(self.cfg.light)
+        };
         // Alpha 1 keeps the transparent area clickable without covering the taskbar material.
         s.clear(if strip { 0x01000000 } else { 0 });
-        t.accent = self.cfg.accent.rgb(if strip {
-            self.light_bar
-        } else {
-            self.cfg.light
-        });
         if strip && self.cfg.backdrop != Backdrop::Plain {
             let (w, h) = self.size(page);
             let ink = if self.cfg.backdrop == Backdrop::Soft {
@@ -631,8 +594,8 @@ impl Ui {
         }
         if !strip {
             let (w, h) = self.size(page);
-            s.fill(R(0, 0, w, h), 12, t.edge);
-            s.fill(R(1, 1, w - 2, h - 2), 11, t.bg);
+            s.fill(R(0, 0, w, h), 16, t.edge);
+            s.fill(R(1, 1, w - 2, h - 2), 15, t.bg);
         }
         let mut p = Paint {
             s,
@@ -680,18 +643,20 @@ impl Ui {
         if !self.saving && !self.saved {
             p.bare(r, Action::Star);
         }
-        p.s.icon(
-            r,
-            if self.saving {
-                '\u{e823}'
-            } else if self.saved {
-                '\u{e735}'
-            } else {
-                '\u{e734}'
-            },
-            15,
-            if self.saved { p.t.accent } else { p.t.ink },
-        );
+        if !self.saved {
+            let size = if r.3 >= 40 { 22 } else { 17 };
+            p.s.mark(
+                R(r.0 + (r.2 - size) / 2, r.1 + (r.3 - size) / 2, size, size),
+                if self.saving {
+                    Mark::Pending
+                } else {
+                    Mark::Star
+                },
+                p.t.ink,
+            );
+            return;
+        }
+        p.s.icon(r, '\u{e735}', if r.3 >= 40 { 18 } else { 15 }, p.t.accent);
     }
 }
 #[cfg(test)]
@@ -985,12 +950,37 @@ mod tests {
         );
     }
     #[test]
+    fn ink_is_the_default_and_all_windows_share_one_unbroken_background() {
+        let mut ui = Ui::demo(NOW);
+        assert_eq!(ui.cfg.quota_style, crate::model::QuotaStyle::Ink);
+        for light in [false, true] {
+            ui.cfg.light = light;
+            let expected = if light { 0xfff9f8f5 } else { 0xff101013 };
+            for page in [
+                Page::Limits,
+                Page::Settings,
+                Page::Media,
+                Page::Battery,
+                Page::Mixer,
+                Page::Speed,
+                Page::Spotify,
+            ] {
+                let (s, _) = render(&ui, Some(page), 96);
+                let (w, h) = s.size();
+                for y in [16, h / 2, h - 24] {
+                    assert_eq!(s.pixels()[y * w + 5], expected, "{page:?} {y}");
+                }
+                assert_eq!(s.pixels()[0], 0);
+            }
+        }
+    }
+    #[test]
     fn one_card_shows_all_providers_and_windows_at_once() {
         let ui = Ui::demo(NOW);
         let empty = Ui::default();
         let card = Some(Page::Limits);
         let (w, h) = ui.size(card);
-        assert!(w <= 356 && h <= 490);
+        assert!(w <= 390 && h <= 490);
         assert!(ui.size(None).0 > empty.size(None).0);
         let (s, _) = render(&ui, card, 96);
         // Changing a different provider's last row must affect the same open card.
@@ -1271,12 +1261,21 @@ mod tests {
             Action::ShowProvider(2),
             Action::ShowProvider(3),
             Action::Device(Peripheral::Keyboard),
+            Action::LowNotice,
             Action::Style(BatteryStyle::Under),
             Action::Style(BatteryStyle::Cells),
             Action::SetFilter(Filter::Spotify),
             Action::Quit,
         ] {
             assert!(targets.0.iter().any(|&(_, v)| v == a), "{a:?}");
+        }
+        for layout in crate::model::QuotaStyle::ALL {
+            assert!(
+                targets
+                    .0
+                    .iter()
+                    .any(|&(_, v)| v == Action::QuotaLayout(layout))
+            );
         }
         // Direct tool launch is useful with a hidden strip. Preferences remain inline.
         let launch: Vec<_> = targets
@@ -1287,7 +1286,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(launch, [Page::Speed, Page::Mixer]);
+        assert_eq!(launch, [Page::Limits, Page::Speed, Page::Mixer]);
         for a in [
             Action::Mixer,
             Action::AudioStep(2),
@@ -1493,7 +1492,7 @@ mod tests {
     fn native_limit_variants_keep_all_actions_aligned() {
         let mut ui = Ui::demo(NOW);
         ui.max_height = 494;
-        for look in crate::model::QuotaStyle::PREVIEWS {
+        for look in crate::model::QuotaStyle::ALL {
             ui.cfg.quota_style = look;
             for dpi in [96, 144] {
                 let (s, hits) = render(&ui, Some(Page::Limits), dpi);
@@ -1537,7 +1536,7 @@ mod tests {
         ui.clients.truncate(2);
         ui.data.truncate(2);
         ui.demo = false;
-        for look in crate::model::QuotaStyle::PREVIEWS {
+        for look in crate::model::QuotaStyle::ALL {
             ui.cfg.quota_style = look;
             ui.cfg.light = look == crate::model::QuotaStyle::Paper;
             for dpi in [96, 144] {

@@ -132,11 +132,16 @@ impl Ui {
     }
     pub(super) fn device_card(&self, p: &mut Paint) {
         let t = p.t;
-        p.header(Page::Battery, "Устройства");
+        p.header("Устройства");
         if self.probing {
-            p.s.icon(R(236, 11, 32, 32), '\u{e823}', 15, t.dim)
+            p.s.mark(R(W - 97, 16, 18, 18), Mark::Pending, t.dim)
         } else if self.cfg.battery {
-            p.glyph(R(236, 11, 32, 32), Action::ReadDevices, '\u{e72c}', 15)
+            p.head_icon(
+                R(W - 104, 9, 32, 32),
+                Action::ReadDevices,
+                Mark::Refresh,
+                18,
+            )
         }
         let pages = self.device_pages();
         let page = self.device_page % pages;
@@ -162,20 +167,19 @@ impl Ui {
             } else {
                 t.muted
             };
-            p.s.fill(R(15, y, 326, 68), 10, t.surface);
-            p.s.fill(R(26, y + 12, 39, 39), 12, blend(t.surface, color, 0.12));
+            p.rule(18, y - 2, W - 36);
             p.equipment_icon(
-                R(34, y + 20, 23, 23),
+                R(18, y + 13, 24, 24),
                 device,
-                if on { color } else { t.dim },
+                if on && fresh { color } else { t.dim },
             );
-            p.s.left(R(76, y + 7, 193, 23), name, 14, 600, ink);
+            p.s.left(R(54, y + 8, 218, 23), name, 14, 650, ink);
             p.s.right(
-                R(267, y + 7, 62, 23),
+                R(273, y + 8, 65, 23),
                 if on { &value } else { "Выкл" },
                 15,
-                600,
-                if on && fresh { color } else { t.muted },
+                700,
+                if on && fresh { t.ink } else { t.dim },
             );
             let status = if device.is_none() {
                 "Bluetooth · данные Windows".to_string()
@@ -184,9 +188,14 @@ impl Ui {
             } else {
                 "Опрос отключён".into()
             };
-            p.s.left(R(76, y + 28, 252, 20), &status, 12, 500, t.muted);
+            p.s.left(R(54, y + 30, 284, 20), &status, 12, 500, t.dim);
             if let Some(v) = pct.filter(|_| on) {
-                p.meter(R(76, y + 53, 251, 4), v, color, false);
+                p.meter(
+                    R(54, y + 54, 284, 6),
+                    v,
+                    color,
+                    self.cfg.style == BatteryStyle::Cells,
+                );
             }
         }
         p.styles(R(15, 280, 326, 50), self.cfg.style);
@@ -369,9 +378,9 @@ impl Paint<'_> {
                 cell,
                 Action::Style(style),
                 if on {
-                    blend(t.surface, t.accent, 0.16)
+                    blend(t.surface, t.accent, 0.13)
                 } else {
-                    t.raised
+                    t.surface
                 },
                 8,
             );

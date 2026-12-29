@@ -1,0 +1,119 @@
+//! One optional, silent system notification per low-charge episode.
+//! Use only fresh wireless samples from the normal worker. No new timers or I/O.
+use super::{Connection, Peripheral, Sample, bluetooth::Accessory};
+
+#[derive(Default)]
+pub struct LowCharge {
+    held: [bool; 4],
+}
+
+impl LowCharge {
+    pub fn observe(
+        &mut self,
+        threshold: u8,
+        samples: &[Sample; 3],
+        others: &[Accessory],
+    ) -> Option<String> {
+        use std::fmt::Write;
+        let mut message = String::new();
+        let threshold = threshold.min(100);
+        let mut check = |i: usize, label: &str, pct: u8, approx: bool, charging: bool| {
+            if pct > 100 {
+                return;
+            }
+            if pct >= threshold.saturating_add(5) {
+                self.held[i] = false;
+            }
+            if !self.held[i] && !charging && pct <= threshold {
+                self.held[i] = true;
+                if !message.is_empty() {
+                    message.push('\n');
+                }
+                let prefix = if approx { "≈" } else { "" };
+                let _ = write!(message, "{label} · {prefix}{pct}%");
+            }
+        };
+        for (i, s) in samples.iter().enumerate() {
+            if s.connection == Connection::Wireless
+                && let Some(b) = s.battery
+            {
+                check(
+                    i,
+                    Peripheral::ALL[i].label(),
+                    b.percent,
+                    s.mv.is_some(),
+                    b.charging,
+                );
+            }
+        }
+        // No stable Bluetooth ID or user-defined accessory name in the notification.
+        if let Some(lowest) = others.iter().map(|d| d.percent).min() {
+            check(3, "Bluetooth", lowest, false, false);
+        }
+        (!message.is_empty()).then_some(message)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devices::Battery;
+    fn low(pct: u8) -> Sample {
+        Sample {
+            connection: Connection::Wireless,
+            battery: Some(Battery {
+                percent: pct,
+                charging: false,
+            }),
+            mv: None,
+        }
+    }
+    #[test]
+    fn one_alert_with_hysteresis_even_after_disconnect_and_restore() {
+        let mut a = LowCharge::default();
+        let mut read = |s| a.observe(20, &[s, Sample::default(), Sample::default()], &[]);
+        assert!(read(low(55)).is_none());
+        assert_eq!(read(low(20)).as_deref(), Some("Беспроводная мышь · 20%"));
+        for s in [
+            low(20),
+            low(19),
+            Sample::default(),
+            low(21),
+            low(19),
+            low(24),
+            low(15),
+        ] {
+            assert!(read(s).is_none());
+        }
+        assert!(read(low(25)).is_none());
+        assert!(read(low(0)).is_some());
+    }
+    #[test]
+    fn low_charge_ignores_usb_and_charging_and_combines_real_wireless_devices() {
+        let mut a = LowCharge::default();
+        let cable = Sample {
+            connection: Connection::Usb,
+            ..low(8)
+        };
+        let mut charging = low(9);
+        charging.battery.as_mut().unwrap().charging = true;
+        assert!(
+            a.observe(20, &[cable, charging, Sample::default()], &[])
+                .is_none()
+        );
+        let bt = Accessory {
+            name: "Личное имя".into(),
+            percent: 13,
+        };
+        let headset = Sample {
+            mv: Some(3560),
+            ..low(15)
+        };
+        let devices = [low(7), cable, headset];
+        let msg = a.observe(20, &devices, std::slice::from_ref(&bt)).unwrap();
+        assert_eq!(
+            msg,
+            "Беспроводная мышь · 7%\nHyperX Cloud Core Wireless · ≈15%\nBluetooth · 13%"
+        );
+        assert!(a.observe(20, &devices, &[bt]).is_none());
+    }
+}

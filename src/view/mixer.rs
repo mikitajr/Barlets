@@ -53,21 +53,16 @@ impl Ui {
         let t = p.t;
         let mute = Action::Mute(entry.id);
         let muted = entry.muted;
-        let key = entry
-            .name
-            .as_bytes()
-            .iter()
-            .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(*b as usize));
         let color = if muted {
             t.dim
-        } else if output {
+        } else if output || entry.name == "Spotify" {
             t.accent
-        } else if entry.name == "Spotify" {
-            Accent::Mint.rgb(self.cfg.light)
         } else if entry.name == "Discord" {
             Accent::Lilac.rgb(self.cfg.light)
+        } else if entry.active {
+            Accent::Mint.rgb(self.cfg.light)
         } else {
-            Accent::ALL[key % Accent::ALL.len()].rgb(self.cfg.light)
+            t.muted
         };
         let text = if !entry.active || muted {
             t.muted
@@ -76,19 +71,10 @@ impl Ui {
         };
         let speaker = R(22, y + 9, 36, 36);
         let action_color = if muted { t.warning } else { color };
-        p.button(speaker, mute, blend(t.surface, action_color, 0.12), 12);
-        p.s.icon(
-            speaker,
-            if muted {
-                '\u{e74f}'
-            } else if entry.volume > 60 {
-                '\u{e995}'
-            } else if entry.volume > 20 {
-                '\u{e994}'
-            } else {
-                '\u{e993}'
-            },
-            16,
+        p.button(speaker, mute, blend(t.bg, action_color, 0.10), 11);
+        p.s.mark(
+            speaker.inset(8),
+            if muted { Mark::Muted } else { Mark::Speaker },
             action_color,
         );
         p.s.left(R(69, y + 3, 210, 23), &entry.name, 14, 600, text);
@@ -106,23 +92,24 @@ impl Ui {
         let center = line.0 + (i32::from(entry.volume) * (line.2 - 1) + 50) / 100;
         let cy = line.1 + line.3 / 2;
         let surface = blend(t.surface, t.muted, 0.22);
-        p.s.fill(R(line.0, cy - 2, line.2, 4), 2, surface);
+        p.s.fill(R(line.0, cy - 3, line.2, 6), 3, surface);
         if center > line.0 {
-            p.s.fill(R(line.0, cy - 2, center - line.0, 4), 2, color);
+            p.s.fill(R(line.0, cy - 3, center - line.0, 6), 3, color);
         }
         let knob = if focused { 7 } else { 5 };
         p.s.fill(
             R(center - knob - 2, cy - knob - 2, knob * 2 + 4, knob * 2 + 4),
             knob + 2,
-            t.surface,
+            t.bg,
         );
         p.s.fill(R(center - knob, cy - knob, knob * 2, knob * 2), knob, color);
     }
     pub(super) fn mixer_card(&self, p: &mut Paint) {
         let t = p.t;
         let h = self.mixer_height();
-        p.header(Page::Mixer, "Микшер");
-        p.s.fill(R(12, 51, 332, 107), 12, t.surface);
+        p.header("Микшер");
+        p.rule(18, 50, W - 36);
+        p.rule(18, 157, W - 36);
         if let Some(output) = &self.audio.output {
             self.channel_row(p, output, 54, true);
         } else {
@@ -138,16 +125,15 @@ impl Ui {
                 t.muted,
             );
         }
-        p.s.fill(R(25, 112, 306, 1), 0, t.edge);
+        p.rule(69, 112, 256);
         if let Some(mic) = &self.audio.mic {
             let muted = mic.muted;
             let col = if muted { t.warning } else { t.muted };
             let r = R(20, 117, 316, 36);
             p.bare(r, Action::Mute(mic.id));
-            p.s.icon(
-                R(22, 117, 36, 36),
-                if muted { '\u{ec54}' } else { '\u{e720}' },
-                16,
+            p.s.mark(
+                R(30, 125, 20, 20),
+                if muted { Mark::MicOff } else { Mark::Mic },
                 col,
             );
             p.s.left(R(69, 117, 190, 36), &mic.name, 13, 500, t.muted);
@@ -212,7 +198,7 @@ impl Ui {
         } else {
             p.s.right(R(264, 163, 66, 34), &n.to_string(), 13, 600, t.dim);
         }
-        p.s.fill(R(12, TOP, 332, h - TOP - FOOTER), 12, t.surface);
+        p.rule(18, h - FOOTER + 2, W - 36);
         if n == 0 {
             p.s.center(
                 R(19, TOP, 318, ROW),
@@ -237,7 +223,7 @@ impl Ui {
             self.channel_row(p, c, TOP + i as i32 * ROW, false);
         }
         let note = format!(
-            "Колесо ±{}%  ·  Динамик выключает звук",
+            "Колесо ±{}%   ·   Нажмите динамик для тишины",
             self.cfg.audio_step
         );
         p.s.center(

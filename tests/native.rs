@@ -129,12 +129,12 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     sleep(Duration::from_millis(70));
     assert!(!visible());
     click(strip, 47, 20);
-    wait(|| visible() && height() == scale(474));
+    wait(|| visible() && height() == scale(438));
     assert!(rect(fly).bottom <= rect(strip).top);
     click(fly, 204, 20);
     click(fly, 204, 20);
-    click(fly, 297, 22);
-    wait(|| visible() && height() == scale(852));
+    click(fly, 334, 22);
+    wait(|| visible() && height() == scale(889));
     // The local editor must cancel on Escape without closing the panel or invoking Spotify.
     click(fly, 290, 381);
     wait(|| visible() && height() == scale(492));
@@ -143,7 +143,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     sleep(Duration::from_millis(100));
     assert!(visible() && height() == scale(492));
     click(fly, 24, 25);
-    wait(|| visible() && height() == scale(852));
+    wait(|| visible() && height() == scale(889));
     let width = || rect(strip).right - rect(strip).left;
     let original = width();
     click(fly, 305, 592);
@@ -158,7 +158,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
     click(strip, 32, 14);
-    wait(|| visible() && height() == scale(474));
+    wait(|| visible() && height() == scale(438));
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
     click(player, 86, 18);
@@ -170,15 +170,15 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     send(fly, WM_LBUTTONUP, 0, at(193));
     send(fly, WM_KEYDOWN, 37, 0);
     click(fly, 288, 28);
-    wait(|| height() == scale(852));
+    wait(|| height() == scale(889));
     click(fly, 350, 447);
     wait(|| unsafe { IsWindowVisible(strip) == 0 });
     click(fly, 350, 447);
     wait(|| unsafe { IsWindowVisible(strip) != 0 });
     // Both optional strips use the same Explorer child-window path. The synthetic
     // audio controls do not touch the user's output, mic or application sessions.
-    click(fly, 350, 692);
-    click(fly, 735, 692);
+    click(fly, 350, 729);
+    click(fly, 735, 729);
     let speed = find("Barlets.Smoke.v1.Speed", &owned.0);
     let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
     for hwnd in [speed, mixer] {
@@ -200,7 +200,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     send(fly, WM_KEYDOWN, 39, 0);
     click(fly, 37, 226);
     click(fly, 292, 22);
-    wait(|| visible() && height() == scale(852));
+    wait(|| visible() && height() == scale(889));
     click(fly, 680, 27);
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());

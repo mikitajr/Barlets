@@ -17,14 +17,11 @@ impl Ui {
     pub(super) fn player(&self, p: &mut Paint) {
         let t = p.t;
         let track = &self.track;
-        p.header(
-            Page::Media,
-            if track.name.is_empty() {
-                "Медиа"
-            } else {
-                track.name
-            },
-        );
+        p.header(if track.name.is_empty() {
+            "Медиа"
+        } else {
+            track.name
+        });
         let empty = if self.cfg.filter == Filter::Spotify {
             "Откройте Spotify"
         } else {
@@ -48,15 +45,15 @@ impl Ui {
         } else {
             &track.artist
         };
-        let art = R(19, 56, 66, 66);
+        let art = R(19, 53, 72, 72);
         if self.cfg.artwork_colors
             && let Some(data) = track.cover.as_ref()
         {
             p.s.glow(art, data, t.accent, self.cfg.light);
         }
         self.art(p, art);
-        p.s.left(R(98, 66, 235, 24), title, 16, 600, t.ink);
-        p.s.left(R(98, 92, 235, 21), artist, 13, 400, t.muted);
+        p.s.left(R(106, 63, 231, 27), title, 17, 650, t.ink);
+        p.s.left(R(106, 91, 231, 22), artist, 14, 500, t.dim);
         let dy = if let Some(line) = self.timeline {
             let at = self
                 .preview_time
@@ -66,8 +63,8 @@ impl Ui {
                 .clamp(0., 316.) as i32;
             let seek = Action::Seek(track.revision);
             let enabled = line.seek.is_some() && track.seekable;
-            p.s.fill(R(20, 141, 317, 4), 2, t.edge);
-            p.s.fill(R(20, 141, x, 4), 2, t.accent);
+            p.s.fill(R(20, 140, 317, 6), 2, t.edge);
+            p.s.fill(R(20, 140, x, 6), 2, t.accent);
             if enabled {
                 p.target(R(20, 131, 317, 24), seek);
                 let radius = if p.hover == Some(seek) || self.preview_time.is_some() {
@@ -87,13 +84,6 @@ impl Ui {
         } else {
             0
         };
-        if track.toggle {
-            p.s.fill(
-                R(157, 130 + dy, 42, 42),
-                21,
-                blend(t.surface, t.accent, 0.22),
-            );
-        }
         for (x, a) in [
             (116, Transport::Previous),
             (178, Transport::Toggle),
@@ -113,11 +103,11 @@ impl Ui {
         } else {
             "Источники воспроизведения"
         };
-        p.s.left(R(18, 180 + dy, 323, 22), note, 12, 400, t.muted);
-        p.segment(
+        p.s.left(R(18, 180 + dy, 323, 22), note, 12, 500, t.dim);
+        p.choices(
             R(16, 210 + dy, 324, 36),
             &FILTERS,
-            Action::SetFilter(self.cfg.filter),
+            Some(Action::SetFilter(self.cfg.filter)),
         );
     }
 }

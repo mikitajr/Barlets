@@ -524,6 +524,22 @@ pub fn tray_rect(hwnd: HWND) -> RECT {
 }
 pub struct Tray(NOTIFYICONDATAW);
 impl Tray {
+    pub fn low_notice(&self, message: &str) {
+        let mut data = self.0;
+        data.uFlags = NIF_INFO | NIF_REALTIME;
+        data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        let title = wide("Barlets · Низкий заряд");
+        data.szInfoTitle[..title.len()].copy_from_slice(&title);
+        let text = wide(message);
+        if text.len() > data.szInfo.len() {
+            return;
+        }
+        data.szInfo[..text.len()].copy_from_slice(&text);
+        // Same live tray identifier and owner window. The shell copies the supplied buffers.
+        unsafe {
+            Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    }
     pub fn add(hwnd: HWND) -> Option<Self> {
         let mut data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
