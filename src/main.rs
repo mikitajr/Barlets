@@ -9,6 +9,7 @@ mod native;
 mod scrub;
 use scrub::T_PLAYHEAD;
 mod spotify;
+mod toast;
 mod worker;
 
 use barlets::{
@@ -29,10 +30,7 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     UI::{
-        Accessibility::*,
-        HiDpi::*,
-        Input::KeyboardAndMouse::*,
-        Shell::{NIN_BALLOONUSERCLICK, NIN_SELECT},
+        Accessibility::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::NIN_SELECT,
         WindowsAndMessaging::*,
     },
 };
@@ -130,6 +128,7 @@ struct Host {
     drag: Option<drag::Drag>,
     anchor: Option<Widget>,
     fly: Window,
+    toast: toast::Toast,
     page: Option<Page>,
     mode: Mode,
     tx: Relay,
@@ -243,6 +242,7 @@ impl Host {
             drag: None,
             anchor: None,
             fly,
+            toast: Default::default(),
             page: None,
             mode,
             tx,
@@ -434,6 +434,7 @@ impl Host {
         );
     }
     fn open(&mut self, page: Page) {
+        self.hide_notice();
         self.ui.device_draft = None;
         self.ui.recording_shortcut = false;
         self.cancel_scrub();
@@ -461,7 +462,7 @@ impl Host {
         self.schedule();
     }
     fn outside(&mut self) {
-        if self.page.is_none() || self.drag.is_some() {
+        if (self.page.is_none() && self.ui.notice.is_none()) || self.drag.is_some() {
             return;
         }
         let current = native::mouse_down();
@@ -471,6 +472,14 @@ impl Host {
             return;
         }
         let at = native::cursor();
+        if self
+            .toast
+            .window
+            .as_ref()
+            .is_some_and(|win| win.contains(at))
+        {
+            return;
+        }
         if self.fly.contains(at)
             || barlets::layout::ALL
                 .into_iter()
@@ -481,6 +490,7 @@ impl Host {
         self.close();
     }
     fn close(&mut self) {
+        self.hide_notice();
         self.ui.device_draft = None;
         self.ui.recording_shortcut = false;
         self.cancel_scrub();
@@ -601,14 +611,17 @@ impl Host {
                     self.readings += 1;
                     if !self.mode.isolated()
                         && self.ui.cfg.low_notice
-                        && let Some(tray) = &self.tray
-                        && let Some(msg) = self.low_charge.observe(
+                        && native::notifications_allowed()
+                        && let Some(items) = self.low_charge.observe(
                             self.ui.cfg.profiles.thresholds(self.ui.cfg.low_level),
                             &samples,
                             &accessories,
                         )
                     {
-                        tray.low_notice(&msg);
+                        self.show_notice(barlets::notice::Notice::Battery {
+                            items,
+                            preview: false,
+                        });
                     }
                     changed |= self.ui.devices.observe(samples, now())
                         || self.ui.probing
@@ -821,7 +834,8 @@ impl Host {
         let old = self.ui.cfg.clone();
         let cfg = &mut self.ui.cfg;
         match a {
-            Action::Tab(section) => {
+            Action::Tab(section) | Action::GoTo(section) => {
+                self.hide_notice();
                 if self.page != Some(Page::Settings) {
                     return;
                 }
@@ -1123,6 +1137,27 @@ impl Host {
             }
             Action::Low(level) => cfg.low_level = level,
             Action::LowNotice => cfg.low_notice = !cfg.low_notice,
+            Action::NoticeDuration(seconds) => cfg.notice_secs = seconds,
+            Action::NoticeCorner(corner) => cfg.corner = corner,
+            Action::TestNotice => {
+                self.show_notice(barlets::notice::Notice::sample());
+                return;
+            }
+            Action::HideNotice => {
+                self.hide_notice();
+                return;
+            }
+            Action::ReadNotice => {
+                match self.ui.notice.as_ref() {
+                    Some(barlets::notice::Notice::Battery { preview: true, .. }) => {
+                        self.hide_notice()
+                    }
+                    Some(barlets::notice::Notice::Battery { .. }) => self.open(Page::Battery),
+                    Some(barlets::notice::Notice::Update { .. }) => self.open(Page::Settings),
+                    None => {}
+                }
+                return;
+            }
             Action::Offline => cfg.show_offline = !cfg.show_offline,
             Action::ReadDevices => {
                 if !self.ui.probing
@@ -1177,6 +1212,16 @@ impl Host {
             if old.microphone != self.ui.cfg.microphone || old.tray_only != self.ui.cfg.tray_only {
                 self.sync_audio();
             }
+            if old.low_notice && !self.ui.cfg.low_notice {
+                self.hide_notice();
+            }
+            if old.corner != self.ui.cfg.corner
+                || old.notice_secs != self.ui.cfg.notice_secs
+                || old.light != self.ui.cfg.light
+            {
+                self.place_notice();
+                self.tick_notice();
+            }
             if !self.ui.cfg.low_notice {
                 self.low_charge = Default::default();
             }
@@ -1215,6 +1260,7 @@ impl Host {
         }
         match id {
             T_FRAME => self.next_frame(),
+            toast::T_NOTICE => self.tick_notice(),
             spotify::T_SHORTCUT => self.advance_shortcut(),
             T_EXPOSURE => self.exposure_changed(),
             T_IMPORT => {
@@ -1292,7 +1338,7 @@ impl Host {
     }
     fn keyboard(&mut self, key: u32) {
         if self.page == Some(Page::Settings)
-            && (0x31..=0x36).contains(&key)
+            && (0x31..0x31 + Section::ALL.len() as u32).contains(&key)
             && unsafe { GetKeyState(VK_CONTROL as i32) } < 0
         {
             self.action(Action::Tab(Section::ALL[(key - 0x31) as usize]));
@@ -1356,6 +1402,9 @@ impl Host {
         }
     }
     fn handle(&mut self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        if self.toast.window.as_ref().is_some_and(|t| t.raw == hwnd) {
+            return self.toast_event(msg, w, l);
+        }
         let card = hwnd == self.fly.raw;
         if msg == self.created && msg != 0 && hwnd == self.control.raw {
             self.shell_events = ShellEvents::attach();
@@ -1543,6 +1592,9 @@ impl Host {
                 }
             }
             VISIBILITY | WM_WTSSESSION_CHANGE => {
+                if self.ui.notice.is_some() && !native::notifications_allowed() {
+                    self.hide_notice();
+                }
                 // Allow shell state to settle after a task switch.
                 if self.exposure.is_some() {
                     unsafe {
@@ -1568,7 +1620,6 @@ impl Host {
             }
             worker::WAKE => self.updates(),
             native::TRAY => match l as u32 & 0xffff {
-                NIN_BALLOONUSERCLICK => self.open(Page::Battery),
                 WM_CONTEXTMENU | WM_RBUTTONUP => self.open(Page::Settings),
                 NIN_SELECT | WM_LBUTTONUP | 1025 => self.open(if self.ui.cfg.ai {
                     Page::Limits
@@ -1732,6 +1783,9 @@ fn main() {
             host.stop_audio();
             for slot in &mut host.slots {
                 slot.destroy();
+            }
+            if let Some(win) = &mut host.toast.window {
+                win.destroy();
             }
             host.fly.destroy();
             DestroyWindow(host.control.raw);

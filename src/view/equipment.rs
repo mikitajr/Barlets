@@ -235,7 +235,7 @@ impl Ui {
     }
 }
 impl Paint<'_> {
-    fn meter(&mut self, r: R, pct: u8, ink: Color, cells: bool) {
+    pub(super) fn meter(&mut self, r: R, pct: u8, ink: Color, cells: bool) {
         let R(x, y, w, h) = r;
         let n = if cells { 5 } else { 1 };
         let bg = blend(self.t.bg, self.t.ink, 0.21);

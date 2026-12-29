@@ -1,0 +1,133 @@
+//! Pure notice contents, position and timing. No stored device paths or personal names.
+use crate::devices::Peripheral;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
+}
+impl Corner {
+    pub const ALL: [Self; 4] = [
+        Self::TopLeft,
+        Self::TopRight,
+        Self::BottomLeft,
+        Self::BottomRight,
+    ];
+    pub fn right(self) -> bool {
+        matches!(self, Self::TopRight | Self::BottomRight)
+    }
+    pub fn bottom(self) -> bool {
+        matches!(self, Self::BottomLeft | Self::BottomRight)
+    }
+    pub fn origin(self, area: (i32, i32, i32, i32), size: (i32, i32), margin: i32) -> (i32, i32) {
+        let axis = |a: i32, b: i32, n: i32, end: bool| {
+            let free = b.saturating_sub(a).saturating_sub(n).max(0);
+            let pad = margin.clamp(0, free / 2);
+            a.saturating_add(if end { free - pad } else { pad })
+        };
+        (
+            axis(area.0, area.2, size.0, self.right()),
+            axis(area.1, area.3, size.1, self.bottom()),
+        )
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Charge {
+    pub device: Option<Peripheral>,
+    pub percent: u8,
+    pub estimated: bool,
+}
+impl Charge {
+    pub fn label(self) -> &'static str {
+        self.device.map(Peripheral::label).unwrap_or("Bluetooth")
+    }
+    pub fn value(self) -> String {
+        format!("{}{}%", if self.estimated { "≈" } else { "" }, self.percent)
+    }
+}
+#[derive(Clone, Debug)]
+pub enum Notice {
+    Battery { items: Vec<Charge>, preview: bool },
+    Update { version: String },
+}
+impl Notice {
+    pub fn sample() -> Self {
+        Self::Battery {
+            items: vec![Charge {
+                device: Some(Peripheral::Mouse),
+                percent: 12,
+                estimated: false,
+            }],
+            preview: true,
+        }
+    }
+    pub fn size(&self) -> (i32, i32) {
+        match self {
+            Self::Battery { items, .. } => (326, 55 + items.len().clamp(1, 4) as i32 * 48),
+            Self::Update { .. } => (326, 103),
+        }
+    }
+}
+
+/// Return opacity and the next one-shot wakeup. A static notice needs only one timer.
+pub fn fade(elapsed: u64, total: u32, motion: bool) -> Option<(u8, u32)> {
+    if elapsed >= u64::from(total) {
+        return None;
+    }
+    let left = total - elapsed as u32;
+    const EDGE: u32 = 160;
+    if !motion || total < 2 * EDGE {
+        return Some((255, left));
+    }
+    let d = (elapsed as u32).min(left);
+    if d < EDGE {
+        let t = f64::from(d) / f64::from(EDGE);
+        let alpha = (255. * t * t * (3. - 2. * t)).round() as u8;
+        Some((alpha, 16.min(left)))
+    } else {
+        Some((255, left.saturating_sub(EDGE).max(1)))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn four_work_area_corners_respect_negative_monitor_offsets_and_a_short_screen() {
+        let area = (-1920, -80, 0, 952);
+        let got = Corner::ALL.map(|c| c.origin(area, (320, 120), 16));
+        assert_eq!(got, [(-1904, -64), (-336, -64), (-1904, 816), (-336, 816)]);
+        for c in Corner::ALL {
+            assert_eq!(c.origin((5, 7, 300, 90), (320, 120), 18), (5, 7));
+        }
+    }
+    #[test]
+    fn fade_timers_are_idle_between_the_edges_and_reduced_motion_is_static() {
+        let phase = |ms| fade(ms, 8000, true);
+        assert!(phase(0).unwrap().0 < 16);
+        assert!(phase(75).unwrap().0 > 0);
+        assert_eq!(phase(4000), Some((255, 3840)));
+        assert!(phase(7960).unwrap().0 < 192);
+        assert_eq!(phase(8000), None);
+        assert_eq!(phase(u64::MAX), None);
+        assert_eq!(fade(0, 8000, false), Some((255, 8000)));
+        for elapsed in 0..8000 {
+            let (_, next) = phase(elapsed).unwrap();
+            assert!(next > 0 && next <= 8000);
+        }
+    }
+    #[test]
+    fn new_settings_use_a_single_enabled_notice_and_keep_an_explicit_opt_out() {
+        let cfg = crate::storage::Settings::default();
+        assert!(cfg.low_notice);
+        assert_eq!(cfg.corner, Corner::BottomRight);
+        assert_eq!(cfg.notice_secs, 8);
+        let old: crate::storage::Settings =
+            serde_json::from_str(r#"{"low_notice":false,"media":false}"#).unwrap();
+        assert!(!old.low_notice && !old.media);
+        assert_eq!(old.corner, Corner::BottomRight);
+    }
+}

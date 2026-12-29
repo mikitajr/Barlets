@@ -14,6 +14,7 @@ pub enum Page {
     Media,
     Battery,
     Settings,
+    Notice,
     Speed,
     Mixer,
     Spotify,
@@ -73,6 +74,12 @@ pub enum Action {
     Offline,
     Low(u8),
     LowNotice,
+    NoticeCorner(crate::notice::Corner),
+    NoticeDuration(u8),
+    TestNotice,
+    HideNotice,
+    ReadNotice,
+    GoTo(Section),
     ReadDevices,
     Bluetooth,
     NextDevices,
@@ -104,6 +111,7 @@ impl Hits {
 }
 #[derive(Default)]
 pub struct Ui {
+    pub notice: Option<crate::notice::Notice>,
     pub section: Section,
     pub cfg: Settings,
     pub audio: crate::mixer::Snapshot,
@@ -153,6 +161,7 @@ use chrome::{header_button, window_theme};
 mod equipment;
 mod limits;
 mod mixer;
+mod notice;
 pub mod sample;
 mod settings;
 pub use settings::Section;
@@ -572,6 +581,10 @@ impl Ui {
                 },
             ),
             Some(Page::Settings) => self.settings_size(),
+            Some(Page::Notice) => self
+                .notice
+                .as_ref()
+                .map_or((326, 103), crate::notice::Notice::size),
         }
     }
     pub fn draw(
@@ -635,6 +648,7 @@ impl Ui {
             Some(Page::Limits) => self.limits(&mut p),
             Some(Page::Battery) => self.device_card(&mut p),
             Some(Page::Settings) => self.options(&mut p),
+            Some(Page::Notice) => self.notification(&mut p),
             Some(Page::Media) => self.player(&mut p),
             Some(Page::Spotify) => self.spotify_options(&mut p),
         }
@@ -1310,6 +1324,32 @@ mod tests {
         assert_eq!(ui.devices_visible().count(), 1);
     }
     #[test]
+    fn corner_selectors_and_popup_do_not_share_click_targets() {
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Alerts;
+        ui.notice = Some(crate::notice::Notice::sample());
+        for width in [404, 706] {
+            ui.max_width = width;
+            for dpi in [96, 120, 144, 192] {
+                let (_, targets) = render(&ui, Some(Page::Settings), dpi);
+                for corner in crate::notice::Corner::ALL {
+                    assert!(
+                        targets
+                            .0
+                            .iter()
+                            .any(|e| e.1 == Action::NoticeCorner(corner))
+                    );
+                }
+                assert!(targets.0.iter().any(|e| e.1 == Action::TestNotice));
+                let (_, hits) = render(&ui, Some(Page::Notice), dpi);
+                assert_eq!(hits.hit(16, 54), Some(Action::ReadNotice));
+                let (w, h) = ui.size(Some(Page::Notice));
+                assert!(w <= 356 && h < 155);
+                assert_eq!(hits.hit(w - 24, 22), Some(Action::HideNotice));
+            }
+        }
+    }
+    #[test]
     fn editor_actions_are_disjoint_at_all_supported_widths() {
         let mut ui = Ui::demo(NOW);
         ui.section = Section::Devices;
@@ -1749,6 +1789,8 @@ mod tests {
                     ("settings-limits", Some(Page::Settings)),
                     ("settings-sound", Some(Page::Settings)),
                     ("settings-network", Some(Page::Settings)),
+                    ("settings-alerts", Some(Page::Settings)),
+                    ("toast", Some(Page::Notice)),
                     ("settings-narrow", Some(Page::Settings)),
                     ("mic", Some(Page::Strip(Widget::Microphone))),
                     ("clock", Some(Page::Limits)),
@@ -1777,6 +1819,11 @@ mod tests {
                         "settings-limits" => Section::Limits,
                         "settings-sound" => Section::Sound,
                         "settings-network" => Section::Network,
+                        "settings-alerts" => Section::Alerts,
+                        "toast" => {
+                            ui.notice = Some(crate::notice::Notice::sample());
+                            Section::Alerts
+                        }
                         "settings-narrow" => {
                             ui.max_width = 450;
                             Section::Devices

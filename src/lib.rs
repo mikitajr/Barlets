@@ -4,6 +4,7 @@ pub mod layout;
 pub mod media;
 pub mod mixer;
 pub mod model;
+pub mod notice;
 mod providers;
 pub mod quota;
 pub mod shortcut;

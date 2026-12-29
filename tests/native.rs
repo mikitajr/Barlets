@@ -137,11 +137,72 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     click(fly, 334, 22);
     wait(|| visible() && height() == scale(536));
     let tab = |section: barlets::view::Section| {
-        click(fly, 100, 98 + 47 * section as i32);
+        click(fly, 100, 92 + 42 * section as i32);
         sleep(Duration::from_millis(125));
         assert!(visible() && height() == scale(536));
     };
     use barlets::view::Section;
+    tab(Section::Alerts);
+    click(fly, 447, 150);
+    click(fly, 570, 34);
+    let toast = find("Barlets.Smoke.v1.Notification", &owned.0);
+    wait(|| unsafe { IsWindowVisible(toast) != 0 });
+    assert_ne!(
+        unsafe { GetWindowLongW(toast, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE,
+        0
+    );
+    assert_ne!(unsafe { GetForegroundWindow() }, toast);
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    };
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    assert_ne!(
+        unsafe {
+            GetMonitorInfoW(
+                MonitorFromWindow(shell, MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            )
+        },
+        0
+    );
+    let work = info.rcWork;
+    for (x, y, right, bottom) in [
+        (470, 276, false, false),
+        (617, 277, true, false),
+        (474, 328, false, true),
+        (616, 328, true, true),
+    ] {
+        click(fly, x, y);
+        wait(|| {
+            let area = rect(toast);
+            let dx = if right {
+                work.right - area.right
+            } else {
+                area.left - work.left
+            };
+            let dy = if bottom {
+                work.bottom - area.bottom
+            } else {
+                area.top - work.top
+            };
+            dx == scale(16) && dy == scale(16)
+        });
+        assert!(visible());
+    }
+    click(toast, 303, 22);
+    wait(|| unsafe { IsWindowVisible(toast) == 0 });
+    assert!(visible());
+    click(fly, 570, 34);
+    wait(|| unsafe { IsWindowVisible(toast) != 0 });
+    let until = Instant::now() + Duration::from_secs(7);
+    while unsafe { IsWindowVisible(toast) != 0 } {
+        assert!(Instant::now() < until, "preview dismissed on its deadline");
+        sleep(Duration::from_millis(40));
+    }
+    assert!(visible());
     tab(Section::Devices);
     // Edit only the isolated draft, cancel with Escape, then reopen and commit via Enter.
     click(fly, 610, 219);

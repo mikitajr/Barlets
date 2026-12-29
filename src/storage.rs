@@ -27,6 +27,8 @@ pub struct Settings {
     pub show_offline: bool,
     pub low_level: u8,
     pub low_notice: bool,
+    pub corner: crate::notice::Corner,
+    pub notice_secs: u8,
     pub eco: bool,
     pub refresh_mins: u16,
     pub mixer: bool,
@@ -86,7 +88,9 @@ impl Default for Settings {
             profiles: Default::default(),
             show_offline: true,
             low_level: 20,
-            low_notice: false,
+            low_notice: true,
+            corner: Default::default(),
+            notice_secs: 8,
             eco: false,
             refresh_mins: 10,
             mixer: false,
@@ -185,6 +189,9 @@ fn decode_settings(value: serde_json::Value) -> Settings {
     let legacy = value.get("enabled_devices").is_none();
     let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
     // In v1 Ring was the only default. Preserve all explicit styles after this migration.
+    if !matches!(cfg.notice_secs, 5 | 8 | 15) {
+        cfg.notice_secs = 8;
+    }
     if !matches!(cfg.audio_step, 1 | 2 | 5 | 10) {
         cfg.audio_step = 2;
     }

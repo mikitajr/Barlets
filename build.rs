@@ -62,6 +62,16 @@ fn generate_controls() {
         ("Globe", "globe"),
         ("Game", "gamepad-2"),
         ("App", "app-window"),
+        ("Low", "battery-low"),
+        ("Bluetooth", "bluetooth"),
+        ("Download", "download"),
+        ("Shield", "shield-check"),
+        ("Folder", "folder-open"),
+        ("Trash", "trash"),
+        ("Drive", "hard-drive"),
+        ("Package", "package"),
+        ("Forward", "arrow-right"),
+        ("Done", "circle-check"),
     ];
     let mut defs = String::from("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Mark {\n");
     let mut branches = String::from("impl Mark {fn data(self) -> &'static [i16] {match self {\n");

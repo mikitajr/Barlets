@@ -21,15 +21,17 @@ pub enum Section {
     Limits,
     Sound,
     Network,
+    Alerts,
 }
 impl Section {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Player,
         Self::Devices,
         Self::Limits,
         Self::Sound,
         Self::Network,
+        Self::Alerts,
     ];
 
     pub fn from_page(page: Page) -> Self {
@@ -41,6 +43,7 @@ impl Section {
             Page::Speed => Self::Network,
             Page::Battery => Self::Devices,
             Page::Settings => Self::General,
+            Page::Notice => Self::Alerts,
         }
     }
     pub fn from_widget(w: Widget) -> Self {
@@ -60,6 +63,7 @@ impl Section {
             Self::Limits => ("Лимиты AI", Mark::Limits, Some(Page::Limits)),
             Self::Sound => ("Звук", Mark::Mix, Some(Page::Mixer)),
             Self::Network => ("Скорость сети", Mark::Dial, Some(Page::Speed)),
+            Self::Alerts => ("Уведомления", Mark::Bell, None),
         }
     }
 }
@@ -236,7 +240,7 @@ impl Ui {
         let edge = if compact { 10 } else { 13 };
         for section in Section::ALL {
             let (title, icon, _) = section.info();
-            let y = offset + 78 + section as i32 * 47;
+            let y = offset + 72 + section as i32 * 42;
             let rect = R(edge, y, side - edge * 2, 40);
             let action = Action::Tab(section);
             let chosen = self.section == section;
@@ -357,6 +361,14 @@ impl Ui {
                 Mark::Open,
             );
         }
+        if self.section == Section::Alerts {
+            p.link(
+                R(close.0 - 114, offset + 20, 102, 32),
+                Action::TestNotice,
+                "Пример",
+                Mark::Bell,
+            );
+        }
         p.head_icon(close, Action::Close, Mark::Close, 19);
         p.rule(b.x, offset + 68, b.w);
         match self.section {
@@ -366,6 +378,7 @@ impl Ui {
             Section::Devices => self.device_options(p, b),
             Section::Sound => self.mixer_options(p, b),
             Section::Network => self.speed_options(p, b),
+            Section::Alerts => self.alert_options(p, b),
         }
         if !self.status.is_empty() {
             p.s.left(
@@ -381,6 +394,131 @@ impl Ui {
             let y = 15 + (h - 30 - thumb) * -offset / self.max_scroll();
             p.s.fill(R(w - 8, y, 3, thumb), 2, blend(t.bg, t.ink, 0.35));
         }
+    }
+    fn alert_options(&self, p: &mut Paint, b: Body) {
+        use crate::notice::Corner;
+        let c = &self.cfg;
+        let t = p.t;
+        p.check(
+            b,
+            85,
+            "Низкий заряд устройств",
+            Action::LowNotice,
+            c.low_notice,
+        );
+        p.row(
+            b,
+            133,
+            "Время показа",
+            &[
+                ("5 сек", Action::NoticeDuration(5)),
+                ("8 сек", Action::NoticeDuration(8)),
+                ("15 сек", Action::NoticeDuration(15)),
+            ],
+            Action::NoticeDuration(c.notice_secs),
+        );
+        p.rule(b.x, b.y + 192, b.w);
+        p.s.left(b.row(204), "Угол экрана", 17, 650, t.ink);
+        // A live miniature monitor and four text buttons. All have keyboard targets.
+        let small = b.w < 386;
+        let width = if small { 0 } else { (b.w * 39 / 100).min(188) };
+        let top = b.y + 249;
+        if !small {
+            let frame = R(b.x, top, width, 110);
+            p.s.fill(frame, 13, blend(t.edge, t.dim, 0.2));
+            p.s.fill(frame.inset(2), 11, t.surface);
+            p.s.fill(R(b.x + width / 2 - 24, top + 116, 48, 4), 2, t.edge);
+            p.s.fill(R(b.x + width / 2 - 7, top + 108, 14, 9), 0, t.edge);
+            let x = if c.corner.right() {
+                b.x + width - 73
+            } else {
+                b.x + 9
+            };
+            let y = if c.corner.bottom() { top + 66 } else { top + 9 };
+            p.s.fill(R(x, y, 64, 35), 8, t.accent);
+            p.s.mark(R(x + 6, y + 5, 15, 15), Mark::Low, t.contrast);
+            p.s.fill(R(x + 25, y + 10, 29, 4), 2, t.contrast);
+            p.s.fill(
+                R(x + 7, y + 24, 50, 4),
+                2,
+                blend(t.accent, t.contrast, 0.22),
+            );
+            p.s.fill(R(x + 7, y + 24, 13, 4), 2, t.warning);
+        }
+        let x = if small { b.x } else { b.x + width + 18 };
+        let step = (b.x + b.w - x + 6) / 2;
+        for (i, (corner, label)) in Corner::ALL
+            .into_iter()
+            .zip([
+                "Слева вверху",
+                "Справа вверху",
+                "Слева внизу",
+                "Справа внизу",
+            ])
+            .enumerate()
+        {
+            let r = R(
+                x + (i as i32 % 2) * step,
+                top + 6 + (i as i32 / 2) * 54,
+                step - 6,
+                43,
+            );
+            let on = c.corner == corner;
+            let act = Action::NoticeCorner(corner);
+            p.button(
+                r,
+                act,
+                if on {
+                    if p.hover == Some(act) {
+                        blend(t.accent, t.bg, 0.2)
+                    } else {
+                        t.accent
+                    }
+                } else {
+                    t.surface
+                },
+                22,
+            );
+            p.s.center(
+                r,
+                label,
+                if step < 128 { 12 } else { 13 },
+                if on { 640 } else { 500 },
+                if on { t.contrast } else { t.muted },
+            );
+        }
+        p.rule(b.x, b.y + 393, b.w);
+        p.s.left(
+            R(b.x, b.y + 408, b.w - 132, 35),
+            &format!("Общий порог · {}%", c.low_level),
+            b.text(),
+            550,
+            t.ink,
+        );
+        p.link(
+            b.end(408, 128),
+            Action::GoTo(Section::Devices),
+            "Устройства",
+            Mark::Right,
+        );
+        p.small(
+            b,
+            459,
+            if small {
+                "Без звука и смены фокуса."
+            } else {
+                "Уведомления не забирают фокус и не издают звуков."
+            },
+        );
+        p.small(
+            b,
+            481,
+            if small {
+                "Нажмите, чтобы открыть устройства."
+            } else {
+                "Нажатие на уведомление открывает список устройств."
+            },
+        );
     }
     fn layout_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
@@ -762,12 +900,22 @@ impl Ui {
             ],
             Action::Low(c.low_level),
         );
-        p.check(
-            b,
-            433,
-            "Тихое уведомление о низком заряде",
-            Action::LowNotice,
-            c.low_notice,
+        p.s.left(
+            R(b.x, b.y + 433, b.w - 124, 36),
+            "Уведомления",
+            b.text(),
+            500,
+            t.ink,
+        );
+        p.link(
+            b.end(433, 120),
+            Action::GoTo(Section::Alerts),
+            if c.low_notice {
+                "Включены"
+            } else {
+                "Выключены"
+            },
+            Mark::Right,
         );
         p.check(
             b,

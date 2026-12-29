@@ -1,6 +1,7 @@
-//! One optional, silent system notification per low-charge episode.
+//! One optional, silent custom notification per low-charge episode.
 //! Use only fresh wireless samples from the normal worker. No new timers or I/O.
 use super::{Connection, Peripheral, Sample, bluetooth::Accessory};
+use crate::notice::Charge;
 
 #[derive(Default)]
 pub struct LowCharge {
@@ -14,10 +15,9 @@ impl LowCharge {
         thresholds: [u8; 4],
         samples: &[Sample; 3],
         others: &[Accessory],
-    ) -> Option<String> {
-        use std::fmt::Write;
-        let mut message = String::new();
-        let mut check = |i: usize, label: &str, pct: u8, approx: bool, charging: bool| {
+    ) -> Option<Vec<Charge>> {
+        let mut items = Vec::new();
+        let mut check = |i: usize, pct: u8, approx: bool, charging: bool| {
             let threshold = thresholds[i].min(100);
             if self.previous[i] != threshold {
                 self.held[i] = false;
@@ -31,37 +31,38 @@ impl LowCharge {
             }
             if !self.held[i] && !charging && pct <= threshold {
                 self.held[i] = true;
-                if !message.is_empty() {
-                    message.push('\n');
-                }
-                let prefix = if approx { "≈" } else { "" };
-                let _ = write!(message, "{label} · {prefix}{pct}%");
+                items.push(Charge {
+                    device: Peripheral::ALL.get(i).copied(),
+                    percent: pct,
+                    estimated: approx,
+                });
             }
         };
         for (i, s) in samples.iter().enumerate() {
             if s.connection == Connection::Wireless
                 && let Some(b) = s.battery
             {
-                check(
-                    i,
-                    Peripheral::ALL[i].label(),
-                    b.percent,
-                    s.mv.is_some(),
-                    b.charging,
-                );
+                check(i, b.percent, s.mv.is_some(), b.charging);
             }
         }
         // No stable Bluetooth ID or user-defined accessory name in the notification.
         if let Some(lowest) = others.iter().map(|d| d.percent).min() {
-            check(3, "Bluetooth", lowest, false, false);
+            check(3, lowest, false, false);
         }
-        (!message.is_empty()).then_some(message)
+        (!items.is_empty()).then_some(items)
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::devices::Battery;
+    fn text(items: &[Charge]) -> String {
+        items
+            .iter()
+            .map(|d| format!("{} · {}", d.label(), d.value()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     fn low(pct: u8) -> Sample {
         Sample {
             connection: Connection::Wireless,
@@ -77,12 +78,18 @@ mod tests {
         let mut a = LowCharge::default();
         let samples = [low(19), Sample::default(), low(23)];
         assert_eq!(
-            a.observe([10, 20, 30, 20], &samples, &[]).as_deref(),
+            a.observe([10, 20, 30, 20], &samples, &[])
+                .as_deref()
+                .map(text)
+                .as_deref(),
             Some("HyperX Cloud Core Wireless · 23%")
         );
         // Raising the mouse threshold must not unlock an unrelated notification.
         assert_eq!(
-            a.observe([20, 20, 30, 20], &samples, &[]).as_deref(),
+            a.observe([20, 20, 30, 20], &samples, &[])
+                .as_deref()
+                .map(text)
+                .as_deref(),
             Some("Беспроводная мышь · 19%")
         );
         assert!(a.observe([20, 20, 30, 20], &samples, &[]).is_none());
@@ -92,7 +99,10 @@ mod tests {
         let mut a = LowCharge::default();
         let mut read = |s| a.observe([20; 4], &[s, Sample::default(), Sample::default()], &[]);
         assert!(read(low(55)).is_none());
-        assert_eq!(read(low(20)).as_deref(), Some("Беспроводная мышь · 20%"));
+        assert_eq!(
+            read(low(20)).as_deref().map(text).as_deref(),
+            Some("Беспроводная мышь · 20%")
+        );
         for s in [
             low(20),
             low(19),
@@ -133,7 +143,7 @@ mod tests {
             .observe([20; 4], &devices, std::slice::from_ref(&bt))
             .unwrap();
         assert_eq!(
-            msg,
+            text(&msg),
             "Беспроводная мышь · 7%\nHyperX Cloud Core Wireless · ≈15%\nBluetooth · 13%"
         );
         assert!(a.observe([20; 4], &devices, &[bt]).is_none());

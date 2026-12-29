@@ -73,7 +73,7 @@ impl Host {
                 return false;
             }
             VK_PRIOR | VK_NEXT => return false,
-            0x31..=0x36 if ctrl => return false,
+            0x31..=0x39 if ctrl => return false,
             _ => return true,
         }
         self.fly.repaint();

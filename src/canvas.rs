@@ -506,6 +506,15 @@ impl Surface {
     /// # Safety
     /// The window must belong to this thread and have WS_EX_LAYERED set.
     pub unsafe fn present(&self, window: windows_sys::Win32::Foundation::HWND) -> bool {
+        unsafe { self.present_alpha(window, 255) }
+    }
+    /// # Safety
+    /// The window must belong to this thread and have WS_EX_LAYERED set.
+    pub unsafe fn present_alpha(
+        &self,
+        window: windows_sys::Win32::Foundation::HWND,
+        opacity: u8,
+    ) -> bool {
         use windows_sys::Win32::{
             Foundation::{POINT, SIZE},
             UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow},
@@ -518,7 +527,7 @@ impl Surface {
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
             BlendFlags: 0,
-            SourceConstantAlpha: 255,
+            SourceConstantAlpha: opacity,
             AlphaFormat: AC_SRC_ALPHA as u8,
         };
         unsafe {

@@ -25,6 +25,7 @@ pub struct Window {
     pub focus: Option<Action>,
     canvas: Option<Surface>,
     queued: Cell<bool>,
+    opacity: u8,
     embedded: bool,
     class: String,
 }
@@ -32,6 +33,12 @@ pub struct Window {
 pub const RENDER: u32 = WM_APP + 12;
 impl Window {
     pub fn new(class: &str, proc: WNDPROC, popup: bool) -> Option<Self> {
+        Self::create(class, proc, popup, false)
+    }
+    pub fn notification(class: &str, proc: WNDPROC) -> Option<Self> {
+        Self::create(class, proc, true, true)
+    }
+    fn create(class: &str, proc: WNDPROC, popup: bool, notice: bool) -> Option<Self> {
         let name = wide(class);
         let raw = unsafe {
             let instance = GetModuleHandleW(null());
@@ -45,16 +52,18 @@ impl Window {
             if RegisterClassW(&wc) == 0 {
                 return None;
             }
-            // The controller remains hidden. Only the on-demand detail card is a desktop popup.
+            // The controller remains hidden. Only explicit cards acquire focus.
             CreateWindowExW(
                 WS_EX_TOOLWINDOW
                     | if popup {
-                        WS_EX_TOPMOST | WS_EX_LAYERED
+                        WS_EX_TOPMOST | WS_EX_LAYERED | if notice { WS_EX_NOACTIVATE } else { 0 }
                     } else {
                         WS_EX_NOACTIVATE
                     },
                 name.as_ptr(),
-                wide(if popup {
+                wide(if notice {
+                    "Barlets • Уведомление"
+                } else if popup {
                     "Barlets • Подробности"
                 } else {
                     "Barlets"
@@ -81,6 +90,7 @@ impl Window {
             focus: None,
             canvas: None,
             queued: Cell::new(false),
+            opacity: 255,
             embedded: false,
             class: class.into(),
         })
@@ -104,6 +114,7 @@ impl Window {
             focus: None,
             canvas: None,
             queued: Cell::new(false),
+            opacity: 255,
             embedded: true,
             class,
         }
@@ -262,6 +273,20 @@ impl Window {
         }
         self.repaint();
     }
+    pub fn opacity(&mut self, value: u8) {
+        if self.opacity == value {
+            return;
+        }
+        self.opacity = value;
+        if self.visible()
+            && let Some(s) = self.canvas.as_ref()
+        {
+            // The backing surface is unchanged throughout the entire fade.
+            unsafe {
+                s.present_alpha(self.raw, value);
+            }
+        }
+    }
     pub fn paint(&mut self, ui: &Ui, page: Option<Page>, now: i64) {
         self.queued.set(false);
         if !self.visible() {
@@ -279,7 +304,7 @@ impl Window {
         if let Some(s) = self.canvas.as_mut() {
             self.hits = ui.draw(s, page, now, self.focus);
             // Both the card and the taskbar elements are always layered, owned by this thread.
-            if !unsafe { s.present(self.raw) } {
+            if !unsafe { s.present_alpha(self.raw, self.opacity) } {
                 eprintln!(
                     "Barlets could not present a native surface: {}",
                     std::io::Error::last_os_error()
@@ -482,6 +507,14 @@ pub fn taskbar_exposed() -> bool {
             )
     }
 }
+pub fn notifications_allowed() -> bool {
+    let mut state = 0;
+    // Ask the shell before showing unsolicited notifications, including presentation mode.
+    unsafe {
+        SHQueryUserNotificationState(&mut state) >= 0
+            && matches!(state, QUNS_ACCEPTS_NOTIFICATIONS | QUNS_APP)
+    }
+}
 pub fn system_motion() -> bool {
     let mut enabled = 1i32;
     unsafe {
@@ -525,22 +558,6 @@ pub fn tray_rect(hwnd: HWND) -> RECT {
 }
 pub struct Tray(NOTIFYICONDATAW);
 impl Tray {
-    pub fn low_notice(&self, message: &str) {
-        let mut data = self.0;
-        data.uFlags = NIF_INFO | NIF_REALTIME;
-        data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
-        let title = wide("Barlets · Низкий заряд");
-        data.szInfoTitle[..title.len()].copy_from_slice(&title);
-        let text = wide(message);
-        if text.len() > data.szInfo.len() {
-            return;
-        }
-        data.szInfo[..text.len()].copy_from_slice(&text);
-        // Same live tray identifier and owner window. The shell copies the supplied buffers.
-        unsafe {
-            Shell_NotifyIconW(NIM_MODIFY, &data);
-        }
-    }
     pub fn add(hwnd: HWND) -> Option<Self> {
         let mut data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
