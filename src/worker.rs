@@ -1,7 +1,7 @@
 //! Blocking sources and explicit imports, never run in a window callback.
 use barlets::{
     devices::{DeviceBook, History, Sample, poll_devices},
-    media::{Selection, Track, Transport, Watch},
+    media::{Selection, Timeline, Track, Transport, Watch},
     model::Filter,
 };
 use std::{
@@ -23,7 +23,8 @@ use windows_sys::Win32::{
 pub const WAKE: u32 = WM_APP + 10;
 pub enum Update {
     Devices([bool; 3], [Sample; 3]),
-    Music(Track),
+    Music(Track, Option<Timeline>),
+    Progress(Option<Timeline>),
     Message(&'static str),
     Refreshed(bool),
     Favorite(Selection, Option<i32>),
@@ -94,6 +95,7 @@ fn save_song(request: &Selection) -> Option<i32> {
     if sent { result.code() } else { None }
 }
 enum MediaCommand {
+    Position,
     Changed,
     Filter(Filter),
     Control(u64, Transport),
@@ -106,6 +108,7 @@ impl Media {
     pub fn start(out: Relay, initial: Filter) -> Self {
         let (cmd, rx) = mpsc::channel();
         let signal = cmd.clone();
+        let progress = cmd.clone();
         thread::spawn(move || {
             let queued = Arc::new(AtomicBool::new(false));
             let pending = queued.clone();
@@ -118,17 +121,37 @@ impl Media {
                 out.post(Update::Message("Нет доступа к медиасессиям"));
                 return;
             };
+            let moving = Arc::new(AtomicBool::new(false));
+            let queue = moving.clone();
+            let position = Arc::new(move || {
+                if !queue.swap(true, Ordering::Relaxed) {
+                    let _ = progress.send(MediaCommand::Position);
+                }
+            });
             let mut filter = initial;
             let mut previous = None;
-            loop {
+            'sessions: loop {
                 let track = watch.refresh(filter).unwrap_or_default();
                 if previous.as_ref() != Some(&track) {
                     previous = Some(track.clone());
-                    if !out.post(Update::Music(track)) {
+                    watch.watch_position(position.clone());
+                    if !out.post(Update::Music(track, watch.timeline())) {
                         break;
                     }
                 }
-                match rx.recv() {
+                let next = loop {
+                    match rx.recv() {
+                        Ok(MediaCommand::Position) => {
+                            moving.store(false, Ordering::Relaxed);
+                            if !out.post(Update::Progress(watch.timeline())) {
+                                break 'sessions;
+                            }
+                        }
+                        other => break other,
+                    }
+                };
+                match next {
+                    Ok(MediaCommand::Position) => unreachable!(),
                     Ok(MediaCommand::Changed) => queued.store(false, Ordering::Relaxed),
                     Ok(MediaCommand::Control(revision, action)) => {
                         if !watch.control(filter, revision, action).unwrap_or(false) {

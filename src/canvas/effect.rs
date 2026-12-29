@@ -1,12 +1,10 @@
-//! Software animation limited to a narrow ribbon and an antialiased rounded perimeter.
-//! Playback events start/stop it. No audio capture, DSP or background polling.
+//! Horizontal transport line and a static cover tint. One small cached pixel strip,
+//! without album borders, audio analysis or resource allocations on an animation tick.
 use super::{Color, R, Surface, blend, over};
 use crate::model::Effect;
-use std::f32::consts::TAU;
 
 pub struct EffectSpec {
-    pub art: R,
-    pub wave: Option<R>,
+    pub line: R,
     pub style: Effect,
     pub accent: Color,
     pub light: bool,
@@ -66,33 +64,25 @@ fn palette(cover: Option<&[u8]>, accent: u32, light: bool) -> [Color; 3] {
         [
             rgb(h - 0.09, 12., 162.),
             rgb(h, 4., 180.),
-            rgb(h + 0.18, 13., 185.),
+            rgb(h + 0.056, 13., 185.),
         ]
     } else {
         [
-            rgb(h - 0.095, 72., 255.),
+            rgb(h - 0.056, 72., 255.),
             rgb(h, 95., 255.),
-            rgb(h + 0.185, 126., 255.),
+            rgb(h + 0.066, 126., 255.),
         ]
     }
 }
-struct Edge {
-    index: u32,
-    base: u32,
-    phase: f32,
-    weight: f32,
-}
-struct Ribbon {
+
+pub(super) struct Layer {
     start: usize,
     width: usize,
     height: usize,
     original: Vec<u32>,
-}
-pub(super) struct Layer {
-    edges: Vec<Edge>,
-    wave: Option<Ribbon>,
     colors: [Color; 3],
     highlight: Color,
+    style: Effect,
 }
 fn color_at(p: [Color; 3], t: f32) -> Color {
     if t < 0.5 {
@@ -105,136 +95,118 @@ fn pulse(delta: f32, width: f32) -> f32 {
     let v = (1. - delta.abs() / width).max(0.);
     v * v * (3. - 2. * v)
 }
+
 impl Surface {
-    pub fn prepare_effect(&mut self, spec: EffectSpec, cover: Option<&[u8]>) {
-        let mut edges = Vec::new();
-        let pixels = self.pixels();
-        if spec.style != Effect::Wave || spec.wave.is_none() {
-            let a = spec.art;
-            let rect = a.inset(-3).scaled(self.dpi);
-            let scale = 96. / self.dpi as f32;
-            let (hw, hh) = (a.2 as f32 * 0.5, a.3 as f32 * 0.5);
-            for y in rect.top.max(0)..rect.bottom.min(self.h as i32) {
-                for x in rect.left.max(0)..rect.right.min(self.w as i32) {
-                    let dx = (x as f32 + 0.5) * scale - a.0 as f32 - hw;
-                    let dy = (y as f32 + 0.5) * scale - a.1 as f32 - hh;
-                    let u = dx.abs() - hw + 5.;
-                    let v = dy.abs() - hh + 5.;
-                    let d = (u.max(0.).powi(2) + v.max(0.).powi(2)).sqrt() + u.max(v).min(0.) - 5.;
-                    let dist = (d - 0.87).abs();
-                    if dist > 1.91 {
-                        continue;
-                    }
-                    let weight = (1.34 - dist).clamp(0., 1.) * 0.89 + 0.11 * pulse(dist, 1.91);
-                    if weight < 0.008 {
-                        continue;
-                    }
-                    let index = y as usize * self.w + x as usize;
-                    edges.push(Edge {
-                        index: index as u32,
-                        base: pixels[index],
-                        phase: dy.atan2(dx) / TAU,
-                        weight,
-                    });
+    /// Soft diffuse light underneath the artwork. Drawing the cover afterwards masks
+    /// the middle. It never follows the perimeter or changes brightness on a timer.
+    pub fn glow(&mut self, art: R, cover: &[u8], accent: Color, light: bool) {
+        let R(x, y, w, h) = art;
+        let ink = palette(Some(cover), accent, light)[1];
+        let bounds = art.inset(-7).scaled(self.dpi);
+        let (width, height) = (self.w, self.h);
+        let scale = 96. / self.dpi as f32;
+        let dst = self.buf();
+        for row in bounds.top.max(0)..bounds.bottom.min(height as i32) {
+            let v = ((row as f32 + 0.5) * scale - y as f32 - h as f32 * 0.57) / (h as f32 * 0.70);
+            for col in bounds.left.max(0)..bounds.right.min(width as i32) {
+                let u =
+                    ((col as f32 + 0.5) * scale - x as f32 - w as f32 * 0.54) / (w as f32 * 0.70);
+                let dist = u * u + v * v;
+                if dist < 1. {
+                    let i = row as usize * width + col as usize;
+                    let edge = (row
+                        .min(height as i32 - 1 - row)
+                        .min(col)
+                        .min(width as i32 - 1 - col) as f32
+                        + 0.5)
+                        * scale;
+                    let fade = (edge / 3.5).clamp(0., 1.);
+                    dst[i] = over(
+                        dst[i],
+                        ink,
+                        ((1. - dist) * fade * if light { 82. } else { 100. }) as u32,
+                    );
                 }
             }
         }
-        let wave = spec
-            .wave
-            .filter(|_| spec.style != Effect::Halo)
-            .and_then(|r| {
-                let rect = r.scaled(self.dpi);
-                if rect.left < 0
-                    || rect.top < 0
-                    || rect.right > self.w as i32
-                    || rect.bottom > self.h as i32
-                {
-                    return None;
-                }
-                let width = (rect.right - rect.left) as usize;
-                let height = (rect.bottom - rect.top) as usize;
-                if width < 2 || height < 2 {
-                    return None;
-                }
-                let start = rect.top as usize * self.w + rect.left as usize;
-                let mut original = Vec::with_capacity(width * height);
-                for y in 0..height {
-                    let offset = start + y * self.w;
-                    original.extend_from_slice(&pixels[offset..offset + width]);
-                }
-                Some(Ribbon {
-                    start,
-                    width,
-                    height,
-                    original,
-                })
-            });
+    }
+    pub fn prepare_effect(&mut self, spec: EffectSpec, cover: Option<&[u8]>) {
+        let r = spec.line.scaled(self.dpi);
+        if r.left < 0 || r.top < 0 || r.right > self.w as i32 || r.bottom > self.h as i32 {
+            return;
+        }
+        let width = (r.right - r.left) as usize;
+        let height = (r.bottom - r.top) as usize;
+        if width < 2 || height < 2 {
+            return;
+        }
+        let start = r.top as usize * self.w + r.left as usize;
+        let mut original = Vec::with_capacity(width * height);
+        for row in 0..height {
+            let i = start + row * self.w;
+            original.extend_from_slice(&self.pixels()[i..i + width]);
+        }
         self.effect = Some(Layer {
-            edges,
-            wave,
+            start,
+            width,
+            height,
+            original,
+            style: spec.style,
             colors: palette(cover, spec.accent, spec.light),
             highlight: if spec.light { 0x151930 } else { 0xffffff },
         });
     }
-    pub fn play_effect(&mut self, frame: u32) {
+    pub fn play_effect(&mut self, frame: u32, fraction: Option<f32>) {
         let Some(layer) = self.effect.take() else {
             return;
         };
         let stride = self.w;
+        let dip = self.dpi as f32 / 96.;
         let dst = self.buf();
-        let time = (frame % 120) as f32 / 120.;
-        let phi = TAU * time;
-        let colors = layer.colors;
-        for dot in &layer.edges {
-            // Two opposed highlights roll around the album, each with a soft trailing edge.
-            let turn = (time - dot.phase).rem_euclid(1.);
-            let other = (turn + 0.5).fract();
-            let trail = |u: f32| {
-                if u < 0.5 {
-                    pulse(u, 0.36)
-                } else {
-                    pulse(1. - u, 0.057)
-                }
+        let phase = (frame % 120) as f32 / 120.;
+        let width = layer.width as f32;
+        let progress = fraction
+            .filter(|_| layer.style != Effect::Sweep)
+            .map(|p| p.clamp(0., 1.));
+        let end = progress.unwrap_or(1.) * width;
+        let center = (phase * 1.48 - 0.24) * end.max(4.);
+        let radius = if progress.is_none() {
+            0.23 * width
+        } else {
+            (0.35 * end).max(5. * dip)
+        };
+        for x in 0..layer.width {
+            let q = x as f32 + 0.5;
+            let u = q / width;
+            let pos = (end - q + 0.5).clamp(0., 1.);
+            let glint = pulse(q - center, radius);
+            let tint = blend(color_at(layer.colors, u), layer.highlight, glint * 0.57);
+            let ink = if progress.is_some() {
+                blend(0x858893, tint, pos)
+            } else {
+                tint
             };
-            let a = trail(turn);
-            let b = trail(other);
-            let head = pulse(turn.min(1. - turn), 0.033);
-            let alpha = dot.weight * (0.14 + 0.86 * a.max(0.82 * b));
-            let ink = blend(blend(colors[0], colors[2], b), layer.highlight, head * 0.72);
-            dst[dot.index as usize] = over(dot.base, ink, (alpha * 255.).round() as u32);
-        }
-        if let Some(w) = &layer.wave {
-            // The three harmonics return to their starting phases at the same time.
-            // A glint follows the crest, fading out before it wraps to the left.
-            let step = 10. / w.height as f32;
-            let glint = (time * 2.).fract();
-            for x in 0..w.width {
-                let u = (x as f32 + 0.5) / w.width as f32;
-                let edge = (u.min(1. - u) * 13.).min(1.);
-                let env = (0.56 + 0.43 * (TAU * u - phi).cos()) * edge;
-                let phase = u * TAU;
-                let y1 = 5.
-                    + env
-                        * (2.25 * (phase * 2.7 - phi * 3.).sin()
-                            + 0.93 * (phase * 5.2 + phi * 2.).sin());
-                let y2 = 5. + (1.05 - env * 0.72) * edge * 2.24 * (phase * 2.3 + phi * 2.).sin();
-                let tone = 0.5 + 0.5 * (TAU * u * 0.72 - phi).cos();
-                let bead = pulse(u - glint, 0.046);
-                let ink = blend(color_at(colors, tone), layer.highlight, 0.87 * bead);
-                let back = color_at(colors, 1. - tone);
-                let mut index = w.start + x;
-                for y in 0..w.height {
-                    let h = (y as f32 + 0.5) * step;
-                    let a = (h - y1).abs();
-                    let b = (h - y2).abs();
-                    let core = (1.19 - a + bead * 0.7).clamp(0., 1.);
-                    let shine = 0.26 * pulse(a, 3.8);
-                    let under = 0.48 * (1.17 - b).clamp(0., 1.);
-                    let base = w.original[y * w.width + x];
-                    let second = over(base, back, (under * edge * 255.) as u32);
-                    dst[index] = over(second, ink, ((core + shine).min(1.) * edge * 255.) as u32);
-                    index += stride;
-                }
+            let intensity = if progress.is_some() {
+                0.38 + pos * (0.39 + glint * 0.23)
+            } else {
+                0.25 + glint * 0.72
+            };
+            let edge = (q.min(width - q) / dip).clamp(0., 1.);
+            let dash = if layer.style == Effect::Dashes {
+                let n = (width / (7. * dip)).round().max(2.);
+                let cell = width / n;
+                ((cell - q % cell) - dip + 0.5).clamp(0., 1.)
+            } else {
+                1.
+            };
+            let mut index = layer.start + x;
+            for y in 0..layer.height {
+                let dy = (y as f32 + 0.5 - layer.height as f32 * 0.5).abs();
+                let core = (dip + 0.5 - dy).clamp(0., 1.);
+                let veil = pulse(dy, 2.7 * dip) * 0.23 * glint;
+                let alpha = ((core + veil).min(1.) * edge * dash * intensity * 255.) as u32;
+                dst[index] = over(layer.original[y * layer.width + x], ink, alpha);
+                index += stride;
             }
         }
         self.effect = Some(layer);

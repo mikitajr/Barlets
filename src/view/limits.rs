@@ -112,7 +112,7 @@ impl Ui {
         }
         p.glyph(
             R(284, 7, 30, 30),
-            Action::Open(Page::Providers),
+            Action::Open(Page::Settings),
             '\u{e713}',
             15,
         );

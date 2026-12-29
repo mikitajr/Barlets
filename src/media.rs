@@ -134,7 +134,90 @@ impl Drop for Watched {
     }
 }
 
+/// Timeline positions are carried separately from Track. A seek or the passage of time
+/// must never invalidate a pending Play/Pause command or require decoding the cover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timeline {
+    pub at_ms: i64,
+    pub total_ms: i64,
+    pub updated_ms: i64,
+    pub rate_milli: i32,
+}
+impl Timeline {
+    fn new(position: i64, start: i64, end: i64, updated_ms: i64, rate: f64) -> Option<Self> {
+        let total_ms = end.checked_sub(start)?;
+        let at_ms = position.checked_sub(start)?;
+        if !(1000..=7 * 86_400_000).contains(&total_ms)
+            || !(0..=total_ms).contains(&at_ms)
+            || !rate.is_finite()
+            || !(0.0..=16.0).contains(&rate)
+        {
+            return None;
+        }
+        Some(Self {
+            at_ms,
+            total_ms,
+            updated_ms,
+            rate_milli: (rate * 1000.).round() as i32,
+        })
+    }
+    pub fn elapsed(self, ms: i64, playing: bool) -> i64 {
+        let delta = if playing {
+            ms.saturating_sub(self.updated_ms)
+                .clamp(0, self.total_ms.saturating_mul(16))
+        } else {
+            0
+        };
+        (self
+            .at_ms
+            .saturating_add(delta.saturating_mul(self.rate_milli as i64) / 1000))
+        .clamp(0, self.total_ms.max(0))
+    }
+    pub fn fraction(self, ms: i64, playing: bool) -> f32 {
+        self.elapsed(ms, playing) as f32 / self.total_ms.max(1) as f32
+    }
+    fn for_session(s: &Session) -> Option<Self> {
+        let p = s.GetTimelineProperties().ok()?;
+        let rate = s
+            .GetPlaybackInfo()
+            .ok()?
+            .PlaybackRate()
+            .and_then(|r| r.Value())
+            .unwrap_or(1.);
+        let now = chrono::Utc::now().timestamp_millis();
+        let filetime = p.LastUpdatedTime().ok()?.UniversalTime;
+        let mut stamp = filetime / 10_000 - 11_644_473_600_000;
+        // Some players publish an unset timestamp. Treat Position as a sample taken now.
+        if stamp <= 0 || stamp > now || now - stamp > 7 * 86_400_000 {
+            stamp = now
+        }
+        Self::new(
+            p.Position().ok()?.Duration / 10_000,
+            p.StartTime().ok()?.Duration / 10_000,
+            p.EndTime().ok()?.Duration / 10_000,
+            stamp,
+            rate,
+        )
+    }
+}
+#[cfg(test)]
+mod position_tests {
+    use super::*;
+    #[test]
+    fn progress_follows_the_real_clock_seek_pause_and_playback_rate() {
+        let t = Timeline::new(7000, 1000, 31000, 5000, 1.5).unwrap();
+        assert_eq!(t.elapsed(0, true), 6000);
+        assert_eq!(t.elapsed(15000, true), 21000);
+        assert_eq!(t.elapsed(15000, false), 6000);
+        assert_eq!(t.fraction(90000, true), 1.);
+        assert!(Timeline::new(0, 0, 0, 0, 1.).is_none());
+        assert!(Timeline::new(-8, 0, 80000, 0, 1.).is_none());
+        assert!(Timeline::new(0, 0, 80000, 0, f64::NAN).is_none());
+    }
+}
+
 pub struct Watch {
+    progress: Option<(Session, i64)>,
     mgr: Manager,
     changed: i64,
     current: i64,
@@ -167,6 +250,7 @@ impl Watch {
         };
         Ok(Self {
             mgr,
+            progress: None,
             changed,
             current,
             notify,
@@ -249,6 +333,28 @@ impl Watch {
         self.last = track.clone();
         Ok(track)
     }
+    fn unbind_position(&mut self) {
+        if let Some((old, token)) = self.progress.take() {
+            let _ = old.RemoveTimelinePropertiesChanged(token);
+        }
+    }
+    pub fn watch_position(&mut self, signal: Notify) {
+        if self.progress.as_ref().map(|(v, _)| v) == self.active.as_ref() {
+            return;
+        }
+        self.unbind_position();
+        if let Some(s) = self.active.as_ref()
+            && let Ok(token) = s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                signal();
+                Ok(())
+            }))
+        {
+            self.progress = Some((s.clone(), token));
+        }
+    }
+    pub fn timeline(&self) -> Option<Timeline> {
+        Timeline::for_session(self.active.as_ref()?)
+    }
     pub fn control(&mut self, filter: Filter, revision: u64, action: Transport) -> Result<bool> {
         if !self.refresh(filter)?.allows(revision, action) {
             return Ok(false);
@@ -265,6 +371,7 @@ impl Watch {
 }
 impl Drop for Watch {
     fn drop(&mut self) {
+        self.unbind_position();
         let _ = self.mgr.RemoveCurrentSessionChanged(self.current);
         let _ = self.mgr.RemoveSessionsChanged(self.changed);
     }
@@ -289,6 +396,7 @@ fn live_media_probe() {
             t.cover.is_some(),
             t.toggle
         );
+        println!("timeline available={}", w.timeline().is_some());
         if f == Filter::Spotify {
             assert!(matches!(t.source, None | Some(Kind::Spotify)))
         }

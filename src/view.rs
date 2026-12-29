@@ -14,7 +14,6 @@ pub enum Page {
     Media,
     Battery,
     Settings,
-    Providers,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -38,7 +37,20 @@ pub enum Action {
     ReadDevices,
     Media,
     Ai,
-    Motion,
+    Motion(Option<Effect>),
+    FitTitle,
+    Gap(u8),
+    ControlGap(u8),
+    TitleLimit(u16),
+    Simple,
+    Artwork,
+    Accent(crate::model::Accent),
+    Backdrop(Backdrop),
+    Density(Widget, Density),
+    Preset(crate::layout::Preset),
+    Lock,
+    Eco,
+    RefreshInterval(u16),
     Tray,
     Rescan,
 }
@@ -54,12 +66,17 @@ pub struct Ui {
     pub cfg: Settings,
     pub light_bar: bool,
     pub track: Track,
+    pub timeline: Option<crate::media::Timeline>,
+    pub clock_ms: i64,
+    pub reduced: bool,
     pub devices: DeviceBook,
     pub probing: bool,
     pub data: Vec<Snapshot>,
     pub clients: Vec<&'static str>,
     pub group: usize,
     pub max_height: i32,
+    pub max_width: i32,
+    pub scroll: i32,
     pub moving: Option<Widget>,
     pub frame: u32,
     pub status: String,
@@ -72,6 +89,7 @@ pub struct Ui {
 mod cards;
 mod equipment;
 mod limits;
+mod settings;
 mod strip;
 use crate::canvas::{Color, blend};
 use crate::devices::Battery;
@@ -252,10 +270,17 @@ impl Ui {
             demo: true,
             cfg: Settings {
                 fit_title: false,
-                control_gap: 3,
+                control_gap: 4,
                 ..Settings::default()
             },
             has_spotify: true,
+            timeline: Some(crate::media::Timeline {
+                total_ms: 200000,
+                at_ms: 106000,
+                updated_ms: now * 1000,
+                rate_milli: 1000,
+            }),
+            clock_ms: now * 1000,
             track: Track {
                 source: Some(Kind::Spotify),
                 title: "Peach Skies".into(),
@@ -314,6 +339,30 @@ impl Ui {
             clients: vec!["Codex", "Antigravity", "Claude Code"],
             ..Self::default()
         }
+    }
+    /// Only connectors with explicit quota-only commands are eligible for automatic import.
+    /// A failed command starts its own cooldown even though the previous snapshot survives.
+    pub fn refresh_delays(&self, now: i64, attempts: [i64; 2]) -> [Option<u32>; 2] {
+        let every = i64::from(self.cfg.refresh_mins.clamp(10, 1440)) * 60;
+        std::array::from_fn(|i| {
+            let (id, client) = CLIENTS[i];
+            if self.refreshing
+                || !self.cfg.ai
+                || self.cfg.refresh_mins == 0
+                || !self.cfg.provider_visible(id)
+                || !self.clients.contains(&client)
+            {
+                return None;
+            }
+            let capture = self.snapshot(i).map_or(0, |s| s.captured);
+            let last = [capture, attempts[i]]
+                .into_iter()
+                .filter(|v| *v <= now && *v > 0)
+                .max();
+            Some(last.map_or(0, |v| {
+                v.saturating_add(every).saturating_sub(now).max(0) as u32
+            }))
+        })
     }
     pub fn providers(&self) -> Vec<usize> {
         let mut ids = Vec::new();
@@ -408,8 +457,7 @@ impl Ui {
             Some(Page::Limits) => (W, self.limit_height()),
             Some(Page::Media) => (W, 264),
             Some(Page::Battery) => (W, 344),
-            Some(Page::Settings) => (W, 455),
-            Some(Page::Providers) => (W, 248 + self.providers().len().max(1) as i32 * 38),
+            Some(Page::Settings) => self.settings_size(),
         }
     }
     pub fn draw(
@@ -425,6 +473,23 @@ impl Ui {
         } else {
             self.cfg.light
         });
+        if page == Some(Page::Settings) {
+            if self.cfg.light {
+                t.bg = 0xeff1f5;
+                t.surface = 0xffffff;
+                t.raised = 0xeceff4;
+                t.edge = 0xcdd2db;
+                t.muted = 0x515968;
+                t.dim = 0x656e7d;
+            } else {
+                t.bg = 0x18191c;
+                t.surface = 0x23252a;
+                t.raised = 0x2e3138;
+                t.edge = 0x3e4148;
+                t.muted = 0xbec2cc;
+                t.dim = 0x9da3af;
+            }
+        }
         // Alpha 1 keeps the transparent area clickable without covering the taskbar material.
         s.clear(if strip { 0x01000000 } else { 0 });
         t.accent = self.cfg.accent.rgb(if strip {
@@ -471,7 +536,6 @@ impl Ui {
             Some(Page::Limits) => self.limits(&mut p),
             Some(Page::Battery) => self.device_card(&mut p),
             Some(Page::Settings) => self.options(&mut p),
-            Some(Page::Providers) => self.provider_settings(&mut p),
             Some(Page::Media) => self.player(&mut p),
         }
         p.s.finish();
@@ -582,9 +646,9 @@ mod tests {
         }
     }
     #[test]
-    fn fluid_light_moves_around_art_and_along_text_without_touching_titles() {
+    fn horizontal_light_never_animates_album_edges_or_touches_text() {
         let mut ui = Ui::demo(NOW);
-        ui.cfg.effect = Effect::Both;
+        ui.cfg.effect = Effect::Line;
         let (mut s, _) = render(&ui, Some(Page::Strip(Widget::Player)), 96);
         let before = s.pixels().to_vec();
         let w = s.size().0;
@@ -598,12 +662,12 @@ mod tests {
                 if x < 41 {
                     halo += 1;
                 } else {
-                    assert!(y >= 30 && x < 192);
+                    assert!(y >= 33 && x < 192);
                     wave += 1;
                 }
             }
         }
-        assert!(wave > 170 && halo > 100, "wave={wave} halo={halo}");
+        assert!(wave > 50 && halo == 0, "line={wave} border={halo}");
         ui.frame = 120;
         ui.draw_motion(&mut s, None);
         assert!(s.pixels() == before);
@@ -616,13 +680,20 @@ mod tests {
             ("USB".into(), None, false)
         );
         assert_eq!(equipment::level(ui.devices.0[2]).0, "≈58%");
-        assert_eq!(ui.widths(96)[2], 126);
+        assert_eq!(ui.widths(96)[2], 84);
+        ui.devices.0[1].sample.battery = Some(Battery {
+            percent: 70,
+            charging: true,
+        });
+        assert_eq!(ui.widths(96)[2], 84); // USB is listed only in menus, even if it supplies a level.
         ui.devices.0[2].sample = Sample::status(Connection::NoLink);
         assert_eq!(
             equipment::level(ui.devices.0[2]),
             ("~58%".into(), Some(58), false)
         );
         ui.cfg.show_offline = false;
+        assert_eq!(ui.widths(96)[2], 42);
+        ui.devices.0[1].sample.connection = Connection::Wireless;
         assert_eq!(ui.widths(96)[2], 84);
         ui.cfg.enabled_devices[1] = false;
         assert_eq!(ui.widths(96)[2], 42);
@@ -663,7 +734,7 @@ mod tests {
     fn each_strip_has_its_own_frame_and_hit_region() {
         let ui = Ui::demo(NOW);
         let widths = ui.widths(96);
-        assert_eq!(widths, [307, 210, 126]);
+        assert_eq!(widths, [308, 210, 84]);
         for (i, w) in crate::layout::ALL.into_iter().enumerate() {
             let (s, h) = render(&ui, Some(Page::Strip(w)), 96);
             assert_eq!(s.size(), (widths[i] as usize, 40));
@@ -691,7 +762,7 @@ mod tests {
         ui.cfg.toggle_provider("claude");
         assert_eq!(ui.size(None).0, all - 70);
         assert_eq!(ui.size(Some(Page::Limits)), card);
-        let (_, targets) = render(&ui, Some(Page::Providers), 96);
+        let (_, targets) = render(&ui, Some(Page::Settings), 96);
         assert!(targets.0.iter().any(|(_, a)| *a == Action::ShowProvider(2)));
         ui.cfg.toggle_provider("claude");
         assert_eq!(ui.size(None).0, all);
@@ -823,6 +894,87 @@ mod tests {
         assert!(!has_star(&ui));
     }
     #[test]
+    fn quota_timer_cools_failed_attempts_and_skips_disabled_clients() {
+        let mut ui = Ui::demo(NOW);
+        assert_eq!(ui.refresh_delays(NOW, [0; 2]), [Some(480), Some(480)]);
+        assert_eq!(ui.refresh_delays(NOW + 480, [0; 2]), [Some(0), Some(0)]);
+        assert_eq!(
+            ui.refresh_delays(NOW + 481, [NOW + 480, 0]),
+            [Some(599), Some(0)]
+        );
+        ui.data.clear();
+        ui.cfg.toggle_provider("codex");
+        assert_eq!(ui.refresh_delays(NOW, [0; 2]), [None, Some(0)]);
+        ui.refreshing = true;
+        assert_eq!(ui.refresh_delays(NOW, [0; 2]), [None, None]);
+        ui.refreshing = false;
+        ui.cfg.refresh_mins = 0;
+        assert_eq!(ui.refresh_delays(NOW, [0; 2]), [None, None]);
+        ui.cfg.refresh_mins = 10;
+        ui.clients.clear();
+        assert_eq!(ui.refresh_delays(NOW, [0; 2]), [None, None]);
+    }
+    #[test]
+    fn settings_can_be_scrolled_at_high_dpi_without_losing_any_target() {
+        let mut ui = Ui::demo(NOW);
+        ui.max_height = 390;
+        for width in [612, 1280] {
+            ui.max_width = width;
+            let (w, h) = ui.size(Some(Page::Settings));
+            assert!(w <= width && h <= ui.max_height);
+            let mut required = Vec::new();
+            for scroll in (0..=ui.max_scroll()).step_by(300).chain([ui.max_scroll()]) {
+                ui.scroll = scroll;
+                let (_, hit) = render(&ui, Some(Page::Settings), 120);
+                if scroll == 0 {
+                    required = hit.0.iter().map(|(_r, a)| *a).collect();
+                }
+                for &(r, a) in &hit.0 {
+                    if r.1 >= 0
+                        && r.1 + r.3 <= h
+                        && hit.hit(r.0 + r.2 / 2, r.1 + r.3 / 2) == Some(a)
+                    {
+                        required.retain(|v| *v != a)
+                    }
+                }
+            }
+            assert!(required.is_empty(), "{required:?}");
+        }
+    }
+    #[test]
+    fn ten_minute_refresh_is_default_and_selectable() {
+        let ui = Ui::demo(NOW);
+        assert_eq!(ui.cfg.refresh_mins, 10);
+        let (_, targets) = render(&ui, Some(Page::Settings), 96);
+        assert!(
+            targets
+                .0
+                .iter()
+                .any(|&(_, a)| a == Action::RefreshInterval(10))
+        );
+    }
+    #[test]
+    fn settings_expose_all_installed_clients_and_device_styles_without_subpages() {
+        let mut ui = Ui::demo(NOW);
+        ui.clients.extend(["Grok Build", "Kimi Code", "DeepSeek"]);
+        let page = Some(Page::Settings);
+        let (_, targets) = render(&ui, page, 96);
+        assert!(ui.size(page).0 >= 700);
+        for a in [
+            Action::SelectPriority(Priority::Weekly),
+            Action::ShowProvider(2),
+            Action::ShowProvider(3),
+            Action::Device(Peripheral::Keyboard),
+            Action::Style(BatteryStyle::Under),
+            Action::Style(BatteryStyle::Cells),
+            Action::SetFilter(Filter::Spotify),
+            Action::Quit,
+        ] {
+            assert!(targets.0.iter().any(|&(_, v)| v == a), "{a:?}");
+        }
+        assert!(!targets.0.iter().any(|(_, v)| matches!(v, Action::Open(_))))
+    }
+    #[test]
     fn interactive_targets_are_disjoint_and_keyboard_reachable() {
         for ui in [Ui::demo(NOW), Ui::default()] {
             for page in [
@@ -830,7 +982,6 @@ mod tests {
                 Some(Page::Media),
                 Some(Page::Battery),
                 Some(Page::Settings),
-                Some(Page::Providers),
                 None,
             ] {
                 let (w, h) = ui.size(page);
@@ -953,7 +1104,6 @@ mod tests {
                     ("media", Some(Page::Media)),
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
-                    ("providers", Some(Page::Providers)),
                     ("clock", Some(Page::Limits)),
                     ("empty", Some(Page::Limits)),
                 ] {

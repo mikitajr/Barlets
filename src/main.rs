@@ -38,6 +38,7 @@ const T_MESSAGE: usize = 4;
 const T_POSITION: usize = 5;
 const T_DRAG: usize = 6;
 const T_OUTSIDE: usize = 7;
+const T_IMPORT: usize = 8;
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -138,6 +139,8 @@ struct Host {
     strip_paints: u64,
     card_paints: u64,
     readings: u32,
+    attempts: [i64; 2],
+    report_refresh: bool,
 }
 impl Host {
     fn new(mode: Mode) -> Option<Self> {
@@ -214,6 +217,8 @@ impl Host {
             strip_paints: 0,
             card_paints: 0,
             readings: 0,
+            attempts: [0; 2],
+            report_refresh: false,
         })
     }
     fn start(&mut self) {
@@ -269,6 +274,7 @@ impl Host {
         } else {
             self.media = None;
             self.ui.track = Default::default();
+            self.ui.timeline = None;
         }
     }
     fn reload(&mut self) {
@@ -328,7 +334,7 @@ impl Host {
         let anchor = match self.page {
             Some(Page::Media) => Some(Widget::Player),
             Some(Page::Battery) => Some(Widget::Battery),
-            Some(Page::Limits | Page::Providers) => Some(Widget::Limits),
+            Some(Page::Limits) => Some(Widget::Limits),
             _ => self.anchor,
         };
         let mut target = anchor
@@ -344,8 +350,27 @@ impl Host {
             y: (target.top + target.bottom) / 2,
         });
         self.ui.max_height = barlets::canvas::dip(info.rcWork.bottom - info.rcWork.top, scale) - 24;
+        self.ui.max_width = barlets::canvas::dip(info.rcWork.right - info.rcWork.left, scale) - 24;
+        self.ui.scroll = self.ui.scroll.clamp(0, self.ui.max_scroll());
         let size = self.ui.size(self.page);
-        let (point, dpi) = native::flyout_position(target, size);
+        let (mut point, dpi) = native::flyout_position(target, size);
+        if self.page == Some(Page::Settings)
+            && !activate
+            && self.fly.visible()
+            && dpi == self.fly.dpi
+        {
+            let r = self.fly.rect();
+            let gap = barlets::canvas::px(8, dpi);
+            let area = info.rcWork;
+            point.x = r.left.clamp(
+                area.left + gap,
+                (area.right - gap - barlets::canvas::px(size.0, dpi)).max(area.left + gap),
+            );
+            point.y = r.top.clamp(
+                area.top + gap,
+                (area.bottom - gap - barlets::canvas::px(size.1, dpi)).max(area.top + gap),
+            );
+        }
         self.fly.show(
             point,
             size,
@@ -357,6 +382,7 @@ impl Host {
         self.ui.status.clear();
         self.fly.focus = None;
         self.popup_epoch = self.popup_epoch.wrapping_add(1);
+        self.ui.scroll = 0;
         self.page = Some(page);
         if !self.mode.smoke && self.mode.sample.is_none() {
             self.pointer_was_down = native::mouse_down();
@@ -428,10 +454,11 @@ impl Host {
         }
     }
     fn schedule(&mut self) {
+        self.ui.reduced = !self.system_motion;
         let visible = self.player.visible();
         let active = animate(
             self.ui.track.playing,
-            self.ui.cfg.motion && self.system_motion && self.ui.cfg.media,
+            self.ui.cfg.motion && !self.ui.cfg.eco && self.system_motion && self.ui.cfg.media,
             visible,
         );
         // Only a visible, playing session may have a periodic frame timer. Time-sensitive
@@ -444,6 +471,22 @@ impl Host {
                     KillTimer(self.control.raw, T_FRAME);
                     self.animating = false;
                 }
+            }
+            KillTimer(self.control.raw, T_IMPORT);
+            if !self.mode.isolated()
+                && let Some(delay) = self
+                    .ui
+                    .refresh_delays(now(), self.attempts)
+                    .into_iter()
+                    .flatten()
+                    .min()
+            {
+                SetTimer(
+                    self.control.raw,
+                    T_IMPORT,
+                    delay.saturating_mul(1000).max(250),
+                    None,
+                );
             }
             KillTimer(self.control.raw, T_TIME);
             let t = now();
@@ -502,7 +545,16 @@ impl Host {
                     changed |= self.ui.devices.observe(samples, now()) || self.ui.probing;
                     self.ui.probing = false;
                 }
-                Update::Music(t) if self.ui.cfg.media => {
+                Update::Progress(value) if self.ui.cfg.media => {
+                    self.ui.timeline = value;
+                    self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
+                    if self.page == Some(Page::Media) {
+                        self.fly.repaint();
+                    }
+                }
+                Update::Music(t, value) if self.ui.cfg.media => {
+                    self.ui.timeline = value;
+                    self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
                     if t.source != self.ui.track.source
                         || t.title != self.ui.track.title
                         || t.artist != self.ui.track.artist
@@ -533,7 +585,7 @@ impl Host {
                 Update::Refreshed(ok) => {
                     self.ui.refreshing = false;
                     self.reload();
-                    if self.page == Some(Page::Limits) {
+                    if self.report_refresh && self.page == Some(Page::Limits) {
                         self.message(if ok {
                             "Данные обновлены"
                         } else {
@@ -547,6 +599,38 @@ impl Host {
         }
         if changed {
             self.layout();
+        }
+    }
+    fn refresh(&mut self, manual: Option<usize>) {
+        if self.mode.isolated() {
+            self.message("Пример · без запросов");
+            return;
+        }
+        if self.ui.refreshing {
+            return;
+        }
+        let epoch = now();
+        let due = self.ui.refresh_delays(epoch, self.attempts);
+        let mut list = Vec::new();
+        for (i, &(id, name)) in CLIENTS.iter().take(2).enumerate() {
+            let run = if let Some(provider) = manual {
+                self.ui.clients.contains(&name) && (i == provider || provider == usize::MAX)
+            } else {
+                due[i] == Some(0)
+            };
+            if run {
+                self.attempts[i] = epoch;
+                list.push(id);
+            }
+        }
+        if list.is_empty() {
+            if manual.is_some() {
+                self.message("Данные передаёт клиент")
+            }
+        } else {
+            self.report_refresh = manual.is_some();
+            self.ui.refreshing = true;
+            self.tx.refresh(list);
         }
     }
     fn action(&mut self, a: Action) {
@@ -572,25 +656,7 @@ impl Host {
                 self.ui.group = self.ui.group.wrapping_add(1);
                 self.place_card(false)
             }
-            Action::Refresh(i) => {
-                if self.mode.isolated() {
-                    self.message("Пример · без запросов")
-                } else if !self.ui.refreshing {
-                    let providers: Vec<_> = self
-                        .ui
-                        .providers()
-                        .into_iter()
-                        .filter(|&j| j < 2 && (i == usize::MAX || i == j))
-                        .map(|j| CLIENTS[j].0)
-                        .collect();
-                    if providers.is_empty() {
-                        self.message("Данные передаёт клиент")
-                    } else {
-                        self.ui.refreshing = true;
-                        self.tx.refresh(providers);
-                    }
-                }
-            }
+            Action::Refresh(i) => self.refresh(Some(i)),
             Action::Control(action) => {
                 if self.mode.demo {
                     if action == barlets::media::Transport::Toggle {
@@ -625,6 +691,7 @@ impl Host {
                 cfg.filter = f;
                 if !self.mode.demo {
                     self.ui.track = Default::default();
+                    self.ui.timeline = None;
                 }
             }
             Action::Style(style) => cfg.style = style,
@@ -646,7 +713,25 @@ impl Host {
             }
             Action::Media => cfg.media = !cfg.media,
             Action::Ai => cfg.ai = !cfg.ai,
-            Action::Motion => cfg.motion = !cfg.motion,
+            Action::Motion(v) => {
+                cfg.motion = v.is_some();
+                if let Some(effect) = v {
+                    cfg.effect = effect;
+                }
+            }
+            Action::FitTitle => cfg.fit_title = !cfg.fit_title,
+            Action::ControlGap(v) => cfg.control_gap = v,
+            Action::TitleLimit(v) => cfg.title_limit = v,
+            Action::Simple => cfg.simple_controls = !cfg.simple_controls,
+            Action::Artwork => cfg.artwork_colors = !cfg.artwork_colors,
+            Action::Backdrop(v) => cfg.backdrop = v,
+            Action::Accent(v) => cfg.accent = v,
+            Action::Density(widget, v) => cfg.density[widget as usize] = v,
+            Action::Gap(v) => cfg.gap = v,
+            Action::Preset(v) => cfg.positions = v.anchors(),
+            Action::Lock => cfg.locked = !cfg.locked,
+            Action::Eco => cfg.eco = !cfg.eco,
+            Action::RefreshInterval(v) => cfg.refresh_mins = v,
             Action::Tray => {
                 if self.tray.is_some() {
                     cfg.tray_only = !cfg.tray_only
@@ -655,8 +740,15 @@ impl Host {
                 }
             }
             Action::Rescan => {
+                if !self.mode.isolated() {
+                    self.ui.clients = barlets::sources::detect();
+                    if let Some(h) = &self.hardware {
+                        h.refresh();
+                    }
+                    self.reload();
+                }
                 self.layout();
-                self.message("Расположение обновлено");
+                self.message("Список обновлён");
                 return;
             }
         }
@@ -691,7 +783,17 @@ impl Host {
             T_FRAME if self.animating => {
                 self.frames += 1;
                 self.ui.frame = self.ui.frame.wrapping_add(1);
+                if !self.mode.demo {
+                    self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
+                }
                 self.player.animate(&self.ui);
+            }
+            T_IMPORT => {
+                self.refresh(None);
+                self.schedule();
+                if self.page == Some(Page::Limits) {
+                    self.fly.repaint();
+                }
             }
             T_TIME => {
                 self.repaint();
@@ -711,9 +813,34 @@ impl Host {
             _ => {}
         }
     }
+    fn scroll_by(&mut self, delta: i32, clear_focus: bool) {
+        if self.page != Some(Page::Settings) {
+            return;
+        }
+        let old = self.ui.scroll;
+        self.ui.scroll = old.saturating_add(delta).clamp(0, self.ui.max_scroll());
+        if self.ui.scroll != old {
+            if clear_focus {
+                self.fly.focus = None;
+            }
+            self.fly.repaint();
+        }
+    }
     fn keyboard(&mut self, key: u32) {
         match key as u16 {
             VK_ESCAPE => self.close(),
+            VK_PRIOR | VK_NEXT | VK_HOME | VK_END if self.page == Some(Page::Settings) => {
+                let height = self.ui.size(self.page).1 - 40;
+                self.scroll_by(
+                    match key as u16 {
+                        VK_HOME => -10000,
+                        VK_END => 10000,
+                        VK_PRIOR => -height,
+                        _ => height,
+                    },
+                    true,
+                )
+            }
             VK_RETURN | VK_SPACE => {
                 if let Some(action) = self.fly.focus {
                     self.action(action)
@@ -734,6 +861,13 @@ impl Host {
                     idx.map_or(0, |i| (i + 1) % n)
                 };
                 self.fly.focus = Some(hits[next].1);
+                let r = hits[next].0;
+                let visible = self.ui.size(self.page).1;
+                if r.1 < 10 {
+                    self.scroll_by(r.1 - 10, false)
+                } else if r.1 + r.3 > visible - 10 {
+                    self.scroll_by(r.1 + r.3 - visible + 10, false)
+                }
                 self.fly.repaint();
             }
             _ => {}
@@ -863,6 +997,7 @@ impl Host {
                 win.focus = None;
                 win.repaint();
             }
+            WM_MOUSEWHEEL if card => self.scroll_by(-((w >> 16) as i16 as i32) * 84 / 120, true),
             WM_KEYDOWN if card => self.keyboard(w as u32),
             WM_ACTIVATE | WM_ACTIVATEAPP | WM_KILLFOCUS
                 if card

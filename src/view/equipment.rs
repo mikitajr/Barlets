@@ -85,9 +85,8 @@ impl Ui {
             let d = self.devices.0[device as usize];
             self.cfg.battery
                 && self.cfg.enabled_devices[device as usize]
-                && (d.sample.battery.is_some()
-                    || d.sample.connection == Connection::Usb
-                    || (self.cfg.show_offline && (d.present() || d.last.is_some())))
+                && d.sample.connection != Connection::Usb
+                && (d.sample.battery.is_some() || (self.cfg.show_offline && d.present()))
         })
     }
     pub(super) fn battery_width(&self) -> i32 {

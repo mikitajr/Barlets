@@ -10,7 +10,7 @@ pub(super) struct PlayerGeometry {
     cell: i32,
     count: i32,
     star: bool,
-    wave: Option<R>,
+    line: R,
     compact: bool,
 }
 impl Ui {
@@ -29,12 +29,12 @@ impl Ui {
                 text_x: 0,
                 text_w: 0,
                 controls: 39,
-                art: R(4, 4, 32, 32),
+                art: R(5, 3, 30, 30),
                 size: 0,
                 cell: 25,
                 count: 1,
                 star: false,
-                wave: None,
+                line: R(5, 35, 30, 4),
                 compact: true,
             };
         }
@@ -58,7 +58,7 @@ impl Ui {
         let count = if self.cfg.simple_controls { 1 } else { 3 };
         let star = self.spotify_track() && !self.cfg.simple_controls;
         let width = controls + cell * (count + i32::from(star)) + 2;
-        let wave = Some(R(text_x, if compact { 24 } else { 30 }, text_w, 10));
+        let line = R(text_x, if compact { 25 } else { 33 }, text_w, 6);
         PlayerGeometry {
             width,
             art: if compact {
@@ -73,12 +73,12 @@ impl Ui {
             cell,
             count,
             star,
-            wave,
+            line,
             compact,
         }
     }
     pub(super) fn player_effect(&self, s: &mut Surface, t: Theme) {
-        if !self.track.playing || !self.cfg.motion {
+        if !self.track.playing || !self.cfg.motion || self.cfg.eco || self.reduced {
             return;
         }
         let g = self.player_geometry();
@@ -89,8 +89,7 @@ impl Ui {
         };
         s.prepare_effect(
             crate::canvas::EffectSpec {
-                art: g.art,
-                wave: g.wave,
+                line: g.line,
                 style: self.cfg.effect,
                 accent: t.accent,
                 light: self.light_bar,
@@ -100,8 +99,12 @@ impl Ui {
         self.draw_motion(s, None);
     }
     pub fn draw_motion(&self, s: &mut Surface, _hover: Option<Action>) {
-        if self.track.playing && self.cfg.motion {
-            s.play_effect(self.frame);
+        if self.track.playing && self.cfg.motion && !self.cfg.eco && !self.reduced {
+            s.play_effect(
+                self.frame,
+                self.timeline
+                    .map(|v| v.fraction(self.clock_ms, self.track.playing)),
+            );
         }
     }
     pub(super) fn now_playing(&self, p: &mut Paint) {
@@ -109,13 +112,19 @@ impl Ui {
         let track = &self.track;
         let g = self.player_geometry();
         p.bare(R(0, 0, g.controls, 40), Action::Open(Page::Media));
+        let line = track.playing && self.cfg.motion && !self.cfg.eco && !self.reduced;
+        if line
+            && self.cfg.artwork_colors
+            && let Some(data) = track.cover.as_ref()
+        {
+            p.s.glow(g.art, data, t.accent, self.light_bar);
+        }
         self.art(p, g.art);
-        let wave = track.playing && self.cfg.motion && self.cfg.effect != Effect::Halo;
         if g.text_w > 0 {
             let title = if g.compact {
-                R(g.text_x, if wave { 5 } else { 10 }, g.text_w, 19)
+                R(g.text_x, if line { 5 } else { 10 }, g.text_w, 19)
             } else {
-                R(g.text_x, if wave { -1 } else { 1 }, g.text_w, 19)
+                R(g.text_x, if line { 0 } else { 1 }, g.text_w, 19)
             };
             p.s.left(title, self.title(), g.size, 600, t.ink);
             if !g.compact && g.text_w >= 19 {
@@ -127,7 +136,7 @@ impl Ui {
                     &track.artist
                 };
                 p.s.left(
-                    R(g.text_x, if wave { 15 } else { 19 }, g.text_w, 17),
+                    R(g.text_x, if line { 16 } else { 19 }, g.text_w, 17),
                     subtitle,
                     12,
                     500,

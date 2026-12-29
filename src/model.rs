@@ -193,10 +193,12 @@ pub enum Density {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
-    Wave,
-    Halo,
     #[default]
-    Both,
+    #[serde(alias = "both", alias = "wave")]
+    Line,
+    Dashes,
+    #[serde(alias = "halo")]
+    Sweep,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

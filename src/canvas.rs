@@ -317,16 +317,30 @@ impl Surface {
                 }
                 let dx = (rad - (i.min(size - 1 - i) as f32 + 0.5)).max(0.);
                 let alpha = (rad + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0., 1.);
-                let idx =
-                    ((j as usize * N / size as usize) * N + i as usize * N / size as usize) * 4;
-                let b = image[idx] as u32;
-                let g = image[idx + 1] as u32;
-                let red = image[idx + 2] as u32;
-                target[y * w + x] = over(
-                    target[y * w + x],
-                    (red << 16) | (g << 8) | b,
-                    (alpha * image[idx + 3] as f32) as u32,
+                // Pixel-centred bilinear filtering. The same 80x80 cache serves a small
+                // taskbar tile and a larger media card on a high-DPI monitor.
+                let at = |q: i32| {
+                    let s =
+                        ((q as f32 + 0.5) * N as f32 / size as f32 - 0.5).clamp(0., (N - 1) as f32);
+                    let a = s as usize;
+                    (a, (a + 1).min(N - 1), s - a as f32)
+                };
+                let (l, r, u) = at(i);
+                let (top, bottom, v) = at(j);
+                let sample = |row, col| {
+                    let k: usize = (row * N + col) * 4;
+                    u32::from_le_bytes([image[k], image[k + 1], image[k + 2], 0])
+                };
+                let color = blend(
+                    blend(sample(top, l), sample(top, r), u),
+                    blend(sample(bottom, l), sample(bottom, r), u),
+                    v,
                 );
+                let opacity = |row: usize, col: usize| image[(row * N + col) * 4 + 3] as f32;
+                let coverage = (1. - v) * ((1. - u) * opacity(top, l) + u * opacity(top, r))
+                    + v * ((1. - u) * opacity(bottom, l) + u * opacity(bottom, r));
+                target[y * w + x] =
+                    over(target[y * w + x], color, (alpha * coverage).round() as u32);
             }
         }
     }
@@ -635,6 +649,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn album_cover_sampling_softens_scaled_edges() {
+        let mut s = Surface::new(120, 120, 96).unwrap();
+        let data: Vec<_> = (0..6400)
+            .flat_map(|i| {
+                if i % 80 < 40 {
+                    [0, 0, 0, 255]
+                } else {
+                    [255, 255, 255, 255]
+                }
+            })
+            .collect();
+        s.art(R(0, 0, 120, 120), &data);
+        assert!(
+            s.pixels()[60 * 120 + 57..60 * 120 + 63]
+                .iter()
+                .any(|&v| (1..=254).contains(&(v & 255)))
+        );
+    }
     #[test]
     fn directwrite_shapes_a_small_semibold_caption() {
         let mut mask = Surface::new(145, 23, 96).unwrap();
