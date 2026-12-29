@@ -1,0 +1,6 @@
+scenario=animation
+barlets n=10 elapsed=45.00s cpu=0.125000s cpu_all_cores=0.02315% logical_processors=12
+  privateWS MiB   min=3.207 median=3.262 p95=3.262 max=3.262
+  workingSet MiB   min=19.238 median=19.289 p95=19.289 max=19.289
+  privateCommit MiB   min=4.996 median=5.090 p95=5.090 max=5.090
+frames=1289 highlights=1288 strip_paints=3 card_paints=0 hid_attempts=0 session=true playing=true quotas=3 player_visible=true metrics_visible=true battery_visible=true tray=false

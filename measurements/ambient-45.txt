@@ -1,0 +1,6 @@
+scenario=ambient
+barlets n=10 elapsed=45.00s cpu=0.078125s cpu_all_cores=0.01447% logical_processors=12
+  privateWS MiB   min=3.219 median=3.254 p95=3.254 max=3.254
+  workingSet MiB   min=19.242 median=19.273 p95=19.273 max=19.273
+  privateCommit MiB   min=4.930 median=4.988 p95=4.988 max=4.988
+frames=0 highlights=1378 strip_paints=3 card_paints=0 hid_attempts=0 session=true playing=false quotas=3 player_visible=true metrics_visible=true battery_visible=true tray=false

@@ -1,0 +1,3 @@
+wall_ms=2597
+cli samples=166 cpu_ms=578.125 max_privateWS_MiB=88.320 max_WS_MiB=183.285 max_commit_MiB=129.824
+feed samples=166 cpu_ms=0.000 max_privateWS_MiB=0.676 max_WS_MiB=5.762 max_commit_MiB=1.062

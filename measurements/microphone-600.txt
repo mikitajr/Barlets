@@ -1,0 +1,6 @@
+scenario=microphone
+barlets n=121 elapsed=600.00s cpu=1.015625s cpu_all_cores=0.01411% logical_processors=12
+  privateWS MiB   min=4.195 median=4.320 p95=4.383 max=4.473
+  workingSet MiB   min=32.262 median=32.438 p95=32.602 max=32.609
+  privateCommit MiB   min=6.156 median=6.199 p95=6.320 max=6.457
+frames=0 highlights=7788 strip_paints=14 card_paints=0 hid_attempts=11 session=true playing=false quotas=2 player_visible=true metrics_visible=true battery_visible=true tray=true

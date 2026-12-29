@@ -1,0 +1,5 @@
+scenario=attached
+barlets n=361 elapsed=1800.00s cpu=2.703125s cpu_all_cores=0.01251% logical_processors=12
+  privateWS MiB   min=4.070 median=4.172 p95=4.258 max=4.305
+  workingSet MiB   min=31.352 median=31.844 p95=31.895 max=31.949
+  privateCommit MiB   min=6.055 median=6.207 p95=6.297 max=6.355

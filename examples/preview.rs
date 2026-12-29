@@ -4,7 +4,7 @@ use barlets::{
     canvas::{R, Surface, blend},
     layout::Widget,
     model::{BatteryStyle, Effect},
-    view::{Page, Ui},
+    view::{Page, Section, Ui},
 };
 use std::{
     io::Write,
@@ -63,7 +63,11 @@ fn encode(label: &str, mut frame: impl FnMut(usize) -> Vec<u32>) {
         .spawn()
         .expect("ffmpeg");
     let mut stream = video.stdin.take().unwrap();
-    for tick in 0..240 {
+    for tick in 0..if label == "barlets-overview" {
+        CHAPTER * CHAPTERS.len()
+    } else {
+        240
+    } {
         let pixels = frame(tick);
         assert_eq!(pixels.len(), WIDTH * HEIGHT);
         // A Windows BGRA surface is a contiguous byte array in native little-endian order.
@@ -79,22 +83,20 @@ fn main() {
         Some("battery") => battery(),
         Some("player") => player(),
         Some("sound") => sound(),
+        Some("overview") => overview(),
         _ => {
             player();
             battery();
             sound();
+            overview();
         }
     }
 }
 fn header(subtitle: &str) -> Surface {
     let mut board = Surface::new(640, 380, 192).unwrap();
     board.clear(0xff17181b);
-    for (i, (size, col)) in [(13, 0xc6a0ff), (24, 0x80caf8), (18, 0x57dfb4)]
-        .into_iter()
-        .enumerate()
-    {
-        board.fill(R(25 + i as i32 * 8, 34 - size / 2, 6, size), 3, col);
-    }
+    board.fill(R(25, 24, 26, 8), 4, 0xf9f9f9);
+    board.fill(R(25, 36, 17, 8), 4, 0xb5b6be);
     board.left(R(60, 12, 215, 42), "Barlets", 22, 650, 0xfafafa);
     board.right(R(320, 12, 294, 42), subtitle, 14, 500, 0xb7bdca);
     board
@@ -181,7 +183,7 @@ fn battery() {
     );
     board.finish();
     let mut marker = Surface::new(4, 22, 192).unwrap();
-    marker.fill(R(0, 0, 4, 22), 2, 0x80caf8);
+    marker.fill(R(0, 0, 4, 22), 2, 0xf9f9f9);
     encode("barlets-battery", move |tick| {
         let mut frame = board.pixels().to_vec();
         let selected = tick / 48;
@@ -243,5 +245,198 @@ fn sound() {
             652 - strip.size().1 / 2,
         );
         frame
+    });
+}
+
+const CHAPTER: usize = 105;
+const CHAPTERS: [(Section, Page, &str); 8] = [
+    (
+        Section::General,
+        Page::Limits,
+        "Расположение на панели задач",
+    ),
+    (Section::Player, Page::Media, "Плеер и перемотка"),
+    (
+        Section::Devices,
+        Page::Battery,
+        "Заряд беспроводных устройств",
+    ),
+    (Section::Limits, Page::Limits, "Лимиты и время сброса"),
+    (Section::Sound, Page::Mixer, "Микшер и микрофон"),
+    (Section::Network, Page::Speed, "Тест сети по кнопке"),
+    (Section::Alerts, Page::Notice, "Оповещения о низком заряде"),
+    (
+        Section::App,
+        Page::Notice,
+        "Проверка обновлений каждые 30 минут",
+    ),
+];
+
+fn overview_backdrop(index: usize) -> Surface {
+    let mut board = Surface::new(WIDTH as i32, HEIGHT as i32, 96).unwrap();
+    board.clear(0xff202024);
+    board.fill(R(40, 35, 29, 9), 5, 0xf9f9f9);
+    board.fill(R(40, 48, 19, 9), 5, 0xb5b6be);
+    board.left(R(81, 20, 180, 51), "Barlets", 29, 740, 0xfafafa);
+    board.left(R(205, 20, 520, 51), CHAPTERS[index].2, 23, 620, 0xd8d8dd);
+    board.right(
+        R(731, 20, 310, 51),
+        "Демонстрационные данные",
+        15,
+        520,
+        0xc5c5ce,
+    );
+    for n in 0..CHAPTERS.len() {
+        let c = if n <= index { 0xfafafa } else { 0x53535b };
+        board.fill(R(1066 + 23 * n as i32, 44, 16, 5), 3, c);
+    }
+    board.fill(R(0, 665, WIDTH as i32, 95), 0, 0x141416);
+    board.fill(R(0, 665, WIDTH as i32, 1), 0, 0x35353a);
+    board.finish();
+    board
+}
+
+fn overview() {
+    use barlets::{
+        layout::ALL,
+        model::Filter,
+        notice::{Corner, Notice},
+        updates::{Check, Version},
+    };
+    let mut ui = Ui::demo(NOW);
+    ui.cfg.fit_title = true;
+    ui.cfg.control_gap = 0;
+    ui.cfg.mixer = true;
+    ui.cfg.microphone = true;
+    ui.cfg.speed = true;
+    ui.cfg.filter = Filter::Spotify;
+    ui.audio.mic.as_mut().unwrap().muted = false;
+    ui.program
+        .record
+        .complete(Check::Release(Version::parse("0.2.0").unwrap()));
+    let mut tiles = ALL.map(|w| render(&ui, Page::Strip(w), 144));
+    let mut settings = render(&ui, Page::Settings, 96);
+    let mut card = render(&ui, Page::Limits, 112);
+    let mut back = overview_backdrop(0);
+    let mut old = Vec::<u32>::new();
+    encode("barlets-overview", move |tick| {
+        let index = tick / CHAPTER;
+        let t = tick % CHAPTER;
+        let (section, page, _) = CHAPTERS[index];
+        ui.section = section;
+        ui.clock_ms = NOW * 1000 + tick as i64 * 1000 / 30;
+        ui.frame = tick as u32;
+        ui.ambient_frame = (tick / 2) as u32;
+        let mut refresh = t == 0;
+        if t == 0 {
+            back = overview_backdrop(index);
+            ui.notice = match section {
+                Section::Alerts => Some(Notice::sample()),
+                Section::App => Some(Notice::Update {
+                    version: "0.2.0".into(),
+                }),
+                _ => None,
+            };
+        }
+        let mut animate_card = false;
+        match section {
+            Section::Player => {
+                let seek = ease(t, 22, 38);
+                let at = 106000 + tick as i64 * 1000 / 30 + (52000. * seek).round() as i64;
+                ui.preview_time = (22..=60).contains(&t).then_some(at);
+                if t >= 61 {
+                    ui.timeline.as_mut().unwrap().at_ms = 158000;
+                }
+                animate_card = true;
+            }
+            Section::Devices if [23, 45, 70, 93].contains(&t) => {
+                ui.cfg.style = match t {
+                    23 => BatteryStyle::Cells,
+                    45 => BatteryStyle::Number,
+                    70 => BatteryStyle::Bar,
+                    _ => BatteryStyle::Under,
+                };
+                tiles[Widget::Battery as usize] = render(&ui, Page::Strip(Widget::Battery), 144);
+                refresh = true;
+            }
+            Section::Limits if t == 46 => {
+                ui.cfg.clock = true;
+                refresh = true;
+            }
+            Section::Sound => {
+                ui.audio.sessions[0].volume = (74. - 38. * ease(t, 12, 30)).round() as u8;
+                if t == 62 {
+                    ui.audio.mic.as_mut().unwrap().muted = true;
+                    tiles[Widget::Microphone as usize] =
+                        render(&ui, Page::Strip(Widget::Microphone), 144);
+                    refresh = true;
+                }
+                animate_card = true;
+            }
+            Section::Alerts if [38, 73].contains(&t) => {
+                ui.cfg.corner = if t == 38 {
+                    Corner::TopRight
+                } else {
+                    Corner::BottomRight
+                };
+                refresh = true;
+            }
+            Section::App if t == 60 => {
+                ui.cfg.auto_install = true;
+                refresh = true;
+            }
+            _ => {}
+        }
+        if refresh {
+            settings = render(&ui, Page::Settings, 96);
+            card = render(&ui, page, if page == Page::Notice { 133 } else { 112 });
+        } else if animate_card {
+            ui.draw(&mut card, Some(page), NOW, None);
+        }
+        let mut pixels = back.pixels().to_vec();
+        paste(&mut pixels, &settings, 40, 92);
+        let y = if page == Page::Notice {
+            if ui.cfg.corner.bottom() {
+                642 - card.size().1
+            } else {
+                92
+            }
+        } else {
+            360 - card.size().1 / 2
+        };
+        paste(&mut pixels, &card, 1240 - card.size().0, y);
+        if t < 7 && !old.is_empty() {
+            let frac = ease(t + 1, 0, 7);
+            for (p, from) in pixels[..WIDTH * 664].iter_mut().zip(&old) {
+                if *p != *from {
+                    *p = 0xff000000 | blend(*from & 0xffffff, *p & 0xffffff, frac);
+                }
+            }
+        }
+        if t == CHAPTER - 1 {
+            old = pixels[..WIDTH * 664].to_vec();
+        }
+        let mut left = 40;
+        let mut right = 1240;
+        for w in ALL {
+            let tile = &mut tiles[w as usize];
+            if w == Widget::Player {
+                ui.draw_motion(tile, None);
+            } else if matches!(w, Widget::Limits | Widget::Battery) {
+                tile.shimmer(ui.ambient_frame);
+            }
+            let (width, height) = tile.size();
+            let x = if matches!(w, Widget::Player | Widget::Limits) {
+                let at = left;
+                left += width + 15;
+                at
+            } else {
+                right -= width + 12;
+                right + 12
+            };
+            paste(&mut pixels, tile, x, 712 - height / 2);
+        }
+        assert!(right >= left);
+        pixels
     });
 }
