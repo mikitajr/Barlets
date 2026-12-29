@@ -116,6 +116,11 @@ pub fn poll_devices(enabled: [bool; 3]) -> [Sample; 3] {
 }
 pub(super) fn parse_keyboard(reply: &[u8], sequence: u16) -> Option<Battery> {
     let data = reply.get(..10)?;
+    // A pure echo of the fixed radio command carries a 06 in byte four.
+    // Zero with no distinct status or payload is indistinguishable from that echo.
+    if sequence == 0 && (!data.starts_with(&RAINY_RX) || data[8..10] == [0, 0]) {
+        return None;
+    }
     if data[0] != 4
         || data[1..3] != sequence.to_le_bytes()
         || data[3] != 0x1a
@@ -130,6 +135,42 @@ pub(super) fn parse_keyboard(reply: &[u8], sequence: u16) -> Option<Battery> {
         percent: data[8],
         charging: data[9] != 0,
     })
+}
+// The Rainy75 320F:5088 receiver has a distinct fixed five-byte query.
+// Keep it separate from the sequenced 1A request on a long wired collection.
+const RAINY_RX: [u8; 8] = [4, 0, 0, 0x1a, 6, 0, 0, 0];
+
+fn radio_status(file: &OwnedHandle) -> io::Result<Option<Battery>> {
+    let mut query = [0; 64];
+    query[..RAINY_RX.len()].copy_from_slice(&RAINY_RX);
+    // New private handle for this read, no pre-existing input queue. A write echo
+    // can arrive before a real answer. Continue waiting within the original deadline.
+    exchange(file, &mut query, true, 160)?;
+    let start = Instant::now();
+    for _ in 0..4 {
+        let remain = 210u32.saturating_sub(start.elapsed().as_millis() as u32);
+        if remain == 0 {
+            break;
+        }
+        let mut reply = [0; 64];
+        match transfer(file, &mut reply, Operation::Read, remain) {
+            Ok(n) if n <= reply.len() => {
+                if let Some(b) = parse_keyboard(&reply[..n], 0) {
+                    return Ok(Some(b));
+                }
+                #[cfg(test)]
+                eprintln!(
+                    "Rainy75 RX len={n}, echo={}, header_required={}",
+                    reply == query,
+                    reply.starts_with(&RAINY_RX)
+                );
+            }
+            Err(e) if e.raw_os_error() == Some(WAIT_TIMEOUT as i32) => break,
+            Err(e) => return Err(e),
+            _ => break,
+        }
+    }
+    Ok(None)
 }
 fn keyboard(c: &Collection) -> io::Result<Sample> {
     static SEQUENCE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(1);
@@ -156,6 +197,12 @@ fn keyboard(c: &Collection) -> io::Result<Sample> {
     // both the request and its timeout, retaining USB status for the device list.
     if !can_query(caps.InputReportByteLength) {
         return Ok(missing);
+    }
+    if !wire && caps.InputReportByteLength == 64 {
+        return Ok(match radio_status(&file)? {
+            Some(b) => Sample::reading(b, link),
+            None => missing,
+        });
     }
     // Evision request 1A only. No configuration session, key map or lighting changes.
     let seq = SEQUENCE
@@ -300,6 +347,72 @@ fn headset(c: &Collection) -> io::Result<Sample> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "read-only check of the matching Rainy75 radio receiver without reading key input"]
+    fn check_rainy_receiver_only() {
+        let list = collections().unwrap();
+        let receiver = one(&list, KEY_RADIO, 0xff1c, 0x0092).expect("one known receiver");
+        let probe = std::env::var("BARLETS_RAINY_CHECK").as_deref() == Ok("once");
+        let attempts = if probe { 12 } else { 1 };
+        for n in 0..attempts {
+            if n == 6 {
+                std::thread::sleep(Duration::from_millis(2480));
+            }
+            let start = Instant::now();
+            let s = keyboard(receiver).unwrap();
+            eprintln!(
+                "Radio {} in {}ms {:?}",
+                n + 1,
+                start.elapsed().as_millis(),
+                s
+            );
+            if let Some(b) = s.battery {
+                assert!(b.percent <= 100);
+                break;
+            }
+            if n + 1 < attempts {
+                std::thread::sleep(Duration::from_millis(223).saturating_sub(start.elapsed()));
+            }
+        }
+    }
+    #[test]
+    fn rainy_radio_fixed_command_must_not_turn_its_own_echo_into_zero() {
+        let mut frame = [0u8; 64];
+        frame[..5].copy_from_slice(&[4, 0, 0, 0x1a, 6]);
+        assert_eq!(parse_keyboard(&frame, 0), None, "no payload");
+        frame[8] = 86;
+        assert_eq!(
+            parse_keyboard(&frame, 0),
+            Some(Battery {
+                percent: 86,
+                charging: false
+            })
+        );
+        for (index, value) in [
+            (0, 3),
+            (1, 1),
+            (3, 0),
+            (4, 5),
+            (5, 1),
+            (6, 2),
+            (7, 1),
+            (8, 101),
+            (9, 9),
+        ] {
+            let mut other = frame;
+            other[index] = value;
+            assert_eq!(parse_keyboard(&other, 0), None, "bad field {index}");
+        }
+        frame[8] = 0;
+        frame[9] = 1;
+        assert_eq!(
+            parse_keyboard(&frame, 0),
+            Some(Battery {
+                percent: 0,
+                charging: true
+            })
+        );
+    }
     #[test]
     fn short_wired_layout_is_status_only_and_radio_cannot_add_a_duplicate() {
         assert!(!can_query(8));

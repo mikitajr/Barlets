@@ -51,7 +51,7 @@ fn state_label(d: DeviceState, now: i64) -> String {
         };
         format!("{status} · было {age} назад")
     } else if s.connection == Connection::Usb {
-        "По кабелю · заряд не передан".into()
+        "По кабелю · заряд по Fn + Пробел".into()
     } else if s.connection == Connection::NoLink {
         "Приёмник подключён · нет связи".into()
     } else {

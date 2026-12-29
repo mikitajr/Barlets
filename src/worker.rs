@@ -292,6 +292,20 @@ fn poll_mask(enabled: [bool; 3], keyboard_missed_seconds: Option<u32>) -> [bool;
     mask[1] &= keyboard_missed_seconds.is_none_or(|s| s >= KEYBOARD_RETRY);
     mask
 }
+/// The receiver wakes in short windows. Retry only after an actual failed radio read,
+/// paced by its own response deadline, with a pause between two groups. Never repeat a
+/// cable query, a backoff sample, a successful reading or a request in energy-saving mode.
+fn radio_delay(probed: bool, sample: Sample, retry: u8, eco: bool) -> Option<Duration> {
+    if !probed
+        || eco
+        || sample.battery.is_some()
+        || sample.connection != barlets::devices::Connection::NoLink
+        || retry >= 11
+    {
+        return None;
+    }
+    Some(Duration::from_millis(if retry == 5 { 2430 } else { 18 }))
+}
 fn should_write(previous: History, current: History) -> bool {
     previous
         .iter()
@@ -340,7 +354,7 @@ impl Hardware {
             let mut eco = economy;
             let mut missed: Option<Instant> = None;
             let mut written = book.history();
-            loop {
+            'poll: loop {
                 let mask = poll_mask(
                     enabled.hid,
                     missed.map(|at| at.elapsed().as_secs().min(u32::MAX as u64) as u32),
@@ -351,28 +365,56 @@ impl Hardware {
                 } else if enabled.hid[1] {
                     samples[1] = book.0[1].sample;
                 }
-                book.observe(samples, now());
-                let history = book.history();
-                if store
-                    && should_write(written, history)
-                    && barlets::storage::save("devices", &history).is_ok()
-                {
-                    written = history;
-                }
-                let accessories = if enabled.bluetooth {
+                let mut accessories = if enabled.bluetooth {
                     barlets::devices::bluetooth::read()
                 } else {
                     Vec::new()
                 };
-                if !out.post(Update::Devices(enabled, samples, accessories)) {
-                    break;
-                }
-                let mut pending =
-                    match rx.recv_timeout(Duration::from_secs(if eco { 180 } else { 60 })) {
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                        Ok(v) => v,
-                    };
+                let mut publish = true;
+                let mut retry = 0;
+                let mut pending = loop {
+                    let delay = radio_delay(mask[1], samples[1], retry, eco);
+                    if publish {
+                        book.observe(samples, now());
+                        let history = book.history();
+                        if store
+                            && should_write(written, history)
+                            && barlets::storage::save("devices", &history).is_ok()
+                        {
+                            written = history;
+                        }
+                        // Publish the mouse and headset before any retries. Clone Bluetooth
+                        // names only when the radio is missing and a second result is possible.
+                        if !out.post(Update::Devices(
+                            enabled,
+                            samples,
+                            if delay.is_some() {
+                                accessories.clone()
+                            } else {
+                                std::mem::take(&mut accessories)
+                            },
+                        )) {
+                            return;
+                        }
+                    }
+                    match rx.recv_timeout(delay.unwrap_or(Duration::from_secs(if eco {
+                        180
+                    } else {
+                        60
+                    }))) {
+                        Ok(req) => break req,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) if delay.is_none() => continue 'poll,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            // A new connection, configuration or shutdown can interrupt every pause.
+                            let next = poll_devices([false, true, false])[1];
+                            publish = next != samples[1];
+                            samples[1] = next;
+                            missed = next.battery.is_none().then(Instant::now);
+                            retry += 1;
+                        }
+                    }
+                };
                 // Coalesce bursts of USB plug and power notifications. Only actual refreshes
                 // clear the failure backoff. A change to the mouse alone must not wake the keyboard.
                 loop {
@@ -535,6 +577,23 @@ mod tests {
         assert!(announce(&mut last, active, &song));
         other = MediaBinding::new(Filter::All);
         assert_ne!(active, other);
+    }
+    #[test]
+    fn rainy_backoff_only_retries_an_awake_radio_plan_and_is_bounded() {
+        use barlets::devices::Connection::*;
+        for connection in [Usb, Absent, Unavailable, Wireless] {
+            assert_eq!(
+                radio_delay(true, Sample::status(connection), 1, false),
+                None
+            );
+        }
+        let no = Sample::status(NoLink);
+        assert!(radio_delay(false, no, 0, false).is_none());
+        assert!(radio_delay(true, no, 0, true).is_none());
+        assert!(radio_delay(true, no, 0, false).is_some());
+        assert!(radio_delay(true, no, 5, false).unwrap() >= Duration::from_secs(2));
+        assert!(radio_delay(true, no, 10, false).is_some());
+        assert!(radio_delay(true, no, 11, false).is_none());
     }
     #[test]
     fn missing_keyboard_has_backoff_and_does_not_suspend_other_devices() {
