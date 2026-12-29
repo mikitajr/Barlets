@@ -635,9 +635,16 @@ impl Ui {
                 t.dim,
             );
         }
+        let pages = providers.len().div_ceil(6).max(1);
+        let page = self.provider_page % pages;
+        if pages > 1 {
+            let r = R(x + 194, y + 10, 79, 29);
+            p.button(r, Action::NextProviders, t.raised, 7);
+            p.s.center(r, &format!("{} / {}  ›", page + 1, pages), 13, 500, t.ink);
+        }
         let total = providers.len();
         let count = total.clamp(1, 3) as i32;
-        for (index, i) in providers.into_iter().enumerate() {
+        for (index, i) in providers.into_iter().skip(page * 6).take(6).enumerate() {
             let (id, name) = CLIENTS[i];
             let on = c.provider_visible(id);
             let col = index as i32 % count;

@@ -1,14 +1,16 @@
+use crate::providers::CATALOG;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub const CLIENTS: [(&str, &str); 6] = [
-    ("codex", "Codex"),
-    ("antigravity", "Antigravity"),
-    ("claude", "Claude Code"),
-    ("grok", "Grok"),
-    ("kimi", "Kimi"),
-    ("deepseek", "DeepSeek"),
-];
+pub const CLIENTS: [(&str, &str); CATALOG.len()] = {
+    let mut result = [("", ""); CATALOG.len()];
+    let mut i = 0;
+    while i < CATALOG.len() {
+        result[i] = (CATALOG[i].0, CATALOG[i].1);
+        i += 1;
+    }
+    result
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -34,7 +36,9 @@ fn period(row: &Value) -> String {
     let text = match key {
         "five_hour" | "limit5h" => "5 часов",
         "seven_day" | "limit7d" | "weekly" => "Неделя",
-        "monthTotal" => "Месяц",
+        "monthTotal" | "monthly" => "Месяц",
+        "total" => "Лимит",
+        "key_total" => "Лимит ключа",
         "monthCode" => "Код за месяц",
         "daily" => "Сутки",
         "spend_limit" => "Расходы",
@@ -68,6 +72,68 @@ fn timestamp(v: &Value) -> Option<i64> {
     (s > 0 && s < 253402300800).then_some(s)
 }
 impl Snapshot {
+    /// Minimal import contract for a user-configured client. Only the data
+    /// types understood by the UI are copied to disk. A half-valid upload must
+    /// never erase windows from a previously good snapshot.
+    pub fn from_windows(provider: &str, root: &Value, now: i64) -> Result<Self, &'static str> {
+        if provider == "deepseek" || !CLIENTS.iter().any(|entry| entry.0 == provider) {
+            return Err("Unknown or balance-only provider");
+        }
+        let windows = root["windows"]
+            .as_array()
+            .filter(|v| (1..=16).contains(&v.len()))
+            .ok_or("Expected 1 to 16 windows")?;
+        let captured = if root["capturedAt"].is_null() {
+            now
+        } else {
+            timestamp(&root["capturedAt"])
+                .filter(|&t| t <= now.saturating_add(60))
+                .ok_or("Invalid capture time")?
+        };
+        let mut rows: Vec<Quota> = Vec::with_capacity(windows.len());
+        for v in windows {
+            let tag = match v["period"].as_str() {
+                Some("5h") => "five_hour",
+                Some("weekly") => "weekly",
+                Some("daily") => "daily",
+                Some("monthly") => "monthly",
+                Some("total") => "total",
+                _ => return Err("Expected period 5h, daily, weekly, monthly or total"),
+            };
+            let label = period(&serde_json::json!({"bucket":tag}));
+            if rows.iter().any(|q| q.label == label) {
+                return Err("Duplicate period");
+            }
+            let (percent, amount) = match (v.get("remainingPercent"), v.get("remainingCount")) {
+                (Some(a), None) => (
+                    Some(
+                        a.as_f64()
+                            .filter(|n| (0.0..=100.0).contains(n))
+                            .ok_or("Invalid percentage")?,
+                    ),
+                    None,
+                ),
+                (None, Some(a)) => (None, Some(a.as_u64().ok_or("Invalid count")?.to_string())),
+                _ => return Err("Expected remainingPercent or remainingCount"),
+            };
+            let reset = if v["resetsAt"].is_null() {
+                None
+            } else {
+                Some(timestamp(&v["resetsAt"]).ok_or("Invalid reset time")?)
+            };
+            rows.push(Quota {
+                label,
+                percent,
+                amount,
+                reset,
+            });
+        }
+        Ok(Self {
+            provider: provider.into(),
+            captured,
+            rows,
+        })
+    }
     pub fn from_json(provider: &str, input: &Value, now: i64) -> Result<Self, &'static str> {
         let parsed = crate::sources::parse(provider, input)?;
         if parsed.len() > 64 {
@@ -145,6 +211,68 @@ impl Quota {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn provider_neutral_import_is_bounded_and_only_stores_supported_fields() {
+        let v = json!({"windows":[{"period":"5h","remainingPercent":45.7,"resetsAt":"2030-01-01T00:00:00Z","user":"drop-me"},{"period":"weekly","remainingPercent":0}]});
+        for name in [
+            "gemini",
+            "cursor",
+            "copilot",
+            "windsurf",
+            "opencode",
+            "zed",
+            "qwen",
+            "zai",
+            "mistral",
+            "perplexity",
+            "openrouter",
+            "kimi",
+            "grok",
+        ] {
+            let item = Snapshot::from_windows(name, &v, 1700000000).unwrap();
+            assert_eq!(item.rows.len(), 2);
+            assert_eq!(item.rows[0].reset, Some(1893456000));
+            assert_eq!(item.rows[0].label, "5 часов");
+            assert_eq!(item.rows[1].percent, Some(0.));
+            assert_eq!(item.rows[1].label, "Неделя");
+            assert!(!serde_json::to_string(&item).unwrap().contains("drop-me"));
+        }
+        assert!(Snapshot::from_windows("../external", &v, 1).is_err());
+        assert!(Snapshot::from_windows("deepseek", &v, 1).is_err());
+        for bad in [
+            json!({"period":"invalid","remainingPercent":40}),
+            json!({"period":"weekly","remainingPercent":-1}),
+            json!({"period":"daily","remainingPercent":300}),
+            json!({"period":"daily","remainingPercent":30,"resetsAt":"2026-99-99"}),
+            json!({"period":"daily","remainingPercent":40,"remainingCount":1}),
+        ] {
+            assert!(Snapshot::from_windows("cursor", &json!({"windows":[bad]}), 1).is_err());
+        }
+    }
+    #[test]
+    fn gemini_uses_fraction_and_openrouter_uses_explicit_remaining_per_key() {
+        let snap=Snapshot::from_json("gemini",&json!({"buckets":[{"modelId":"gemini-2.5-flash","remainingFraction":1.0,"resetTime":"2030-01-01T00:00:00Z"},{"modelId":"gemini-pro","remainingAmount":"3"}]}),1).unwrap();
+        assert_eq!(snap.rows[0].percent, Some(100.));
+        assert_eq!(snap.rows[0].reset, Some(1893456000));
+        assert_eq!(snap.rows[1].amount.as_deref(), Some("3"));
+        let cap = Snapshot::from_json(
+            "openrouter",
+            &json!({"data":{"limit":5,"limit_remaining":2,"usage":99,"limit_reset":"weekly"}}),
+            1,
+        )
+        .unwrap();
+        assert_eq!(cap.rows[0].label, "Неделя");
+        assert_eq!(cap.rows[0].percent, Some(40.));
+        assert!(
+            Snapshot::from_json(
+                "openrouter",
+                &json!({"data":{"limit":null,"limit_remaining":null}}),
+                1
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn codex_uses_actual_window_and_elapsed_reset_does_not_refill() {
         let snapshot=Snapshot::from_json("codex",&json!({"rateLimits":{"primary":{"usedPercent":35,"resetsAt":1700000000,"windowDurationMins":10080},"secondary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1699999990}}}),1699999980).unwrap();

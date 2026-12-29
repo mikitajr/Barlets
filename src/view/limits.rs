@@ -135,7 +135,7 @@ impl Ui {
             let snap = self.snapshot(i);
             let fresh = snap.is_some_and(|s| s.fresh(p.now));
             let age = snap.map(|s| p.now.saturating_sub(s.captured).max(0) / 60);
-            let refreshable = i <= 1;
+            let refreshable = self.commands.get(i) == Some(&true);
             let note = match age {
                 Some(_) if !fresh => "Устарело".into(),
                 Some(0) => "Сейчас".into(),

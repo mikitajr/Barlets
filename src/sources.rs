@@ -1,5 +1,6 @@
 //! Local AI client discovery and parsing quota snapshots.
 //! No external commands, HTTP, credentials or session files. Everything except quotas is discarded.
+mod extra;
 use serde_json::{Value as Json, json};
 use std::{env, path::PathBuf};
 
@@ -51,6 +52,35 @@ fn standalone_dir(path: &std::path::Path) -> bool {
     true
 }
 
+/// Discovery may report a shortcut name. Launches require a known executable
+/// in a conventional local install directory. No executable is selected from PATH.
+pub fn executable(provider: &str) -> Option<PathBuf> {
+    let mut paths = Vec::new();
+    let mut candidate = |var: &str, tail: &str| {
+        if let Some(base) = env::var_os(var) {
+            let path = PathBuf::from(base).join(tail);
+            if standalone_dir(&path) {
+                paths.push(path);
+            }
+        }
+    };
+    match provider {
+        "codex" => {
+            let vendor = "npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc";
+            for sub in ["bin", "codex"] {
+                candidate("APPDATA", &format!("{vendor}/{sub}/codex.exe"));
+            }
+            candidate("USERPROFILE", ".local/bin/codex.exe");
+        }
+        "antigravity" => candidate("LOCALAPPDATA", "agy/bin/agy.exe"),
+        _ => return None,
+    }
+    paths.into_iter().find(|p| p.is_file())
+}
+pub fn automatic() -> [bool; 2] {
+    ["codex", "antigravity"].map(|id| executable(id).is_some())
+}
+
 pub fn detect() -> Vec<&'static str> {
     let mut found_apps = Vec::new();
     // Ignore relative paths, the current directory and network shares. A matching name is a
@@ -59,12 +89,16 @@ pub fn detect() -> Vec<&'static str> {
         .filter(|path| standalone_dir(path))
         .collect();
     if let Some(home) = env::var_os("USERPROFILE") {
-        dirs.push(PathBuf::from(home).join(".local/bin"));
+        let bin = PathBuf::from(home).join(".local/bin");
+        if standalone_dir(&bin) {
+            dirs.push(bin)
+        }
     }
     dirs.sort_unstable();
     dirs.dedup();
-    for &(client, bins) in CLIENTS {
-        if found(&dirs, bins) {
+    let supported = automatic();
+    for (i, &(client, bins)) in CLIENTS.iter().enumerate() {
+        if supported.get(i) == Some(&true) || found(&dirs, bins) {
             found_apps.push(client);
         }
     }
@@ -224,7 +258,13 @@ pub fn parse(provider: &str, root: &Json) -> Result<Vec<Json>> {
                 }
             }
         }
-        _ => return Err("Expected codex, antigravity, claude, grok, kimi or deepseek"),
+        "gemini" => extra::gemini(root, &mut rows),
+        "openrouter" => extra::openrouter(root, &mut rows),
+        _ => {
+            return Err(
+                "Expected codex, antigravity, claude, grok, kimi, deepseek, gemini or openrouter for --stdin",
+            );
+        }
     }
     if rows.is_empty() {
         return Err("No usable quota or balance in this snapshot");

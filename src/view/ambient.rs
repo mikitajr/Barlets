@@ -9,7 +9,7 @@ impl Ui {
         if part == Widget::Limits {
             // The number and its baseline are untouched, even during refresh.
             let mut left = 0;
-            for i in self.visible_providers() {
+            for i in self.visible_providers().take(MAX_BADGES) {
                 let x = match self.cfg.density[1] {
                     Density::Full => 5,
                     Density::Compact => 2,

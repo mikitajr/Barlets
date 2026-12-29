@@ -1,0 +1,20 @@
+// Shared with build.rs. The first two entries have a supported refresh command.
+pub const CATALOG: [(&str, &str, &str); 17] = [
+    ("codex", "Codex", "openai"),
+    ("antigravity", "Antigravity", "antigravity-color"),
+    ("claude", "Claude Code", "claude-color"),
+    ("grok", "Grok", "grok"),
+    ("kimi", "Kimi", "kimi-color"),
+    ("deepseek", "DeepSeek", "deepseek-color"),
+    ("gemini", "Gemini CLI", "gemini-color"),
+    ("copilot", "Copilot", "githubcopilot"),
+    ("cursor", "Cursor", "cursor"),
+    ("opencode", "OpenCode", "opencode"),
+    ("qwen", "Qwen Code", "qwen-color"),
+    ("windsurf", "Windsurf", "windsurf"),
+    ("zed", "Zed", "zed-initial"),
+    ("openrouter", "OpenRouter", "openrouter"),
+    ("zai", "Z.ai", "zai"),
+    ("mistral", "Mistral", "mistral-color"),
+    ("perplexity", "Perplexity", "perplexity-color"),
+];

@@ -35,6 +35,7 @@ pub enum Update {
     Progress(MediaBinding, u64, Option<Timeline>),
     Message(&'static str),
     Refreshed(bool),
+    Discovered(Vec<&'static str>, [bool; 2]),
     Favorite(Selection, Option<i32>),
     SpotifyAccount(bool, Option<i32>),
     DetectedShortcut(usize, Option<barlets::shortcut::Chord>),
@@ -87,6 +88,15 @@ impl Relay {
         thread::spawn(move || {
             let code = save_song(&request);
             relay.post(Update::Favorite(request, code));
+        });
+    }
+    pub fn discover(&self) {
+        let relay = self.clone();
+        thread::spawn(move || {
+            relay.post(Update::Discovered(
+                barlets::sources::detect(),
+                barlets::sources::automatic(),
+            ));
         });
     }
     pub fn refresh(&self, providers: Vec<&'static str>) {

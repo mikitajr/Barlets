@@ -147,14 +147,8 @@ impl Surface {
     pub fn brand(&mut self, r: R, id: &str, light: bool) {
         const DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/marks.bgra"));
         const SIZES: [usize; 7] = [16, 20, 24, 28, 32, 40, 48];
-        let index = match id {
-            "codex" => 0,
-            "antigravity" => 1,
-            "claude" => 2,
-            "grok" => 3,
-            "deepseek" => 4,
-            "kimi" => 5,
-            _ => return,
+        let Some(index) = crate::providers::CATALOG.iter().position(|v| v.0 == id) else {
+            return;
         };
         let rect = r.scaled(self.dpi);
         let side = (rect.right - rect.left).max(1) as usize;
@@ -608,7 +602,7 @@ mod tests {
     fn brand_masks_are_distinct_and_smooth_at_native_dpi() {
         let mut s = Surface::new(72, 40, 96).unwrap();
         let mut icons = Vec::new();
-        for name in ["codex", "antigravity", "claude", "grok", "deepseek", "kimi"] {
+        for (name, _) in crate::quota::CLIENTS {
             s.clear(0);
             s.brand(R(2, 2, 16, 16), name, false);
             let pixels = s.pixels().to_vec();

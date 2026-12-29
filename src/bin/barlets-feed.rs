@@ -51,39 +51,13 @@ fn request_codex(mut input: impl Write, output: impl Read) -> Result<Value> {
     Err("Codex did not return rate limits")
 }
 fn refresh(provider: &str, profile: bool) -> Result<Value> {
-    let mut cmd = match provider {
-        "codex" => {
-            let mut paths = Vec::new();
-            if let Some(base) = std::env::var_os("APPDATA") {
-                let npm=std::path::PathBuf::from(base).join("npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc");
-                paths.push(npm.join("bin/codex.exe"));
-                paths.push(npm.join("codex/codex.exe"));
-            }
-            if let Some(base) = std::env::var_os("USERPROFILE") {
-                paths.push(std::path::PathBuf::from(base).join(".local/bin/codex.exe"));
-            }
-            let mut c = Command::new(
-                paths
-                    .into_iter()
-                    .find(|p| p.is_absolute() && p.is_file())
-                    .ok_or("Codex not found in supported install locations")?,
-            );
-            c.args(["app-server", "--listen", "stdio://"]);
-            c
-        }
-        "antigravity" => {
-            let path = storage::folder()
-                .map_err(|_| "LOCALAPPDATA missing")?
-                .with_file_name("agy")
-                .join("bin/agy.exe");
-            if !path.is_file() {
-                return Err("Antigravity CLI not found");
-            }
-            let mut c = Command::new(path);
-            c.args(["usage", "--json"]);
-            c
-        }
-        _ => return Err("On-demand refresh is supported for codex and antigravity"),
+    let mut cmd = Command::new(
+        sources::executable(provider).ok_or("Supported local client executable not found")?,
+    );
+    match provider {
+        "codex" => cmd.args(["app-server", "--listen", "stdio://"]),
+        "antigravity" => cmd.args(["usage", "--json"]),
+        _ => return Err("Only codex and antigravity have a supported command"),
     };
     let mut watch = profile.then(profile::Profile::new);
     let mut child = cmd
@@ -182,7 +156,7 @@ fn run() -> Result<()> {
     }
     let [mode, provider] = args.as_slice() else {
         return Err(
-            "barlets-feed --devices | --detect | --stdin PROVIDER | --refresh codex|antigravity | --profile codex|antigravity | --statusline claude|antigravity",
+            "barlets-feed --devices | --detect | --stdin PROVIDER | --snapshot PROVIDER | --refresh codex|antigravity | --profile codex|antigravity | --statusline claude|antigravity",
         );
     };
     let status = mode == "--statusline";
@@ -190,15 +164,20 @@ fn run() -> Result<()> {
         return Err("Expected claude or antigravity for --statusline");
     }
     let raw = match mode.as_str() {
-        "--stdin" | "--statusline" => serde_json::from_slice(
+        "--stdin" | "--snapshot" | "--statusline" => serde_json::from_slice(
             &storage::bounded(io::stdin().lock()).map_err(|_| "Invalid input size")?,
         )
         .map_err(|_| "Invalid JSON")?,
         "--refresh" | "--profile" => refresh(provider, mode == "--profile")?,
-        _ => return Err("Expected --refresh or --stdin"),
+        _ => return Err("Expected --refresh, --profile, --statusline, --stdin or --snapshot"),
     };
     let now = chrono::Utc::now().timestamp();
-    let snapshot = match Snapshot::from_json(provider, &raw, now) {
+    let import = if mode == "--snapshot" {
+        Snapshot::from_windows(provider, &raw, now)
+    } else {
+        Snapshot::from_json(provider, &raw, now)
+    };
+    let snapshot = match import {
         Ok(value) => value,
         // Missing quotas at startup are normal for a custom status line.
         Err("No usable quota or balance in this snapshot") if status => return Ok(()),
@@ -206,6 +185,11 @@ fn run() -> Result<()> {
     };
     if mode == "--profile" {
         return Ok(());
+    }
+    if mode == "--snapshot"
+        && storage::snapshot(provider).is_some_and(|s| s.captured > snapshot.captured)
+    {
+        return Err("A more recent snapshot is already available");
     }
     if status {
         print_line(&snapshot, now);

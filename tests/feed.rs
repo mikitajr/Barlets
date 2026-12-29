@@ -91,3 +91,64 @@ fn statusline_can_supply_live_quotas_without_exposing_other_client_fields() {
     );
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn official_install_detection_is_independent_of_path_shims() {
+    let dir = std::env::temp_dir().join(format!("barlets-discovery-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    // Inert empty markers. --detect must not run anything.
+    let bin = dir.join("agy/bin");
+    let npm=dir.join("npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin");
+    let host = dir.join("Orca/agent-runtimes/claude/1.0");
+    for (folder, file) in [
+        (&bin, "agy.exe"),
+        (&npm, "codex.exe"),
+        (&host, "claude.exe"),
+    ] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join(file), []).unwrap();
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_barlets-feed"))
+        .arg("--detect")
+        .env("USERPROFILE", &dir)
+        .env("APPDATA", &dir)
+        .env("LOCALAPPDATA", &dir)
+        .env("PATH", &host)
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        ["Codex", "Antigravity"]
+    );
+}
+#[test]
+fn a_newer_snapshot_survives_an_older_external_update() {
+    let dir = std::env::temp_dir().join(format!("barlets-import-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let send = |data: &[u8]| {
+        let mut job = Command::new(env!("CARGO_BIN_EXE_barlets-feed"))
+            .args(["--snapshot", "cursor"])
+            .env("LOCALAPPDATA", &dir)
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        job.stdin.take().unwrap().write_all(data).unwrap();
+        job.wait().unwrap().success()
+    };
+    assert!(send(
+        br#"{"windows":[{"period":"monthly","remainingPercent":33.25}],"account":"discard-this"}"#
+    ));
+    let file = dir.join("Barlets/cursor.json");
+    let first = fs::read_to_string(&file).unwrap();
+    assert!(!first.contains("discard-this"));
+    assert!(!send(
+        br#"{"capturedAt":1700000000,"windows":[{"period":"weekly","remainingPercent":63}]}"#
+    ));
+    assert_eq!(first, fs::read_to_string(file).unwrap());
+    fs::remove_dir_all(&dir).unwrap();
+}

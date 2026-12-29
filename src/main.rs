@@ -181,7 +181,6 @@ impl Host {
                 can_bind: spotify::built_in().is_some(),
                 devices: storage::devices(now()),
                 speed: storage::speed(now()),
-                clients: barlets::sources::detect(),
                 has_spotify: std::env::current_exe()
                     .is_ok_and(|p| p.with_file_name("barlets-spotify.exe").is_file()),
                 ..Ui::default()
@@ -254,6 +253,9 @@ impl Host {
         })
     }
     fn start(&mut self) {
+        if self.ui.cfg.ai && !self.mode.demo {
+            self.tx.discover();
+        }
         self.sync_workers();
         self.reload();
         self.layout();
@@ -416,6 +418,7 @@ impl Host {
         self.popup_epoch = self.popup_epoch.wrapping_add(1);
         self.ui.scroll = 0;
         self.ui.device_page = 0;
+        self.ui.provider_page = 0;
         self.page = Some(page);
         if page == Page::Mixer {
             self.start_audio();
@@ -719,6 +722,11 @@ impl Host {
                     }
                     changed = true;
                 }
+                Update::Discovered(clients, commands) => {
+                    self.ui.clients = clients;
+                    self.ui.commands = commands;
+                    changed = true;
+                }
                 Update::Refreshed(ok) => {
                     self.ui.refreshing = false;
                     self.reload();
@@ -751,7 +759,10 @@ impl Host {
         let mut list = Vec::new();
         for (i, &(id, name)) in CLIENTS.iter().take(2).enumerate() {
             let run = if let Some(provider) = manual {
-                self.ui.clients.contains(&name) && (i == provider || provider == usize::MAX)
+                self.ui.commands[i]
+                    && self.ui.clients.contains(&name)
+                    && (i == provider
+                        || (provider == usize::MAX && self.ui.cfg.provider_visible(id)))
             } else {
                 due[i] == Some(0)
             };
@@ -838,6 +849,11 @@ impl Host {
             }
             Action::Clock => cfg.clock = !cfg.clock,
             Action::ShowProvider(i) => cfg.toggle_provider(CLIENTS[i].0),
+            Action::NextProviders => {
+                self.ui.provider_page = (self.ui.provider_page + 1) % self.ui.provider_pages();
+                self.fly.repaint();
+                return;
+            }
             Action::SelectPriority(v) => cfg.priority = v,
             Action::More => {
                 self.ui.group = self.ui.group.wrapping_add(1);
@@ -1073,7 +1089,7 @@ impl Host {
             }
             Action::Rescan => {
                 if !self.mode.isolated() {
-                    self.ui.clients = barlets::sources::detect();
+                    self.tx.discover();
                     if let Some(h) = &self.hardware {
                         h.refresh();
                     }
@@ -1101,6 +1117,9 @@ impl Host {
                 }
             }
             if old.ai != self.ui.cfg.ai {
+                if self.ui.cfg.ai && !self.mode.demo {
+                    self.tx.discover();
+                }
                 self.reload()
             }
             self.save();

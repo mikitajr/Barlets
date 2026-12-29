@@ -188,7 +188,8 @@ impl Ui {
         }
         p.bare(R(0, 0, x, 40), Action::Open(Page::Limits));
         let mut left = 0;
-        for i in self.visible_providers() {
+        let mut providers = self.visible_providers();
+        for i in providers.by_ref().take(MAX_BADGES) {
             let id = CLIENTS[i].0;
             let width = self.badge_width(i);
             let fresh = self.snapshot(i).is_some_and(|s| s.fresh(p.now));
@@ -233,6 +234,12 @@ impl Ui {
                 }
             }
             left += width;
+        }
+        let extra = providers.count();
+        if extra > 0 {
+            let r = R(left + 1, 9, OVERFLOW - 2, 22);
+            p.s.fill(r, 7, blend(t.bg, t.ink, 0.12));
+            p.s.center(r, &format!("+{extra}"), 12, 600, t.ink);
         }
     }
 }

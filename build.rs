@@ -1,4 +1,7 @@
+#[path = "src/providers.rs"]
+mod providers;
 fn main() {
+    println!("cargo:rerun-if-changed=src/providers.rs");
     generate_marks();
     println!("cargo:rerun-if-changed=barlets.manifest");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -20,14 +23,7 @@ fn generate_marks() {
     use resvg::{tiny_skia, usvg};
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut atlas = Vec::new();
-    for file in [
-        "openai",
-        "antigravity-color",
-        "claude-color",
-        "grok",
-        "deepseek-color",
-        "kimi-color",
-    ] {
+    for (_, _, file) in providers::CATALOG {
         let path = format!("assets/providers/{file}.svg");
         println!("cargo:rerun-if-changed={path}");
         let xml = std::fs::read_to_string(path).unwrap().replace("1em", "24");

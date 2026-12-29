@@ -27,6 +27,7 @@ pub enum Action {
     More,
     Refresh(usize),
     ShowProvider(usize),
+    NextProviders,
     SelectPriority(Priority),
     Control(Transport),
     Seek(u64),
@@ -109,7 +110,9 @@ pub struct Ui {
     pub probing: bool,
     pub data: Vec<Snapshot>,
     pub clients: Vec<&'static str>,
+    pub commands: [bool; 2],
     pub group: usize,
+    pub provider_page: usize,
     pub max_height: i32,
     pub max_width: i32,
     pub scroll: i32,
@@ -141,6 +144,8 @@ mod strip;
 use crate::canvas::{Color, blend};
 use crate::devices::Battery;
 use crate::quota::CLIENTS;
+const MAX_BADGES: usize = 4;
+const OVERFLOW: i32 = 36;
 
 fn caption(input: &str) -> &str {
     match input {
@@ -402,6 +407,7 @@ impl Ui {
                 ),
             ],
             clients: vec!["Codex", "Antigravity", "Claude Code"],
+            commands: [true; 2],
             ..Self::default()
         }
     }
@@ -415,6 +421,7 @@ impl Ui {
                 || !self.cfg.ai
                 || self.cfg.refresh_mins == 0
                 || !self.cfg.provider_visible(id)
+                || !self.commands[i]
                 || !self.clients.contains(&client)
             {
                 return None;
@@ -432,7 +439,7 @@ impl Ui {
     pub fn providers(&self) -> Vec<usize> {
         let mut ids = Vec::new();
         for (i, &(id, name)) in CLIENTS.iter().enumerate() {
-            if self.clients.contains(&name)
+            if (i < 6 && self.clients.contains(&name))
                 || (id == "kimi" && self.clients.contains(&"Kimi Code"))
                 || (id == "grok" && self.clients.contains(&"Grok Build"))
                 || self.data.iter().any(|s| s.provider == id)
@@ -441,6 +448,9 @@ impl Ui {
             }
         }
         ids
+    }
+    pub fn provider_pages(&self) -> usize {
+        self.providers().len().div_ceil(6).max(1)
     }
     fn snapshot(&self, i: usize) -> Option<&Snapshot> {
         self.data.iter().find(|s| s.provider == CLIENTS[i].0)
@@ -494,7 +504,18 @@ impl Ui {
         if !self.cfg.ai {
             return 0;
         }
-        self.visible_providers().map(|i| self.badge_width(i)).sum()
+        let mut providers = self.visible_providers();
+        let width: i32 = providers
+            .by_ref()
+            .take(MAX_BADGES)
+            .map(|i| self.badge_width(i))
+            .sum();
+        width
+            + if providers.next().is_some() {
+                OVERFLOW
+            } else {
+                0
+            }
     }
     pub fn spotify_track(&self) -> bool {
         self.track.can_select()
@@ -908,6 +929,44 @@ mod tests {
         ui.cfg.toggle_provider("claude");
         assert_eq!(ui.size(None).0, all);
     }
+
+    #[test]
+    fn editor_presence_alone_is_not_a_meter_and_all_imported_clients_fit() {
+        let mut ui = Ui {
+            clients: vec!["Zed", "Cursor", "GitHub Copilot"],
+            ..Default::default()
+        };
+        assert!(ui.providers().is_empty());
+        for &(name, _) in &CLIENTS {
+            ui.data.push(Snapshot {
+                provider: name.to_owned(),
+                captured: NOW,
+                rows: vec![Quota {
+                    label: "Неделя".into(),
+                    percent: Some(67.),
+                    reset: Some(NOW + 3500),
+                    amount: None,
+                }],
+            });
+        }
+        assert!(ui.providers().len() >= 15);
+        assert!(ui.ai_width() <= 380);
+        let mut seen = Vec::new();
+        for n in 0..ui.provider_pages() {
+            ui.provider_page = n;
+            let (_, hits) = render(&ui, Some(Page::Settings), 120);
+            assert!(hits.0.iter().any(|e| e.1 == Action::NextProviders));
+            for &(r, a) in &hits.0 {
+                if let Action::ShowProvider(i) = a {
+                    seen.push(i);
+                    assert!(r.1 + r.3 < 667);
+                }
+            }
+        }
+        assert_eq!(seen, (0..CLIENTS.len()).collect::<Vec<_>>());
+        let (_, targets) = render(&ui, Some(Page::Limits), 120);
+        assert!(targets.0.iter().any(|e| e.1 == Action::More));
+    }
     #[test]
     fn no_fake_clients_and_all_installed_aliases_have_matching_badges() {
         let mut ui = Ui::default();
@@ -1155,6 +1214,9 @@ mod tests {
         ui.cfg.refresh_mins = 0;
         assert_eq!(ui.refresh_delays(NOW, [0; 2]), [None, None]);
         ui.cfg.refresh_mins = 10;
+        ui.commands = [false; 2];
+        assert_eq!(ui.refresh_delays(NOW, [0; 2]), [None, None]);
+        ui.commands = [true; 2];
         ui.clients.clear();
         assert_eq!(ui.refresh_delays(NOW, [0; 2]), [None, None]);
     }
