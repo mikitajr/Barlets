@@ -95,9 +95,17 @@ impl Ui {
             })
     }
     fn equipment(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
-        Peripheral::ALL
+        self.cfg
+            .profiles
+            .order()
             .into_iter()
-            .map(|d| (Some(d), self.devices.0[d as usize], d.label()))
+            .map(|d| {
+                (
+                    Some(d),
+                    self.devices.0[d as usize],
+                    self.cfg.profiles.label(d),
+                )
+            })
             .chain(self.extra())
     }
     pub(super) fn devices_visible(
@@ -126,7 +134,12 @@ impl Ui {
         let w = unit(self.cfg.style, density);
         for (i, (device, d, _)) in self.devices_visible().enumerate() {
             let rect = R(x + w * i as i32, 0, w, 40);
-            let ink = charge_color(p.t, d, self.cfg.low_level, self.light_bar);
+            let ink = charge_color(
+                p.t,
+                d,
+                self.cfg.profiles.threshold(device, self.cfg.low_level),
+                self.light_bar,
+            );
             p.device_tile(rect, device, d, self.cfg.style, density, ink);
         }
     }
@@ -161,7 +174,12 @@ impl Ui {
             let on =
                 device.is_none_or(|dev| self.cfg.enabled_devices[dev as usize]) && self.cfg.battery;
             let (value, pct, fresh) = level(d);
-            let color = charge_color(t, d, self.cfg.low_level, self.cfg.light);
+            let color = charge_color(
+                t,
+                d,
+                self.cfg.profiles.threshold(device, self.cfg.low_level),
+                self.cfg.light,
+            );
             let ink = if on && (fresh || d.sample.connection == Connection::Usb) {
                 t.ink
             } else {

@@ -5,19 +5,24 @@ use super::{Connection, Peripheral, Sample, bluetooth::Accessory};
 #[derive(Default)]
 pub struct LowCharge {
     held: [bool; 4],
+    previous: [u8; 4],
 }
 
 impl LowCharge {
     pub fn observe(
         &mut self,
-        threshold: u8,
+        thresholds: [u8; 4],
         samples: &[Sample; 3],
         others: &[Accessory],
     ) -> Option<String> {
         use std::fmt::Write;
         let mut message = String::new();
-        let threshold = threshold.min(100);
         let mut check = |i: usize, label: &str, pct: u8, approx: bool, charging: bool| {
+            let threshold = thresholds[i].min(100);
+            if self.previous[i] != threshold {
+                self.held[i] = false;
+                self.previous[i] = threshold;
+            }
             if pct > 100 {
                 return;
             }
@@ -68,9 +73,24 @@ mod tests {
         }
     }
     #[test]
+    fn a_personal_threshold_only_affects_the_chosen_physical_device() {
+        let mut a = LowCharge::default();
+        let samples = [low(19), Sample::default(), low(23)];
+        assert_eq!(
+            a.observe([10, 20, 30, 20], &samples, &[]).as_deref(),
+            Some("HyperX Cloud Core Wireless · 23%")
+        );
+        // Raising the mouse threshold must not unlock an unrelated notification.
+        assert_eq!(
+            a.observe([20, 20, 30, 20], &samples, &[]).as_deref(),
+            Some("Беспроводная мышь · 19%")
+        );
+        assert!(a.observe([20, 20, 30, 20], &samples, &[]).is_none());
+    }
+    #[test]
     fn one_alert_with_hysteresis_even_after_disconnect_and_restore() {
         let mut a = LowCharge::default();
-        let mut read = |s| a.observe(20, &[s, Sample::default(), Sample::default()], &[]);
+        let mut read = |s| a.observe([20; 4], &[s, Sample::default(), Sample::default()], &[]);
         assert!(read(low(55)).is_none());
         assert_eq!(read(low(20)).as_deref(), Some("Беспроводная мышь · 20%"));
         for s in [
@@ -97,7 +117,7 @@ mod tests {
         let mut charging = low(9);
         charging.battery.as_mut().unwrap().charging = true;
         assert!(
-            a.observe(20, &[cable, charging, Sample::default()], &[])
+            a.observe([20; 4], &[cable, charging, Sample::default()], &[])
                 .is_none()
         );
         let bt = Accessory {
@@ -109,11 +129,13 @@ mod tests {
             ..low(15)
         };
         let devices = [low(7), cable, headset];
-        let msg = a.observe(20, &devices, std::slice::from_ref(&bt)).unwrap();
+        let msg = a
+            .observe([20; 4], &devices, std::slice::from_ref(&bt))
+            .unwrap();
         assert_eq!(
             msg,
             "Беспроводная мышь · 7%\nHyperX Cloud Core Wireless · ≈15%\nBluetooth · 13%"
         );
-        assert!(a.observe(20, &devices, &[bt]).is_none());
+        assert!(a.observe([20; 4], &devices, &[bt]).is_none());
     }
 }

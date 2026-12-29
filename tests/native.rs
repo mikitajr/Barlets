@@ -142,6 +142,33 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
         assert!(visible() && height() == scale(536));
     };
     use barlets::view::Section;
+    tab(Section::Devices);
+    // Edit only the isolated draft, cancel with Escape, then reopen and commit via Enter.
+    click(fly, 610, 219);
+    sleep(Duration::from_millis(100));
+    for v in "Временное".encode_utf16() {
+        send(fly, WM_CHAR, v as usize, 0);
+    }
+    send(fly, WM_KEYDOWN, 27, 0);
+    sleep(Duration::from_millis(100));
+    assert!(visible() && height() == scale(536));
+    click(fly, 610, 219);
+    sleep(Duration::from_millis(100));
+    click(fly, 447, 372);
+    click(fly, 652, 418);
+    click(fly, 325, 322);
+    for v in "Гарнитура".encode_utf16() {
+        send(fly, WM_CHAR, v as usize, 0);
+    }
+    send(fly, WM_KEYDOWN, 13, 0);
+    sleep(Duration::from_millis(120));
+    // With the headset now first, switching off its row leaves one wireless mouse.
+    let battery_width = || rect(battery).right - rect(battery).left;
+    assert_eq!(battery_width(), scale(84));
+    click(fly, 664, 139);
+    wait(|| battery_width() == scale(42));
+    click(fly, 664, 139);
+    wait(|| battery_width() == scale(84));
     tab(Section::Player);
     // The local editor must cancel on Escape without closing the panel or invoking Spotify.
     click(fly, 590, 477);

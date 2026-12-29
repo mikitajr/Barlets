@@ -2,16 +2,14 @@
 //! The client ID is public. Refresh and access credentials stay inside the OAuth helper.
 use super::*;
 use barlets::shortcut::Chord;
+use native::clipboard::paste;
 use std::path::Path;
 use windows_sys::Win32::{
-    System::{
-        DataExchange::*,
-        Memory::*,
-        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
+    System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     },
     UI::Shell::ShellExecuteW,
 };
-const CF_UNICODETEXT: u32 = 13;
 const CALLBACK: &str = "http://127.0.0.1:8000/callback";
 const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
 pub fn public_id(value: &str) -> bool {
@@ -37,23 +35,6 @@ pub fn dashboard(hwnd: HWND) -> bool {
             > 32
     }
 }
-struct Clipboard;
-impl Clipboard {
-    fn open(owner: HWND) -> Option<Self> {
-        if unsafe { OpenClipboard(owner) } != 0 {
-            Some(Self)
-        } else {
-            None
-        }
-    }
-}
-impl Drop for Clipboard {
-    fn drop(&mut self) {
-        unsafe {
-            CloseClipboard();
-        }
-    }
-}
 pub fn client_id(hwnd: HWND) -> Option<String> {
     if let Some(id) = built_in() {
         return Some(id.to_owned());
@@ -61,55 +42,8 @@ pub fn client_id(hwnd: HWND) -> Option<String> {
     let id = paste(hwnd, 40)?;
     public_id(id.trim()).then(|| id.trim().to_owned())
 }
-fn paste(hwnd: HWND, bound: usize) -> Option<String> {
-    // Read a bounded UTF-16 field only on an explicit paste button.
-    let _clipboard = Clipboard::open(hwnd)?;
-    unsafe {
-        let handle = GetClipboardData(CF_UNICODETEXT);
-        if handle.is_null() {
-            return None;
-        }
-        let length = (GlobalSize(handle) / 2).min(bound);
-        if length < 2 {
-            return None;
-        }
-        let p = GlobalLock(handle).cast::<u16>();
-        if p.is_null() {
-            return None;
-        }
-        let slice = std::slice::from_raw_parts(p, length);
-        let id = slice
-            .iter()
-            .position(|&w| w == 0)
-            .and_then(|n| String::from_utf16(&slice[..n]).ok());
-        GlobalUnlock(handle);
-        id
-    }
-}
 pub fn copy_callback(hwnd: HWND) -> bool {
-    let Some(_clipboard) = Clipboard::open(hwnd) else {
-        return false;
-    };
-    let text = wide(CALLBACK);
-    // Windows takes ownership only after successful SetClipboardData.
-    unsafe {
-        let mem = GlobalAlloc(GMEM_MOVEABLE, text.len() * 2);
-        if mem.is_null() {
-            return false;
-        }
-        let p = GlobalLock(mem).cast::<u16>();
-        if p.is_null() {
-            GlobalFree(mem);
-            return false;
-        }
-        std::ptr::copy_nonoverlapping(text.as_ptr(), p, text.len());
-        GlobalUnlock(mem);
-        if EmptyClipboard() == 0 || SetClipboardData(CF_UNICODETEXT, mem).is_null() {
-            GlobalFree(mem);
-            return false;
-        }
-        true
-    }
+    native::clipboard::copy(hwnd, CALLBACK)
 }
 fn spotify_path(path: &Path) -> bool {
     let Some(local) = std::env::var_os("APPDATA") else {

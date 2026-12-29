@@ -31,10 +31,15 @@ impl Ui {
             let style = self.cfg.style;
             let density = self.cfg.density[2];
             let unit = equipment::unit(style, density);
-            for (i, (_, d, _)) in self.devices_visible().enumerate() {
+            for (i, (device, d, _)) in self.devices_visible().enumerate() {
                 let Some(b) = d.sample.battery else { continue };
                 let left = unit * i as i32;
-                let color = equipment::charge_color(t, d, self.cfg.low_level, self.light_bar);
+                let color = equipment::charge_color(
+                    t,
+                    d,
+                    self.cfg.profiles.threshold(device, self.cfg.low_level),
+                    self.light_bar,
+                );
                 let offset = (i * 17 + 8) as u8;
                 if style == BatteryStyle::Number {
                     let right = match density {

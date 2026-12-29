@@ -366,7 +366,11 @@ fn transfer(
     }
     Ok(bytes as usize)
 }
+mod alias;
 pub mod bluetooth;
+mod profiles;
+pub use alias::NameEdit;
+pub use profiles::{DeviceDraft, Profiles};
 mod low;
 pub use low::LowCharge;
 mod history;

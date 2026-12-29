@@ -22,6 +22,8 @@ pub struct Settings {
     pub bluetooth: bool,
     pub style: BatteryStyle,
     pub enabled_devices: [bool; 3],
+    #[serde(default, deserialize_with = "crate::devices::Profiles::read")]
+    pub profiles: crate::devices::Profiles,
     pub show_offline: bool,
     pub low_level: u8,
     pub low_notice: bool,
@@ -81,6 +83,7 @@ impl Default for Settings {
             bluetooth: false,
             style: BatteryStyle::Under,
             enabled_devices: [true; 3],
+            profiles: Default::default(),
             show_offline: true,
             low_level: 20,
             low_notice: false,

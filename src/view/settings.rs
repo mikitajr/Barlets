@@ -321,7 +321,16 @@ impl Ui {
         let (title, _, page) = self.section.info();
         let close = R(w - pad - 24, offset + 20, 32, 32);
         p.s.left(
-            R(b.x, offset + 16, b.w - 144, 40),
+            R(
+                b.x,
+                offset + 16,
+                b.w - if self.section == Section::Devices {
+                    184
+                } else {
+                    144
+                },
+                40,
+            ),
             title,
             if w < 500 { 19 } else { 22 },
             700,
@@ -333,6 +342,14 @@ impl Ui {
                 Page::Speed => ("Замер", 87),
                 _ => ("Открыть", 103),
             };
+            if page == Page::Battery && self.cfg.battery {
+                let r = R(close.0 - ww - 52, offset + 20, 32, 32);
+                if self.probing {
+                    p.s.mark(r.inset(7), Mark::Clock, t.dim);
+                } else {
+                    p.head_icon(r, Action::ReadDevices, Mark::Refresh, 18);
+                }
+            }
             p.link(
                 R(close.0 - ww - 12, offset + 20, ww, 32),
                 Action::Open(page),
@@ -529,67 +546,205 @@ impl Ui {
         };
         p.link(b.end(460, 166), Action::Spotify, mode, Mark::Right);
     }
+    fn profile_controls(&self, p: &mut Paint, b: Body, draft: &crate::devices::DeviceDraft) {
+        let t = p.t;
+        let y = b.y + 305;
+        let reset = if b.w < 360 { 87 } else { 113 };
+        let r = R(b.x, y, b.w - reset - 10, 38);
+        let focus = draft.typing || p.hover == Some(Action::Rename);
+        p.target(r, Action::Rename);
+        p.s.fill(
+            r,
+            19,
+            if focus {
+                blend(t.ink, t.bg, 0.42)
+            } else {
+                t.edge
+            },
+        );
+        p.s.fill(r.inset(1), 18, t.surface);
+        p.s.mark(R(b.x + 12, y + 11, 16, 16), Mark::Edit, t.dim);
+        let field = R(b.x + 36, y, r.2 - 47, 38);
+        let text = draft.name.text();
+        let size = b.text();
+        let mut shown = text;
+        if draft.typing && !draft.name.selected() {
+            while !shown.is_empty() && p.s.text_width(shown, size, 500) > field.2 - 5 {
+                shown = &shown[shown.chars().next().unwrap().len_utf8()..];
+            }
+        }
+        let length = p.s.text_width(shown, size, 500).min(field.2 - 4);
+        if draft.typing && draft.name.selected() {
+            p.s.fill(R(field.0 - 2, y + 7, length + 5, 24), 5, t.accent);
+        }
+        if draft.typing && !draft.name.selected() {
+            p.s.fill(R(field.0 + length + 1, y + 10, 1, 18), 0, t.ink);
+        }
+        if shown.is_empty() {
+            p.s.left(
+                R(field.0 + 5, y, field.2 - 5, 38),
+                draft.device.label(),
+                size,
+                500,
+                t.dim,
+            );
+        } else {
+            p.s.left(
+                field,
+                shown,
+                size,
+                500,
+                if draft.typing && draft.name.selected() {
+                    t.contrast
+                } else {
+                    t.ink
+                },
+            );
+        }
+        p.text_button(
+            b.end(306, reset),
+            Action::DefaultName,
+            if b.w < 360 {
+                "Сброс"
+            } else {
+                "Сбросить имя"
+            },
+        );
+        p.row(
+            b,
+            353,
+            "Позиция",
+            &[
+                ("1", Action::Rank(0)),
+                ("2", Action::Rank(1)),
+                ("3", Action::Rank(2)),
+            ],
+            Action::Rank(draft.rank),
+        );
+        p.row(
+            b,
+            399,
+            "Низкий заряд",
+            &[
+                (
+                    if b.w >= 360 { "Общий" } else { "Общ." },
+                    Action::DeviceLow(None),
+                ),
+                ("10%", Action::DeviceLow(Some(10))),
+                ("20%", Action::DeviceLow(Some(20))),
+                ("30%", Action::DeviceLow(Some(30))),
+            ],
+            Action::DeviceLow(draft.low),
+        );
+        let y = 456;
+        if b.w >= 380 {
+            p.s.left(
+                R(b.x, b.y + y, b.w - 208, 36),
+                &format!("Общий порог · {}%", self.cfg.low_level),
+                12,
+                500,
+                t.dim,
+            );
+        }
+        let apply = b.end(y, 105);
+        p.text_button(
+            R(apply.0 - 99, apply.1, 89, 36),
+            Action::CancelDevice,
+            "Отмена",
+        );
+        p.button(
+            apply,
+            Action::ApplyDevice,
+            if p.hover == Some(Action::ApplyDevice) {
+                blend(t.accent, t.bg, 0.15)
+            } else {
+                t.accent
+            },
+            18,
+        );
+        p.s.center(apply, "Готово", 14, 650, t.contrast);
+    }
     fn device_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
         let c = &self.cfg;
         p.check(b, 80, "Показывать на панели", Action::Battery, c.battery);
-        for device in Peripheral::ALL {
+        for (rank, device) in c.profiles.order().into_iter().enumerate() {
             let i = device as usize;
-            let yy = 123 + i as i32 * 39;
-            let row = b.row(yy);
+            let row = b.row(123 + rank as i32 * 39);
             let d = self.devices.0[i];
             let enabled = c.enabled_devices[i];
             let ink = if enabled { t.ink } else { t.dim };
             let (value, _, live) = equipment::level(d);
             let color = if enabled && live {
-                equipment::charge_color(t, d, c.low_level, c.light)
+                equipment::charge_color(
+                    t,
+                    d,
+                    c.profiles.threshold(Some(device), c.low_level),
+                    c.light,
+                )
             } else {
                 t.dim
             };
-            p.s.peripheral(R(b.x, row.1 + 8, 20, 20), device, ink);
+            let edit = Action::EditDevice(device);
+            let active = self
+                .device_draft
+                .as_ref()
+                .is_some_and(|item| item.device == device);
+            let editable = R(b.x - 6, row.1, b.w - 43, 36);
+            p.target(editable, edit);
+            if active || p.hover == Some(edit) {
+                p.s.fill(
+                    editable,
+                    18,
+                    if active {
+                        blend(t.surface, t.ink, 0.08)
+                    } else {
+                        t.surface
+                    },
+                );
+            }
+            p.s.peripheral(R(b.x + 3, row.1 + 8, 20, 20), device, ink);
             p.s.left(
-                R(b.x + 31, row.1, b.w - 151, 36),
-                device.label(),
+                R(b.x + 33, row.1, b.w - 187, 36),
+                c.profiles.label(device),
                 b.text(),
                 500,
                 ink,
             );
             p.s.right(
-                R(b.x + b.w - 115, row.1, 62, 36),
+                R(b.x + b.w - 151, row.1, 58, 36),
                 if enabled { &value } else { "Выкл" },
                 13,
                 600,
                 color,
             );
-            p.switch(row, Action::Device(device), enabled);
+            p.s.mark(
+                R(b.x + b.w - 77, row.1 + 10, 16, 16),
+                if active { Mark::Up } else { Mark::Edit },
+                if active || p.hover == Some(edit) {
+                    t.ink
+                } else {
+                    t.dim
+                },
+            );
+            p.switch(
+                b.end(123 + rank as i32 * 39, 42),
+                Action::Device(device),
+                enabled,
+            );
         }
-        p.s.left(
-            R(b.x, b.y + 243, 150, 36),
-            "Bluetooth",
-            b.text(),
-            500,
-            t.ink,
+        p.check(
+            b,
+            243,
+            "Устройства Bluetooth",
+            Action::Bluetooth,
+            c.bluetooth,
         );
-        let r = b.end(243, 36);
-        p.switch(r, Action::Bluetooth, c.bluetooth);
-        if c.battery && !self.probing {
-            let r = b.end(243, 178);
-            p.link(
-                R(r.0, r.1, 124, 36),
-                Action::ReadDevices,
-                "Обновить",
-                Mark::Refresh,
-            );
-        } else if self.probing {
-            p.s.right(
-                R(b.x + b.w - 184, b.y + 243, 130, 36),
-                "Обновление…",
-                13,
-                500,
-                t.dim,
-            );
-        }
         p.rule(b.x, b.y + 292, b.w);
+        if let Some(draft) = &self.device_draft {
+            self.profile_controls(p, b, draft);
+            return;
+        }
         p.choices(
             b.row(305),
             &equipment::STYLES.map(|(style, label)| (label, Action::Style(style))),

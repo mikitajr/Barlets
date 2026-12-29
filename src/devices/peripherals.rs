@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 const KEY_WIRE: Id = Id(0x320f, 0x5055);
 const KEY_RADIO: Id = Id(0x320f, 0x5088);
 const HYPERX: Id = Id(0x0951, 0x173f);
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(usize)]
 pub enum Peripheral {
     Mouse,

@@ -63,6 +63,13 @@ pub enum Action {
     Light(bool),
     Battery,
     Device(Peripheral),
+    EditDevice(Peripheral),
+    Rename,
+    DefaultName,
+    Rank(usize),
+    DeviceLow(Option<u8>),
+    ApplyDevice,
+    CancelDevice,
     Offline,
     Low(u8),
     LowNotice,
@@ -111,6 +118,7 @@ pub struct Ui {
     pub preview_time: Option<i64>,
     pub reduced: bool,
     pub devices: DeviceBook,
+    pub device_draft: Option<crate::devices::DeviceDraft>,
     pub accessories: Vec<crate::devices::bluetooth::Accessory>,
     pub device_page: usize,
     pub probing: bool,
@@ -1280,6 +1288,61 @@ mod tests {
         );
     }
     #[test]
+    fn changing_device_order_keeps_wired_devices_off_the_taskbar() {
+        let mut ui = Ui::demo(NOW);
+        let mut draft = ui.cfg.profiles.edit(Peripheral::Headset);
+        draft.rank = 0;
+        draft.name.replace("Гарнитура");
+        draft.low = Some(30);
+        ui.cfg.profiles.apply(draft);
+        let visible = ui
+            .devices_visible()
+            .map(|(d, _, label)| (d.unwrap(), label))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible,
+            vec![
+                (Peripheral::Headset, "Гарнитура"),
+                (Peripheral::Mouse, Peripheral::Mouse.label())
+            ]
+        );
+        ui.cfg.enabled_devices[Peripheral::Mouse as usize] = false;
+        assert_eq!(ui.devices_visible().count(), 1);
+    }
+    #[test]
+    fn editor_actions_are_disjoint_at_all_supported_widths() {
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Devices;
+        ui.device_draft = Some(ui.cfg.profiles.edit(Peripheral::Headset));
+        for w in [404, 450, 620, 624, 706] {
+            ui.max_width = w;
+            let (_, targets) = render(&ui, Some(Page::Settings), 144);
+            for a in [
+                Action::Rename,
+                Action::Rank(2),
+                Action::DeviceLow(None),
+                Action::DeviceLow(Some(30)),
+                Action::ApplyDevice,
+                Action::CancelDevice,
+            ] {
+                assert!(targets.0.iter().any(|e| e.1 == a), "missing {a:?}");
+            }
+            for (i, &(r, a)) in targets.0.iter().enumerate() {
+                assert!(r.0 >= 0 && r.0 + r.2 <= w, "{r:?} {w}");
+                assert_eq!(targets.hit(r.0 + r.2 / 2, r.1 + r.3 / 2), Some(a));
+                for &(s, b) in &targets.0[..i] {
+                    assert!(
+                        r.0 + r.2 <= s.0
+                            || s.0 + s.2 <= r.0
+                            || r.1 + r.3 <= s.1
+                            || s.1 + s.3 <= r.1,
+                        "{r:?} {a:?} overlaps {s:?} {b:?}"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
     fn sidebar_shows_one_section_at_a_time_and_keeps_each_control_reachable() {
         let mut ui = Ui::demo(NOW);
         ui.clients.extend(["Grok Build", "Kimi Code", "DeepSeek"]);
@@ -1333,6 +1396,7 @@ mod tests {
             Action::ShowProvider(2),
             Action::NextProviders,
             Action::Device(Peripheral::Keyboard),
+            Action::EditDevice(Peripheral::Keyboard),
             Action::LowNotice,
             Action::Style(BatteryStyle::Under),
             Action::Style(BatteryStyle::Cells),
@@ -1680,6 +1744,8 @@ mod tests {
                     ("settings", Some(Page::Settings)),
                     ("settings-player", Some(Page::Settings)),
                     ("settings-devices", Some(Page::Settings)),
+                    ("settings-edit", Some(Page::Settings)),
+                    ("settings-edit-narrow", Some(Page::Settings)),
                     ("settings-limits", Some(Page::Settings)),
                     ("settings-sound", Some(Page::Settings)),
                     ("settings-network", Some(Page::Settings)),
@@ -1697,6 +1763,17 @@ mod tests {
                     ui.section = match name {
                         "settings-player" => Section::Player,
                         "settings-devices" => Section::Devices,
+                        "settings-edit" | "settings-edit-narrow" => {
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            let mut draft = ui.cfg.profiles.edit(Peripheral::Headset);
+                            draft.name.replace("Наушники");
+                            draft.rank = 0;
+                            draft.low = Some(30);
+                            ui.device_draft = Some(draft);
+                            Section::Devices
+                        }
                         "settings-limits" => Section::Limits,
                         "settings-sound" => Section::Sound,
                         "settings-network" => Section::Network,

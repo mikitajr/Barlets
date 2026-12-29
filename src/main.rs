@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 //! UI thread, window events, visibility and scheduling.
 mod audio_control;
+mod device_edit;
 mod drag;
 mod motion;
 use motion::{T_EXPOSURE, VISIBILITY};
@@ -433,6 +434,7 @@ impl Host {
         );
     }
     fn open(&mut self, page: Page) {
+        self.ui.device_draft = None;
         self.ui.recording_shortcut = false;
         self.cancel_scrub();
         self.down = None;
@@ -479,6 +481,7 @@ impl Host {
         self.close();
     }
     fn close(&mut self) {
+        self.ui.device_draft = None;
         self.ui.recording_shortcut = false;
         self.cancel_scrub();
         unsafe {
@@ -599,9 +602,11 @@ impl Host {
                     if !self.mode.isolated()
                         && self.ui.cfg.low_notice
                         && let Some(tray) = &self.tray
-                        && let Some(msg) =
-                            self.low_charge
-                                .observe(self.ui.cfg.low_level, &samples, &accessories)
+                        && let Some(msg) = self.low_charge.observe(
+                            self.ui.cfg.profiles.thresholds(self.ui.cfg.low_level),
+                            &samples,
+                            &accessories,
+                        )
                     {
                         tray.low_notice(&msg);
                     }
@@ -820,6 +825,7 @@ impl Host {
                 if self.page != Some(Page::Settings) {
                     return;
                 }
+                self.ui.device_draft = None;
                 self.ui.section = section;
                 self.ui.scroll = 0;
                 self.ui.status.clear();
@@ -1095,6 +1101,22 @@ impl Host {
                 self.fly.repaint();
                 return;
             }
+            Action::EditDevice(_)
+            | Action::Rename
+            | Action::DefaultName
+            | Action::Rank(_)
+            | Action::DeviceLow(_)
+            | Action::CancelDevice => {
+                self.profile_control(a);
+                return;
+            }
+            Action::ApplyDevice => {
+                let Some(draft) = self.ui.device_draft.take() else {
+                    return;
+                };
+                self.fly.focus = Some(Action::EditDevice(draft.device));
+                cfg.profiles.apply(draft);
+            }
             Action::Device(device) => {
                 let v = &mut cfg.enabled_devices[device as usize];
                 *v = !*v;
@@ -1155,7 +1177,7 @@ impl Host {
             if old.microphone != self.ui.cfg.microphone || old.tray_only != self.ui.cfg.tray_only {
                 self.sync_audio();
             }
-            if !self.ui.cfg.low_notice || old.low_level != self.ui.cfg.low_level {
+            if !self.ui.cfg.low_notice {
                 self.low_charge = Default::default();
             }
             if old.media != self.ui.cfg.media
@@ -1459,7 +1481,14 @@ impl Host {
                 }
                 if action.is_some() {
                     unsafe {
-                        SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                        SetCursor(LoadCursorW(
+                            null_mut(),
+                            if action == Some(Action::Rename) {
+                                IDC_IBEAM
+                            } else {
+                                IDC_HAND
+                            },
+                        ));
                     }
                 }
             }
@@ -1477,6 +1506,8 @@ impl Host {
                 }
                 return Some(0);
             }
+            WM_CHAR if card && self.ui.device_draft.is_some() => self.profile_char(w as u16),
+            WM_KEYDOWN if card && self.profile_key(w as u16) => {}
             WM_KEYDOWN if card => self.keyboard(w as u32),
             WM_ACTIVATE | WM_ACTIVATEAPP | WM_KILLFOCUS
                 if card

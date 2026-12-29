@@ -1,4 +1,5 @@
 //! Native resources live on the window thread and are never passed to data providers.
+pub mod clipboard;
 use barlets::{
     canvas::{Surface, dip, px},
     model::anchor,
