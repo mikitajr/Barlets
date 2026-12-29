@@ -36,6 +36,7 @@ fn find(name: &str, child: &Child) -> HWND {
                 || name.ends_with("Battery")
                 || name.ends_with("Speed")
                 || name.ends_with("Mixer")
+                || name.ends_with("Microphone")
             {
                 let shell = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
                 FindWindowExW(shell, std::ptr::null_mut(), wide(name).as_ptr(), null())
@@ -134,25 +135,34 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     click(fly, 204, 20);
     click(fly, 204, 20);
     click(fly, 334, 22);
-    wait(|| visible() && height() == scale(889));
+    wait(|| visible() && height() == scale(536));
+    let tab = |section: barlets::view::Section| {
+        click(fly, 100, 98 + 47 * section as i32);
+        sleep(Duration::from_millis(125));
+        assert!(visible() && height() == scale(536));
+    };
+    use barlets::view::Section;
+    tab(Section::Player);
     // The local editor must cancel on Escape without closing the panel or invoking Spotify.
-    click(fly, 290, 381);
+    click(fly, 590, 477);
     wait(|| visible() && height() == scale(492));
     click(fly, 178, 109);
     send(fly, WM_KEYDOWN, 27, 0);
     sleep(Duration::from_millis(100));
     assert!(visible() && height() == scale(492));
     click(fly, 24, 25);
-    wait(|| visible() && height() == scale(889));
+    wait(|| visible() && height() == scale(536));
+    tab(Section::Limits);
     let width = || rect(strip).right - rect(strip).left;
     let original = width();
-    click(fly, 305, 592);
+    click(fly, 655, 486);
     wait(|| width() == scale(140));
-    click(fly, 305, 592);
+    click(fly, 655, 486);
     wait(|| width() == original);
     let fixed = rect(fly).left;
-    click(fly, 292, 482);
-    click(fly, 155, 175);
+    click(fly, 540, 141);
+    tab(Section::General);
+    click(fly, 408, 135);
     sleep(Duration::from_millis(100));
     assert_eq!(rect(fly).left, fixed);
     send(fly, WM_KEYDOWN, 27, 0);
@@ -169,24 +179,34 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     send(fly, WM_MOUSEMOVE, 1, at(234));
     send(fly, WM_LBUTTONUP, 0, at(193));
     send(fly, WM_KEYDOWN, 37, 0);
-    click(fly, 288, 28);
-    wait(|| height() == scale(889));
-    click(fly, 350, 447);
+    click(fly, 300, 26);
+    wait(|| height() == scale(536));
+    tab(Section::Limits);
+    click(fly, 658, 97);
     wait(|| unsafe { IsWindowVisible(strip) == 0 });
-    click(fly, 350, 447);
+    click(fly, 658, 97);
     wait(|| unsafe { IsWindowVisible(strip) != 0 });
-    // Both optional strips use the same Explorer child-window path. The synthetic
+    // All optional strips use the same Explorer child-window path. The synthetic
     // audio controls do not touch the user's output, mic or application sessions.
-    click(fly, 350, 729);
-    click(fly, 735, 729);
+    tab(Section::Network);
+    click(fly, 660, 100);
+    tab(Section::Sound);
+    click(fly, 662, 103);
+    click(fly, 662, 395);
     let speed = find("Barlets.Smoke.v1.Speed", &owned.0);
     let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
-    for hwnd in [speed, mixer] {
+    let mic = find("Barlets.Smoke.v1.Microphone", &owned.0);
+    for hwnd in [speed, mixer, mic] {
         wait(|| unsafe { IsWindowVisible(hwnd) != 0 });
         assert_eq!(unsafe { GetAncestor(hwnd, GA_PARENT) }, shell);
     }
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
+    // Mute twice in the demo. These changes do not leave the synthetic snapshot.
+    click(mic, 16, 19);
+    click(mic, 16, 19);
+    sleep(Duration::from_millis(120));
+    assert!(!visible());
     click(speed, 17, 20);
     wait(|| visible() && height() == scale(451));
     send(fly, WM_KEYDOWN, 27, 0);
@@ -200,8 +220,8 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     send(fly, WM_KEYDOWN, 39, 0);
     click(fly, 37, 226);
     click(fly, 292, 22);
-    wait(|| visible() && height() == scale(889));
-    click(fly, 680, 27);
+    wait(|| visible() && height() == scale(536));
+    click(fly, 127, 446);
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
     // Explorer and other non-activating surfaces can take application activation even

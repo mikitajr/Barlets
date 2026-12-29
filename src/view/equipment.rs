@@ -134,7 +134,7 @@ impl Ui {
         let t = p.t;
         p.header("Устройства");
         if self.probing {
-            p.s.mark(R(W - 97, 16, 18, 18), Mark::Pending, t.dim)
+            p.s.mark(R(W - 97, 16, 18, 18), Mark::Clock, t.dim)
         } else if self.cfg.battery {
             p.head_icon(
                 R(W - 104, 9, 32, 32),
@@ -198,7 +198,11 @@ impl Ui {
                 );
             }
         }
-        p.styles(R(15, 280, 326, 50), self.cfg.style);
+        p.choices(
+            R(14, 286, 328, 38),
+            &STYLES.map(|(style, label)| (label, Action::Style(style))),
+            Some(Action::Style(self.cfg.style)),
+        );
         if self.cfg.bluetooth && self.cfg.battery {
             let n = self.extra().count();
             let text = if self.probing {
@@ -363,59 +367,6 @@ impl Paint<'_> {
                     self.meter(R(x + 5, y + 29, w - 10, 3), v, color, false);
                 }
             }
-        }
-    }
-    pub(super) fn styles(&mut self, r: R, active: BatteryStyle) {
-        let t = self.t;
-        let R(x, y, w, h) = r;
-        for (i, (style, label)) in STYLES.into_iter().enumerate() {
-            let left = x + (w + 4) * i as i32 / 5;
-            let cell = R(left, y, x + (w + 4) * (i + 1) as i32 / 5 - left - 4, h);
-            let center = left + cell.2 / 2;
-            let on = active == style;
-            let ink = if on { t.accent } else { t.muted };
-            self.button(
-                cell,
-                Action::Style(style),
-                if on {
-                    blend(t.surface, t.accent, 0.13)
-                } else {
-                    t.surface
-                },
-                8,
-            );
-            match style {
-                BatteryStyle::Cells | BatteryStyle::Under => {
-                    self.s
-                        .peripheral(R(center - 7, y + 6, 14, 14), Peripheral::Mouse, ink);
-                    self.meter(
-                        R(center - 12, y + 23, 24, 3),
-                        67,
-                        ink,
-                        style == BatteryStyle::Cells,
-                    );
-                }
-                BatteryStyle::Ring => {
-                    self.s
-                        .peripheral(R(center - 6, y + 10, 12, 12), Peripheral::Mouse, ink);
-                    self.s
-                        .ring(R(center - 10, y + 6, 20, 20), 2, 0.67, t.surface, ink);
-                }
-                _ => {
-                    self.s
-                        .center(R(left, y + 4, cell.2, 21), "67%", 12, 600, ink);
-                    if style == BatteryStyle::Bar {
-                        self.meter(R(center - 15, y + 23, 30, 3), 67, ink, false);
-                    }
-                }
-            }
-            self.s.center(
-                R(left, y + h - 22, cell.2, 18),
-                label,
-                12,
-                600,
-                if on { t.ink } else { t.muted },
-            );
         }
     }
 }

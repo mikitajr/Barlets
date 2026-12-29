@@ -170,11 +170,12 @@ fn scenario(mode: &str) -> bool {
             | "media"
             | "settings"
             | "ambient"
+            | "microphone"
             | "mixer"
     )
 }
 fn main() -> Result<()> {
-    const HELP: &str = "Usage: measure idle|live|ambient|animation|static|limits|media|settings|mixer SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
+    const HELP: &str = "Usage: measure idle|live|ambient|animation|static|limits|media|settings|mixer|microphone SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
     let mut args = env::args().skip(1).peekable();
     if matches!(
         args.peek().map(String::as_str),

@@ -4,31 +4,29 @@ use crate::{mixer::Channel, model::Accent};
 const TOP: i32 = 200;
 const ROW: i32 = 54;
 const FOOTER: i32 = 42;
-pub(super) fn sliders(p: &mut Paint, r: R, color: Color) {
-    let R(x, y, w, h) = r;
-    let yy = y + h / 2;
-    let d = h / 3;
-    let b = w / 4;
-    for (i, k) in [0, -1, 1].into_iter().enumerate() {
-        let y = yy + (i as i32 - 1) * d;
-        let x1 = x + w / 2 + k * b;
-        p.s.line(
-            &[(x as f32 + 1., y as f32), ((x1 - 3) as f32, y as f32)],
-            1.6,
-            color,
-        );
-        p.s.line(
-            &[((x1 + 3) as f32, y as f32), ((x + w - 1) as f32, y as f32)],
-            1.6,
-            color,
-        );
-        p.s.fill(R(x1 - 2, y - 2, 4, 4), 2, color);
-    }
-}
 impl Ui {
+    pub(super) fn microphone_strip(&self, p: &mut Paint) {
+        let r = R(0, 0, 34, 40);
+        let (mark, ink) = if self.mic_pending || self.loading_audio {
+            (Mark::Clock, p.t.dim)
+        } else if let Some(mic) = &self.audio.mic {
+            if !self.mic_pending {
+                p.bare(r, Action::Mute(mic.id));
+            }
+            if mic.muted {
+                (Mark::MicOff, p.t.warning)
+            } else {
+                (Mark::Mic, p.t.ink)
+            }
+        } else {
+            p.bare(r, Action::Open(Page::Mixer));
+            (Mark::Mic, p.t.dim)
+        };
+        p.s.mark(R(7, 10, 20, 20), mark, ink);
+    }
     pub(super) fn mixer_strip(&self, p: &mut Paint) {
         p.bare(R(0, 0, 36, 40), Action::Open(Page::Mixer));
-        sliders(p, R(8, 10, 20, 20), p.t.ink);
+        p.s.mark(R(8, 10, 20, 20), Mark::Mix, p.t.ink);
     }
     fn channels(&self) -> impl Iterator<Item = &Channel> {
         self.audio
@@ -71,10 +69,18 @@ impl Ui {
         };
         let speaker = R(22, y + 9, 36, 36);
         let action_color = if muted { t.warning } else { color };
-        p.button(speaker, mute, blend(t.bg, action_color, 0.10), 11);
+        p.button(speaker, mute, blend(t.bg, action_color, 0.10), 18);
         p.s.mark(
             speaker.inset(8),
-            if muted { Mark::Muted } else { Mark::Speaker },
+            if muted {
+                Mark::Muted
+            } else if entry.volume == 0 {
+                Mark::Silent
+            } else if entry.volume < 50 {
+                Mark::Quiet
+            } else {
+                Mark::Speaker
+            },
             action_color,
         );
         p.s.left(R(69, y + 3, 210, 23), &entry.name, 14, 600, text);
@@ -130,7 +136,9 @@ impl Ui {
             let muted = mic.muted;
             let col = if muted { t.warning } else { t.muted };
             let r = R(20, 117, 316, 36);
-            p.bare(r, Action::Mute(mic.id));
+            if !self.mic_pending {
+                p.bare(r, Action::Mute(mic.id));
+            }
             p.s.mark(
                 R(30, 125, 20, 20),
                 if muted { Mark::MicOff } else { Mark::Mic },

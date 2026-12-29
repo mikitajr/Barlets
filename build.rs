@@ -3,6 +3,7 @@ mod providers;
 fn main() {
     println!("cargo:rerun-if-changed=src/providers.rs");
     generate_marks();
+    generate_controls();
     println!("cargo:rerun-if-changed=barlets.manifest");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         application_resources();
@@ -15,6 +16,93 @@ fn main() {
             path.display()
         );
     }
+}
+
+/// Turn Lucide's stroke-only paths into small resolution-independent command
+/// streams. One signed coordinate unit = 1/256 of a logical SVG unit.
+fn generate_controls() {
+    use resvg::{tiny_skia::PathSegment, usvg};
+    use std::{fmt::Write as _, fs, path::PathBuf};
+    let icons = [
+        ("Mic", "mic"),
+        ("MicOff", "mic-off"),
+        ("Silent", "volume"),
+        ("Quiet", "volume-1"),
+        ("Speaker", "volume-2"),
+        ("Muted", "volume-x"),
+        ("Mix", "sliders-vertical"),
+        ("Layout", "panel-bottom"),
+        ("Headphones", "headphones"),
+        ("Music", "eighth-notes"),
+        ("Power", "battery-charging"),
+        ("Clock", "clock-3"),
+        ("Dial", "gauge"),
+        ("Open", "arrow-up-right"),
+        ("Back", "arrow-left"),
+        ("Settings", "settings"),
+        ("Close", "x"),
+        ("Refresh", "refresh-cw"),
+        ("Calendar", "calendar-days"),
+        ("Sun", "sun"),
+        ("Moon", "moon"),
+        ("Exit", "log-out"),
+        ("Up", "chevron-up"),
+        ("Down", "chevron-down"),
+        ("Right", "chevron-right"),
+        ("Left", "chevron-left"),
+        ("Mouse", "mouse"),
+        ("Keyboard", "keyboard"),
+        ("Edit", "pencil"),
+        ("Limits", "sparkles"),
+        ("Check", "check"),
+        ("Grip", "grip-vertical"),
+        ("Star", "star"),
+    ];
+    let mut defs = String::from("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Mark {\n");
+    let mut branches = String::from("impl Mark {fn data(self) -> &'static [i16] {match self {\n");
+    for (name, file) in icons {
+        let path = format!("assets/lucide/{file}.svg");
+        println!("cargo:rerun-if-changed={path}");
+        let xml = fs::read_to_string(path)
+            .unwrap()
+            .replace("currentColor", "#000");
+        let tree = usvg::Tree::from_str(&xml, &usvg::Options::default()).unwrap();
+        assert_eq!((tree.size().width(), tree.size().height()), (24., 24.));
+        let mut data = Vec::new();
+        let q = |x: f32| {
+            assert!((-2.0..=26.).contains(&x));
+            (x * 256.).round() as i16
+        };
+        for node in tree.root().children() {
+            let usvg::Node::Path(item) = node else {
+                panic!("unexpected Lucide node in {file}")
+            };
+            assert!(
+                item.stroke().is_some()
+                    && item.fill().is_none()
+                    && item.abs_transform().is_identity()
+            );
+            for op in item.data().segments() {
+                match op {
+                    PathSegment::MoveTo(p) => data.extend([0, q(p.x), q(p.y)]),
+                    PathSegment::LineTo(p) => data.extend([1, q(p.x), q(p.y)]),
+                    PathSegment::QuadTo(a, b) => data.extend([2, q(a.x), q(a.y), q(b.x), q(b.y)]),
+                    PathSegment::CubicTo(a, b, c) => {
+                        data.extend([3, q(a.x), q(a.y), q(b.x), q(b.y), q(c.x), q(c.y)])
+                    }
+                    PathSegment::Close => data.push(4),
+                }
+            }
+        }
+        assert!(!data.is_empty());
+        writeln!(defs, "{name},").unwrap();
+        writeln!(branches, "Self::{name} => &{data:?},").unwrap();
+    }
+    defs.push_str("}\n");
+    defs.push_str(&branches);
+    defs.push_str("}}}\n");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("controls.rs"), defs).unwrap();
 }
 
 /// Rasterize source SVGs once, never parse SVG or link a scene renderer into the resident app.

@@ -2,7 +2,7 @@ use super::*;
 use crate::speed::{Failure, Phase, Reading};
 use chrono::{DateTime, Local};
 
-fn rate(v: f64) -> String {
+pub(super) fn rate(v: f64) -> String {
     if v >= 100. {
         format!("{v:.0}")
     } else if v >= 1. {
@@ -180,7 +180,7 @@ impl Ui {
         );
         let r = R(15, 255, 326, 38);
         if busy {
-            p.button(r, Action::StopSpeed, t.raised, 9);
+            p.button(r, Action::StopSpeed, t.raised, 19);
             p.s.center(r, "Отменить замер", 14, 600, t.ink);
             p.s.fill(
                 R(20, 290, 316 * state.running.unwrap().1 as i32 / 100, 3),
@@ -188,7 +188,7 @@ impl Ui {
                 t.accent,
             );
         } else {
-            p.button(r, Action::RunSpeed, t.accent, 9);
+            p.button(r, Action::RunSpeed, t.accent, 19);
             p.s.center(r, "Начать замер", 14, 600, t.contrast);
         }
         let link = R(15, 301, 326, 30);

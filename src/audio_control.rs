@@ -1,13 +1,16 @@
-//! Mixer interactions are scoped to one popup generation. A delayed worker reply
-//! cannot replace newer edits or attach an old app's controls to a fresh popup.
+//! Audio interactions are scoped to a binding generation. Only a pinned mic or
+//! the Sound page keeps a capture-volume callback after closing the mixer.
+mod binding;
 use super::*;
 use barlets::{
     canvas::{R, dip},
     mixer::{self, Id, Value},
 };
+use binding::{Binding, Scope};
 
 #[derive(Default)]
 pub(super) struct Controls {
+    binding: Binding,
     worker: Option<worker::Mixer>,
     drag: Option<(Id, R)>,
     wheel: Option<(Id, i32)>,
@@ -22,10 +25,33 @@ impl Host {
             self.ui.audio = Default::default();
         }
     }
-    pub(super) fn start_audio(&mut self) {
-        if !self.mode.demo {
-            self.ui.loading_audio = true;
-            self.controls.worker = Some(worker::Mixer::start(self.tx.clone(), self.popup_epoch));
+    pub(super) fn sync_audio(&mut self) {
+        let sound = self.page == Some(Page::Settings) && self.ui.section == Section::Sound;
+        let Some((epoch, scope)) = self.controls.binding.reconcile(
+            self.page == Some(Page::Mixer),
+            sound,
+            self.ui.cfg.microphone,
+            self.ui.cfg.tray_only,
+            self.mode.demo,
+        ) else {
+            return;
+        };
+        self.release_slider();
+        self.controls.wheel = None;
+        self.controls.worker = None;
+        self.ui.audio_page = 0;
+        self.ui.audio = Default::default();
+        self.ui.mic_pending = false;
+        self.ui.loading_audio = scope != Scope::Off;
+        if scope != Scope::Off {
+            self.controls.worker = Some(worker::Mixer::start(
+                self.tx.clone(),
+                epoch,
+                scope == Scope::Mic,
+            ));
+        }
+        if self.ui.cfg.microphone {
+            self.widget(Widget::Microphone).repaint();
         }
     }
     pub(super) fn audio_update(
@@ -35,8 +61,7 @@ impl Host {
         snapshot: mixer::Snapshot,
         ok: bool,
     ) {
-        if self.page != Some(Page::Mixer)
-            || self.popup_epoch != epoch
+        if !self.controls.binding.accepts(epoch)
             || !self
                 .controls
                 .worker
@@ -45,7 +70,8 @@ impl Host {
         {
             return;
         }
-        let size = self.ui.size(self.page);
+        let mixer = self.page == Some(Page::Mixer);
+        let size = mixer.then(|| self.ui.size(self.page));
         if self
             .controls
             .drag
@@ -55,10 +81,17 @@ impl Host {
         }
         let was_loading = self.ui.loading_audio;
         self.ui.loading_audio = false;
+        self.ui.mic_pending = false;
         self.ui.audio = snapshot;
         self.ui.audio_page = self.ui.audio_page.min(self.ui.audio_pages() - 1);
-        if self.ui.size(self.page) != size {
+        if size.is_some_and(|s| self.ui.size(self.page) != s) {
             self.place_card(false)
+        }
+        if self.ui.cfg.microphone {
+            self.widget(Widget::Microphone).repaint();
+        }
+        if !(mixer || self.page == Some(Page::Settings) && self.ui.section == Section::Sound) {
+            return;
         }
         if !ok {
             self.message(if was_loading {
@@ -70,7 +103,33 @@ impl Host {
         self.fly.repaint();
     }
     fn edit_channel(&mut self, id: Id, value: Value) {
-        if self.page != Some(Page::Mixer) || self.mode.isolated() && !self.mode.demo {
+        let mic = self.ui.audio.mic.as_ref().is_some_and(|c| c.id == id);
+        let direct = mic
+            && matches!(value, Value::Mute(_))
+            && (self.ui.cfg.microphone
+                || (self.page == Some(Page::Settings) && self.ui.section == Section::Sound));
+        if (self.page != Some(Page::Mixer) && !direct) || (self.mode.isolated() && !self.mode.demo)
+        {
+            return;
+        }
+        // Never paint a muted microphone until Core Audio has confirmed the change.
+        if mic && !self.mode.demo {
+            if self.ui.mic_pending || !matches!(value, Value::Mute(_)) {
+                return;
+            }
+            let command = mixer::Edit { target: id, value };
+            if self
+                .controls
+                .worker
+                .as_mut()
+                .is_some_and(|w| w.change(command))
+            {
+                self.ui.mic_pending = true;
+            } else if self.page.is_some() {
+                self.message("Микрофон недоступен");
+            }
+            self.widget(Widget::Microphone).repaint();
+            self.fly.repaint();
             return;
         }
         let before = self.ui.audio.get(id).map(|c| (c.volume, c.muted));
@@ -89,6 +148,9 @@ impl Host {
                 self.ui.audio.change(id, Value::Mute(mute));
             }
             self.message("Микшер недоступен");
+        }
+        if mic {
+            self.widget(Widget::Microphone).repaint();
         }
         self.fly.repaint();
     }

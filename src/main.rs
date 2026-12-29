@@ -16,7 +16,7 @@ use barlets::{
     model::{Filter, animate},
     quota::CLIENTS,
     storage::{self, wide},
-    view::{Action, Page, Ui},
+    view::{Action, Page, Section, Ui},
 };
 use native::{Tray, Window};
 use std::{
@@ -192,6 +192,9 @@ impl Host {
         };
         if let Some(s) = mode.sample.as_deref() {
             ui.cfg = storage::Settings::default();
+            if s == "microphone" {
+                ui.cfg.microphone = true;
+            }
             if s == "idle" {
                 ui.cfg.filter = Filter::Spotify;
                 ui.cfg.motion = false;
@@ -227,8 +230,15 @@ impl Host {
         Some(Self {
             ui,
             control,
-            slots: ["Player", "Metrics", "Battery", "Speed", "Mixer"]
-                .map(|role| Window::slot(format!("{}.{role}", mode.class), Some(procedure))),
+            slots: [
+                "Player",
+                "Metrics",
+                "Battery",
+                "Speed",
+                "Mixer",
+                "Microphone",
+            ]
+            .map(|role| Window::slot(format!("{}.{role}", mode.class), Some(procedure))),
             drag: None,
             anchor: None,
             fly,
@@ -272,6 +282,7 @@ impl Host {
             self.tx.discover();
         }
         self.sync_workers();
+        self.sync_audio();
         self.reload();
         self.layout();
         if let Some(p) = self.mode.initial {
@@ -424,9 +435,6 @@ impl Host {
     fn open(&mut self, page: Page) {
         self.ui.recording_shortcut = false;
         self.cancel_scrub();
-        if self.page == Some(Page::Mixer) {
-            self.stop_audio();
-        }
         self.down = None;
         self.ui.status.clear();
         self.fly.focus = None;
@@ -435,9 +443,7 @@ impl Host {
         self.ui.device_page = 0;
         self.ui.provider_page = 0;
         self.page = Some(page);
-        if page == Page::Mixer {
-            self.start_audio();
-        }
+        self.sync_audio();
         if !self.mode.smoke && self.mode.sample.is_none() {
             self.pointer_was_down = native::mouse_down();
             // The desktop, title bars and other MA_NOACTIVATE surfaces need not send
@@ -478,10 +484,8 @@ impl Host {
         unsafe {
             KillTimer(self.control.raw, T_OUTSIDE);
         }
-        if self.page == Some(Page::Mixer) {
-            self.stop_audio();
-        }
         self.page = None;
+        self.sync_audio();
         if self.shortcut.take().is_some() {
             self.ui.saving = false;
         }
@@ -812,7 +816,24 @@ impl Host {
         let old = self.ui.cfg.clone();
         let cfg = &mut self.ui.cfg;
         match a {
+            Action::Tab(section) => {
+                if self.page != Some(Page::Settings) {
+                    return;
+                }
+                self.ui.section = section;
+                self.ui.scroll = 0;
+                self.ui.status.clear();
+                self.fly.focus = Some(a);
+                self.sync_audio();
+                self.fly.repaint();
+                return;
+            }
             Action::Open(p) => {
+                if p == Page::Settings
+                    && let Some(from) = self.page
+                {
+                    self.ui.section = Section::from_page(from);
+                }
                 self.open(p);
                 return;
             }
@@ -825,6 +846,7 @@ impl Host {
                 return;
             }
             Action::Mixer => cfg.mixer = !cfg.mixer,
+            Action::Microphone => cfg.microphone = !cfg.microphone,
             Action::AudioStep(step) => cfg.audio_step = step,
             Action::ActiveOnly => cfg.active_only = !cfg.active_only,
             Action::AudioPage(index) => {
@@ -1130,6 +1152,9 @@ impl Host {
             }
         }
         if old != self.ui.cfg {
+            if old.microphone != self.ui.cfg.microphone || old.tray_only != self.ui.cfg.tray_only {
+                self.sync_audio();
+            }
             if !self.ui.cfg.low_notice || old.low_level != self.ui.cfg.low_level {
                 self.low_charge = Default::default();
             }
@@ -1244,6 +1269,13 @@ impl Host {
         self.fly.repaint();
     }
     fn keyboard(&mut self, key: u32) {
+        if self.page == Some(Page::Settings)
+            && (0x31..=0x36).contains(&key)
+            && unsafe { GetKeyState(VK_CONTROL as i32) } < 0
+        {
+            self.action(Action::Tab(Section::ALL[(key - 0x31) as usize]));
+            return;
+        }
         if self.page == Some(Page::Media) && self.seek_keys(key as u16) {
             return;
         }
@@ -1405,6 +1437,9 @@ impl Host {
             }
             WM_RBUTTONUP => {
                 self.anchor = part;
+                if let Some(item) = part {
+                    self.ui.section = Section::from_widget(item);
+                }
                 self.open(Page::Settings)
             }
             WM_MOUSEMOVE => {

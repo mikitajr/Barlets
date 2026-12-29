@@ -111,6 +111,7 @@ struct Device {
 }
 
 pub struct Audio {
+    capture_only: bool,
     devices: IMMDeviceEnumerator,
     output: Option<Device>,
     mic: Option<Device>,
@@ -123,7 +124,7 @@ pub struct Audio {
 }
 
 impl Audio {
-    pub fn open(wake: Arc<dyn Fn(bool) + Send + Sync>) -> Result<Self> {
+    pub fn open_scoped(capture_only: bool, wake: Arc<dyn Fn(bool) + Send + Sync>) -> Result<Self> {
         // SAFETY: callers own a fresh thread. !Send prevents moving it out of the MTA.
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
         let apartment = Apartment(PhantomData);
@@ -132,6 +133,7 @@ impl Audio {
         let sinks = Sinks::new(wake);
         unsafe { devices.RegisterEndpointNotificationCallback(&sinks.device)? };
         let mut audio = Self {
+            capture_only,
             devices,
             output: None,
             mic: None,
@@ -206,6 +208,9 @@ impl Audio {
     pub fn rebind(&mut self) {
         self.disconnect();
         self.mic = self.endpoint(eCapture).map(|p| p.1);
+        if self.capture_only {
+            return;
+        }
         let Some((device, output)) = self.endpoint(eRender) else {
             return;
         };
@@ -381,7 +386,20 @@ mod tests {
     #[ignore = "read-only Windows audio probe, requires an interactive desktop"]
     fn read_audio_without_opening_streams() {
         std::thread::spawn(|| {
-            let mut audio = Audio::open(Arc::new(|_| {})).unwrap();
+            let mut mic = Audio::open_scoped(true, Arc::new(|_| {})).unwrap();
+            for _ in 0..2 {
+                let state = mic.snapshot();
+                assert!(
+                    state.sessions.is_empty() && state.output.is_none() && mic.manager.is_none()
+                );
+                eprintln!("mic_only capture={} empty_output=true", state.mic.is_some());
+                mic.rebind();
+            }
+        })
+        .join()
+        .unwrap();
+        std::thread::spawn(|| {
+            let mut audio = Audio::open_scoped(false, Arc::new(|_| {})).unwrap();
             let state = audio.snapshot();
             eprintln!(
                 "output={} microphone={} sessions={} active={} spotify={} browser={}",

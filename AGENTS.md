@@ -2,7 +2,7 @@
 
 ## Product
 
-Barlets is a set of small, glanceable Windows indicators. Keep controls optional and status legible. Use one application, native Rust executables, x64 Windows 11 as the primary target. UI strings in Russian, identifiers in English. Use a custom colourful design, high contrast, keyboard focus, reduced motion and system DPI. Space, type and colour have to reinforce the hierarchy. Use restrained ambient movement on visible indicators by default. Honour reduced motion and provide an explicit energy-saving mode.
+Barlets is a set of small, glanceable Windows indicators. Keep controls optional and status legible. Use one application, native Rust executables, x64 Windows 11 as the primary target. UI strings in Russian, identifiers in English. Use the custom Ink palette, white active controls on black, rounded selectors, high contrast, keyboard focus, reduced motion and system DPI. Keep six settings sections, a matching light palette, and separate click targets for silent actions and destructive changes. Space, type and colour have to reinforce the hierarchy. Use restrained ambient movement on visible indicators by default. Honour reduced motion and provide an explicit energy-saving mode.
 
 ## Runtime
 

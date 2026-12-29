@@ -20,6 +20,8 @@ pub enum Page {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Tab(Section),
+    Microphone,
     Open(Page),
     Close,
     Quit,
@@ -95,10 +97,12 @@ impl Hits {
 }
 #[derive(Default)]
 pub struct Ui {
+    pub section: Section,
     pub cfg: Settings,
     pub audio: crate::mixer::Snapshot,
     pub audio_page: usize,
     pub loading_audio: bool,
+    pub mic_pending: bool,
     pub speed: crate::speed::State,
     pub light_bar: bool,
     pub track: Track,
@@ -143,6 +147,7 @@ mod limits;
 mod mixer;
 pub mod sample;
 mod settings;
+pub use settings::Section;
 mod speed;
 mod strip;
 use crate::canvas::{Color, Mark, blend};
@@ -433,7 +438,7 @@ impl Ui {
         ids
     }
     pub fn provider_pages(&self) -> usize {
-        self.providers().len().div_ceil(6).max(1)
+        self.providers().len().div_ceil(3).max(1)
     }
     fn snapshot(&self, i: usize) -> Option<&Snapshot> {
         self.data.iter().find(|s| s.provider == CLIENTS[i].0)
@@ -510,6 +515,7 @@ impl Ui {
                 Widget::Limits => self.ai_width() > 0,
                 Widget::Battery => self.battery_width() > 0,
                 Widget::Mixer => self.cfg.mixer,
+                Widget::Microphone => self.cfg.microphone,
                 Widget::Speed => self.cfg.speed,
             };
             if enabled {
@@ -526,6 +532,7 @@ impl Ui {
             Some(Page::Strip(Widget::Battery)) => (self.battery_width().max(1), 40),
             Some(Page::Strip(Widget::Player)) => (self.player_geometry().width, 40),
             Some(Page::Strip(Widget::Mixer)) => (36, 40),
+            Some(Page::Strip(Widget::Microphone)) => (34, 40),
             Some(Page::Mixer) => (W, self.mixer_height()),
             Some(Page::Strip(Widget::Speed)) => (self.speed_width(), 40),
             Some(Page::Speed) => (
@@ -613,6 +620,7 @@ impl Ui {
             Some(Page::Strip(Widget::Battery)) => self.charge(&mut p, 0),
             Some(Page::Strip(Widget::Player)) => self.now_playing(&mut p),
             Some(Page::Strip(Widget::Mixer)) => self.mixer_strip(&mut p),
+            Some(Page::Strip(Widget::Microphone)) => self.microphone_strip(&mut p),
             Some(Page::Mixer) => self.mixer_card(&mut p),
             Some(Page::Strip(Widget::Speed)) => self.speed_strip(&mut p),
             Some(Page::Speed) => self.speed_card(&mut p),
@@ -647,11 +655,7 @@ impl Ui {
             let size = if r.3 >= 40 { 22 } else { 17 };
             p.s.mark(
                 R(r.0 + (r.2 - size) / 2, r.1 + (r.3 - size) / 2, size, size),
-                if self.saving {
-                    Mark::Pending
-                } else {
-                    Mark::Star
-                },
+                if self.saving { Mark::Clock } else { Mark::Star },
                 p.t.ink,
             );
             return;
@@ -824,6 +828,7 @@ mod tests {
             .collect();
         assert_eq!(width, ui.battery_width());
         assert_eq!(ui.device_pages(), 1);
+        ui.section = Section::Devices;
         assert!(
             render(&ui, Some(Page::Settings), 96)
                 .1
@@ -861,7 +866,7 @@ mod tests {
     fn each_strip_has_its_own_frame_and_hit_region() {
         let ui = Ui::demo(NOW);
         let widths = ui.widths(96);
-        assert_eq!(widths, [308, 210, 84, 0, 0]);
+        assert_eq!(widths, [308, 210, 84, 0, 0, 0]);
         for (i, w) in crate::layout::ALL.into_iter().take(3).enumerate() {
             let (s, h) = render(&ui, Some(Page::Strip(w)), 96);
             assert_eq!(s.size(), (widths[i] as usize, 40));
@@ -889,6 +894,7 @@ mod tests {
         ui.cfg.toggle_provider("claude");
         assert_eq!(ui.size(None).0, all - 70);
         assert_eq!(ui.size(Some(Page::Limits)), card);
+        ui.section = Section::Limits;
         let (_, targets) = render(&ui, Some(Page::Settings), 96);
         assert!(targets.0.iter().any(|(_, a)| *a == Action::ShowProvider(2)));
         ui.cfg.toggle_provider("claude");
@@ -917,6 +923,7 @@ mod tests {
         assert!(ui.providers().len() >= 15);
         assert!(ui.ai_width() <= 380);
         let mut seen = Vec::new();
+        ui.section = Section::Limits;
         for n in 0..ui.provider_pages() {
             ui.provider_page = n;
             let (_, hits) = render(&ui, Some(Page::Settings), 120);
@@ -968,7 +975,8 @@ mod tests {
                 let (s, _) = render(&ui, Some(page), 96);
                 let (w, h) = s.size();
                 for y in [16, h / 2, h - 24] {
-                    assert_eq!(s.pixels()[y * w + 5], expected, "{page:?} {y}");
+                    let sample_x = if page == Page::Settings { 199 } else { 5 };
+                    assert_eq!(s.pixels()[y * w + sample_x], expected, "{page:?} {y}");
                 }
                 assert_eq!(s.pixels()[0], 0);
             }
@@ -1091,6 +1099,24 @@ mod tests {
         assert!(!choices(&ui).contains(&Action::SpotifyDisconnect));
     }
     #[test]
+    fn microphone_only_routes_clicks_to_the_current_capture_endpoint() {
+        let mut ui = Ui::demo(NOW);
+        let widget = Widget::Microphone;
+        assert_eq!(ui.widths(96)[widget as usize], 0);
+        ui.cfg.microphone = true;
+        let mic = ui.audio.mic.as_ref().unwrap().id;
+        assert_eq!(ui.widths(144)[widget as usize], 51);
+        let page = Some(Page::Strip(widget));
+        let (a, hits) = render(&ui, page, 96);
+        assert_eq!(hits.hit(16, 18), Some(Action::Mute(mic)));
+        ui.audio.mic.as_mut().unwrap().muted = false;
+        let (b, _) = render(&ui, page, 96);
+        assert_ne!(a.pixels(), b.pixels());
+        ui.audio.mic = None;
+        let (_, hits) = render(&ui, page, 96);
+        assert!(!hits.0.iter().any(|e| matches!(e.1, Action::Mute(_))));
+    }
+    #[test]
     fn mixer_is_lazy_and_limits_app_rows_on_short_monitors() {
         let mut ui = Ui::demo(NOW);
         assert_eq!(ui.widths(96)[Widget::Mixer as usize], 0);
@@ -1098,6 +1124,7 @@ mod tests {
         assert!(ui.widths(96)[Widget::Mixer as usize] > 0);
         let (_, strip) = render(&ui, Some(Page::Strip(Widget::Mixer)), 96);
         assert_eq!(strip.hit(14, 15), Some(Action::Open(Page::Mixer)));
+        ui.section = Section::Sound;
         let (_, settings) = render(&ui, Some(Page::Settings), 96);
         for a in [
             Action::Mixer,
@@ -1149,6 +1176,7 @@ mod tests {
     fn speed_panel_never_starts_measurements_from_a_draw_or_settings_change() {
         let mut ui = Ui::demo(NOW);
         ui.cfg.speed = true;
+        ui.section = Section::Network;
         for dpi in [96, 120, 144] {
             let (_, strip) = render(&ui, Some(Page::Strip(Widget::Speed)), dpi);
             assert_eq!(strip.hit(14, 15), Some(Action::Open(Page::Speed)));
@@ -1165,7 +1193,8 @@ mod tests {
     }
     #[test]
     fn settings_can_manage_spotify_without_invoking_a_terminal() {
-        let ui = Ui::demo(NOW);
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Player;
         let (_, targets) = render(&ui, Some(Page::Settings), 96);
         assert!(targets.0.iter().any(|&(_, a)| a == Action::Spotify));
     }
@@ -1239,7 +1268,8 @@ mod tests {
     }
     #[test]
     fn ten_minute_refresh_is_default_and_selectable() {
-        let ui = Ui::demo(NOW);
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Limits;
         assert_eq!(ui.cfg.refresh_mins, 10);
         let (_, targets) = render(&ui, Some(Page::Settings), 96);
         assert!(
@@ -1250,50 +1280,86 @@ mod tests {
         );
     }
     #[test]
-    fn settings_expose_all_installed_clients_and_device_styles_without_subpages() {
+    fn sidebar_shows_one_section_at_a_time_and_keeps_each_control_reachable() {
         let mut ui = Ui::demo(NOW);
         ui.clients.extend(["Grok Build", "Kimi Code", "DeepSeek"]);
         let page = Some(Page::Settings);
-        let (_, targets) = render(&ui, page, 96);
-        assert!(ui.size(page).0 >= 700);
+        let mut reachable = Vec::new();
+        for width in [1920, 620, 450] {
+            ui.max_width = width;
+            for section in Section::ALL {
+                ui.section = section;
+                let (w, h) = ui.size(page);
+                assert!(w <= width && w <= 728 && h <= 560, "oversized {w} {h}");
+                for dpi in [96, 144] {
+                    let (_, targets) = render(&ui, page, dpi);
+                    for tab in Section::ALL {
+                        assert!(
+                            targets.0.iter().any(|entry| entry.1 == Action::Tab(tab)),
+                            "{tab:?}"
+                        );
+                    }
+                    assert_eq!(
+                        targets.0.iter().any(|e| e.1 == Action::Mixer),
+                        section == Section::Sound
+                    );
+                    assert_eq!(
+                        targets.0.iter().any(|e| e.1 == Action::FitTitle),
+                        section == Section::Player
+                    );
+                    for (i, &(r, a)) in targets.0.iter().enumerate() {
+                        assert!(
+                            r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= w && r.1 + r.3 <= h,
+                            "{section:?} {a:?}: {r:?}"
+                        );
+                        assert_eq!(targets.hit(r.0 + r.2 / 2, r.1 + r.3 / 2), Some(a));
+                        for &(other, b) in &targets.0[..i] {
+                            assert!(
+                                r.0 + r.2 <= other.0
+                                    || other.0 + other.2 <= r.0
+                                    || r.1 + r.3 <= other.1
+                                    || other.1 + other.3 <= r.1,
+                                "{section:?} overlap {r:?} {a:?} {other:?} {b:?}"
+                            );
+                        }
+                        reachable.push(a);
+                    }
+                }
+            }
+        }
+        let mic = ui.audio.mic.as_ref().unwrap().id;
         for a in [
             Action::SelectPriority(Priority::Weekly),
             Action::ShowProvider(2),
-            Action::ShowProvider(3),
+            Action::NextProviders,
             Action::Device(Peripheral::Keyboard),
             Action::LowNotice,
             Action::Style(BatteryStyle::Under),
             Action::Style(BatteryStyle::Cells),
             Action::SetFilter(Filter::Spotify),
             Action::Quit,
-        ] {
-            assert!(targets.0.iter().any(|&(_, v)| v == a), "{a:?}");
-        }
-        for layout in crate::model::QuotaStyle::ALL {
-            assert!(
-                targets
-                    .0
-                    .iter()
-                    .any(|&(_, v)| v == Action::QuotaLayout(layout))
-            );
-        }
-        // Direct tool launch is useful with a hidden strip. Preferences remain inline.
-        let launch: Vec<_> = targets
-            .0
-            .iter()
-            .filter_map(|(_, a)| match a {
-                Action::Open(p) => Some(*p),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(launch, [Page::Limits, Page::Speed, Page::Mixer]);
-        for a in [
             Action::Mixer,
+            Action::Microphone,
+            Action::Mute(mic),
             Action::AudioStep(2),
             Action::Speed,
             Action::Extended(false),
+            Action::Open(Page::Speed),
+            Action::Open(Page::Limits),
+            Action::Open(Page::Battery),
+            Action::Open(Page::Media),
+            Action::Open(Page::Mixer),
+            Action::ReadDevices,
+            Action::Rescan,
+            Action::Tray,
+            Action::Eco,
+            Action::Light(true),
+            Action::Light(false),
         ] {
-            assert!(targets.0.iter().any(|&(_, v)| v == a));
+            assert!(reachable.contains(&a), "{a:?}");
+        }
+        for layout in crate::model::QuotaStyle::ALL {
+            assert!(reachable.contains(&Action::QuotaLayout(layout)));
         }
     }
     #[test]
@@ -1582,6 +1648,13 @@ mod tests {
                     ("mixer", Some(Page::Mixer)),
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
+                    ("settings-player", Some(Page::Settings)),
+                    ("settings-devices", Some(Page::Settings)),
+                    ("settings-limits", Some(Page::Settings)),
+                    ("settings-sound", Some(Page::Settings)),
+                    ("settings-network", Some(Page::Settings)),
+                    ("settings-narrow", Some(Page::Settings)),
+                    ("mic", Some(Page::Strip(Widget::Microphone))),
                     ("clock", Some(Page::Limits)),
                     ("empty", Some(Page::Limits)),
                 ] {
@@ -1591,6 +1664,18 @@ mod tests {
                         Ui::demo(NOW)
                     };
                     ui.cfg.light = light;
+                    ui.section = match name {
+                        "settings-player" => Section::Player,
+                        "settings-devices" => Section::Devices,
+                        "settings-limits" => Section::Limits,
+                        "settings-sound" => Section::Sound,
+                        "settings-network" => Section::Network,
+                        "settings-narrow" => {
+                            ui.max_width = 450;
+                            Section::Devices
+                        }
+                        _ => Section::General,
+                    };
                     ui.cfg.clock = name == "clock";
                     ui.light_bar = light;
                     let (s, _) = render(&ui, page, dpi);

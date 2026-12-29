@@ -1,4 +1,4 @@
-//! The audio thread, COM apartment and all callbacks exist only while the mixer is open.
+//! Watch only the capture endpoint for microphone controls. Bind render sessions only for an open mixer.
 use super::{Relay, Update};
 use barlets::mixer::{Audio, Edit, Value};
 use std::{
@@ -20,19 +20,22 @@ pub struct Mixer {
     serial: u64,
 }
 impl Mixer {
-    pub fn start(out: Relay, epoch: usize) -> Self {
+    pub fn start(out: Relay, epoch: usize, capture_only: bool) -> Self {
         let (tx, rx) = mpsc::channel();
         let wake = tx.clone();
         thread::spawn(move || {
             // 2 = rebuild bindings, 1 = read volume and state, 0 = queue empty.
             let flags = Arc::new(AtomicU8::new(0));
             let queue = flags.clone();
-            let Ok(mut audio) = Audio::open(Arc::new(move |topology| {
-                let level = if topology { 2 } else { 1 };
-                if queue.fetch_max(level, Ordering::AcqRel) == 0 {
-                    let _ = wake.send(Request::Changed);
-                }
-            })) else {
+            let Ok(mut audio) = Audio::open_scoped(
+                capture_only,
+                Arc::new(move |topology| {
+                    let level = if topology { 2 } else { 1 };
+                    if queue.fetch_max(level, Ordering::AcqRel) == 0 {
+                        let _ = wake.send(Request::Changed);
+                    }
+                }),
+            ) else {
                 out.post(Update::Mixer(epoch, 0, Default::default(), false));
                 return;
             };

@@ -5,9 +5,9 @@ use QuotaStyle::*;
 fn inks(t: Theme, style: QuotaStyle, light: bool) -> [Color; 3] {
     match (style, light) {
         (Slate, false) => [0xe7ebf5, 0xabbbfa, 0xb6e5e6],
-        (Grid, false) => [0xffb565; 3],
+        (Grid, false) => [0xf6f6f7; 3],
         (Grid, true) => [0xad550a; 3],
-        (Pairs, false) => [0xc1f67f, 0xbab0ff, 0x7be6d1],
+        (Pairs, false) => [0xf6f6f7, 0xbab0ff, 0x7be6d1],
         (_, true) => [0x147957, 0xca4e29, 0x6453a0],
         _ => [t.accent, t.warning, 0xbbacff],
     }
@@ -77,7 +77,7 @@ impl Ui {
             subtle,
         );
         if self.refreshing {
-            p.s.mark(R(w - 97, cy - 9, 18, 18), Mark::Pending, subtle);
+            p.s.mark(R(w - 97, cy - 9, 18, 18), Mark::Clock, subtle);
         } else {
             header_button(
                 p,

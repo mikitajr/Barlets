@@ -11,7 +11,7 @@ pub(super) fn window_theme(light: bool) -> Theme {
             ink: 0x1a1b1e,
             muted: 0x454950,
             dim: 0x65686e,
-            accent: 0x11684f,
+            accent: 0x1b1b1e,
             warning: 0xb53f18,
             contrast: 0xffffff,
         }
@@ -24,7 +24,7 @@ pub(super) fn window_theme(light: bool) -> Theme {
             ink: 0xf8f8f7,
             muted: 0xd5d5da,
             dim: 0xa9abb3,
-            accent: 0xc0fa68,
+            accent: 0xf6f6f7,
             warning: 0xff8167,
             contrast: 0x141618,
         }

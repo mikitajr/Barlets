@@ -242,6 +242,7 @@ pub enum Backdrop {
 #[serde(rename_all = "snake_case")]
 pub enum Accent {
     #[default]
+    White,
     Blue,
     Mint,
     Lilac,
@@ -249,9 +250,17 @@ pub enum Accent {
     Rose,
 }
 impl Accent {
-    pub const ALL: [Self; 5] = [Self::Blue, Self::Mint, Self::Lilac, Self::Peach, Self::Rose];
+    pub const ALL: [Self; 6] = [
+        Self::White,
+        Self::Blue,
+        Self::Mint,
+        Self::Lilac,
+        Self::Peach,
+        Self::Rose,
+    ];
     pub fn rgb(self, light: bool) -> u32 {
         let (dark, day) = match self {
+            Self::White => (0xf6f6f7, 0x1b1b1e),
             Self::Blue => (0x80caf8, 0x0067ad),
             Self::Mint => (0x57dfb4, 0x037b5d),
             Self::Lilac => (0xc6a0ff, 0x8252bb),
