@@ -1,6 +1,7 @@
 //! All Core Audio objects belong to one non-UI MTA thread. No samples are captured.
 use super::{
-    Channel, Edit, Id, Snapshot, Value,
+    Channel, Edit, Icon, Id, Snapshot, Value,
+    app_icon::Icons,
     notify::{PKEY_DEVICE_FRIENDLY_NAME, Sinks},
     percentage,
 };
@@ -62,12 +63,12 @@ fn friendly_name(device: &IMMDevice) -> Option<String> {
         name
     }
 }
-fn app_label(ctrl: &IAudioSessionControl2) -> Option<String> {
+fn app_label(ctrl: &IAudioSessionControl2, icons: &mut Icons) -> Option<(String, Option<Icon>)> {
     // IsSystemSoundsSession reports S_FALSE for normal apps, also a success HRESULT.
     if unsafe { ctrl.IsSystemSoundsSession() } == S_OK {
-        return Some("Системные звуки".into());
+        return Some(("Системные звуки".into(), None));
     }
-    // Query only the executable basename of the process that owns this audio session.
+    // Obtain a short label and icon only for the process owning this audio session.
     let pid = unsafe { ctrl.GetProcessId() }.ok().filter(|&p| p != 0)?;
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut buffer = [0u16; 1024];
@@ -85,7 +86,7 @@ fn app_label(ctrl: &IAudioSessionControl2) -> Option<String> {
         let _ = CloseHandle(handle);
     }
     result.ok()?;
-    let path = String::from_utf16_lossy(buffer.get(..size as usize)?);
+    let path = String::from_utf16(buffer.get(..size as usize)?).ok()?;
     let name = std::path::Path::new(&path).file_stem()?.to_str()?.trim();
     if name.is_empty() {
         return None;
@@ -94,12 +95,13 @@ fn app_label(ctrl: &IAudioSessionControl2) -> Option<String> {
     if let Some(first) = name.get_mut(0..1) {
         first.make_ascii_uppercase();
     }
-    Some(name)
+    Some((name, icons.get(&path)))
 }
 
 struct Session {
     id: Id,
     name: String,
+    icon: Option<Icon>,
     control: IAudioSessionControl2,
     volume: ISimpleAudioVolume,
 }
@@ -229,6 +231,7 @@ impl Audio {
             let Some(output) = self.output.as_ref() else {
                 return;
             };
+            let mut icons = Icons::new();
             for i in 0..list.GetCount().unwrap_or_default() {
                 let Ok(control) = list
                     .GetSession(i)
@@ -256,11 +259,13 @@ impl Audio {
                 let Ok(volume) = control.cast::<ISimpleAudioVolume>() else {
                     continue;
                 };
-                let name = app_label(&control).unwrap_or_else(|| "Приложение".to_owned());
+                let (name, icon) = app_label(&control, &mut icons)
+                    .unwrap_or_else(|| ("Приложение".to_owned(), None));
                 let _ = control.RegisterAudioSessionNotification(&self.sinks.session);
                 self.apps.push(Session {
                     id,
                     name,
+                    icon,
                     control,
                     volume,
                 });
@@ -286,6 +291,7 @@ impl Audio {
                 Some(Channel {
                     id: d.id,
                     name: d.name.clone(),
+                    icon: None,
                     muted: d.volume.GetMute().ok()?.as_bool(),
                     active: true,
                     volume: if mic {
@@ -306,6 +312,7 @@ impl Audio {
                     Some(Channel {
                         id: s.id,
                         name: s.name.clone(),
+                        icon: s.icon.clone(),
                         active: state == AudioSessionStateActive,
                         volume: percentage(s.volume.GetMasterVolume().ok()?)?,
                         muted: s.volume.GetMute().ok()?.as_bool(),
@@ -402,10 +409,11 @@ mod tests {
             let mut audio = Audio::open_scoped(false, Arc::new(|_| {})).unwrap();
             let state = audio.snapshot();
             eprintln!(
-                "output={} microphone={} sessions={} active={} spotify={} browser={}",
+                "output={} microphone={} sessions={} icons={} active={} spotify={} browser={}",
                 state.output.is_some(),
                 state.mic.is_some(),
                 state.sessions.len(),
+                state.sessions.iter().filter(|s| s.icon.is_some()).count(),
                 state.sessions.iter().filter(|a| a.active).count(),
                 state.sessions.iter().any(|a| a.name == "Spotify"),
                 state

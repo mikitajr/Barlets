@@ -57,6 +57,11 @@ fn generate_controls() {
         ("Check", "check"),
         ("Grip", "grip-vertical"),
         ("Star", "star"),
+        ("Bell", "bell"),
+        ("Chat", "messages-square"),
+        ("Globe", "globe"),
+        ("Game", "gamepad-2"),
+        ("App", "app-window"),
     ];
     let mut defs = String::from("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Mark {\n");
     let mut branches = String::from("impl Mark {fn data(self) -> &'static [i16] {match self {\n");

@@ -161,32 +161,41 @@ impl Surface {
                 .take_while(|&&s| s < n)
                 .map(|s| s * s)
                 .sum::<usize>();
-        let w = self.w;
-        let h = self.h;
-        let dst = self.buf();
-        for row in 0..side {
-            let y = (rect.top + row as i32) as usize;
-            if y >= h {
-                continue;
-            }
-            for col in 0..side {
-                let x = (rect.left + col as i32) as usize;
-                if x >= w {
-                    continue;
-                }
-                let at = (offset + (row * n / side) * n + col * n / side) * 4;
-                let a = DATA[at + 3] as u32;
-                if a == 0 {
-                    continue;
-                }
-                let pixel = u32::from_le_bytes(DATA[at..at + 4].try_into().unwrap());
-                let old = dst[y * w + x];
-                let mut mixed = pixel;
-                for shift in [0, 8, 16, 24] {
-                    mixed += ((((old >> shift) & 255) * (255 - a) + 127) / 255) << shift;
-                }
-                dst[y * w + x] = mixed;
-            }
+        self.premultiplied(r, n as u32, &DATA[offset * 4..(offset + n * n) * 4]);
+    }
+    /// Both WIC and the SVG atlas use premultiplied BGRA, matching the top-down DIB.
+    pub(crate) fn premultiplied(&mut self, r: R, side: u32, bgra: &[u8]) {
+        use tiny_skia::{FilterQuality, PixmapPaint, PixmapRef};
+        let Some(src) = PixmapRef::from_bytes(bgra, side, side) else {
+            return;
+        };
+        let rect = r.scaled(self.dpi);
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let paint = PixmapPaint {
+            quality: if width as u32 == side && height as u32 == side {
+                FilterQuality::Nearest
+            } else {
+                FilterQuality::Bilinear
+            },
+            ..Default::default()
+        };
+        let tr = Transform::from_row(
+            width as f32 / side as f32,
+            0.,
+            0.,
+            height as f32 / side as f32,
+            rect.left as f32,
+            rect.top as f32,
+        );
+        // Both views use the same channel order, and no GDI access occurs here.
+        let buf =
+            unsafe { std::slice::from_raw_parts_mut(self.bits.cast::<u8>(), self.w * self.h * 4) };
+        if let Some(mut map) = PixmapMut::from_bytes(buf, self.w as u32, self.h as u32) {
+            map.draw_pixmap(0, 0, src, &paint, tr, None);
         }
     }
     pub fn clear_region(&mut self, r: R, argb: Color) {
@@ -645,6 +654,24 @@ mod tests {
             assert!(text_width("WWW") > text_width("iii") * 2);
             assert!((54..=72).contains(&text_width("Gemini · 5 ч")));
             assert!(text_width("Claude/GPT · Неделя") < 146);
+        }
+    }
+
+    #[test]
+    fn native_icons_use_premultiplied_color_and_clip_to_the_target() {
+        for dpi in [96, 120, 144, 192] {
+            let mut s = Surface::new(32, 32, dpi).unwrap();
+            let data = [0, 0, 128, 128].repeat(16);
+            s.clear(0xff0000ff);
+            s.premultiplied(R(-3, -3, 24, 24), 4, &data);
+            let (w, h) = s.size();
+            let center = s.pixels()[(h / 3) * w + w / 3];
+            assert_eq!(center >> 24, 255);
+            assert!((126..=129).contains(&((center >> 16) & 255)));
+            assert!((126..=129).contains(&(center & 255)));
+            assert_eq!(s.pixels()[w * h - 1], 0xff0000ff);
+            s.premultiplied(R(0, 0, 32, 32), 4, &data[..2]);
+            assert_eq!(s.pixels()[w * h - 1], 0xff0000ff);
         }
     }
 

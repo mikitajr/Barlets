@@ -1,5 +1,17 @@
 use super::*;
-use crate::{mixer::Channel, model::Accent};
+use crate::mixer::Channel;
+
+fn placeholder(name: &str) -> Mark {
+    let app = name.split(" · ").next().unwrap_or(name);
+    match app {
+        "Системные звуки" => Mark::Bell,
+        "Spotify" | "Music" | "Vlc" | "AIMP" => Mark::Music,
+        "Discord" | "Teams" | "Telegram" | "Slack" | "Zoom" => Mark::Chat,
+        "Steam" | "Steamwebhelper" | "Xbox" => Mark::Game,
+        other if crate::model::kind(other) == crate::model::Kind::Browser => Mark::Globe,
+        _ => Mark::App,
+    }
+}
 
 const TOP: i32 = 200;
 const ROW: i32 = 54;
@@ -10,9 +22,7 @@ impl Ui {
         let (mark, ink) = if self.mic_pending || self.loading_audio {
             (Mark::Clock, p.t.dim)
         } else if let Some(mic) = &self.audio.mic {
-            if !self.mic_pending {
-                p.bare(r, Action::Mute(mic.id));
-            }
+            p.bare(r, Action::Mute(mic.id));
             if mic.muted {
                 (Mark::MicOff, p.t.warning)
             } else {
@@ -53,12 +63,8 @@ impl Ui {
         let muted = entry.muted;
         let color = if muted {
             t.dim
-        } else if output || entry.name == "Spotify" {
+        } else if output || entry.active {
             t.accent
-        } else if entry.name == "Discord" {
-            Accent::Lilac.rgb(self.cfg.light)
-        } else if entry.active {
-            Accent::Mint.rgb(self.cfg.light)
         } else {
             t.muted
         };
@@ -68,21 +74,37 @@ impl Ui {
             t.ink
         };
         let speaker = R(22, y + 9, 36, 36);
+        let focus = p.hover == Some(mute);
         let action_color = if muted { t.warning } else { color };
-        p.button(speaker, mute, blend(t.bg, action_color, 0.10), 18);
-        p.s.mark(
-            speaker.inset(8),
-            if muted {
+        let face = if muted {
+            blend(t.bg, t.warning, 0.10)
+        } else {
+            t.surface
+        };
+        p.button(speaker, mute, face, 18);
+        if muted || focus || output {
+            let code = if muted {
                 Mark::Muted
+            } else if focus && !output {
+                Mark::Speaker
+            } else if matches!(
+                entry.name.split([' ', '·']).next(),
+                Some("Наушники" | "Гарнитура" | "Headphones" | "Headset")
+            ) {
+                Mark::Headphones
             } else if entry.volume == 0 {
                 Mark::Silent
             } else if entry.volume < 50 {
                 Mark::Quiet
             } else {
                 Mark::Speaker
-            },
-            action_color,
-        );
+            };
+            p.s.mark(speaker.inset(8), code, action_color);
+        } else if let Some(icon) = &entry.icon {
+            p.s.premultiplied(speaker.inset(6), icon.side, &icon.pixels);
+        } else {
+            p.s.mark(speaker.inset(8), placeholder(&entry.name), action_color);
+        }
         p.s.left(R(69, y + 3, 210, 23), &entry.name, 14, 600, text);
         p.s.right(
             R(281, y + 3, 48, 23),
@@ -230,10 +252,26 @@ impl Ui {
         {
             self.channel_row(p, c, TOP + i as i32 * ROW, false);
         }
-        let note = format!(
-            "Колесо ±{}%   ·   Нажмите динамик для тишины",
-            self.cfg.audio_step
-        );
+        let note = match p.hover {
+            Some(Action::Mute(id)) if self.audio.mic.as_ref().is_some_and(|m| m.id == id) => {
+                if self.audio.get(id).is_some_and(|m| m.muted) {
+                    "Включить микрофон"
+                } else {
+                    "Выключить микрофон"
+                }
+                .to_owned()
+            }
+            Some(Action::Mute(id)) => if self.audio.get(id).is_some_and(|c| c.muted) {
+                "Вернуть звук"
+            } else {
+                "Отключить звук"
+            }
+            .to_owned(),
+            _ => format!(
+                "Значок переключает звук   ·   Колесо ±{}%",
+                self.cfg.audio_step
+            ),
+        };
         p.s.center(
             R(12, h - FOOTER, 332, FOOTER - 2),
             if self.status.is_empty() {

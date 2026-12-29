@@ -1,7 +1,9 @@
 //! Audio session identities never leave this process. A change targets an endpoint or
 //! a concrete session instance, never a row number, executable name or recycled PID.
+mod app_icon;
 mod notify;
 mod wasapi;
+pub(crate) use app_icon::Icon;
 pub use wasapi::Audio;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -11,6 +13,7 @@ pub struct Id(u64);
 pub struct Channel {
     pub id: Id,
     pub name: String,
+    pub(crate) icon: Option<Icon>,
     pub volume: u8,
     pub muted: bool,
     pub active: bool,
@@ -40,6 +43,7 @@ impl Snapshot {
         let channel = |id, name: &str, volume, muted, active| Channel {
             id: Id(id),
             name: name.into(),
+            icon: None,
             volume,
             muted,
             active,
