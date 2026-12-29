@@ -1,102 +1,425 @@
-//! Free horizontal spans in taskbar-client pixels. All values use one monitor's DPI.
+//! Horizontal placement, independent of HWNDs. Free spans and drag coordinates are in
+//! taskbar client pixels. A persisted offset is in DIPs from the nearest usable edge.
+use crate::canvas::px;
+use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span(pub i32, pub i32);
-#[derive(Default, Debug, PartialEq, Eq)]
-pub struct Slots {
-    pub player: Option<i32>,
-    pub metrics: Option<i32>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(usize)]
+pub enum Widget {
+    Player,
+    Limits,
+    Battery,
 }
-pub fn allocate(width: i32, gap: i32, player: i32, metrics: i32, mut blocked: Vec<Span>) -> Slots {
-    // Gaps include rounded margins on each side so adjacent hit targets never share a pixel.
-    blocked.sort_unstable_by_key(|r| r.0);
-    let mut free = Vec::new();
-    let mut left = gap;
-    for Span(start, end) in blocked.into_iter().chain([Span(width, width)]) {
-        let right = start.min(width) - gap;
-        if right > left {
-            free.push(Span(left, right));
+pub const ALL: [Widget; 3] = [Widget::Player, Widget::Limits, Widget::Battery];
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Anchor {
+    Left(u16),
+    Right(u16),
+    Before(Widget),
+    After(Widget),
+}
+impl Anchor {
+    fn target(self) -> Option<Widget> {
+        match self {
+            Self::Before(w) | Self::After(w) => Some(w),
+            _ => None,
         }
-        left = left.max(end + gap);
     }
-    let mut slots = Slots::default();
-    if metrics > 0
-        && let Some(last) = free.iter_mut().rev().find(|r| r.1 - r.0 >= metrics)
-    {
-        slots.metrics = Some(last.1 - metrics);
-        last.1 -= metrics + gap;
-    }
-    if player > 0
-        && let Some(first) = free.iter().find(|r| r.1 - r.0 >= player)
-    {
-        slots.player = Some(first.0);
-    }
-    slots
 }
-
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Anchors(pub [Anchor; 3]);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    MusicAndAi,
+    Edges,
+    Left,
+    Right,
+}
+impl Preset {
+    pub fn anchors(self) -> Anchors {
+        use Anchor::*;
+        use Widget::*;
+        Anchors(match self {
+            Self::MusicAndAi => [Left(0), After(Player), Right(0)],
+            Self::Edges => [Left(0), Before(Battery), Right(0)],
+            Self::Left => [Left(0), After(Player), After(Limits)],
+            Self::Right => [Before(Limits), Before(Battery), Right(0)],
+        })
+    }
+}
+impl Default for Anchors {
+    fn default() -> Self {
+        Preset::MusicAndAi.anchors()
+    }
+}
+pub type Slots = [Option<i32>; 3];
+pub type Widths = [i32; 3];
+#[derive(Debug)]
+pub struct Rail {
+    zones: Vec<Span>,
+    gap: i32,
+    dpi: u32,
+}
+fn reserve(zones: &mut Vec<Span>, left: i32, right: i32) {
+    let mut i = 0;
+    while i < zones.len() {
+        let Span(a, b) = zones[i];
+        if right <= a || left >= b {
+            i += 1;
+            continue;
+        }
+        if left <= a && right >= b {
+            zones.remove(i);
+            continue;
+        }
+        if left > a {
+            zones[i].1 = left;
+            if right < b {
+                zones.insert(i + 1, Span(right, b));
+                i += 1;
+            }
+        } else {
+            zones[i].0 = right;
+        }
+        i += 1;
+    }
+}
+fn project(zones: &[Span], x: i32, width: i32, snap: i32) -> Option<Landing> {
+    zones
+        .iter()
+        .filter(|s| s.1 - s.0 >= width)
+        .map(|&Span(a, b)| {
+            let last = b - width;
+            let mut at = x.clamp(a, last);
+            let edge = if at - a <= last - at { a } else { last };
+            let snapped = snap > 0 && (at - edge).abs() <= snap;
+            if snapped {
+                at = edge;
+            }
+            Landing { x: at, snapped }
+        })
+        .min_by_key(|r| (x - r.x).abs())
+}
+impl Rail {
+    pub fn new(width: i32, dpi: u32, spacing: i32, blocked: Vec<Span>) -> Self {
+        let dpi = dpi.clamp(48, 768);
+        let margin = px(4, dpi);
+        let mut zones = if width > margin * 2 {
+            vec![Span(margin, width - margin)]
+        } else {
+            vec![]
+        };
+        for Span(left, right) in blocked {
+            if left < right {
+                reserve(
+                    &mut zones,
+                    left.saturating_sub(margin),
+                    right.saturating_add(margin),
+                );
+            }
+        }
+        Self {
+            zones,
+            gap: px(spacing.clamp(2, 16), dpi),
+            dpi,
+        }
+    }
+    fn edges(&self) -> (i32, i32) {
+        (
+            self.zones.first().map_or(0, |s| s.0),
+            self.zones.last().map_or(0, |s| s.1),
+        )
+    }
+    fn preferred(&self, i: usize, anchors: Anchors, width: Widths, slots: Slots, seen: u8) -> i32 {
+        let (left, right) = self.edges();
+        if seen & (1 << i) != 0 {
+            return left;
+        }
+        let anchor = anchors.0[i];
+        let Some(peer) = anchor.target() else {
+            return match anchor {
+                Anchor::Left(v) => left + px(v.into(), self.dpi),
+                Anchor::Right(v) => right - width[i] - px(v.into(), self.dpi),
+                _ => unreachable!(),
+            };
+        };
+        let j = peer as usize;
+        let before = matches!(anchor, Anchor::Before(_));
+        if width[j] <= 0 {
+            // Continue an edge-aligned chain when a middle widget is disabled.
+            if let Some(other) = anchors.0[j].target()
+                && other != ALL[i]
+                && width[other as usize] > 0
+            {
+                let mut shorter = anchors;
+                shorter.0[i] = if before {
+                    Anchor::Before(other)
+                } else {
+                    Anchor::After(other)
+                };
+                return self.preferred(i, shorter, width, slots, seen);
+            }
+            return if before { right - width[i] } else { left };
+        }
+        let x =
+            slots[j].unwrap_or_else(|| self.preferred(j, anchors, width, slots, seen | (1 << i)));
+        if before {
+            x - width[i] - self.gap
+        } else {
+            x + width[j] + self.gap
+        }
+    }
+    pub fn arrange(&self, width: Widths, anchors: Anchors) -> Slots {
+        // All six insertion orders are cheap for three widgets. Prefer fitting every visible
+        // widget, then minimise displacement when Explorer claims more or less space.
+        let mut chosen = [None; 3];
+        let mut best = (u8::MAX, i64::MAX);
+        for order in [
+            [0, 2, 1],
+            [0, 1, 2],
+            [2, 1, 0],
+            [1, 2, 0],
+            [2, 0, 1],
+            [1, 0, 2],
+        ] {
+            let mut zones = self.zones.clone();
+            let mut candidate = [None; 3];
+            let mut penalty = 0u8;
+            for i in order {
+                let w = width[i];
+                if w <= 0 {
+                    continue;
+                }
+                let goal = self.preferred(i, anchors, width, candidate, 0);
+                if let Some(hit) = project(&zones, goal, w, 0) {
+                    candidate[i] = Some(hit.x);
+                    reserve(&mut zones, hit.x - self.gap, hit.x + w + self.gap);
+                } else {
+                    penalty += [6, 5, 4][i];
+                }
+            }
+            let distance = candidate
+                .iter()
+                .enumerate()
+                .filter_map(|(i, &x)| {
+                    x.map(|p| {
+                        i64::from((p - self.preferred(i, anchors, width, candidate, 0)).abs())
+                    })
+                })
+                .sum::<i64>();
+            if (penalty, distance) < best {
+                chosen = candidate;
+                best = (penalty, distance);
+            }
+            if best == (0, 0) {
+                break;
+            }
+        }
+        chosen
+    }
+    pub fn lane(&self, widget: Widget, widths: Widths, slots: Slots) -> Option<Lane> {
+        let index = widget as usize;
+        slots[index]?;
+        if widths[index] <= 0 {
+            return None;
+        }
+        let mut zones = self.zones.clone();
+        for (i, &other) in slots.iter().enumerate() {
+            if i != index
+                && let Some(x) = other
+            {
+                reserve(&mut zones, x - self.gap, x + widths[i] + self.gap);
+            }
+        }
+        zones.retain(|r| r.1 - r.0 >= widths[index]);
+        if zones.is_empty() {
+            return None;
+        }
+        Some(Lane {
+            zones,
+            widths,
+            slots,
+            index,
+            gap: self.gap,
+            dpi: self.dpi,
+            edges: self.edges(),
+        })
+    }
+}
+pub struct Lane {
+    zones: Vec<Span>,
+    widths: Widths,
+    slots: Slots,
+    index: usize,
+    gap: i32,
+    dpi: u32,
+    edges: (i32, i32),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Landing {
+    pub x: i32,
+    pub snapped: bool,
+}
+impl Lane {
+    pub fn project(&self, x: i32, magnet: bool) -> Landing {
+        // Lane construction retains only zones that fit this widget.
+        project(
+            &self.zones,
+            x,
+            self.widths[self.index],
+            if magnet { px(10, self.dpi) } else { 0 },
+        )
+        .unwrap()
+    }
+    fn fixed(&self, index: usize, x: i32) -> Anchor {
+        let l = x - self.edges.0;
+        let r = self.edges.1 - x - self.widths[index];
+        let to_dip = |v: i32| (v.max(0) as f64 * 96. / self.dpi as f64).round() as u16;
+        if l <= r {
+            Anchor::Left(to_dip(l))
+        } else {
+            Anchor::Right(to_dip(r))
+        }
+    }
+    pub fn finish(&self, mut anchors: Anchors, drop: Landing) -> Anchors {
+        let index = self.index;
+        let mut chosen = self.fixed(index, drop.x);
+        for (i, &slot) in self.slots.iter().enumerate() {
+            if i == index {
+                continue;
+            }
+            // Moving one widget leaves the others in place and breaks any reverse link.
+            if anchors.0[i].target() == Some(ALL[index]) {
+                anchors.0[i] = slot.map(|x| self.fixed(i, x)).unwrap_or(if i == 2 {
+                    Anchor::Right(0)
+                } else {
+                    Anchor::Left(0)
+                });
+            }
+            if drop.snapped
+                && let Some(x) = slot
+            {
+                if drop.x == x + self.widths[i] + self.gap {
+                    chosen = Anchor::After(ALL[i]);
+                }
+                if drop.x + self.widths[index] + self.gap == x {
+                    chosen = Anchor::Before(ALL[i]);
+                }
+            }
+        }
+        anchors.0[index] = chosen;
+        anchors
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Anchor::*;
+    use Widget::*;
+    fn desktop() -> Rail {
+        Rail::new(1920, 96, 4, vec![Span(680, 1190), Span(1584, 1920)])
+    }
     #[test]
-    fn reserve_both_ends_and_preserve_an_existing_monitor() {
-        let occupied = vec![
-            Span(1584, 1920),
-            Span(740, 1170),
-            Span(4, 328),
-            Span(1535, 1582),
-        ];
+    fn left_cluster_follows_the_changing_player_and_keeps_battery_by_tray() {
+        let rail = desktop();
+        let layout = Anchors::default();
+        for player in [0, 70, 199, 279, 307] {
+            let slots = rail.arrange([player, 140, 70], layout);
+            assert_eq!(
+                slots,
+                [
+                    (player > 0).then_some(4),
+                    Some(if player == 0 { 4 } else { 8 + player }),
+                    Some(1510)
+                ]
+            );
+        }
+        let edge = rail.arrange([279, 140, 70], Preset::Edges.anchors());
+        assert_eq!(edge, [Some(4), Some(1366), Some(1510)]);
+    }
+    #[test]
+    fn drag_ai_left_snaps_to_player_persists_and_follows_resizes() {
+        let rail = desktop();
+        let sizes = [279, 140, 70];
+        let saved = Preset::Edges.anchors();
+        let positions = rail.arrange(sizes, saved);
+        let lane = rail.lane(Limits, sizes, positions).unwrap();
+        let drop = lane.project(293, true);
+        assert!(drop.snapped);
+        assert_eq!(drop.x, 287);
+        assert_eq!(lane.project(293, false).x, 293);
+        let moved = lane.finish(saved, drop);
+        assert_eq!(moved.0[1], After(Player));
+        let copy: Anchors = serde_json::from_slice(&serde_json::to_vec(&moved).unwrap()).unwrap();
         assert_eq!(
-            allocate(1920, 6, 304, 168, occupied),
-            Slots {
-                player: Some(334),
-                metrics: Some(1361)
-            }
+            rail.arrange([198, 110, 70], copy),
+            [Some(4), Some(206), Some(1510)]
         );
     }
     #[test]
-    fn without_neighbors_align_to_the_left_and_before_tray() {
-        assert_eq!(
-            allocate(1920, 4, 300, 150, vec![Span(730, 1160), Span(1584, 1920)]),
-            Slots {
-                player: Some(4),
-                metrics: Some(1430)
+    fn drag_is_bounded_even_across_explorer_and_an_existing_battery_utility() {
+        let rail = Rail::new(
+            1920,
+            96,
+            4,
+            vec![
+                Span(1584, 1920),
+                Span(640, 1100),
+                Span(4, 328),
+                Span(1535, 1582),
+            ],
+        );
+        let sz = [160, 120, 56];
+        let start = rail.arrange(sz, Anchors::default());
+        for item in ALL {
+            let lane = rail.lane(item, sz, start).unwrap();
+            for x in (-60..2070).step_by(5) {
+                let dx = lane.project(x, true);
+                let candidate = Span(dx.x, dx.x + sz[item as usize]);
+                assert!(
+                    rail.zones
+                        .iter()
+                        .any(|&Span(a, b)| a <= candidate.0 && b >= candidate.1)
+                );
+                for (j, &opt) in start.iter().enumerate() {
+                    if j != item as usize
+                        && let Some(left) = opt
+                    {
+                        assert!(candidate.1 + 4 <= left || candidate.0 >= left + sz[j] + 4);
+                    }
+                }
+                let updated = lane.finish(Anchors::default(), dx);
+                assert_eq!(rail.arrange(sz, updated)[item as usize], Some(dx.x));
             }
+        }
+    }
+    #[test]
+    fn positions_round_trip_between_displays_and_ignore_cycles() {
+        let rail = desktop();
+        let widths = [279, 140, 70];
+        let layout = Anchors::default();
+        let lane = rail
+            .lane(Limits, widths, rail.arrange(widths, layout))
+            .unwrap();
+        let saved = lane.finish(layout, lane.project(404, true));
+        let scaled = Rail::new(2880, 144, 4, vec![Span(1020, 1785), Span(2376, 2880)]);
+        assert_eq!(scaled.arrange([419, 210, 105], saved)[1], Some(606));
+        let cycle = Anchors([Before(Limits), After(Player), After(Battery)]);
+        let result = rail.arrange(widths, cycle);
+        assert!(result.iter().all(Option::is_some));
+        assert_eq!(
+            Rail::new(300, 96, 4, vec![Span(0, 300)]).arrange(widths, cycle),
+            [None; 3]
         );
     }
     #[test]
-    fn full_taskbar_never_covers_a_button() {
-        assert_eq!(
-            allocate(
-                800,
-                4,
-                300,
-                160,
-                vec![Span(0, 200), Span(340, 750), Span(700, 800)]
-            ),
-            Slots::default()
-        );
-        assert_eq!(
-            allocate(1200, 6, 302, 145, vec![Span(0, 860), Span(1080, 1200)]),
-            Slots {
-                player: None,
-                metrics: Some(929)
-            }
-        );
-    }
-    #[test]
-    fn if_only_one_slot_fits_keep_the_metrics() {
-        assert_eq!(
-            allocate(800, 6, 255, 140, vec![Span(0, 400), Span(750, 800)]),
-            Slots {
-                player: None,
-                metrics: Some(604)
-            }
-        );
-        assert_eq!(
-            allocate(800, 6, 255, 0, vec![Span(0, 400), Span(750, 800)]),
-            Slots {
-                player: Some(406),
-                metrics: None
-            }
-        );
+    fn no_space_never_covers_native_buttons_and_small_widgets_survive() {
+        let rail = Rail::new(800, 96, 4, vec![Span(0, 400), Span(650, 800)]);
+        let result = rail.arrange([255, 140, 70], Anchors::default());
+        assert!(result[0].is_none() && result[1].is_some() && result[2].is_some());
+        assert_eq!(rail.arrange([0, 0, 0], Anchors::default()), [None; 3]);
     }
 }

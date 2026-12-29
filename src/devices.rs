@@ -20,6 +20,7 @@ const CANDIDATES: [Id; 4] = [
     Id(0x0951, 0x173f),
 ];
 
+#[derive(Clone)]
 struct Collection {
     id: Id,
     path: Vec<u16>,
@@ -289,35 +290,66 @@ fn request(file: &OwnedHandle, mut packet: [u8; 17]) -> io::Result<[u8; 17]> {
     Ok(reply)
 }
 
-fn exchange(
+fn exchange(device: &OwnedHandle, packet: &mut [u8], send: bool, timeout: u32) -> io::Result<()> {
+    let direction = if send {
+        Operation::Write
+    } else {
+        Operation::Read
+    };
+    let n = transfer(device, packet, direction, timeout)?;
+    if n == packet.len() {
+        Ok(())
+    } else {
+        Err(io::Error::other("Short HID transfer"))
+    }
+}
+#[derive(Clone, Copy)]
+enum Operation {
+    Write,
+    Read,
+    SetFeature,
+    GetFeature,
+}
+fn transfer(
     device: &OwnedHandle,
-    packet: &mut [u8; 17],
-    send: bool,
+    packet: &mut [u8],
+    op: Operation,
     timeout: u32,
-) -> io::Result<()> {
+) -> io::Result<usize> {
     use windows_sys::Win32::System::IO::*;
+    // From the Windows SDK hidclass.h. Feature reports use the same request number
+    // with different transfer directions. There is one outstanding request on each handle.
+    const HID_FEATURE: u32 = (0x0b << 16) | (100 << 2);
     let handle = device.as_raw_handle();
-    let mut op = OVERLAPPED::default();
+    let mut event = OVERLAPPED::default();
     let mut bytes = 0;
-    // The local handle has at most one operation in flight. Before releasing either buffer we
-    // always wait for completion, including after a timeout and cancellation.
+    let n = packet.len() as u32;
+    // The RAII handle and buffer both outlive the operation. On timeout, cancel and drain
+    // before either can be released. No status request is made on a keyboard input collection.
     unsafe {
-        let started = if send {
-            WriteFile(
+        let started = match op {
+            Operation::Write => WriteFile(handle, packet.as_ptr(), n, null_mut(), &mut event),
+            Operation::Read => ReadFile(handle, packet.as_mut_ptr(), n, null_mut(), &mut event),
+            Operation::SetFeature => DeviceIoControl(
                 handle,
-                packet.as_ptr(),
-                packet.len() as u32,
+                HID_FEATURE | 1,
+                packet.as_ptr().cast(),
+                n,
                 null_mut(),
-                &mut op,
-            )
-        } else {
-            ReadFile(
+                0,
+                null_mut(),
+                &mut event,
+            ),
+            Operation::GetFeature => DeviceIoControl(
                 handle,
-                packet.as_mut_ptr(),
-                packet.len() as u32,
+                HID_FEATURE | 2,
+                null(),
+                0,
+                packet.as_mut_ptr().cast(),
+                n,
                 null_mut(),
-                &mut op,
-            )
+                &mut event,
+            ),
         };
         if started == 0 {
             let error = io::Error::last_os_error();
@@ -325,18 +357,21 @@ fn exchange(
                 return Err(error);
             }
         }
-        if GetOverlappedResultEx(handle, &op, &mut bytes, timeout, 0) == 0 {
+        if GetOverlappedResultEx(handle, &event, &mut bytes, timeout, 0) == 0 {
             let error = io::Error::last_os_error();
-            CancelIoEx(handle, &op);
-            GetOverlappedResult(handle, &op, &mut bytes, 1);
+            CancelIoEx(handle, &event);
+            GetOverlappedResult(handle, &event, &mut bytes, 1);
             return Err(error);
         }
     }
-    if bytes != packet.len() as u32 {
-        return Err(io::Error::other("Short HID transfer"));
-    }
-    Ok(())
+    Ok(bytes as usize)
 }
+mod history;
+pub use history::{DeviceBook, DeviceState, History, LastReading};
+mod peripherals;
+pub use peripherals::{Connection, Peripheral, Sample, poll_devices};
+#[cfg(test)]
+use peripherals::{parse_headset, parse_keyboard, voltage_level};
 
 #[cfg(test)]
 mod tests {
@@ -409,5 +444,200 @@ mod tests {
             corrupted[n] ^= 1;
             assert_eq!(parse(&corrupted), None);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "Lists only candidate vendor collections and report IDs, never input events"]
+fn vendor_reports() {
+    use std::collections::BTreeSet;
+    for c in collections().unwrap() {
+        if c.id == MOUSE {
+            continue;
+        }
+        let Ok((file, caps, name)) = c.open(0) else {
+            continue;
+        };
+        let mut data = 0;
+        // The HID parser reads only the report descriptor and owns the temporary block.
+        unsafe {
+            assert!(HidD_GetPreparsedData(file.as_raw_handle(), &mut data));
+            for (kind, label, mut count, mut buttons) in [
+                (
+                    HidP_Input,
+                    "in",
+                    caps.NumberInputValueCaps,
+                    caps.NumberInputButtonCaps,
+                ),
+                (
+                    HidP_Output,
+                    "out",
+                    caps.NumberOutputValueCaps,
+                    caps.NumberOutputButtonCaps,
+                ),
+                (
+                    HidP_Feature,
+                    "feature",
+                    caps.NumberFeatureValueCaps,
+                    caps.NumberFeatureButtonCaps,
+                ),
+            ] {
+                let mut ids = BTreeSet::new();
+                if count > 0 {
+                    let mut values = vec![HIDP_VALUE_CAPS::default(); count as usize];
+                    if HidP_GetValueCaps(kind, values.as_mut_ptr(), &mut count, data)
+                        == HIDP_STATUS_SUCCESS
+                    {
+                        for v in values.iter().take(count as usize) {
+                            ids.insert((v.ReportID, v.BitSize as u32 * v.ReportCount as u32));
+                        }
+                    }
+                }
+                if buttons > 0 {
+                    let mut values = vec![HIDP_BUTTON_CAPS::default(); buttons as usize];
+                    if HidP_GetButtonCaps(kind, values.as_mut_ptr(), &mut buttons, data)
+                        == HIDP_STATUS_SUCCESS
+                    {
+                        for v in values.iter().take(buttons as usize) {
+                            ids.insert((v.ReportID, 0));
+                        }
+                    }
+                }
+                if !ids.is_empty() {
+                    println!(
+                        "{} {:04x}:{:04x} {label} report_id,bits={ids:?}",
+                        name, c.page, c.usage
+                    );
+                }
+            }
+            HidD_FreePreparsedData(data);
+        }
+    }
+}
+
+#[cfg(test)]
+mod peripheral_tests {
+    use super::*;
+    #[test]
+    fn rainy_matches_id_sequence_status_and_bounds() {
+        let mut sample = [0u8; 64];
+        sample[..10].copy_from_slice(&[4, 0x71, 0x02, 0x1a, 0, 0, 0, 0, 66, 2]);
+        assert_eq!(
+            parse_keyboard(&sample, 0x271),
+            Some(Battery {
+                percent: 66,
+                charging: true
+            })
+        );
+        assert_eq!(parse_keyboard(&sample[..8], 0x271), None);
+        assert!(parse_keyboard(&sample, 0x1234).is_none());
+        for (i, bad) in [(0, 5), (3, 4), (5, 1), (6, 2), (8, 250), (9, 9)] {
+            let mut s = sample;
+            s[i] = bad;
+            assert!(parse_keyboard(&s, 0x271).is_none());
+        }
+    }
+    #[test]
+    fn hyperx_uses_millivolts_not_byte_ten_and_discards_old_frames() {
+        let mut sample = [0u8; 64];
+        sample[..13].copy_from_slice(&[
+            0xff, 0x12, 0x05, 0xfe, 0x0c, 4, 0x1f, 0x0b, 1, 3, 5, 0xc9, 0x0e,
+        ]);
+        let got = parse_headset(&sample).unwrap();
+        assert_eq!(got.mv, Some(3785));
+        assert_eq!(
+            got.battery.unwrap(),
+            Battery {
+                percent: 50,
+                charging: false
+            }
+        );
+        sample[9] = 6;
+        assert_eq!(
+            parse_headset(&sample).unwrap().battery.unwrap().percent,
+            100
+        );
+        for (i, bad) in [(0, 0), (1, 1), (2, 0), (9, 0xff), (12, 0)] {
+            let mut s = sample;
+            s[i] = bad;
+            assert!(parse_headset(&s).is_none());
+        }
+        assert!(parse_headset(&sample[..11]).is_none());
+        assert_eq!(voltage_level(4042, false), 90);
+        for state in [false, true] {
+            let mut prev = 0;
+            for mv in 3200..=4250 {
+                let p = voltage_level(mv, state);
+                assert!(p >= prev && p <= 100);
+                prev = p;
+            }
+        }
+    }
+    #[test]
+    #[ignore = "read-only battery requests on the allowlisted local equipment"]
+    fn read_known_peripherals() {
+        let samples = poll_devices([true; 3]);
+        for (i, s) in samples.iter().enumerate() {
+            println!("{} {s:?}", Peripheral::ALL[i].label());
+        }
+        assert!(
+            samples
+                .iter()
+                .all(|s| s.battery.is_none_or(|b| b.percent <= 100))
+        );
+    }
+}
+
+#[test]
+#[ignore = "check only the HyperX status and voltage on the connected receiver"]
+fn live_hyperx() {
+    for _ in 0..3 {
+        println!("HyperX {:?}", poll_devices([false, false, true])[2]);
+        std::thread::sleep(std::time::Duration::from_millis(330));
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    #[test]
+    fn no_radio_echo_can_turn_into_zero_percent() {
+        let mut echo = [0u8; 64];
+        echo[..4].copy_from_slice(&[4, 1, 1, 0x1a]);
+        assert_eq!(parse_keyboard(&echo, 257), None);
+        echo[4] = 2;
+        assert_eq!(
+            parse_keyboard(&echo, 257),
+            Some(Battery {
+                percent: 0,
+                charging: false
+            })
+        );
+    }
+    #[test]
+    fn last_sample_is_marked_offline_and_never_charging_after_restart() {
+        let mut book = DeviceBook::default();
+        let mut s = [Sample::default(); 3];
+        s[2] = Sample {
+            connection: Connection::Wireless,
+            battery: Some(Battery {
+                percent: 58,
+                charging: true,
+            }),
+            mv: Some(3829),
+        };
+        book.observe(s, 500);
+        let history = book.history();
+        assert_eq!(history[2].unwrap().mv, Some(3829));
+        let mut loaded = DeviceBook::from_history(history, 510);
+        assert!(loaded.0[2].sample.battery.is_none());
+        assert_eq!(loaded.0[2].display(), Display::LastKnown(58));
+        loaded.observe([Sample::status(Connection::NoLink); 3], 520);
+        assert_eq!(loaded.0[2].display(), Display::LastKnown(58));
+        assert_eq!(
+            DeviceBook::from_history(history, 500 + 86400 * 8).0[2].display(),
+            Display::Unknown
+        );
     }
 }

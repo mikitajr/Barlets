@@ -1,14 +1,15 @@
 use crate::{
     canvas::{R, Surface},
-    devices::Display,
+    devices::{Connection, DeviceBook, Display, Peripheral, Sample},
+    layout::{Widget, Widths},
     media::{Track, Transport},
-    model::{BatteryStyle, Filter, Kind, Priority},
+    model::{Backdrop, BatteryStyle, Density, Effect, Filter, Kind, Priority},
     quota::{Quota, Snapshot},
     storage::Settings,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
-    PlayerStrip,
+    Strip(Widget),
     Limits,
     Media,
     Battery,
@@ -31,6 +32,10 @@ pub enum Action {
     Style(BatteryStyle),
     Light(bool),
     Battery,
+    Device(Peripheral),
+    Offline,
+    Low(u8),
+    ReadDevices,
     Media,
     Ai,
     Motion,
@@ -49,11 +54,13 @@ pub struct Ui {
     pub cfg: Settings,
     pub light_bar: bool,
     pub track: Track,
-    pub battery: Display,
+    pub devices: DeviceBook,
+    pub probing: bool,
     pub data: Vec<Snapshot>,
     pub clients: Vec<&'static str>,
     pub group: usize,
     pub max_height: i32,
+    pub moving: Option<Widget>,
     pub frame: u32,
     pub status: String,
     pub refreshing: bool,
@@ -61,10 +68,11 @@ pub struct Ui {
     pub saved: bool,
     pub saving: bool,
     pub demo: bool,
-    pub battery_at: Option<i64>,
 }
 mod cards;
+mod equipment;
 mod limits;
+mod strip;
 use crate::canvas::{Color, blend};
 use crate::devices::Battery;
 use crate::quota::CLIENTS;
@@ -242,6 +250,11 @@ impl Ui {
         };
         Self {
             demo: true,
+            cfg: Settings {
+                fit_title: false,
+                control_gap: 3,
+                ..Settings::default()
+            },
             has_spotify: true,
             track: Track {
                 source: Some(Kind::Spotify),
@@ -255,11 +268,31 @@ impl Ui {
                 next: true,
                 revision: 1,
             },
-            battery: Display::Live(Battery {
-                percent: 84,
-                charging: false,
-            }),
-            battery_at: Some(now - 12),
+            devices: {
+                let mut book = DeviceBook::default();
+                book.observe(
+                    [
+                        Sample {
+                            battery: Some(Battery {
+                                percent: 84,
+                                charging: false,
+                            }),
+                            ..Sample::status(Connection::Wireless)
+                        },
+                        Sample::status(Connection::Usb),
+                        Sample {
+                            battery: Some(Battery {
+                                percent: 58,
+                                charging: false,
+                            }),
+                            mv: Some(3829),
+                            ..Sample::status(Connection::Wireless)
+                        },
+                    ],
+                    now - 12,
+                );
+                book
+            },
             data: vec![
                 snapshot(
                     "codex",
@@ -336,26 +369,45 @@ impl Ui {
             .filter(|&i| self.cfg.provider_visible(CLIENTS[i].0) && self.snapshot(i).is_some())
     }
     pub fn metrics_width(&self) -> i32 {
-        self.ai_width() + if self.cfg.battery { 70 } else { 0 }
+        self.ai_width()
+            + if self.cfg.battery {
+                self.battery_width()
+            } else {
+                0
+            }
     }
     fn ai_width(&self) -> i32 {
         if !self.cfg.ai {
             return 0;
         }
-        self.visible_providers()
-            .map(|i| if CLIENTS[i].0 == "deepseek" { 116 } else { 70 })
-            .sum()
+        self.visible_providers().map(|i| self.badge_width(i)).sum()
     }
     pub fn spotify_track(&self) -> bool {
         self.has_spotify && self.track.can_select()
     }
+    pub fn widths(&self, dpi: u32) -> Widths {
+        crate::layout::ALL.map(|part| {
+            let enabled = match part {
+                Widget::Player => self.cfg.media,
+                Widget::Limits => self.ai_width() > 0,
+                Widget::Battery => self.battery_width() > 0,
+            };
+            if enabled {
+                crate::canvas::px(self.size(Some(Page::Strip(part))).0, dpi)
+            } else {
+                0
+            }
+        })
+    }
     pub fn size(&self, page: Option<Page>) -> (i32, i32) {
         match page {
             None => (self.metrics_width().max(1), 40),
-            Some(Page::PlayerStrip) => (if self.spotify_track() { 307 } else { 279 }, 40),
+            Some(Page::Strip(Widget::Limits)) => (self.ai_width().max(1), 40),
+            Some(Page::Strip(Widget::Battery)) => (self.battery_width().max(1), 40),
+            Some(Page::Strip(Widget::Player)) => (self.player_geometry().width, 40),
             Some(Page::Limits) => (W, self.limit_height()),
             Some(Page::Media) => (W, 264),
-            Some(Page::Battery) => (W, 229),
+            Some(Page::Battery) => (W, 344),
             Some(Page::Settings) => (W, 455),
             Some(Page::Providers) => (W, 248 + self.providers().len().max(1) as i32 * 38),
         }
@@ -367,14 +419,35 @@ impl Ui {
         now: i64,
         hover: Option<Action>,
     ) -> Hits {
-        let strip = matches!(page, None | Some(Page::PlayerStrip));
-        let t = theme(if strip {
+        let strip = matches!(page, None | Some(Page::Strip(_)));
+        let mut t = theme(if strip {
             self.light_bar
         } else {
             self.cfg.light
         });
         // Alpha 1 keeps the transparent area clickable without covering the taskbar material.
         s.clear(if strip { 0x01000000 } else { 0 });
+        t.accent = self.cfg.accent.rgb(if strip {
+            self.light_bar
+        } else {
+            self.cfg.light
+        });
+        if strip && self.cfg.backdrop != Backdrop::Plain {
+            let (w, h) = self.size(page);
+            let ink = if self.cfg.backdrop == Backdrop::Soft {
+                t.surface
+            } else {
+                blend(t.bg, t.accent, 0.17)
+            };
+            s.fill(R(0, 2, w, h - 4), 9, ink);
+        }
+        if let Some(Page::Strip(part)) = page
+            && self.moving == Some(part)
+        {
+            let (w, h) = self.size(page);
+            s.fill(R(0, 0, w, h), 7, t.raised);
+            s.fill(R(w / 2 - 9, 1, 18, 2), 1, t.accent);
+        }
         if !strip {
             let (w, h) = self.size(page);
             s.fill(R(0, 0, w, h), 12, t.edge);
@@ -388,8 +461,13 @@ impl Ui {
             now,
         };
         match page {
-            None => self.metrics(&mut p),
-            Some(Page::PlayerStrip) => self.now_playing(&mut p),
+            None => {
+                self.badges(&mut p);
+                self.charge(&mut p, self.ai_width());
+            }
+            Some(Page::Strip(Widget::Limits)) => self.badges(&mut p),
+            Some(Page::Strip(Widget::Battery)) => self.charge(&mut p, 0),
+            Some(Page::Strip(Widget::Player)) => self.now_playing(&mut p),
             Some(Page::Limits) => self.limits(&mut p),
             Some(Page::Battery) => self.device_card(&mut p),
             Some(Page::Settings) => self.options(&mut p),
@@ -397,14 +475,10 @@ impl Ui {
             Some(Page::Media) => self.player(&mut p),
         }
         p.s.finish();
-        p.hits
-    }
-    fn level(&self) -> (String, Option<u8>, bool) {
-        match self.battery {
-            Display::Live(b) => (format!("{}%", b.percent), Some(b.percent), true),
-            Display::LastKnown(v) => (format!("~{v}%"), Some(v), false),
-            Display::Unknown => ("—".into(), None, false),
+        if page == Some(Page::Strip(Widget::Player)) {
+            self.player_effect(p.s, t);
         }
+        p.hits
     }
     fn art(&self, p: &mut Paint, r: R) {
         if let Some(cover) = &self.track.cover {
@@ -412,63 +486,6 @@ impl Ui {
         } else {
             p.s.fill(r, 5, p.t.raised);
             p.s.icon(r, '\u{e8d6}', r.3 / 2, p.t.muted);
-        }
-    }
-    // The title ends at y=20 and the subtitle begins at x=63. This small area has a
-    // uniform background even when the track action is highlighted.
-    pub fn draw_motion(&self, s: &mut Surface, hover: Option<Action>) {
-        if !self.track.playing || !self.cfg.motion {
-            return;
-        }
-        let t = theme(self.light_bar);
-        let back = if hover == Some(Action::Open(Page::Media)) {
-            0xff000000 | t.raised
-        } else {
-            0x01000000
-        };
-        s.clear_region(R(44, 21, 15, 15), back);
-        for i in 0..4 {
-            let h = [4, 8, 11, 6, 9, 3, 6, 10, 5, 7, 3][(self.frame as usize + i * 2) % 11];
-            s.fill(R(46 + 3 * i as i32, 28 - h / 2, 2, h), 1, t.muted);
-        }
-    }
-    fn now_playing(&self, p: &mut Paint) {
-        let t = p.t;
-        let track = &self.track;
-        p.bare(R(0, 0, 193, 40), Action::Open(Page::Media));
-        self.art(p, R(3, 3, 34, 34));
-        p.s.left(
-            R(46, 1, 144, 19),
-            if track.title.is_empty() {
-                "Медиа"
-            } else {
-                &track.title
-            },
-            14,
-            600,
-            t.ink,
-        );
-        let subtitle = if track.source.is_none() {
-            "Нет воспроизведения"
-        } else if track.artist.is_empty() {
-            track.name
-        } else {
-            &track.artist
-        };
-        let mut text_x = 46;
-        if track.playing && self.cfg.motion {
-            self.draw_motion(p.s, p.hover);
-            text_x += 17;
-        }
-        p.s.left(R(text_x, 19, 188 - text_x, 17), subtitle, 12, 500, t.muted);
-        for (i, a) in [Transport::Previous, Transport::Toggle, Transport::Next]
-            .iter()
-            .enumerate()
-        {
-            p.transport(track, R(193 + 28 * i as i32, 4, 28, 32), *a);
-        }
-        if self.spotify_track() {
-            self.star(p, R(277, 4, 28, 32));
         }
     }
     fn star(&self, p: &mut Paint, r: R) {
@@ -488,65 +505,6 @@ impl Ui {
             if self.saved { p.t.accent } else { p.t.ink },
         );
     }
-    fn metrics(&self, p: &mut Paint) {
-        let t = p.t;
-        let x = self.ai_width();
-        if x > 0 {
-            p.bare(R(0, 0, x, 40), Action::Open(Page::Limits));
-            let mut left = 0;
-            for i in self.visible_providers() {
-                let id = CLIENTS[i].0;
-                let width = if id == "deepseek" { 116 } else { 70 };
-                let row = self.badge(i, p.now);
-                let fresh = self.snapshot(i).is_some_and(|s| s.fresh(p.now));
-                let value = row
-                    .filter(|_| fresh)
-                    .map(|v| v.value(p.now))
-                    .unwrap_or_else(|| "—".into());
-                let color = if !fresh {
-                    t.dim
-                } else if row.is_some_and(|q| q.percent.is_some_and(|v| v <= 10.)) {
-                    t.warning
-                } else {
-                    t.ink
-                };
-                p.s.brand(R(left + 5, 12, 16, 16), id, self.light_bar);
-                p.s.left(R(left + 27, 8, width - 27, 24), &value, 13, 600, color);
-                left += width;
-            }
-        }
-        if self.cfg.battery {
-            let (s, v, fresh) = self.level();
-            let c = if !fresh {
-                t.dim
-            } else if v.is_some_and(|v| v <= 20) {
-                t.warning
-            } else {
-                t.ink
-            };
-            p.bare(R(x, 0, 70, 40), Action::Open(Page::Battery));
-            let pct = v.unwrap_or_default() as f32 / 100.;
-            p.s.icon(
-                R(x + 4, 7, 25, 26),
-                '\u{e962}',
-                if self.cfg.style == BatteryStyle::Ring {
-                    13
-                } else {
-                    17
-                },
-                c,
-            );
-            if self.cfg.style == BatteryStyle::Ring {
-                p.s.ring(R(x + 5, 9, 23, 23), 2, pct, t.raised, c);
-            }
-            let bar = self.cfg.style == BatteryStyle::Bar;
-            p.s.center(R(x + 25, if bar { 6 } else { 10 }, 43, 20), &s, 12, 550, c);
-            if bar {
-                p.s.fill(R(x + 32, 28, 30, 2), 1, t.raised);
-                p.s.fill(R(x + 32, 28, (30. * pct).round() as i32, 2), 1, c);
-            }
-        }
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -558,6 +516,164 @@ mod tests {
         let hits = ui.draw(&mut s, page, NOW, None);
         (s, hits)
     }
+    #[test]
+    fn auto_width_follows_title_alone_clamps_long_titles_and_keeps_actions_clickable() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.fit_title = true;
+        ui.cfg.control_gap = 0;
+        ui.track.title = "Sky".into();
+        let geometry = ui.player_geometry();
+        assert!(geometry.width < 200);
+        let x = geometry.controls;
+        assert!(
+            (1..=4).contains(&(x - geometry.text_x - crate::canvas::label_width("Sky", 14, 600)))
+        );
+        ui.track.artist = "Very long artist ".repeat(10);
+        assert_eq!(ui.player_geometry().controls, x);
+        ui.cfg.control_gap = 12;
+        assert_eq!(ui.player_geometry().controls, x + 12);
+        ui.track.title = "Песня одной длинной строкой ".repeat(9);
+        let g = ui.player_geometry();
+        assert_eq!(g.text_w, 144);
+        for dpi in [96, 120, 144, 192] {
+            let (_, hits) = render(&ui, Some(Page::Strip(Widget::Player)), dpi);
+            assert_eq!(
+                hits.hit(g.controls + 10, 20),
+                Some(Action::Control(Transport::Previous))
+            );
+            assert_eq!(
+                hits.hit(g.controls - 1, 20),
+                Some(Action::Open(Page::Media))
+            );
+        }
+        ui.cfg.fit_title = false;
+        ui.track.title = "Sky".into();
+        assert_eq!(ui.player_geometry().text_w, 144);
+    }
+    #[test]
+    fn every_density_shrinks_each_widget_but_keeps_details_and_controls() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.fit_title = false;
+        let mut prev = [i32::MAX; 3];
+        for size in [Density::Full, Density::Compact, Density::Mini] {
+            ui.cfg.density = [size; 3];
+            let widths = ui.widths(96);
+            for (i, w) in crate::layout::ALL.into_iter().enumerate() {
+                assert!(widths[i] < prev[i]);
+                let (_, hits) = render(&ui, Some(Page::Strip(w)), 96);
+                assert_eq!(
+                    hits.hit(14, 18),
+                    Some(Action::Open([Page::Media, Page::Limits, Page::Battery][i]))
+                );
+                assert!(
+                    hits.0
+                        .iter()
+                        .all(|(r, _)| r.0 >= 0 && r.0 + r.2 <= widths[i])
+                );
+                if i == 0 {
+                    assert!(
+                        hits.0
+                            .iter()
+                            .any(|(_, a)| *a == Action::Control(Transport::Toggle))
+                    )
+                }
+            }
+            prev = widths;
+        }
+    }
+    #[test]
+    fn fluid_light_moves_around_art_and_along_text_without_touching_titles() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.effect = Effect::Both;
+        let (mut s, _) = render(&ui, Some(Page::Strip(Widget::Player)), 96);
+        let before = s.pixels().to_vec();
+        let w = s.size().0;
+        ui.frame += 25;
+        ui.draw_motion(&mut s, None);
+        let mut halo = 0;
+        let mut wave = 0;
+        for (i, (a, b)) in before.iter().zip(s.pixels()).enumerate() {
+            if a != b {
+                let (x, y) = (i % w, i / w);
+                if x < 41 {
+                    halo += 1;
+                } else {
+                    assert!(y >= 30 && x < 192);
+                    wave += 1;
+                }
+            }
+        }
+        assert!(wave > 170 && halo > 100, "wave={wave} halo={halo}");
+        ui.frame = 120;
+        ui.draw_motion(&mut s, None);
+        assert!(s.pixels() == before);
+    }
+    #[test]
+    fn device_states_never_invent_levels_and_honour_user_switches() {
+        let mut ui = Ui::demo(NOW);
+        assert_eq!(
+            equipment::level(ui.devices.0[1]),
+            ("USB".into(), None, false)
+        );
+        assert_eq!(equipment::level(ui.devices.0[2]).0, "≈58%");
+        assert_eq!(ui.widths(96)[2], 126);
+        ui.devices.0[2].sample = Sample::status(Connection::NoLink);
+        assert_eq!(
+            equipment::level(ui.devices.0[2]),
+            ("~58%".into(), Some(58), false)
+        );
+        ui.cfg.show_offline = false;
+        assert_eq!(ui.widths(96)[2], 84);
+        ui.cfg.enabled_devices[1] = false;
+        assert_eq!(ui.widths(96)[2], 42);
+        ui.cfg.battery = false;
+        assert_eq!(ui.widths(96)[2], 0);
+    }
+    #[test]
+    fn charge_modes_have_distinct_pixels_and_valid_sizes() {
+        let mut ui = Ui::demo(NOW);
+        for dpi in [96, 120, 144, 192] {
+            for density in [Density::Full, Density::Compact, Density::Mini] {
+                ui.cfg.density[2] = density;
+                let mut images = Vec::new();
+                for (style, _) in equipment::STYLES {
+                    ui.cfg.style = style;
+                    let (s, h) = render(&ui, Some(Page::Strip(Widget::Battery)), dpi);
+                    assert_eq!(h.hit(10, 12), Some(Action::Open(Page::Battery)));
+                    assert!(
+                        !images
+                            .iter()
+                            .any(|img: &Vec<u32>| img.as_slice() == s.pixels()),
+                        "{style:?} {dpi} {density:?}"
+                    );
+                    images.push(s.pixels().to_vec());
+                }
+            }
+        }
+    }
+    #[test]
+    fn hardware_card_has_three_sources_and_disconnected_devices_can_hide() {
+        let mut ui = Ui::demo(NOW);
+        assert!(ui.size(Some(Page::Battery)).1 >= 300);
+        assert_eq!(Ui::default().widths(96)[2], 0);
+        ui.cfg.battery = false;
+        assert_eq!(ui.widths(96)[2], 0);
+    }
+    #[test]
+    fn each_strip_has_its_own_frame_and_hit_region() {
+        let ui = Ui::demo(NOW);
+        let widths = ui.widths(96);
+        assert_eq!(widths, [307, 210, 126]);
+        for (i, w) in crate::layout::ALL.into_iter().enumerate() {
+            let (s, h) = render(&ui, Some(Page::Strip(w)), 96);
+            assert_eq!(s.size(), (widths[i] as usize, 40));
+            assert_eq!(
+                h.hit(14, 18),
+                Some(Action::Open([Page::Media, Page::Limits, Page::Battery][i]))
+            );
+        }
+    }
+
     #[test]
     fn visibility_only_affects_the_taskbar_and_priority_changes_its_value() {
         use crate::model::Priority;
@@ -584,11 +700,11 @@ mod tests {
     fn no_fake_clients_and_all_installed_aliases_have_matching_badges() {
         let mut ui = Ui::default();
         assert_eq!(ui.providers(), Vec::<usize>::new());
-        assert_eq!(ui.size(None).0, 70);
+        assert_eq!(ui.size(None).0, 1);
         ui.clients = vec!["Kimi Code", "Grok Build"];
         assert_eq!(ui.providers(), vec![3, 4]);
         // Discovery is only a hint for the settings screen. No phantom dash in the taskbar.
-        assert_eq!(ui.size(None).0, 70);
+        assert_eq!(ui.size(None).0, 1);
         assert!(
             render(&ui, None, 96)
                 .1
@@ -665,7 +781,7 @@ mod tests {
                 .iter()
                 .any(|(_, a)| *a == Action::Open(Page::Media))
         );
-        let (_, player) = render(&ui, Some(Page::PlayerStrip), 96);
+        let (_, player) = render(&ui, Some(Page::Strip(Widget::Player)), 96);
         assert!(
             player
                 .0
@@ -719,6 +835,10 @@ mod tests {
             ] {
                 let (w, h) = ui.size(page);
                 let (_, hits) = render(&ui, page, 144);
+                if page.is_none() && ui.metrics_width() == 0 {
+                    assert!(hits.0.is_empty());
+                    continue;
+                }
                 assert!(!hits.0.is_empty());
                 for (i, &(r, action)) in hits.0.iter().enumerate() {
                     assert!(
@@ -742,7 +862,7 @@ mod tests {
     #[test]
     fn animation_matches_complete_redraw_at_fractional_and_high_dpi() {
         let mut ui = Ui::demo(NOW);
-        let page = Some(Page::PlayerStrip);
+        let page = Some(Page::Strip(Widget::Player));
         let (w, h) = ui.size(page);
         for dpi in [96, 120, 144, 192] {
             for hover in [None, Some(Action::Open(Page::Media))] {
@@ -773,7 +893,7 @@ mod tests {
     fn favorite_requires_helper_spotify_and_unambiguous_metadata() {
         let mut ui = Ui::demo(NOW);
         let star = |ui: &Ui| {
-            render(ui, Some(Page::PlayerStrip), 96)
+            render(ui, Some(Page::Strip(Widget::Player)), 96)
                 .1
                 .0
                 .iter()
@@ -812,9 +932,9 @@ mod tests {
         ] {
             ui.track.playing = play;
             ui.cfg.motion = motion;
-            let (first, _) = render(&ui, Some(Page::PlayerStrip), 96);
+            let (first, _) = render(&ui, Some(Page::Strip(Widget::Player)), 96);
             ui.frame += 7;
-            let (next, _) = render(&ui, Some(Page::PlayerStrip), 96);
+            let (next, _) = render(&ui, Some(Page::Strip(Widget::Player)), 96);
             assert_eq!(first.pixels() != next.pixels(), change);
         }
     }
@@ -828,7 +948,7 @@ mod tests {
             for dpi in [96, 144] {
                 for (name, page) in [
                     ("strip", None),
-                    ("playing", Some(Page::PlayerStrip)),
+                    ("playing", Some(Page::Strip(Widget::Player))),
                     ("limits", Some(Page::Limits)),
                     ("media", Some(Page::Media)),
                     ("battery", Some(Page::Battery)),

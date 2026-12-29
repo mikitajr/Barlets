@@ -141,6 +141,18 @@ fn print_line(snapshot: &Snapshot, now: i64) {
 }
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["--devices"] {
+        use barlets::devices::{Peripheral, poll_devices};
+        let now = chrono::Utc::now().timestamp();
+        let mut book = storage::devices(now);
+        let samples = poll_devices([true; 3]);
+        book.observe(samples, now);
+        storage::save("devices", &book.history()).map_err(|_| "Cannot save device status")?;
+        for (item, sample) in Peripheral::ALL.iter().zip(samples) {
+            println!("{}: {sample:?}", item.label());
+        }
+        return Ok(());
+    }
     if args == ["--detect"] {
         for client in sources::detect() {
             println!("{client}")
@@ -149,7 +161,7 @@ fn run() -> Result<()> {
     }
     let [mode, provider] = args.as_slice() else {
         return Err(
-            "barlets-feed --detect | --stdin PROVIDER | --refresh codex|antigravity | --statusline claude|antigravity",
+            "barlets-feed --devices | --detect | --stdin PROVIDER | --refresh codex|antigravity | --statusline claude|antigravity",
         );
     };
     let status = mode == "--statusline";

@@ -17,6 +17,7 @@ impl Drop for Owned {
         let _ = self.0.wait();
     }
 }
+#[track_caller]
 fn wait(check: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(4);
     while !check() {
@@ -30,7 +31,7 @@ fn find(name: &str, child: &Child) -> HWND {
     while hwnd.is_null() && Instant::now() < end {
         // Windows are labelled with an isolated class and PID checked before use.
         hwnd = unsafe {
-            if name.ends_with("Metrics") || name.ends_with("Player") {
+            if name.ends_with("Metrics") || name.ends_with("Player") || name.ends_with("Battery") {
                 let shell = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
                 FindWindowExW(shell, std::ptr::null_mut(), wide(name).as_ptr(), null())
             } else {
@@ -80,9 +81,10 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     let control = find("Barlets.Smoke.v1", &owned.0);
     let strip = find("Barlets.Smoke.v1.Metrics", &owned.0);
     let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
     let shell = unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) };
     let bar = rect(shell);
-    for hwnd in [player, strip] {
+    for hwnd in [player, strip, battery] {
         wait(|| unsafe { IsWindowVisible(hwnd) != 0 });
         assert_eq!(unsafe { GetAncestor(hwnd, GA_PARENT) }, shell);
         assert_ne!(
@@ -99,6 +101,28 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     let visible = || unsafe { IsWindowVisible(fly) != 0 };
     let height = || rect(fly).bottom - rect(fly).top;
     let scale = |v| px(v, unsafe { GetDpiForWindow(fly) });
+    // The test simulates a held left button. The cursor on the real desktop stays put.
+    let delta = |x: i32| (x as u16 as usize | ((scale(18) as usize) << 16)) as isize;
+    let origin = rect(strip).left;
+    assert!((origin - rect(player).right - scale(4)).abs() <= 1);
+    let old_top = rect(strip).top;
+    let old_battery = rect(battery).left;
+    send(strip, WM_LBUTTONDOWN, 1, delta(scale(18)));
+    send(strip, WM_MOUSEMOVE, 1, delta(scale(92)));
+    wait(|| rect(strip).left > origin + scale(40));
+    let moved = rect(strip).left;
+    send(strip, WM_LBUTTONUP, 0, delta(scale(18)));
+    sleep(Duration::from_millis(120));
+    assert!(!visible());
+    assert_eq!(rect(strip).left, moved);
+    assert_eq!(rect(strip).top, old_top);
+    assert_eq!(rect(battery).left, old_battery);
+    send(strip, WM_LBUTTONDOWN, 1, delta(scale(18)));
+    send(strip, WM_MOUSEMOVE, 1, delta(origin - moved + scale(20)));
+    wait(|| rect(strip).left == origin);
+    send(strip, WM_LBUTTONUP, 0, delta(scale(18)));
+    sleep(Duration::from_millis(70));
+    assert!(!visible());
     click(strip, 47, 20);
     wait(|| visible() && height() == scale(474));
     assert!(rect(fly).bottom <= rect(strip).top);
@@ -109,7 +133,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     let width = || rect(strip).right - rect(strip).left;
     let original = width();
     click(fly, 307, 174);
-    wait(|| width() == scale(210));
+    wait(|| width() == scale(140));
     click(fly, 307, 174);
     wait(|| width() == original);
     click(fly, 260, 252);
@@ -121,17 +145,26 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     wait(|| visible() && height() == scale(264));
     click(fly, 288, 28);
     wait(|| height() == scale(455));
-    let before = rect(strip).right - rect(strip).left;
     click(fly, 310, 184);
-    wait(|| rect(strip).right - rect(strip).left < before);
+    wait(|| unsafe { IsWindowVisible(strip) == 0 });
     click(fly, 310, 184);
-    wait(|| rect(strip).right - rect(strip).left == before);
+    wait(|| unsafe { IsWindowVisible(strip) != 0 });
     click(fly, 300, 72);
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
+    // Explorer and other non-activating surfaces can take application activation even
+    // when the popup receives no mouse messages at all. Exercise both close paths.
+    click(battery, 20, 20);
+    wait(|| visible() && height() == scale(344));
+    send(fly, WM_ACTIVATEAPP, 0, 0);
+    wait(|| !visible());
+    click(battery, 20, 20);
+    wait(visible);
+    click(battery, 20, 20);
+    wait(|| !visible());
     for _ in 0..10 {
-        click(strip, 245, 18);
-        wait(|| visible() && height() == scale(229));
+        click(battery, 35, 18);
+        wait(|| visible() && height() == scale(344));
         send(fly, WM_KEYDOWN, 27, 0);
         wait(|| !visible());
     }

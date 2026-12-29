@@ -12,6 +12,8 @@ pub enum Filter {
 #[serde(rename_all = "snake_case")]
 pub enum BatteryStyle {
     #[default]
+    Under,
+    Cells,
     Ring,
     Bar,
     Number,
@@ -177,5 +179,53 @@ mod tests {
         assert_eq!(anchor(-2, 380, -1920, 0), -380);
         assert_eq!(anchor(3, 380, 8, 1920), 8);
         assert_eq!(anchor(3, 380, 8, 308), 8);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Density {
+    #[default]
+    Full,
+    Compact,
+    Mini,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    Wave,
+    Halo,
+    #[default]
+    Both,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backdrop {
+    #[default]
+    Plain,
+    Soft,
+    Tinted,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    #[default]
+    Blue,
+    Mint,
+    Lilac,
+    Peach,
+    Rose,
+}
+impl Accent {
+    pub const ALL: [Self; 5] = [Self::Blue, Self::Mint, Self::Lilac, Self::Peach, Self::Rose];
+    pub fn rgb(self, light: bool) -> u32 {
+        let (dark, day) = match self {
+            Self::Blue => (0x80caf8, 0x0067ad),
+            Self::Mint => (0x57dfb4, 0x037b5d),
+            Self::Lilac => (0xc6a0ff, 0x8252bb),
+            Self::Peach => (0xffb184, 0xb35417),
+            Self::Rose => (0xff94bf, 0xbc3c76),
+        };
+        if light { day } else { dark }
     }
 }

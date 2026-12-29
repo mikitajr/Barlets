@@ -1,6 +1,6 @@
 //! Blocking sources and explicit imports, never run in a window callback.
 use barlets::{
-    devices::{Reading, Receiver},
+    devices::{DeviceBook, History, Sample, poll_devices},
     media::{Selection, Track, Transport, Watch},
     model::Filter,
 };
@@ -22,7 +22,7 @@ use windows_sys::Win32::{
 
 pub const WAKE: u32 = WM_APP + 10;
 pub enum Update {
-    Battery(Option<Reading>),
+    Devices([bool; 3], [Sample; 3]),
     Music(Track),
     Message(&'static str),
     Refreshed(bool),
@@ -155,31 +155,146 @@ impl Drop for Media {
     }
 }
 
-pub struct Mouse {
-    cmd: Sender<()>,
+/// The keyboard can be enumerated over USB even on firmware which does not
+/// export a level. Do not query such a device every minute.
+const KEYBOARD_RETRY: u32 = 900;
+fn poll_mask(enabled: [bool; 3], keyboard_missed_seconds: Option<u32>) -> [bool; 3] {
+    let mut mask = enabled;
+    mask[1] &= keyboard_missed_seconds.is_none_or(|s| s >= KEYBOARD_RETRY);
+    mask
 }
-impl Mouse {
-    pub fn start(out: Relay) -> Self {
+fn should_write(previous: History, current: History) -> bool {
+    previous
+        .iter()
+        .zip(current.iter())
+        .any(|(before, after)| match (before, after) {
+            (Some(a), Some(b)) => {
+                a.percent != b.percent || b.seen.saturating_sub(a.seen) >= 600 || b.seen < a.seen
+            }
+            _ => before != after,
+        })
+}
+enum HardwareRequest {
+    Refresh,
+    Configure([bool; 3], bool),
+}
+pub struct Hardware {
+    cmd: Sender<HardwareRequest>,
+    enabled: [bool; 3],
+    eco: bool,
+}
+impl Hardware {
+    pub fn start(
+        out: Relay,
+        initial: [bool; 3],
+        economy: bool,
+        mut book: DeviceBook,
+        store: bool,
+    ) -> Self {
+        use std::time::Instant;
         let (cmd, rx) = mpsc::channel();
         thread::spawn(move || {
+            let mut enabled = initial;
+            let mut eco = economy;
+            let mut missed: Option<Instant> = None;
+            let mut written = book.history();
             loop {
-                let result = Receiver::find().and_then(|r| r.read()).ok();
-                if !out.post(Update::Battery(result)) {
+                let mask = poll_mask(
+                    enabled,
+                    missed.map(|at| at.elapsed().as_secs().min(u32::MAX as u64) as u32),
+                );
+                let mut samples = poll_devices(mask);
+                if mask[1] {
+                    missed = samples[1].battery.is_none().then(Instant::now);
+                } else if enabled[1] {
+                    samples[1] = book.0[1].sample;
+                }
+                book.observe(samples, now());
+                let history = book.history();
+                if store
+                    && should_write(written, history)
+                    && barlets::storage::save("devices", &history).is_ok()
+                {
+                    written = history;
+                }
+                if !out.post(Update::Devices(enabled, samples)) {
                     break;
                 }
-                match rx.recv_timeout(Duration::from_secs(60)) {
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    Ok(()) => {
-                        thread::sleep(Duration::from_millis(350));
-                        while rx.try_recv().is_ok() {}
+                let mut pending =
+                    match rx.recv_timeout(Duration::from_secs(if eco { 180 } else { 60 })) {
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Ok(v) => v,
+                    };
+                // Coalesce bursts of USB plug and power notifications. Only actual refreshes
+                // clear the failure backoff. A change to the mouse alone must not wake the keyboard.
+                loop {
+                    match pending {
+                        HardwareRequest::Refresh => missed = None,
+                        HardwareRequest::Configure(next, value) => {
+                            if enabled[1] != next[1] {
+                                missed = None
+                            }
+                            enabled = next;
+                            eco = value;
+                        }
                     }
-                    _ => {}
+                    match rx.recv_timeout(Duration::from_millis(300)) {
+                        Ok(v) => pending = v,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    }
                 }
             }
         });
-        Self { cmd }
+        Self {
+            cmd,
+            enabled: initial,
+            eco: economy,
+        }
+    }
+    pub fn configure(&mut self, enabled: [bool; 3], eco: bool) {
+        if self.enabled != enabled || self.eco != eco {
+            self.enabled = enabled;
+            self.eco = eco;
+            let _ = self.cmd.send(HardwareRequest::Configure(enabled, eco));
+        }
     }
     pub fn refresh(&self) {
-        let _ = self.cmd.send(());
+        let _ = self.cmd.send(HardwareRequest::Refresh);
+    }
+}
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use barlets::devices::LastReading;
+    #[test]
+    fn missing_keyboard_has_backoff_and_does_not_suspend_other_devices() {
+        assert_eq!(poll_mask([true; 3], Some(120)), [true, false, true]);
+        assert_eq!(poll_mask([true; 3], Some(900)), [true; 3]);
+        assert_eq!(poll_mask([true, false, true], None), [true, false, true]);
+    }
+    #[test]
+    fn history_is_throttled_but_new_levels_are_saved() {
+        let entry = |percent, seen| {
+            [
+                Some(LastReading {
+                    percent,
+                    seen,
+                    mv: None,
+                }),
+                None,
+                None,
+            ]
+        };
+        let first = entry(20, 1000);
+        assert!(should_write([None; 3], first));
+        assert!(!should_write(first, entry(20, 1599)));
+        assert!(should_write(first, entry(20, 1600)));
+        assert!(should_write(first, entry(19, 1001)));
     }
 }

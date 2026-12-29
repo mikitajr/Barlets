@@ -1,11 +1,27 @@
-use crate::model::{BatteryStyle, Filter, Priority};
+use crate::model::{Accent, Backdrop, BatteryStyle, Density, Effect, Filter, Priority};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    pub positions: crate::layout::Anchors,
+    pub locked: bool,
+    pub density: [Density; 3],
+    pub fit_title: bool,
+    pub control_gap: u8,
+    pub title_limit: u16,
+    pub effect: Effect,
+    pub artwork_colors: bool,
+    pub accent: Accent,
+    pub backdrop: Backdrop,
+    pub simple_controls: bool,
+    pub gap: u8,
     pub light: bool,
     pub battery: bool,
     pub style: BatteryStyle,
+    pub enabled_devices: [bool; 3],
+    pub show_offline: bool,
+    pub low_level: u8,
+    pub eco: bool,
     pub media: bool,
     pub filter: Filter,
     pub motion: bool,
@@ -30,9 +46,25 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            positions: Default::default(),
+            locked: false,
+            density: [Density::Full; 3],
+            fit_title: true,
+            control_gap: 0,
+            title_limit: 144,
+            effect: Effect::Both,
+            artwork_colors: true,
+            accent: Accent::Blue,
+            backdrop: Backdrop::Plain,
+            simple_controls: false,
+            gap: 4,
             light: false,
             battery: true,
-            style: BatteryStyle::Ring,
+            style: BatteryStyle::Under,
+            enabled_devices: [true; 3],
+            show_offline: true,
+            low_level: 20,
+            eco: false,
             media: true,
             filter: Filter::All,
             motion: true,
@@ -69,7 +101,7 @@ pub fn folder() -> io::Result<PathBuf> {
     Ok(base.join("Barlets"))
 }
 fn file(key: &str) -> io::Result<PathBuf> {
-    if key != "settings" && !CLIENTS.iter().any(|c| c.0 == key) {
+    if !matches!(key, "settings" | "devices") && !CLIENTS.iter().any(|c| c.0 == key) {
         return Err(io::Error::other("Invalid key"));
     }
     Ok(folder()?.join(format!("{key}.json")))
@@ -105,8 +137,23 @@ pub fn save(key: &str, value: &impl Serialize) -> io::Result<()> {
 fn read<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     serde_json::from_slice(&bounded(fs::File::open(file(key).ok()?).ok()?).ok()?).ok()
 }
+pub fn devices(now: i64) -> crate::devices::DeviceBook {
+    crate::devices::DeviceBook::from_history(read("devices").unwrap_or_default(), now)
+}
 pub fn settings() -> Settings {
-    read::<Settings>("settings").unwrap_or_default()
+    let Some(value) = read::<serde_json::Value>("settings") else {
+        return Settings::default();
+    };
+    decode_settings(value)
+}
+fn decode_settings(value: serde_json::Value) -> Settings {
+    let legacy = value.get("enabled_devices").is_none();
+    let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
+    // In v1 Ring was the only default. Preserve all explicit styles after this migration.
+    if legacy && cfg.style == BatteryStyle::Ring {
+        cfg.style = BatteryStyle::Under;
+    }
+    cfg
 }
 pub fn snapshot(provider: &str) -> Option<Snapshot> {
     read::<Snapshot>(provider).filter(|s| {
@@ -129,6 +176,17 @@ pub fn wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migrate_legacy_ring_once_without_touching_user_placement_or_filter() {
+        let mut cfg = decode_settings(
+            serde_json::json!({"style":"ring","filter":"spotify","priority":"weekly"}),
+        );
+        assert_eq!(cfg.style, BatteryStyle::Under);
+        assert_eq!(cfg.filter, Filter::Spotify);
+        assert_eq!(cfg.priority, Priority::Weekly);
+        cfg.style = BatteryStyle::Ring;
+        assert_eq!(decode_settings(serde_json::to_value(&cfg).unwrap()), cfg);
+    }
     #[test]
     fn settings_migrate_missing_fields_and_remember_disabled_states() {
         let mut s: Settings =

@@ -153,6 +153,27 @@ impl Window {
             false,
         );
     }
+    pub fn slide(&self, x: i32) {
+        if self.visible() {
+            // x is a taskbar-client coordinate projected into an unoccupied span.
+            unsafe {
+                let mut p = POINT::default();
+                ClientToScreen(self.raw, &mut p);
+                ScreenToClient(GetAncestor(self.raw, GA_PARENT), &mut p);
+                if p.x != x {
+                    SetWindowPos(
+                        self.raw,
+                        null_mut(),
+                        x,
+                        p.y,
+                        0,
+                        0,
+                        SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+                    );
+                }
+            }
+        }
+    }
     pub fn destroy(&mut self) {
         if self.valid() {
             unsafe {
@@ -174,6 +195,13 @@ impl Window {
     }
     pub fn visible(&self) -> bool {
         self.valid() && unsafe { IsWindowVisible(self.raw) != 0 }
+    }
+    pub fn contains(&self, pt: POINT) -> bool {
+        if !self.visible() {
+            return false;
+        }
+        let r = self.rect();
+        pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
     }
     pub fn hit(&self, pos: isize) -> Option<Action> {
         self.hits.hit(
@@ -340,12 +368,11 @@ impl Taskbar {
             })
         }
     }
-    pub fn slots(&self, player: i32, metrics: i32) -> barlets::layout::Slots {
-        barlets::layout::allocate(
+    pub fn rail(&self, gap: u8) -> barlets::layout::Rail {
+        barlets::layout::Rail::new(
             self.bounds.right - self.bounds.left,
-            px(4, self.dpi),
-            px(player, self.dpi),
-            px(metrics, self.dpi),
+            self.dpi,
+            i32::from(gap),
             self.blocked.clone(),
         )
     }
@@ -406,6 +433,14 @@ pub fn system_motion() -> bool {
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
     }
     enabled != 0
+}
+pub fn mouse_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+    // Use only the high bit, which reflects current physical state. No global
+    // hooks, button capture or input redirection to the popup.
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+        .into_iter()
+        .any(|b| unsafe { GetAsyncKeyState(b as i32) < 0 })
 }
 pub fn cursor() -> POINT {
     let mut p = POINT::default();

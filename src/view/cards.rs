@@ -60,43 +60,6 @@ impl Ui {
             Action::SetFilter(self.cfg.filter),
         );
     }
-    pub(super) fn device_card(&self, p: &mut Paint) {
-        let t = p.t;
-        let (value, pct, fresh) = self.level();
-        let ink = if fresh { t.ink } else { t.muted };
-        p.header(Page::Battery, "Устройства");
-        p.s.fill(R(16, 55, 324, 84), 8, t.surface);
-        p.s.ring(
-            R(29, 72, 48, 48),
-            3,
-            pct.unwrap_or_default() as f32 / 100.,
-            t.raised,
-            if fresh { t.accent } else { t.dim },
-        );
-        p.s.icon(R(29, 72, 48, 48), '\u{e962}', 24, ink);
-        p.s.left(R(90, 73, 170, 24), "Беспроводная мышь", 14, 600, ink);
-        p.s.right(R(260, 72, 65, 26), &value, 17, 600, ink);
-        let status = match self.battery {
-            Display::Live(b) if b.charging => "Заряжается".into(),
-            Display::Live(_) => "Подключена".into(),
-            Display::LastKnown(_) => self
-                .battery_at
-                .map(|at| format!("Было {} мин назад", ((p.now - at) / 60).max(0)))
-                .unwrap_or_else(|| "Нет связи".into()),
-            Display::Unknown => "Нет данных с приёмника".into(),
-        };
-        p.s.left(R(90, 98, 224, 20), &status, 13, 400, t.muted);
-        p.s.left(R(19, 148, 300, 22), "Индикатор на панели", 13, 400, t.muted);
-        p.segment(
-            R(16, 176, 324, 36),
-            &[
-                ("Кольцо", Action::Style(BatteryStyle::Ring)),
-                ("Шкала", Action::Style(BatteryStyle::Bar)),
-                ("Число", Action::Style(BatteryStyle::Number)),
-            ],
-            Action::Style(self.cfg.style),
-        );
-    }
     pub(super) fn provider_settings(&self, p: &mut Paint) {
         let t = p.t;
         p.header(Page::Providers, "Лимиты AI");

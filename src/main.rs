@@ -1,10 +1,12 @@
 #![windows_subsystem = "windows"]
 //! UI thread, window events, visibility and scheduling.
+mod drag;
 mod native;
 mod worker;
 
 use barlets::{
-    devices::{Display, Reading},
+    devices::Sample,
+    layout::Widget,
     model::{Filter, animate},
     quota::CLIENTS,
     storage::{self, wide},
@@ -24,7 +26,7 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
-use worker::{Media, Mouse, Relay, Update};
+use worker::{Hardware, Media, Relay, Update};
 const DISMISS: u32 = WM_APP + 3;
 const REQUEST: u32 = WM_APP + 4;
 const REPOSITION: u32 = WM_APP + 5;
@@ -34,6 +36,8 @@ const T_TIME: usize = 2;
 const T_STOP: usize = 3;
 const T_MESSAGE: usize = 4;
 const T_POSITION: usize = 5;
+const T_DRAG: usize = 6;
+const T_OUTSIDE: usize = 7;
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -108,6 +112,9 @@ struct Host {
     ui: Ui,
     control: Window,
     strip: Window,
+    charge: Window,
+    drag: Option<drag::Drag>,
+    anchor: Option<Widget>,
     player: Window,
     fly: Window,
     page: Option<Page>,
@@ -115,12 +122,14 @@ struct Host {
     tx: Relay,
     rx: Receiver<Update>,
     media: Option<Media>,
-    mouse: Option<Mouse>,
+    hardware: Option<Hardware>,
     tray: Option<Tray>,
     created: u32,
     shell_events: ShellEvents,
     changed: u32,
 
+    popup_epoch: usize,
+    pointer_was_down: bool,
     down: Option<Action>,
     animating: bool,
     system_motion: bool,
@@ -148,6 +157,7 @@ impl Host {
         } else {
             Ui {
                 cfg: storage::settings(),
+                devices: storage::devices(now()),
                 clients: barlets::sources::detect(),
                 has_spotify: std::env::current_exe()
                     .is_ok_and(|p| p.with_file_name("barlets-spotify.exe").is_file()),
@@ -177,6 +187,9 @@ impl Host {
         Some(Self {
             ui,
             control,
+            charge: Window::slot(format!("{}.Battery", mode.class), Some(procedure)),
+            drag: None,
+            anchor: None,
             strip: Window::slot(format!("{}.Metrics", mode.class), Some(procedure)),
             player: Window::slot(format!("{}.Player", mode.class), Some(procedure)),
             fly,
@@ -185,12 +198,14 @@ impl Host {
             tx,
             rx,
             media: None,
-            mouse: None,
+            hardware: None,
             tray,
             created,
             shell_events: ShellEvents::attach(),
             changed,
 
+            popup_epoch: 0,
+            pointer_was_down: false,
             down: None,
             animating: false,
             system_motion: native::system_motion(),
@@ -218,12 +233,32 @@ impl Host {
         if self.mode.demo {
             return;
         }
-        if self.ui.cfg.battery {
-            self.mouse
-                .get_or_insert_with(|| Mouse::start(self.tx.clone()));
+        let enabled = self.ui.cfg.enabled_devices;
+        let eco = self.ui.cfg.eco;
+        if self.ui.cfg.battery && enabled.into_iter().any(|e| e) {
+            for (state, active) in self.ui.devices.0.iter_mut().zip(enabled) {
+                if !active {
+                    state.sample = Sample::default();
+                }
+            }
+            if let Some(h) = &mut self.hardware {
+                h.configure(enabled, eco)
+            } else {
+                self.ui.probing = true;
+                self.hardware = Some(Hardware::start(
+                    self.tx.clone(),
+                    enabled,
+                    eco,
+                    self.ui.devices,
+                    !self.mode.isolated(),
+                ));
+            }
         } else {
-            self.mouse = None;
-            self.ui.battery = Display::Unknown;
+            self.hardware = None;
+            self.ui.probing = false;
+            for state in &mut self.ui.devices.0 {
+                state.sample = Sample::default();
+            }
         }
         if self.ui.cfg.media {
             if let Some(m) = &self.media {
@@ -251,18 +286,36 @@ impl Host {
         self.ui.group = 0;
     }
     fn layout(&mut self) {
+        if self.drag.is_some() {
+            unsafe {
+                SetTimer(self.control.raw, T_POSITION, 150, None);
+            }
+            return;
+        }
         if !(self.ui.cfg.tray_only && self.tray.is_some())
             && let Some(bar) = native::Taskbar::inspect()
         {
             self.ui.light_bar = native::light_taskbar();
-            let player_size = self.ui.size(Some(Page::PlayerStrip));
-            let metrics_size = self.ui.size(None);
-            let player = if self.ui.cfg.media { player_size.0 } else { 0 };
-            let metrics = self.ui.metrics_width();
-            let slots = bar.slots(player, metrics);
-            self.strip.dock(&bar, slots.metrics, metrics_size);
-            self.player.dock(&bar, slots.player, player_size);
+            let slots = bar
+                .rail(self.ui.cfg.gap)
+                .arrange(self.ui.widths(bar.dpi), self.ui.cfg.positions);
+            self.player.dock(
+                &bar,
+                slots[0],
+                self.ui.size(Some(Page::Strip(Widget::Player))),
+            );
+            self.strip.dock(
+                &bar,
+                slots[1],
+                self.ui.size(Some(Page::Strip(Widget::Limits))),
+            );
+            self.charge.dock(
+                &bar,
+                slots[2],
+                self.ui.size(Some(Page::Strip(Widget::Battery))),
+            );
         } else {
+            self.charge.hide();
             self.strip.hide();
             self.player.hide();
         }
@@ -272,13 +325,16 @@ impl Host {
         self.schedule();
     }
     fn place_card(&mut self, activate: bool) {
-        let mut target = if self.page == Some(Page::Media) && self.player.visible() {
-            self.player.rect()
-        } else if self.strip.visible() {
-            self.strip.rect()
-        } else {
-            native::tray_rect(self.control.raw)
+        let anchor = match self.page {
+            Some(Page::Media) => Some(Widget::Player),
+            Some(Page::Battery) => Some(Widget::Battery),
+            Some(Page::Limits | Page::Providers) => Some(Widget::Limits),
+            _ => self.anchor,
         };
+        let mut target = anchor
+            .filter(|&item| self.widget(item).visible())
+            .map(|w| self.widget(w).rect())
+            .unwrap_or_else(|| native::tray_rect(self.control.raw));
         if let Some(bar) = native::Taskbar::inspect() {
             target.top = bar.bounds.top;
             target.bottom = bar.bounds.bottom;
@@ -300,14 +356,46 @@ impl Host {
     fn open(&mut self, page: Page) {
         self.ui.status.clear();
         self.fly.focus = None;
+        self.popup_epoch = self.popup_epoch.wrapping_add(1);
         self.page = Some(page);
+        if !self.mode.smoke && self.mode.sample.is_none() {
+            self.pointer_was_down = native::mouse_down();
+            // The desktop, title bars and other MA_NOACTIVATE surfaces need not send
+            // WM_ACTIVATE. Check the physical button only while a flyout is visible.
+            unsafe {
+                SetTimer(self.control.raw, T_OUTSIDE, 30, None);
+            }
+        }
         if page == Page::Limits {
             self.reload();
         }
         self.place_card(true);
         self.schedule();
     }
+    fn outside(&mut self) {
+        if self.page.is_none() || self.drag.is_some() {
+            return;
+        }
+        let current = native::mouse_down();
+        let pressed = current && !self.pointer_was_down;
+        self.pointer_was_down = current;
+        if !pressed {
+            return;
+        }
+        let at = native::cursor();
+        if self.fly.contains(at)
+            || barlets::layout::ALL
+                .into_iter()
+                .any(|w| self.widget(w).contains(at))
+        {
+            return;
+        }
+        self.close();
+    }
     fn close(&mut self) {
+        unsafe {
+            KillTimer(self.control.raw, T_OUTSIDE);
+        }
         self.page = None;
         self.fly.hide();
         self.down = None;
@@ -331,6 +419,7 @@ impl Host {
     }
     fn repaint(&self) {
         self.player.repaint();
+        self.charge.repaint();
         if self.strip.visible() {
             self.strip.repaint();
         }
@@ -350,7 +439,7 @@ impl Host {
         unsafe {
             if active != self.animating {
                 if active {
-                    self.animating = SetTimer(self.control.raw, T_FRAME, 83, None) != 0
+                    self.animating = SetTimer(self.control.raw, T_FRAME, 32, None) != 0
                 } else {
                     KillTimer(self.control.raw, T_FRAME);
                     self.animating = false;
@@ -382,7 +471,13 @@ impl Host {
                     }
                 }
             }
-            if self.page == Some(Page::Battery) && matches!(self.ui.battery, Display::LastKnown(_))
+            if self.page == Some(Page::Battery)
+                && self
+                    .ui
+                    .devices
+                    .0
+                    .iter()
+                    .any(|state| state.sample.battery.is_none() && state.last.is_some())
             {
                 next = Some(60)
             }
@@ -400,14 +495,12 @@ impl Host {
         let mut changed = false;
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                Update::Battery(sample) if self.ui.cfg.battery => {
+                Update::Devices(enabled, samples)
+                    if self.ui.cfg.battery && self.ui.cfg.enabled_devices == enabled =>
+                {
                     self.readings += 1;
-                    if matches!(sample, Some(Reading::Live(_))) {
-                        self.ui.battery_at = Some(now())
-                    }
-                    let new = self.ui.battery.observe(sample);
-                    changed |= self.ui.battery != new;
-                    self.ui.battery = new;
+                    changed |= self.ui.devices.observe(samples, now()) || self.ui.probing;
+                    self.ui.probing = false;
                 }
                 Update::Music(t) if self.ui.cfg.media => {
                     if t.source != self.ui.track.source
@@ -537,6 +630,20 @@ impl Host {
             Action::Style(style) => cfg.style = style,
             Action::Light(light) => cfg.light = light,
             Action::Battery => cfg.battery = !cfg.battery,
+            Action::Device(device) => {
+                let v = &mut cfg.enabled_devices[device as usize];
+                *v = !*v;
+            }
+            Action::Low(level) => cfg.low_level = level,
+            Action::Offline => cfg.show_offline = !cfg.show_offline,
+            Action::ReadDevices => {
+                if !self.ui.probing
+                    && let Some(h) = &self.hardware
+                {
+                    self.ui.probing = true;
+                    h.refresh();
+                }
+            }
             Action::Media => cfg.media = !cfg.media,
             Action::Ai => cfg.ai = !cfg.ai,
             Action::Motion => cfg.motion = !cfg.motion,
@@ -557,6 +664,8 @@ impl Host {
             if old.media != self.ui.cfg.media
                 || old.filter != self.ui.cfg.filter
                 || old.battery != self.ui.cfg.battery
+                || old.enabled_devices != self.ui.cfg.enabled_devices
+                || old.eco != self.ui.cfg.eco
             {
                 self.sync_workers()
             }
@@ -573,7 +682,7 @@ impl Host {
         self.repaint();
     }
     fn timer(&mut self, id: usize) {
-        if id != T_FRAME {
+        if !matches!(id, T_FRAME | T_DRAG | T_OUTSIDE) {
             unsafe {
                 KillTimer(self.control.raw, id);
             }
@@ -597,6 +706,8 @@ impl Host {
                 self.fly.repaint();
             }
             T_POSITION => self.layout(),
+            T_DRAG => self.poll_drag(),
+            T_OUTSIDE => self.outside(),
             _ => {}
         }
     }
@@ -645,13 +756,41 @@ impl Host {
             self.schedule();
             return Some(0);
         }
-        let player = hwnd == self.player.raw;
-        let win = if card {
-            &mut self.fly
-        } else if player {
-            &mut self.player
-        } else {
-            &mut self.strip
+        let part = barlets::layout::ALL
+            .into_iter()
+            .find(|&w| self.widget(w).raw == hwnd);
+        if self.drag.is_some() {
+            match msg {
+                WM_CANCELMODE | WM_CAPTURECHANGED if part.is_some() => {
+                    self.end_drag(false);
+                    return Some(0);
+                }
+                WM_MOUSEMOVE if part.is_some() => {
+                    let x = if self.mode.smoke {
+                        self.widget(part.unwrap()).rect().left + l as i16 as i32
+                    } else {
+                        native::cursor().x
+                    };
+                    self.move_to(x);
+                    return Some(0);
+                }
+                WM_LBUTTONUP if part.is_some() => {
+                    if self.end_drag(true) {
+                        return Some(0);
+                    }
+                }
+                WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                    self.end_drag(false);
+                }
+                _ => {}
+            }
+        }
+        let win = match part {
+            Some(Widget::Player) => &mut self.player,
+            Some(Widget::Limits) => &mut self.strip,
+            Some(Widget::Battery) => &mut self.charge,
+            None if card => &mut self.fly,
+            None => &mut self.control,
         };
         match msg {
             native::RENDER => {
@@ -664,17 +803,20 @@ impl Host {
                     &self.ui,
                     if card {
                         self.page
-                    } else if player {
-                        Some(Page::PlayerStrip)
                     } else {
-                        None
+                        part.map(Page::Strip)
                     },
                     now(),
                 );
             }
             WM_ERASEBKGND => return Some(1),
             WM_MOUSEACTIVATE if !card => return Some(MA_NOACTIVATE as isize),
-            WM_LBUTTONDOWN => self.down = win.hit(l),
+            WM_LBUTTONDOWN => {
+                self.down = win.hit(l);
+                if let Some(item) = part {
+                    self.press(item, l as i16 as i32);
+                }
+            }
             WM_LBUTTONUP => {
                 if let Some(a) = self.down.take()
                     && Some(a) == win.hit(l)
@@ -685,11 +827,17 @@ impl Host {
                     {
                         self.close();
                     } else {
+                        if !card && self.page.is_some() && matches!(a, Action::Control(_)) {
+                            self.close()
+                        }
                         self.action(a);
                     }
                 }
             }
-            WM_RBUTTONUP => self.open(Page::Settings),
+            WM_RBUTTONUP => {
+                self.anchor = part;
+                self.open(Page::Settings)
+            }
             WM_MOUSEMOVE => {
                 let action = win.hit(l);
                 if action != win.focus {
@@ -716,19 +864,25 @@ impl Host {
                 win.repaint();
             }
             WM_KEYDOWN if card => self.keyboard(w as u32),
-            WM_ACTIVATE
+            WM_ACTIVATE | WM_ACTIVATEAPP | WM_KILLFOCUS
                 if card
-                    && (w & 0xffff) == WA_INACTIVE as usize
-                    && !self.mode.smoke
-                    && self.mode.sample.is_none() =>
+                    && self.page.is_some()
+                    && self.mode.sample.is_none()
+                    && ((msg == WM_ACTIVATE && w & 0xffff == WA_INACTIVE as usize)
+                        || (msg == WM_ACTIVATEAPP && w == 0)
+                        || msg == WM_KILLFOCUS) =>
             {
                 unsafe {
-                    PostMessageW(hwnd, DISMISS, 0, 0);
+                    PostMessageW(hwnd, DISMISS, self.popup_epoch, 0);
                 }
                 return None;
             }
             DISMISS => {
-                if unsafe { GetForegroundWindow() } != self.fly.raw {
+                if card
+                    && w == self.popup_epoch
+                    && self.drag.is_none()
+                    && unsafe { GetForegroundWindow() } != self.fly.raw
+                {
                     self.close()
                 }
             }
@@ -744,7 +898,10 @@ impl Host {
                 }
             }
             WM_TIMECHANGE | WM_POWERBROADCAST | WM_DEVICECHANGE => {
-                if let Some(m) = &self.mouse {
+                if (msg == WM_DEVICECHANGE
+                    || msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize)
+                    && let Some(m) = &self.hardware
+                {
                     m.refresh();
                 }
                 self.repaint();
@@ -889,7 +1046,7 @@ fn main() {
         if let Some(mut host) = HOST.with(|cell| cell.borrow_mut().take()) {
             if host.mode.sample.is_some() {
                 eprintln!(
-                    "frames={} strip_paints={} card_paints={} hid_attempts={} session={} playing={} quotas={} player_visible={} metrics_visible={} tray={}",
+                    "frames={} strip_paints={} card_paints={} hid_attempts={} session={} playing={} quotas={} player_visible={} metrics_visible={} battery_visible={} tray={}",
                     host.frames,
                     host.strip_paints,
                     host.card_paints,
@@ -899,13 +1056,15 @@ fn main() {
                     host.ui.data.len(),
                     host.player.visible(),
                     host.strip.visible(),
+                    host.charge.visible(),
                     host.tray.is_some()
                 );
             }
             host.tray = None;
             host.media = None;
-            host.mouse = None;
+            host.hardware = None;
             host.strip.destroy();
+            host.charge.destroy();
             host.player.destroy();
             host.fly.destroy();
             DestroyWindow(host.control.raw);

@@ -2,7 +2,17 @@ pub type Color = u32;
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct R(pub i32, pub i32, pub i32, pub i32);
 use crate::storage::wide;
+mod effect;
+mod symbols;
 mod typeface;
+pub use effect::EffectSpec;
+/// Natural DirectWrite advances are device independent, so the taskbar can size the child
+/// before allocating its pixel buffer. Share the existing thread's formats if available.
+pub fn label_width(text: &str, size: i32, weight: i32) -> i32 {
+    typeface::Fonts::new()
+        .width(text, 96, size, weight)
+        .unwrap_or_else(|| text.chars().count() as i32 * (size + 2) / 2)
+}
 use std::{collections::BTreeMap, mem::size_of, ptr::null_mut};
 use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform,
@@ -62,6 +72,7 @@ pub struct Surface {
     labels: Vec<Label>,
     mask: Option<Box<Surface>>,
     text_engine: typeface::Fonts,
+    effect: Option<effect::Layer>,
 }
 impl Surface {
     pub fn new(w: i32, h: i32, dpi: u32) -> Option<Self> {
@@ -116,6 +127,7 @@ impl Surface {
                 labels: Vec::new(),
                 mask: None,
                 text_engine: typeface::Fonts::new(),
+                effect: None,
             })
         }
     }
@@ -190,6 +202,7 @@ impl Surface {
         }
     }
     pub fn clear(&mut self, c: Color) {
+        self.effect = None;
         self.labels.clear();
         self.buf().fill(c)
     }
