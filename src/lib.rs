@@ -5,6 +5,7 @@ pub mod media;
 pub mod mixer;
 pub mod model;
 pub mod quota;
+pub mod shortcut;
 pub mod sources;
 pub mod speed;
 pub mod storage;

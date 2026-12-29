@@ -108,6 +108,8 @@ impl Ui {
             &self.status
         } else if self.demo {
             "Демонстрация · управление отключено"
+        } else if self.spotify_track() && !self.cfg.spotify_library {
+            "Звезда · повторное нажатие снимет отметку"
         } else {
             "Источники воспроизведения"
         };

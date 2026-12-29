@@ -155,7 +155,9 @@ struct Host {
     readings: u32,
     attempts: [i64; 2],
     report_refresh: bool,
-    shortcut: Option<(u64, HWND, std::time::Instant)>,
+    shortcut: Option<(u64, HWND, std::time::Instant, barlets::shortcut::Chord)>,
+    delivery: Option<spotify::Dispatch>,
+    last_shortcut: Option<std::time::Instant>,
 }
 impl Host {
     fn new(mode: Mode) -> Option<Self> {
@@ -247,6 +249,8 @@ impl Host {
             attempts: [0; 2],
             report_refresh: false,
             shortcut: None,
+            delivery: None,
+            last_shortcut: None,
         })
     }
     fn start(&mut self) {
@@ -401,6 +405,7 @@ impl Host {
         );
     }
     fn open(&mut self, page: Page) {
+        self.ui.recording_shortcut = false;
         self.cancel_scrub();
         if self.page == Some(Page::Mixer) {
             self.stop_audio();
@@ -450,6 +455,7 @@ impl Host {
         self.close();
     }
     fn close(&mut self) {
+        self.ui.recording_shortcut = false;
         self.cancel_scrub();
         unsafe {
             KillTimer(self.control.raw, T_OUTSIDE);
@@ -641,7 +647,7 @@ impl Host {
                 Update::Shortcut(key, revision, confirmed)
                     if self.media.as_ref().is_some_and(|m| m.binding == key) =>
                 {
-                    if let Some((id, previous, start)) = self.shortcut.take() {
+                    if let Some((id, previous, start, shortcut)) = self.shortcut.take() {
                         self.ui.saving = false;
                         if !confirmed
                             || revision != id
@@ -652,22 +658,32 @@ impl Host {
                         {
                             self.message("Команда отменена. Сменился трек или окно");
                         } else if !self.mode.isolated() {
-                            match spotify::desktop_toggle() {
-                                Ok(()) => self.close(),
-                                Err(problem) => {
-                                    if self.page != Some(Page::Spotify) {
-                                        self.open(Page::Spotify);
-                                    }
-                                    self.message(problem)
-                                }
-                            }
+                            self.begin_shortcut(revision, shortcut, previous);
                         }
                         changed = true;
                     }
                 }
+                Update::DetectedShortcut(epoch, key) => {
+                    self.ui.detecting_shortcut = false;
+                    if epoch == self.popup_epoch && self.page == Some(Page::Spotify) {
+                        if let Some(chord) = key {
+                            self.ui.cfg.spotify_key = chord.label();
+                            self.ui.spotify_notice = "Сочетание получено от Spotify".into();
+                            self.save();
+                        } else {
+                            self.ui.spotify_notice =
+                                "Не найдено. Нажмите на сочетание и задайте своё".into();
+                        }
+                    }
+                    changed = true;
+                }
                 Update::SpotifyAccount(login, code) => {
                     self.ui.authorizing = false;
                     self.ui.connected = spotify::connected();
+                    if code == Some(0) {
+                        self.ui.cfg.spotify_library = login && self.ui.connected;
+                        self.save();
+                    }
                     self.ui.saved = false;
                     self.ui.spotify_notice = match (code, login) {
                         (Some(0), true) if self.ui.connected => "Spotify подключён",
@@ -755,6 +771,9 @@ impl Host {
         }
     }
     fn action(&mut self, a: Action) {
+        if a != Action::RecordShortcut {
+            self.ui.recording_shortcut = false;
+        }
         let old = self.ui.cfg.clone();
         let cfg = &mut self.ui.cfg;
         match a {
@@ -841,7 +860,62 @@ impl Host {
                 self.open(Page::Spotify);
                 return;
             }
-            Action::QuickLike => cfg.spotify_quick = !cfg.spotify_quick,
+            Action::UseLibrary(library) => {
+                if self.page != Some(Page::Spotify)
+                    || self.ui.saving
+                    || self.ui.authorizing
+                    || (library && !(self.ui.connected && self.ui.has_spotify))
+                {
+                    return;
+                }
+                cfg.spotify_library = library;
+                self.ui.saved = false;
+                self.ui.spotify_notice.clear();
+            }
+            Action::RecordShortcut if self.page == Some(Page::Spotify) => {
+                self.ui.recording_shortcut = !self.ui.recording_shortcut;
+                self.ui.status.clear();
+                self.fly.repaint();
+                return;
+            }
+            Action::ResetShortcut if self.page == Some(Page::Spotify) => {
+                cfg.spotify_key.clear();
+                self.ui.spotify_notice = "Стандартное сочетание Spotify".into();
+                self.ui.status.clear();
+            }
+            Action::PasteShortcut if self.page == Some(Page::Spotify) => {
+                if self.mode.isolated() {
+                    self.message("Пример · вставка отключена");
+                    return;
+                }
+                if let Some(v) = spotify::paste_chord(self.fly.raw) {
+                    cfg.spotify_key = v.label();
+                    self.ui.spotify_notice = "Сочетание сохранено".into();
+                    self.ui.status.clear();
+                } else {
+                    self.message("Вставьте сочетание вроде Alt + Shift + B");
+                    return;
+                }
+            }
+            Action::DetectShortcut if self.page == Some(Page::Spotify) => {
+                if self.mode.isolated() {
+                    self.message("Пример · поиск отключён");
+                    return;
+                }
+                if !self.ui.detecting_shortcut {
+                    self.ui.detecting_shortcut = true;
+                    self.ui.status.clear();
+                    self.ui.spotify_notice.clear();
+                    self.tx.detect_spotify_key(self.popup_epoch);
+                    self.fly.repaint();
+                }
+                return;
+            }
+            Action::RecordShortcut
+            | Action::PasteShortcut
+            | Action::DetectShortcut
+            | Action::ResetShortcut => return,
+
             Action::SpotifyLogin
             | Action::SpotifyDisconnect
             | Action::SpotifyDashboard
@@ -886,19 +960,22 @@ impl Host {
             }
             Action::Star | Action::LikeHere => {
                 if !self.ui.spotify_track()
-                    || self.ui.saved
+                    || (self.ui.saved && a == Action::Star)
                     || self.ui.saving
                     || self.ui.authorizing
                 {
                     return;
                 }
-                if !self.ui.connected && a == Action::Star && !self.ui.cfg.spotify_quick {
+                if self.ui.cfg.spotify_library
+                    && (!self.ui.connected || !self.ui.has_spotify)
+                    && a == Action::Star
+                {
                     self.open(Page::Spotify);
                     return;
                 }
                 if self.mode.isolated() {
                     self.message("Пример · библиотека не изменена")
-                } else if self.ui.connected && a == Action::Star {
+                } else if self.ui.cfg.spotify_library && a == Action::Star {
                     if self.page != Some(Page::Media) {
                         self.open(Page::Media);
                     }
@@ -907,17 +984,22 @@ impl Host {
                         self.message("Сверяем трек со Spotify…");
                         self.tx.favorite(request);
                     }
-                } else if !self.ui.connected
-                    && ((self.page == Some(Page::Spotify) && a == Action::LikeHere)
-                        || self.ui.cfg.spotify_quick)
+                } else if (a == Action::Star || self.page == Some(Page::Spotify))
                     && let Some(media) = self.media.as_ref()
                 {
                     let id = self.ui.track.revision;
+                    if self
+                        .last_shortcut
+                        .is_some_and(|s| s.elapsed().as_millis() < 750)
+                    {
+                        return;
+                    }
                     if media.check_spotify(id) {
                         self.shortcut = Some((
                             id,
                             unsafe { GetForegroundWindow() },
                             std::time::Instant::now(),
+                            self.ui.cfg.chord(),
                         ));
                         self.ui.saving = true;
                     } else {
@@ -1035,6 +1117,7 @@ impl Host {
         }
         match id {
             T_FRAME => self.next_frame(),
+            spotify::T_SHORTCUT => self.advance_shortcut(),
             T_EXPOSURE => self.exposure_changed(),
             T_IMPORT => {
                 self.refresh(None);
@@ -1077,6 +1160,37 @@ impl Host {
             }
             self.fly.repaint();
         }
+    }
+    fn record_key(&mut self, key: u16) {
+        if matches!(
+            key,
+            VK_SHIFT
+                | VK_MENU
+                | VK_CONTROL
+                | VK_LWIN
+                | VK_RWIN
+                | VK_LCONTROL
+                | VK_RCONTROL
+                | VK_LSHIFT
+                | VK_RSHIFT
+                | VK_LMENU
+                | VK_RMENU
+        ) {
+            return;
+        }
+        if key == VK_ESCAPE {
+            self.ui.recording_shortcut = false;
+            self.ui.status.clear();
+        } else if let Some(chord) = spotify::record(key) {
+            self.ui.cfg.spotify_key = chord.label();
+            self.ui.recording_shortcut = false;
+            self.ui.status.clear();
+            self.ui.spotify_notice = "Сочетание сохранено".into();
+            self.save();
+        } else {
+            self.message("Используйте Ctrl или Alt и букву или цифру")
+        }
+        self.fly.repaint();
     }
     fn keyboard(&mut self, key: u32) {
         if self.page == Some(Page::Media) && self.seek_keys(key as u16) {
@@ -1269,6 +1383,14 @@ impl Host {
             }
             WM_MOUSEWHEEL if card && self.page == Some(Page::Mixer) => self.mixer_wheel(w, l),
             WM_MOUSEWHEEL if card => self.scroll_by(-((w >> 16) as i16 as i32) * 84 / 120, true),
+            WM_KEYDOWN | WM_SYSKEYDOWN
+                if card && self.page == Some(Page::Spotify) && self.ui.recording_shortcut =>
+            {
+                if l & (1 << 30) == 0 {
+                    self.record_key(w as u16);
+                }
+                return Some(0);
+            }
             WM_KEYDOWN if card => self.keyboard(w as u32),
             WM_ACTIVATE | WM_ACTIVATEAPP | WM_KILLFOCUS
                 if card

@@ -78,9 +78,11 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         Some("battery") => battery(),
         Some("player") => player(),
+        Some("sound") => sound(),
         _ => {
             player();
             battery();
+            sound();
         }
     }
 }
@@ -196,6 +198,50 @@ fn battery() {
                 paste(&mut frame, &marker, 40, 160 + i * 116);
             }
         }
+        frame
+    });
+}
+
+fn ease(t: usize, base: usize, len: usize) -> f32 {
+    let f = (t.saturating_sub(base) as f32 / len as f32).min(1.0);
+    f * f * (3. - 2. * f)
+}
+fn sound() {
+    let mut board = header("Звук  /  Перемотка и микшер");
+    board.fill(R(30, 300, 267, 52), 12, 0x24262b);
+    board.finish();
+    let mut ui = Ui::demo(NOW);
+    ui.cfg.fit_title = true;
+    ui.cfg.control_gap = 0;
+    ui.cfg.filter = barlets::model::Filter::Spotify;
+    let mut strip = render(&ui, Page::Strip(Widget::Player), 188);
+    let mut media = render(&ui, Page::Media, 144);
+    let mut mixer = render(&ui, Page::Mixer, 123);
+    encode("barlets-sound", move |t| {
+        let mut frame = board.pixels().to_vec();
+        let seek = ease(t, 21, 37);
+        let at = 106000 + t as i64 * 1000 / 30 + (52000. * seek).round() as i64;
+        ui.clock_ms = NOW * 1000 + t as i64 * 1000 / 30;
+        ui.preview_time = (21..=58).contains(&t).then_some(at);
+        if t >= 59 {
+            ui.timeline.as_mut().unwrap().at_ms = 158000;
+        }
+        ui.frame = t as u32;
+        ui.audio.sessions[0].volume =
+            (74. - 44. * ease(t, 86, 33) + 27. * ease(t, 193, 25)).round() as u8;
+        ui.audio.sessions[1].volume = (58. + 27. * ease(t, 133, 33)).round() as u8;
+        ui.audio.sessions[2].muted = t < 176;
+        ui.draw_motion(&mut strip, None);
+        ui.draw(&mut media, Some(Page::Media), NOW, None);
+        ui.draw(&mut mixer, Some(Page::Mixer), NOW, None);
+        paste(&mut frame, &media, 60, 116);
+        paste(&mut frame, &mixer, 682, 116);
+        paste(
+            &mut frame,
+            &strip,
+            327 - strip.size().0 / 2,
+            652 - strip.size().1 / 2,
+        );
         frame
     });
 }

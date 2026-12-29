@@ -135,6 +135,15 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     click(fly, 204, 20);
     click(fly, 297, 22);
     wait(|| visible() && height() == scale(852));
+    // The local editor must cancel on Escape without closing the panel or invoking Spotify.
+    click(fly, 290, 381);
+    wait(|| visible() && height() == scale(492));
+    click(fly, 178, 109);
+    send(fly, WM_KEYDOWN, 27, 0);
+    sleep(Duration::from_millis(100));
+    assert!(visible() && height() == scale(492));
+    click(fly, 24, 25);
+    wait(|| visible() && height() == scale(852));
     let width = || rect(strip).right - rect(strip).left;
     let original = width();
     click(fly, 305, 592);

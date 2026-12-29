@@ -231,142 +231,189 @@ impl Ui {
     pub(super) fn spotify_options(&self, p: &mut Paint) {
         let t = p.t;
         let green = Accent::Mint.rgb(self.cfg.light);
-        p.s.left(R(18, 10, 270, 32), "Избранное Spotify", 18, 600, t.ink);
-        p.glyph(R(312, 10, 32, 32), Action::Close, '\u{e8bb}', 12);
-        let notice = if !self.status.is_empty() {
-            self.status.as_str()
-        } else if self.demo {
-            "Пример · команды отключены"
-        } else {
-            self.spotify_notice.as_str()
-        };
-        if self.connected {
-            p.s.fill(R(15, 54, 326, 100), 12, t.surface);
-            p.s.icon(R(22, 63, 38, 30), '\u{e73e}', 16, green);
-            p.s.left(R(62, 63, 270, 30), "Подключено к Spotify", 15, 600, green);
-            p.s.left(
-                R(28, 96, 301, 23),
-                "Звезда добавит трек в избранное.",
-                13,
-                500,
-                t.ink,
-            );
-            p.s.left(
-                R(28, 117, 301, 23),
-                "Повторное нажатие сохранит отметку.",
-                13,
-                500,
-                t.muted,
-            );
-            if !self.authorizing && !self.saving {
-                p.text_button(
-                    R(15, 166, 326, 36),
-                    Action::SpotifyDisconnect,
-                    "Отключить на этом ПК",
-                );
-            }
-            p.s.left(R(17, 207, 323, 25), notice, 12, 500, t.muted);
-            return;
-        }
-        let busy = self.authorizing || self.saving;
-        p.s.fill(R(15, 51, 326, 163), 11, t.surface);
-        p.s.left(R(28, 59, 208, 26), "В приложении Spotify", 15, 600, t.ink);
-        p.s.right(R(225, 59, 101, 26), "Alt + Shift + B", 12, 600, t.accent);
-        p.s.left(
-            R(28, 86, 298, 21),
-            "Откроет Spotify и переключит отметку.",
-            13,
-            500,
-            t.muted,
+        p.glyph(
+            R(10, 10, 32, 32),
+            Action::Open(Page::Settings),
+            '\u{e72b}',
+            14,
         );
+        p.s.left(R(48, 9, 260, 32), "Звезда Spotify", 18, 600, t.ink);
+        p.glyph(R(312, 10, 32, 32), Action::Close, '\u{e8bb}', 12);
+        let busy = self.authorizing || self.saving || self.detecting_shortcut;
+        let library = self.cfg.spotify_library;
+        let mode = |p: &mut Paint, y, selected: bool| {
+            let r = R(237, y, 91, 26);
+            if selected {
+                p.s.fill(r, 7, blend(t.surface, green, 0.12));
+                p.s.center(r, "Выбрано", 12, 600, green);
+            } else if !busy {
+                p.text_button(r, Action::UseLibrary(!library), "Выбрать");
+            }
+        };
+        p.s.fill(R(15, 51, 326, 198), 11, t.surface);
+        p.s.left(R(28, 60, 205, 26), "Горячая клавиша", 15, 600, t.ink);
+        mode(p, 60, !library);
+        let key = R(28, 93, 300, 32);
+        if !busy {
+            p.button(
+                key,
+                Action::RecordShortcut,
+                blend(
+                    t.raised,
+                    t.accent,
+                    if self.recording_shortcut { 0.25 } else { 0.065 },
+                ),
+                8,
+            );
+        }
+        let label = self.cfg.chord().label();
+        p.s.center(
+            key,
+            if self.recording_shortcut {
+                "Нажмите сочетание · Esc для отмены"
+            } else {
+                &label
+            },
+            13,
+            600,
+            t.accent,
+        );
+        if !self.recording_shortcut {
+            p.s.icon(R(297, 93, 25, 32), '\u{e70f}', 12, t.accent);
+        }
+        if !busy {
+            for (x, w, action, label) in [
+                (28, 92, Action::DetectShortcut, "Найти"),
+                (126, 102, Action::PasteShortcut, "Вставить"),
+                (234, 94, Action::ResetShortcut, "Сбросить"),
+            ] {
+                p.text_button(R(x, 132, w, 28), action, label);
+            }
+        } else {
+            p.s.center(
+                R(28, 132, 300, 28),
+                if self.detecting_shortcut {
+                    "Ищу команду в Spotify…"
+                } else {
+                    "Подождите…"
+                },
+                12,
+                500,
+                t.dim,
+            );
+        }
         p.s.left(
-            R(28, 106, 304, 20),
-            "Уже сохранённый трек уберёт из избранного.",
+            R(28, 165, 302, 26),
+            "Повторное нажатие снимет отметку.",
             13,
             500,
             t.warning,
         );
-        let r = R(28, 134, 300, 33);
-        if self.spotify_track() && !busy {
-            p.text_button(r, Action::LikeHere, "Переключить отметку");
+        let button = R(28, 199, 300, 34);
+        if self.spotify_track() && !busy && !self.recording_shortcut {
+            p.text_button(button, Action::LikeHere, "Переключить отметку в Spotify");
         } else {
-            p.s.center(
-                r,
-                if busy {
-                    "Проверка…"
-                } else {
-                    "Включите трек в Spotify"
-                },
-                13,
-                600,
-                t.dim,
-            )
+            let tip = if self.recording_shortcut {
+                "Ctrl или Alt и буква или цифра"
+            } else if busy {
+                "Проверка…"
+            } else {
+                "Включите трек в Spotify"
+            };
+            p.s.center(button, tip, 13, 500, t.dim);
         }
-        p.s.left(
-            R(28, 174, 255, 31),
-            "Сразу по нажатию на звезду",
-            13,
-            500,
-            t.ink,
-        );
-        p.switch(
-            R(28, 174, 300, 31),
-            Action::QuickLike,
-            self.cfg.spotify_quick,
-        );
-        p.s.fill(R(15, 224, 326, 190), 11, t.surface);
-        p.s.left(R(28, 232, 302, 26), "Только добавлять", 15, 600, t.ink);
-        p.s.left(
-            R(28, 258, 302, 21),
-            "Нужен вход через Spotify Web API.",
-            13,
-            500,
-            t.muted,
-        );
-        if !self.can_bind {
+        if !self.has_spotify {
             p.s.left(
-                R(28, 279, 302, 21),
-                "Создайте приложение и укажите Redirect URI.",
+                R(16, 253, 326, 24),
+                "Для входа нужен barlets-spotify.exe",
                 13,
                 500,
-                t.muted,
-            );
-            p.text_button(
-                R(28, 307, 142, 31),
-                Action::SpotifyDashboard,
-                "Кабинет Spotify",
-            );
-            p.text_button(
-                R(177, 307, 151, 31),
-                Action::SpotifyCallback,
-                "Копировать URI",
-            );
-        }
-        let r = R(28, 347, 300, 36);
-        if !busy {
-            p.button(r, Action::SpotifyLogin, green, 8);
-            p.s.center(
-                r,
-                if self.can_bind {
-                    "Войти через Spotify"
-                } else {
-                    "Вставить Client ID и войти"
-                },
-                13,
-                600,
-                t.contrast,
+                t.dim,
             );
         } else {
-            p.s.center(r, "Завершите вход в браузере…", 13, 600, t.dim)
+            p.s.fill(
+                R(15, 259, 326, if self.connected { 102 } else { 188 }),
+                11,
+                t.surface,
+            );
+            p.s.left(R(28, 268, 202, 26), "Только добавлять", 15, 600, t.ink);
+            if self.connected {
+                mode(p, 268, library);
+                p.s.left(R(28, 304, 139, 38), "Вход выполнен", 13, 600, green);
+                if !busy {
+                    p.text_button(
+                        R(166, 306, 162, 34),
+                        Action::SpotifyDisconnect,
+                        "Выйти на этом ПК",
+                    );
+                }
+            } else {
+                p.s.left(
+                    R(28, 295, 301, 21),
+                    "Сохраняет трек через Spotify Web API.",
+                    13,
+                    500,
+                    t.muted,
+                );
+                if !self.can_bind {
+                    p.s.left(
+                        R(28, 315, 301, 21),
+                        "Укажите Redirect URI в кабинете.",
+                        13,
+                        500,
+                        t.muted,
+                    );
+                    p.text_button(
+                        R(28, 344, 142, 31),
+                        Action::SpotifyDashboard,
+                        "Кабинет Spotify",
+                    );
+                    p.text_button(
+                        R(177, 344, 151, 31),
+                        Action::SpotifyCallback,
+                        "Копировать URI",
+                    );
+                } else {
+                    p.s.left(
+                        R(28, 320, 301, 21),
+                        "Уже сохранённый трек останется в списке.",
+                        13,
+                        500,
+                        t.muted,
+                    );
+                }
+                let r = R(28, if self.can_bind { 365 } else { 388 }, 300, 38);
+                if !busy {
+                    p.button(r, Action::SpotifyLogin, green, 8);
+                    p.s.center(
+                        r,
+                        if self.can_bind {
+                            "Войти через Spotify"
+                        } else {
+                            "Вставить Client ID и войти"
+                        },
+                        13,
+                        600,
+                        t.contrast,
+                    );
+                } else if self.authorizing {
+                    p.s.center(r, "Завершите вход в браузере…", 13, 600, t.dim)
+                }
+            }
         }
-        p.s.left(
-            R(28, 385, 300, 21),
-            "Секрет приложения не требуется",
-            12,
-            500,
-            t.dim,
-        );
-        p.s.left(R(18, 419, 324, 26), notice, 12, 500, t.muted);
+        let notice = if !self.status.is_empty() {
+            self.status.as_str()
+        } else if !self.spotify_notice.is_empty() {
+            self.spotify_notice.as_str()
+        } else if self.demo {
+            "Пример · команды отключены"
+        } else if library {
+            "Добавление через Spotify Web API"
+        } else {
+            "Сочетание активирует окно Spotify"
+        };
+        let y = self.size(Some(Page::Spotify)).1 - 39;
+        p.s.left(R(18, y, 324, 26), notice, 12, 500, t.muted);
     }
     fn speed_options(&self, p: &mut Paint, x: i32, y: i32) {
         p.block(
@@ -513,36 +560,29 @@ impl Ui {
             500,
             p.t.ink,
         );
-        if self.has_spotify {
-            let r = R(x + 176, y + 312, 160, 25);
-            p.button(r, Action::Spotify, p.t.raised, 7);
-            let mode = if self.connected {
-                "Подключено"
-            } else if c.spotify_quick {
-                "Быстрая отметка"
+        let r = R(x + 176, y + 312, 160, 25);
+        p.button(r, Action::Spotify, p.t.raised, 7);
+        let label = c.chord().label();
+        let mode = if c.spotify_library {
+            if self.connected && self.has_spotify {
+                "Только добавлять"
             } else {
-                "Настроить звезду"
-            };
-            p.s.center(
-                r,
-                mode,
-                12,
-                600,
-                if self.connected {
-                    Accent::Mint.rgb(c.light)
-                } else {
-                    p.t.accent
-                },
-            );
+                "Настроить вход"
+            }
         } else {
-            p.s.right(
-                R(x + 164, y + 311, 172, 26),
-                "Модуль недоступен",
-                12,
-                500,
-                p.t.dim,
-            );
-        }
+            &label
+        };
+        p.s.center(
+            r,
+            mode,
+            12,
+            600,
+            if c.spotify_library && self.connected {
+                Accent::Mint.rgb(c.light)
+            } else {
+                p.t.accent
+            },
+        );
     }
     fn ai_options(&self, p: &mut Paint, x: i32, y: i32) {
         let t = p.t;

@@ -33,7 +33,11 @@ pub enum Action {
     Star,
     Spotify,
     LikeHere,
-    QuickLike,
+    UseLibrary(bool),
+    RecordShortcut,
+    PasteShortcut,
+    DetectShortcut,
+    ResetShortcut,
     SpotifyDashboard,
     SpotifyCallback,
     SpotifyLogin,
@@ -119,6 +123,8 @@ pub struct Ui {
     pub authorizing: bool,
     pub can_bind: bool,
     pub spotify_notice: String,
+    pub recording_shortcut: bool,
+    pub detecting_shortcut: bool,
     pub saved: bool,
     pub saving: bool,
     pub demo: bool,
@@ -491,7 +497,7 @@ impl Ui {
         self.visible_providers().map(|i| self.badge_width(i)).sum()
     }
     pub fn spotify_track(&self) -> bool {
-        self.has_spotify && self.track.can_select()
+        self.track.can_select()
     }
     pub fn widths(&self, dpi: u32) -> Widths {
         crate::layout::ALL.map(|part| {
@@ -528,7 +534,16 @@ impl Ui {
             ),
             Some(Page::Limits) => (W, self.limit_height()),
             Some(Page::Media) => (W, if self.timeline.is_some() { 308 } else { 264 }),
-            Some(Page::Spotify) => (W, if self.connected { 248 } else { 460 }),
+            Some(Page::Spotify) => (
+                W,
+                if !self.has_spotify {
+                    326
+                } else if self.connected {
+                    406
+                } else {
+                    492
+                },
+            ),
             Some(Page::Battery) => (
                 W,
                 if self.cfg.bluetooth && self.cfg.battery {
@@ -1003,7 +1018,7 @@ mod tests {
         assert!(ui.size(None).0 < full);
     }
     #[test]
-    fn spotify_shortcut_must_be_explicit_and_never_appears_for_the_wrong_session() {
+    fn shortcut_is_default_and_web_login_is_optional() {
         let mut ui = Ui::demo(NOW);
         let choices = |ui: &Ui| {
             render(ui, Some(Page::Spotify), 96)
@@ -1013,14 +1028,16 @@ mod tests {
                 .map(|(_, a)| *a)
                 .collect::<Vec<_>>()
         };
-        assert!(!ui.cfg.spotify_quick);
+        assert!(!ui.cfg.spotify_library);
+        assert!(choices(&ui).contains(&Action::RecordShortcut));
+        assert!(choices(&ui).contains(&Action::PasteShortcut));
         assert!(choices(&ui).contains(&Action::LikeHere));
         assert!(choices(&ui).contains(&Action::SpotifyLogin));
         ui.track.source = Some(Kind::Browser);
         assert!(!choices(&ui).contains(&Action::LikeHere));
         ui.connected = true;
         assert!(choices(&ui).contains(&Action::SpotifyDisconnect));
-        assert!(!choices(&ui).contains(&Action::QuickLike));
+        assert!(choices(&ui).contains(&Action::UseLibrary(true)));
         ui.authorizing = true;
         assert!(!choices(&ui).contains(&Action::SpotifyDisconnect));
     }
@@ -1339,7 +1356,7 @@ mod tests {
     }
 
     #[test]
-    fn favorite_requires_helper_spotify_and_unambiguous_metadata() {
+    fn shortcut_star_works_without_a_helper_and_requires_spotify_metadata() {
         let mut ui = Ui::demo(NOW);
         let star = |ui: &Ui| {
             render(ui, Some(Page::Strip(Widget::Player)), 96)
@@ -1355,7 +1372,9 @@ mod tests {
             serde_json::json!({"title":"Peach Skies","artist":"Luna Arcade"})
         );
         ui.has_spotify = false;
-        assert!(!star(&ui));
+        assert!(star(&ui));
+        let (_, targets) = render(&ui, Some(Page::Spotify), 96);
+        assert!(!targets.0.iter().any(|e| e.1 == Action::SpotifyLogin));
         ui.has_spotify = true;
         ui.saving = true;
         assert!(!star(&ui));

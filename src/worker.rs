@@ -37,6 +37,7 @@ pub enum Update {
     Refreshed(bool),
     Favorite(Selection, Option<i32>),
     SpotifyAccount(bool, Option<i32>),
+    DetectedShortcut(usize, Option<barlets::shortcut::Chord>),
     Shortcut(MediaBinding, u64, bool),
 }
 #[derive(Clone)]
@@ -52,6 +53,12 @@ impl Relay {
     fn post(&self, event: Update) -> bool {
         // Only a wake-up crosses the window boundary. No memory address is sent to Win32.
         self.tx.send(event).is_ok() && unsafe { PostMessageW(self.hwnd as _, WAKE, 0, 0) != 0 }
+    }
+    pub fn detect_spotify_key(&self, epoch: usize) {
+        let relay = self.clone();
+        thread::spawn(move || {
+            relay.post(Update::DetectedShortcut(epoch, crate::spotify::discover()));
+        });
     }
     pub fn account(&self, client: Option<String>) {
         let relay = self.clone();

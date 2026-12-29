@@ -1,6 +1,7 @@
 //! Explicit desktop commands. No background clipboard watch, input hooks or private API.
 //! The client ID is public. Refresh and access credentials stay inside the OAuth helper.
 use super::*;
+use barlets::shortcut::Chord;
 use std::path::Path;
 use windows_sys::Win32::{
     System::{
@@ -57,15 +58,19 @@ pub fn client_id(hwnd: HWND) -> Option<String> {
     if let Some(id) = built_in() {
         return Some(id.to_owned());
     }
-    // Called exclusively by the Paste Client ID button. Read at most 40 UTF-16 code units.
+    let id = paste(hwnd, 40)?;
+    public_id(id.trim()).then(|| id.trim().to_owned())
+}
+fn paste(hwnd: HWND, bound: usize) -> Option<String> {
+    // Read a bounded UTF-16 field only on an explicit paste button.
     let _clipboard = Clipboard::open(hwnd)?;
     unsafe {
         let handle = GetClipboardData(CF_UNICODETEXT);
         if handle.is_null() {
             return None;
         }
-        let length = (GlobalSize(handle) / 2).min(40);
-        if length < 33 {
+        let length = (GlobalSize(handle) / 2).min(bound);
+        if length < 2 {
             return None;
         }
         let p = GlobalLock(handle).cast::<u16>();
@@ -78,8 +83,7 @@ pub fn client_id(hwnd: HWND) -> Option<String> {
             .position(|&w| w == 0)
             .and_then(|n| String::from_utf16(&slice[..n]).ok());
         GlobalUnlock(handle);
-        let id = id?;
-        public_id(id.trim()).then(|| id.trim().to_owned())
+        id
     }
 }
 pub fn copy_callback(hwnd: HWND) -> bool {
@@ -171,62 +175,264 @@ fn desktop() -> Option<HWND> {
     }
     found
 }
-fn idle_modifiers() -> bool {
-    [VK_SHIFT, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN, VK_B]
-        .into_iter()
-        .all(|key| unsafe { GetAsyncKeyState(key as i32) >= 0 })
+pub fn paste_chord(hwnd: HWND) -> Option<Chord> {
+    binding(&paste(hwnd, 128)?)
 }
-fn chord() -> [INPUT; 6] {
-    [
-        (VK_MENU, 0),
-        (VK_SHIFT, 0),
-        (VK_B, 0),
-        (VK_B, KEYEVENTF_KEYUP),
-        (VK_SHIFT, KEYEVENTF_KEYUP),
-        (VK_MENU, KEYEVENTF_KEYUP),
-    ]
-    .map(|(key, action)| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: key,
-                dwFlags: action,
-                ..Default::default()
-            },
-        },
+const COMMANDS: &[&str] = &[
+    "Like/Dislike Song",
+    "Like song",
+    "Save to Liked Songs",
+    "Add to Liked Songs",
+    "Remove from Liked Songs",
+    "Save to Your Library",
+    "Нравится / Не нравится",
+    "Сохранить в любимые треки",
+    "Добавить в любимые треки",
+    "Удалить из любимых треков",
+];
+fn binding(s: &str) -> Option<Chord> {
+    if s.len() > 192 || s.chars().any(|c| c.is_control() && c != '\t') {
+        return None;
+    }
+    let s = s.trim();
+    Chord::parse(s).or_else(|| {
+        COMMANDS.iter().find_map(|name| {
+            let rest = s
+                .strip_prefix(name)?
+                .trim_start_matches([' ', ':', '\t', '·']);
+            let key = rest
+                .strip_prefix('(')
+                .and_then(|v| v.strip_suffix(')'))
+                .unwrap_or(rest);
+            Chord::parse(key)
+        })
     })
 }
-/// This is Spotify's *toggle* command. It never asserts that the track was saved.
-/// It runs only if explicitly chosen or if the user opted into this specific shortcut.
-pub fn desktop_toggle() -> Result<(), &'static str> {
-    let target = desktop().ok_or("Откройте приложение Spotify на этом ПК")?;
-    if !idle_modifiers() {
-        return Err("Отпустите клавиши и повторите");
-    }
-    let keys = chord();
+/// Requested by the user. Match only a known command in the verified Spotify window.
+/// Never inspect the rest of the accessibility tree, client profiles or song text.
+pub fn discover() -> Option<Chord> {
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+    let hwnd = desktop()?;
+    // This worker owns a fresh MTA and releases the COM interfaces before uninitializing.
     unsafe {
-        if IsIconic(target) != 0 {
-            ShowWindowAsync(target, SW_RESTORE);
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
+        let key = accelerator(hwnd).ok().flatten();
+        CoUninitialize();
+        key.filter(|_| verify_client(hwnd))
+    }
+}
+fn accelerator(hwnd: HWND) -> windows::core::Result<Option<Chord>> {
+    use windows::Win32::{
+        Foundation::HWND as Handle,
+        System::{
+            Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
+            Variant::VARIANT,
+        },
+        UI::Accessibility::*,
+    };
+    // UI Automation is created only for this direct request, never polled or kept alive.
+    unsafe {
+        let uia: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+        uia.SetConnectionTimeout(800)?;
+        uia.SetTransactionTimeout(1200)?;
+        let root = uia.ElementFromHandle(Handle(hwnd))?;
+        let mut names = Vec::with_capacity(COMMANDS.len());
+        for &name in COMMANDS {
+            names.push(Some(uia.CreatePropertyCondition(
+                UIA_NamePropertyId,
+                &VARIANT::from(name),
+            )?));
         }
-        if GetForegroundWindow() != target && SetForegroundWindow(target) == 0 {
-            return Err("Откройте Spotify и повторите");
-        }
-        // Never inject a chord into a different foreground window. Windows serializes
-        // all six events in one call. Do not retry if the operation is incomplete.
-        if !verify_client(target)
-            || !idle_modifiers()
-            || IsIconic(target) != 0
-            || GetForegroundWindow() != target
+        let name = uia.CreateOrConditionFromNativeArray(&names)?;
+        let button = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_ButtonControlTypeId.0),
+        )?;
+        let condition = uia.CreateAndCondition(&name, &button)?;
+        let command = root.FindFirst(TreeScope_Descendants, &condition)?;
+        for value in [command.CurrentAcceleratorKey(), command.CurrentHelpText()]
+            .into_iter()
+            .flatten()
         {
-            return Err("В Spotify нажмите Alt + Shift + B");
+            if let Some(key) = binding(&value.to_string()) {
+                return Ok(Some(key));
+            }
         }
-        if SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32)
-            != keys.len() as u32
-        {
-            return Err("Spotify не принял сочетание клавиш");
+        Ok(None)
+    }
+}
+/// Read held modifiers only for the focused shortcut editor or at the instant
+/// the user asks for an action. No global interception or registration.
+pub fn record(key: u16) -> Option<Chord> {
+    let held = |v: u16| unsafe { GetKeyState(i32::from(v)) < 0 };
+    if held(VK_LWIN) || held(VK_RWIN) {
+        return None;
+    }
+    Chord::from_parts(held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT), key)
+}
+fn idle_modifiers(shortcut: Chord) -> bool {
+    [VK_SHIFT, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN]
+        .into_iter()
+        .chain(shortcut.keys())
+        .all(|key| unsafe { GetAsyncKeyState(key as i32) >= 0 })
+}
+fn chord(shortcut: Chord) -> Vec<INPUT> {
+    let press = shortcut.keys().map(|key| (key, 0));
+    let release = shortcut.keys().rev().map(|key| (key, KEYEVENTF_KEYUP));
+    press
+        .chain(release)
+        .map(|(key, action)| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: key,
+                    dwFlags: action,
+                    ..Default::default()
+                },
+            },
+        })
+        .collect()
+}
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Wait,
+    Send,
+    Cancel,
+}
+fn next_step(elapsed: u128, iconic: bool, focused: bool, prior: bool) -> Step {
+    if elapsed > 500 || (!focused && !prior) {
+        Step::Cancel
+    } else if iconic || !focused {
+        Step::Wait
+    } else {
+        Step::Send
+    }
+}
+pub(super) const T_SHORTCUT: usize = 11;
+pub(super) struct Dispatch {
+    target: HWND,
+    previous: HWND,
+    revision: u64,
+    shortcut: Chord,
+    started: std::time::Instant,
+}
+impl Dispatch {
+    fn start(revision: u64, shortcut: Chord, previous: HWND) -> Result<Self, &'static str> {
+        let target = desktop().ok_or("Откройте приложение Spotify на этом ПК")?;
+        if !idle_modifiers(shortcut) {
+            return Err("Отпустите клавиши и повторите");
+        }
+        // Restoration and foreground activation are asynchronous when Spotify
+        // belongs to another thread. Never wait for it in the window callback.
+        unsafe {
+            if GetForegroundWindow() != previous {
+                return Err("Активное окно сменилось");
+            }
+            if IsIconic(target) != 0 {
+                if ShowWindowAsync(target, SW_RESTORE) == 0 {
+                    return Err("Разверните окно Spotify");
+                }
+            } else if previous != target && SetForegroundWindow(target) == 0 {
+                return Err("Откройте Spotify и повторите");
+            }
+        }
+        Ok(Self {
+            target,
+            previous,
+            revision,
+            shortcut,
+            started: std::time::Instant::now(),
+        })
+    }
+    fn advance(&self) -> Result<Step, &'static str> {
+        let keys = chord(self.shortcut);
+        // No input hooks. Only one explicit action, only while the intended
+        // official client owns the foreground. Never retry a partial send.
+        unsafe {
+            let foreground = GetForegroundWindow();
+            let step = next_step(
+                self.started.elapsed().as_millis(),
+                IsIconic(self.target) != 0,
+                foreground == self.target,
+                foreground == self.previous,
+            );
+            if step != Step::Send {
+                return Ok(step);
+            }
+            if !verify_client(self.target)
+                || !idle_modifiers(self.shortcut)
+                || GetForegroundWindow() != self.target
+            {
+                return Ok(Step::Cancel);
+            }
+            if SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32)
+                != keys.len() as u32
+            {
+                return Err("Spotify не принял сочетание клавиш");
+            }
+        }
+        Ok(Step::Send)
+    }
+}
+impl Host {
+    fn key_error(&mut self, issue: &str) {
+        self.ui.saving = false;
+        if self.page != Some(Page::Spotify) {
+            self.open(Page::Spotify);
+        }
+        self.message(issue);
+        self.repaint();
+    }
+    pub(super) fn begin_shortcut(&mut self, revision: u64, shortcut: Chord, previous: HWND) {
+        match Dispatch::start(revision, shortcut, previous) {
+            Ok(delivery) => {
+                self.delivery = Some(delivery);
+                self.ui.saving = true;
+                self.advance_shortcut()
+            }
+            Err(problem) => self.key_error(problem),
         }
     }
-    Ok(())
+    pub(super) fn advance_shortcut(&mut self) {
+        let Some(delivery) = self.delivery.take() else {
+            return;
+        };
+        if self.mode.isolated()
+            || !self.ui.cfg.media
+            || !self.ui.spotify_track()
+            || self.ui.track.revision != delivery.revision
+            || self.ui.cfg.chord() != delivery.shortcut
+        {
+            self.ui.saving = false;
+            self.repaint();
+            return;
+        }
+        match delivery.advance() {
+            Ok(Step::Wait) => {
+                // A short-lived timer exists only while restoring a minimized player.
+                if unsafe { SetTimer(self.control.raw, T_SHORTCUT, 25, None) } != 0 {
+                    self.delivery = Some(delivery);
+                } else {
+                    self.key_error("Не удалось дождаться окна Spotify")
+                }
+            }
+            Ok(Step::Send) => {
+                self.last_shortcut = Some(std::time::Instant::now());
+                self.ui.saving = false;
+                self.ui.saved = false;
+                self.close();
+                self.repaint();
+            }
+            Ok(Step::Cancel) => {
+                self.ui.saving = false;
+                self.repaint();
+                if self.page == Some(Page::Spotify) {
+                    self.message("Сменилось окно. Сочетание отменено")
+                }
+            }
+            Err(problem) => self.key_error(problem),
+        }
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -244,6 +450,53 @@ mod tests {
             assert!(!public_id(text))
         }
     }
+
+    #[test]
+    fn custom_combination_has_matching_key_ups_in_reverse_order() {
+        let shortcut = Chord::parse("Ctrl+Alt+Shift+7").unwrap();
+        let keys = chord(shortcut);
+        assert_eq!(keys.len(), 8);
+        for (i, key) in [VK_CONTROL, VK_MENU, VK_SHIFT, VK_7]
+            .into_iter()
+            .enumerate()
+        {
+            // The input builder initializes only the keyboard arm of this union.
+            unsafe {
+                assert_eq!(keys[i].Anonymous.ki.wVk, key);
+                assert_eq!(keys[7 - i].Anonymous.ki.wVk, key);
+                assert_eq!(keys[7 - i].Anonymous.ki.dwFlags, KEYEVENTF_KEYUP);
+            }
+        }
+    }
+    #[test]
+    fn parse_only_the_verified_windows_action_or_plain_shortcut() {
+        let key = Chord::parse("Ctrl+Shift+L");
+        assert_eq!(binding("Like/Dislike Song  Ctrl+Shift+L"), key);
+        assert_eq!(binding("Ctrl + Shift + L"), key);
+        assert_eq!(binding("Сохранить в любимые треки (Ctrl+Shift+L)"), key);
+        assert_eq!(binding("Go to Liked Songs Alt+Shift+S"), None);
+        assert_eq!(binding("Like/Dislike Song Ctrl+Shift+L\nAlt+B"), None);
+    }
+    #[test]
+    #[ignore = "read the current Spotify accelerator only; never activate or send keys"]
+    fn inspect_spotify_binding_read_only() {
+        let start = std::time::Instant::now();
+        let value = discover();
+        eprintln!(
+            "Spotify exposes a compatible accelerator = {} in {:?}",
+            value.is_some(),
+            start.elapsed()
+        );
+    }
+    #[test]
+    fn activation_is_bounded_and_never_targets_a_different_foreground_window() {
+        assert_eq!(next_step(10, true, false, true), Step::Wait);
+        assert_eq!(next_step(600, true, true, true), Step::Cancel);
+        assert_eq!(next_step(51, false, true, true), Step::Send);
+        assert_eq!(next_step(78, false, false, false), Step::Cancel);
+        assert_eq!(next_step(90, false, false, true), Step::Wait);
+        assert_eq!(next_step(540, false, true, true), Step::Cancel);
+    }
     #[test]
     fn matching_does_not_trust_a_window_name() {
         assert!(!spotify_path(Path::new("C:/tmp/Spotify.exe")));
@@ -251,7 +504,7 @@ mod tests {
     }
     #[test]
     fn chord_has_exactly_three_balanced_keys_and_no_extra_steps() {
-        let keys = chord();
+        let keys = chord(Chord::DEFAULT);
         for (i, key) in [VK_MENU, VK_SHIFT, VK_B].into_iter().enumerate() {
             // All INPUTs were initialized as KEYBDINPUT by chord().
             unsafe {

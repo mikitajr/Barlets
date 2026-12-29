@@ -14,7 +14,8 @@ pub struct Settings {
     pub accent: Accent,
     pub backdrop: Backdrop,
     pub simple_controls: bool,
-    pub spotify_quick: bool,
+    pub spotify_library: bool,
+    pub spotify_key: String,
     pub gap: u8,
     pub light: bool,
     pub battery: bool,
@@ -41,6 +42,9 @@ pub struct Settings {
     pub tray_only: bool,
 }
 impl Settings {
+    pub fn chord(&self) -> crate::shortcut::Chord {
+        crate::shortcut::Chord::parse(&self.spotify_key).unwrap_or(crate::shortcut::Chord::DEFAULT)
+    }
     pub fn provider_visible(&self, id: &str) -> bool {
         !self.hidden_providers.iter().any(|entry| entry == id)
     }
@@ -66,7 +70,8 @@ impl Default for Settings {
             accent: Accent::Blue,
             backdrop: Backdrop::Plain,
             simple_controls: false,
-            spotify_quick: false,
+            spotify_library: false,
+            spotify_key: String::new(),
             gap: 4,
             light: false,
             battery: true,
@@ -200,6 +205,18 @@ pub fn wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortcut_is_default_even_in_preference_files_from_the_old_setup_screen() {
+        let old = decode_settings(serde_json::json!({"spotify_quick":false,"media":false}));
+        assert!(!old.media && !old.spotify_library);
+        assert_eq!(old.chord().label(), "Alt + Shift + B");
+        let custom = decode_settings(serde_json::json!({"spotify_key":"ctrl+alt+и","speed":true}));
+        assert!(custom.speed);
+        assert_eq!(custom.chord().label(), "Ctrl + Alt + B");
+        let bad = decode_settings(serde_json::json!({"spotify_key":"ctrl+v","speed":true}));
+        assert!(bad.speed);
+        assert_eq!(bad.chord().label(), "Alt + Shift + B");
+    }
     #[test]
     fn migrate_legacy_ring_once_without_touching_user_placement_or_filter() {
         let mut cfg = decode_settings(
