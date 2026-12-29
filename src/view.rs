@@ -1402,6 +1402,36 @@ mod tests {
         }
     }
     #[test]
+    fn neutral_accent_still_has_visible_movement_on_a_single_battery() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.accent = crate::model::Accent::White;
+        ui.cfg.enabled_devices = [true, false, false];
+        let page = Some(Page::Strip(Widget::Battery));
+        for light in [false, true] {
+            ui.light_bar = light;
+            for (style, _) in equipment::STYLES {
+                ui.cfg.style = style;
+                let (mut original, _) = render(&ui, page, 96);
+                let before = original.pixels().to_vec();
+                original.shimmer(32);
+                let peak = before
+                    .iter()
+                    .zip(original.pixels())
+                    .map(|(&a, &b)| {
+                        assert_eq!(a >> 24, b >> 24);
+                        ((a >> 8) & 255).abs_diff((b >> 8) & 255)
+                    })
+                    .max()
+                    .unwrap_or_default();
+                assert!(
+                    (14..=92).contains(&peak),
+                    "{style:?} light={light}, contrast={peak}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn gentle_effects_reuse_the_mask_and_stop_in_energy_saving_mode() {
         let mut ui = Ui::demo(NOW);
         for dpi in [96, 120, 144, 192] {

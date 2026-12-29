@@ -81,7 +81,24 @@ impl Surface {
                 if !keep {
                     continue;
                 }
-                let lit = blend(base, premul(tint), intensity);
+                let target = premul(tint);
+                // White-on-white (or black-on-black) has no headroom for a glint.
+                // Keep the crest at the selected colour, cool the resting state gently.
+                // Derive both from the original ink, so there is no drift between frames.
+                let (base, lit) = if distance(base, target) * 255 <= 48 * a {
+                    let grey = if (base >> 8) & 255 > a / 2 {
+                        0x667287
+                    } else {
+                        0x98a1b0
+                    };
+                    let rest = blend(base, premul(grey), intensity.min(0.32));
+                    ((base & 0xff000000) | rest, base)
+                } else {
+                    (base, blend(base, target, intensity))
+                };
+                if (base & 0xffffff) == (lit & 0xffffff) {
+                    continue;
+                }
                 let delay = ((x - x0) * 30 / (x1 - x0) + (y - y0) * 4 / (y1 - y0)) as u8;
                 layer.points.push(Point {
                     index: i as u32,
