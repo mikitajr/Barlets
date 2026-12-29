@@ -9,3 +9,4 @@
 /captures/
 /private/
 *.dpapi
+/spotify/target/

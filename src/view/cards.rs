@@ -97,6 +97,74 @@ impl Ui {
             Action::Style(self.cfg.style),
         );
     }
+    pub(super) fn provider_settings(&self, p: &mut Paint) {
+        let t = p.t;
+        p.header(Page::Providers, "Лимиты AI");
+        p.s.left(
+            R(19, 50, 316, 22),
+            "Показывать на панели задач",
+            13,
+            500,
+            t.muted,
+        );
+        let ids = self.providers();
+        let height = 38 * ids.len().max(1) as i32;
+        p.s.fill(R(16, 80, 324, height), 8, t.surface);
+        if ids.is_empty() {
+            p.s.left(
+                R(30, 80, 284, 38),
+                "Нет подключённых клиентов",
+                13,
+                500,
+                t.dim,
+            );
+        }
+        for (index, i) in ids.into_iter().enumerate() {
+            let (id, name) = CLIENTS[i];
+            let y = 82 + 38 * index as i32;
+            let on = self.cfg.provider_visible(id);
+            p.s.brand(R(30, y + 9, 16, 16), id, self.cfg.light);
+            p.s.left(
+                R(56, y, 213, 33),
+                name,
+                14,
+                500,
+                if on { t.ink } else { t.dim },
+            );
+            toggle(p, y, Action::ShowProvider(i), on);
+        }
+        let y = 80 + height;
+        p.s.left(
+            R(19, y + 13, 318, 22),
+            "Какой остаток показывать",
+            13,
+            500,
+            t.muted,
+        );
+        p.segment(
+            R(16, y + 41, 324, 36),
+            &[
+                ("5 часов", Action::SelectPriority(Priority::Short)),
+                ("Неделя", Action::SelectPriority(Priority::Weekly)),
+                ("Минимум", Action::SelectPriority(Priority::Lowest)),
+            ],
+            Action::SelectPriority(self.cfg.priority),
+        );
+        p.s.left(
+            R(19, y + 84, 319, 20),
+            match self.cfg.priority {
+                Priority::Short => "Сначала 5 часов, если такой период доступен",
+                Priority::Weekly => "Сначала неделя, если такой период доступен",
+                Priority::Lowest => "Наименьший остаток среди активных лимитов",
+            },
+            12,
+            500,
+            t.muted,
+        );
+        let r = R(16, y + 118, 324, 33);
+        p.button(r, Action::Open(Page::Limits), t.surface, 6);
+        p.s.center(r, "Открыть все лимиты", 13, 600, t.ink);
+    }
     pub(super) fn options(&self, p: &mut Paint) {
         let t = p.t;
         let c = &self.cfg;
@@ -113,7 +181,7 @@ impl Ui {
         p.s.fill(R(16, 127, 324, 116), 8, t.surface);
         for (i, (label, a, page, on)) in [
             ("Заряд мыши", Action::Battery, Page::Battery, c.battery),
-            ("Лимиты AI", Action::Ai, Page::Limits, c.ai),
+            ("Лимиты AI", Action::Ai, Page::Providers, c.ai),
             ("Плеер", Action::Media, Page::Media, c.media),
         ]
         .into_iter()

@@ -2,6 +2,7 @@ pub type Color = u32;
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct R(pub i32, pub i32, pub i32, pub i32);
 use crate::storage::wide;
+mod typeface;
 use std::{collections::BTreeMap, mem::size_of, ptr::null_mut};
 use tiny_skia::{
     FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform,
@@ -60,6 +61,7 @@ pub struct Surface {
     fonts: BTreeMap<(i32, i32, bool), HFONT>,
     labels: Vec<Label>,
     mask: Option<Box<Surface>>,
+    text_engine: typeface::Fonts,
 }
 impl Surface {
     pub fn new(w: i32, h: i32, dpi: u32) -> Option<Self> {
@@ -113,6 +115,7 @@ impl Surface {
                 fonts: BTreeMap::new(),
                 labels: Vec::new(),
                 mask: None,
+                text_engine: typeface::Fonts::new(),
             })
         }
     }
@@ -125,6 +128,66 @@ impl Surface {
     }
     fn buf(&mut self) -> &mut [u32] {
         unsafe { std::slice::from_raw_parts_mut(self.bits, self.w * self.h) }
+    }
+    pub fn brand(&mut self, r: R, id: &str, light: bool) {
+        const DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/marks.bgra"));
+        const SIZES: [usize; 7] = [16, 20, 24, 28, 32, 40, 48];
+        let index = match id {
+            "codex" => 0,
+            "antigravity" => 1,
+            "claude" => 2,
+            "grok" => 3,
+            "deepseek" => 4,
+            "kimi" => 5,
+            _ => return,
+        };
+        let rect = r.scaled(self.dpi);
+        let side = (rect.right - rect.left).max(1) as usize;
+        let n = *SIZES.iter().min_by_key(|s| s.abs_diff(side)).unwrap();
+        let stride = SIZES.iter().map(|s| s * s).sum::<usize>();
+        let offset = stride * (index * 2 + usize::from(light))
+            + SIZES
+                .iter()
+                .take_while(|&&s| s < n)
+                .map(|s| s * s)
+                .sum::<usize>();
+        let w = self.w;
+        let h = self.h;
+        let dst = self.buf();
+        for row in 0..side {
+            let y = (rect.top + row as i32) as usize;
+            if y >= h {
+                continue;
+            }
+            for col in 0..side {
+                let x = (rect.left + col as i32) as usize;
+                if x >= w {
+                    continue;
+                }
+                let at = (offset + (row * n / side) * n + col * n / side) * 4;
+                let a = DATA[at + 3] as u32;
+                if a == 0 {
+                    continue;
+                }
+                let pixel = u32::from_le_bytes(DATA[at..at + 4].try_into().unwrap());
+                let old = dst[y * w + x];
+                let mut mixed = pixel;
+                for shift in [0, 8, 16, 24] {
+                    mixed += ((((old >> shift) & 255) * (255 - a) + 127) / 255) << shift;
+                }
+                dst[y * w + x] = mixed;
+            }
+        }
+    }
+    pub fn clear_region(&mut self, r: R, argb: Color) {
+        let r = r.scaled(self.dpi);
+        let (w, h) = (self.w, self.h);
+        let left = r.left.clamp(0, w as i32) as usize;
+        let right = r.right.clamp(left as i32, w as i32) as usize;
+        let pixels = self.buf();
+        for y in (r.top.max(0) as usize)..(r.bottom.clamp(0, h as i32) as usize) {
+            pixels[y * w + left..y * w + right].fill(argb);
+        }
     }
     pub fn clear(&mut self, c: Color) {
         self.labels.clear();
@@ -254,6 +317,11 @@ impl Surface {
             }
         }
     }
+    pub fn text_width(&self, text: &str, size: i32, weight: i32) -> i32 {
+        self.text_engine
+            .width(text, self.dpi, size, weight)
+            .unwrap_or_else(|| text.chars().count() as i32 * (size + 2) / 2)
+    }
     fn text(&mut self, r: R, s: &str, size: i32, weight: i32, c: Color, align: u32) {
         self.labels.push(Label {
             rect: r,
@@ -281,9 +349,13 @@ impl Surface {
         if self.labels.is_empty() {
             return;
         }
-        // Render glyphs into a grayscale coverage mask at double resolution. This avoids
-        // ClearType fringes and the missing alpha left by DrawTextW on layered windows.
-        let scale = if self.dpi < 144 { 2 } else { 1 };
+        // DirectWrite supplies grayscale coverage at device resolution, without ClearType
+        // fringes on transparent pixels. Reserve a double-size DIB only on pure GDI.
+        let scale = if !self.text_engine.available() && self.dpi < 144 {
+            2
+        } else {
+            1
+        };
         let needed = self.labels.iter().fold((1, 1), |(w, h), l| {
             let r = l.rect.scaled(self.dpi);
             (w.max(r.right - r.left), h.max(r.bottom - r.top))
@@ -308,56 +380,63 @@ impl Surface {
                 if w <= 0 || h <= 0 {
                     continue;
                 }
-                let mut rect = RECT {
-                    left: 0,
-                    top: 0,
-                    right: w * scale,
-                    bottom: h * scale,
-                };
-                let size = px(label.size, self.dpi) * scale;
-                let font = *self
-                    .fonts
-                    .entry((size, label.weight, label.icon))
-                    .or_insert_with(|| {
-                        let family = if label.icon {
-                            "Segoe Fluent Icons"
-                        } else {
-                            "Segoe UI"
-                        };
-                        CreateFontW(
-                            -size,
-                            0,
-                            0,
-                            0,
-                            if label.icon { 400 } else { label.weight },
-                            0,
-                            0,
-                            0,
-                            DEFAULT_CHARSET as u32,
-                            0,
-                            0,
-                            ANTIALIASED_QUALITY as u32,
-                            0,
-                            wide(family).as_ptr(),
-                        )
-                    });
-                if font.is_null() {
-                    continue;
-                }
                 let stride = mask.w;
-                let height = (h * scale) as usize;
-                mask.buf()[..stride * height].fill(0);
-                let old = SelectObject(mask.dc, font);
-                let text = wide(&label.text);
-                DrawTextW(
-                    mask.dc,
-                    text.as_ptr(),
-                    (text.len() - 1) as i32,
-                    &mut rect,
-                    label.align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
-                SelectObject(mask.dc, old);
-                GdiFlush();
+                let scale = if self.text_engine.mask(mask, &label, self.dpi) {
+                    1
+                } else {
+                    let mut rect = RECT {
+                        left: 0,
+                        top: 0,
+                        right: w * scale,
+                        bottom: h * scale,
+                    };
+                    let size = px(label.size, self.dpi) * scale;
+                    let font = *self
+                        .fonts
+                        .entry((size, label.weight, label.icon))
+                        .or_insert_with(|| {
+                            let family = if label.icon {
+                                "Segoe Fluent Icons"
+                            } else {
+                                "Segoe UI"
+                            };
+                            CreateFontW(
+                                -size,
+                                0,
+                                0,
+                                0,
+                                if label.icon { 400 } else { label.weight },
+                                0,
+                                0,
+                                0,
+                                DEFAULT_CHARSET as u32,
+                                0,
+                                0,
+                                ANTIALIASED_QUALITY as u32,
+                                0,
+                                wide(family).as_ptr(),
+                            )
+                        });
+                    if font.is_null() {
+                        continue;
+                    }
+
+                    let height = (h * scale) as usize;
+                    mask.buf()[..stride * height].fill(0);
+                    let old = SelectObject(mask.dc, font);
+                    let text = wide(&label.text);
+                    DrawTextW(
+                        mask.dc,
+                        text.as_ptr(),
+                        (text.len() - 1) as i32,
+                        &mut rect,
+                        label.align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+                    );
+                    SelectObject(mask.dc, old);
+                    GdiFlush();
+
+                    scale
+                };
                 let src = mask.pixels();
                 for j in 0..h {
                     let y = (r.top + j) as usize;
@@ -492,5 +571,73 @@ mod tests {
                 .iter()
                 .any(|&p| p != 0xff132030 && p != 0xffffe066)
         );
+    }
+
+    #[test]
+    fn brand_masks_are_distinct_and_smooth_at_native_dpi() {
+        let mut s = Surface::new(72, 40, 96).unwrap();
+        let mut icons = Vec::new();
+        for name in ["codex", "antigravity", "claude", "grok", "deepseek", "kimi"] {
+            s.clear(0);
+            s.brand(R(2, 2, 16, 16), name, false);
+            let pixels = s.pixels().to_vec();
+            assert!(
+                pixels.iter().filter(|&&p| p >> 24 > 0).count() > 38,
+                "invisible {name}"
+            );
+            assert!(
+                pixels
+                    .iter()
+                    .filter(|&&p| p >> 24 > 0 && p >> 24 < 255)
+                    .count()
+                    > 12,
+                "aliased {name}"
+            );
+            assert!(!icons.contains(&pixels), "duplicate {name}");
+            icons.push(pixels);
+        }
+    }
+    #[test]
+    fn transparent_cyrillic_labels_have_real_coverage_without_color_fringes() {
+        let mut s = Surface::new(140, 32, 96).unwrap();
+        s.clear(0);
+        s.left(R(2, 0, 134, 32), "Лимиты 87%", 14, 600, 0xffffff);
+        s.finish();
+        let mut coverage = 0;
+        for &p in s.pixels() {
+            assert_eq!(p & 255, (p >> 8) & 255);
+            coverage += p >> 24;
+        }
+        assert!(coverage > 46000, "insufficient coverage {coverage}");
+    }
+
+    #[test]
+    fn inline_captions_use_real_font_advances() {
+        for dpi in [96, 120, 144, 192] {
+            let s = Surface::new(280, 40, dpi).unwrap();
+            let text_width = |s1: &str| s.text_width(s1, 12, 600);
+            assert!(text_width("WWW") > text_width("iii") * 2);
+            assert!((54..=72).contains(&text_width("Gemini · 5 ч")));
+            assert!(text_width("Claude/GPT · Неделя") < 146);
+        }
+    }
+
+    #[test]
+    fn directwrite_shapes_a_small_semibold_caption() {
+        let mut mask = Surface::new(145, 23, 96).unwrap();
+        mask.clear(0);
+        let label = Label {
+            rect: R(0, 0, 145, 23),
+            text: "Лимиты · 81%".into(),
+            size: 13,
+            weight: 600,
+            color: 0xffffff,
+            align: DT_LEFT,
+            icon: false,
+        };
+        assert!(typeface::Fonts::new().mask(&mut mask, &label, 96));
+        let p = mask.pixels();
+        assert!(p.iter().filter(|&&c| c & 255 > 192).count() > 70);
+        assert!(p.iter().filter(|&&c| c & 255 > 0 && c & 255 < 255).count() > 45);
     }
 }

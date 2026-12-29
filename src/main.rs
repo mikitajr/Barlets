@@ -118,6 +118,7 @@ struct Host {
     mouse: Option<Mouse>,
     tray: Option<Tray>,
     created: u32,
+    shell_events: ShellEvents,
     changed: u32,
 
     down: Option<Action>,
@@ -148,6 +149,8 @@ impl Host {
             Ui {
                 cfg: storage::settings(),
                 clients: barlets::sources::detect(),
+                has_spotify: std::env::current_exe()
+                    .is_ok_and(|p| p.with_file_name("barlets-spotify.exe").is_file()),
                 ..Ui::default()
             }
         };
@@ -185,6 +188,7 @@ impl Host {
             mouse: None,
             tray,
             created,
+            shell_events: ShellEvents::attach(),
             changed,
 
             down: None,
@@ -254,11 +258,7 @@ impl Host {
             let player_size = self.ui.size(Some(Page::PlayerStrip));
             let metrics_size = self.ui.size(None);
             let player = if self.ui.cfg.media { player_size.0 } else { 0 };
-            let metrics = if self.ui.cfg.ai || self.ui.cfg.battery {
-                metrics_size.0
-            } else {
-                0
-            };
+            let metrics = self.ui.metrics_width();
             let slots = bar.slots(player, metrics);
             self.strip.dock(&bar, slots.metrics, metrics_size);
             self.player.dock(&bar, slots.player, player_size);
@@ -272,7 +272,6 @@ impl Host {
         self.schedule();
     }
     fn place_card(&mut self, activate: bool) {
-        let size = self.ui.size(self.page);
         let mut target = if self.page == Some(Page::Media) && self.player.visible() {
             self.player.rect()
         } else if self.strip.visible() {
@@ -284,6 +283,12 @@ impl Host {
             target.top = bar.bounds.top;
             target.bottom = bar.bounds.bottom;
         }
+        let (info, scale) = native::monitor(POINT {
+            x: (target.left + target.right) / 2,
+            y: (target.top + target.bottom) / 2,
+        });
+        self.ui.max_height = barlets::canvas::dip(info.rcWork.bottom - info.rcWork.top, scale) - 24;
+        let size = self.ui.size(self.page);
         let (point, dpi) = native::flyout_position(target, size);
         self.fly.show(
             point,
@@ -311,6 +316,9 @@ impl Host {
     }
     fn message(&mut self, msg: &str) {
         self.ui.status = msg.into();
+        if self.page == Some(Page::Limits) {
+            self.place_card(false)
+        }
         self.fly.repaint();
         unsafe {
             SetTimer(self.control.raw, T_MESSAGE, 6000, None);
@@ -351,22 +359,26 @@ impl Host {
             KillTimer(self.control.raw, T_TIME);
             let t = now();
             let mut next = None;
-            if self.ui.cfg.ai
-                && (self.strip.visible() || self.page == Some(Page::Limits))
-                && let Some(s) = self.ui.selected()
-            {
-                for reset in s
-                    .rows
-                    .iter()
-                    .filter_map(|q| q.reset)
-                    .chain([s.captured.saturating_add(3601)])
-                {
-                    if reset > t {
-                        let mut delta = reset - t;
-                        if self.page == Some(Page::Limits) {
-                            delta = (delta - 1) % 60 + 1;
+            if self.ui.cfg.ai && (self.strip.visible() || self.page == Some(Page::Limits)) {
+                for s in &self.ui.data {
+                    if self.page == Some(Page::Limits) && s.fresh(t) {
+                        let age = t.saturating_sub(s.captured).max(0);
+                        let minute = 60 - age % 60;
+                        next = Some(next.map_or(minute, |old: i64| old.min(minute)));
+                    }
+                    for reset in s
+                        .rows
+                        .iter()
+                        .filter_map(|q| q.reset)
+                        .chain([s.captured.saturating_add(3601)])
+                    {
+                        if reset > t {
+                            let mut delta = reset - t;
+                            if self.page == Some(Page::Limits) {
+                                delta = (delta - 1) % 60 + 1;
+                            }
+                            next = Some(next.map_or(delta, |old: i64| old.min(delta)));
                         }
-                        next = Some(next.map_or(delta, |old: i64| old.min(delta)));
                     }
                 }
             }
@@ -398,17 +410,37 @@ impl Host {
                     self.ui.battery = new;
                 }
                 Update::Music(t) if self.ui.cfg.media => {
-                    if t.title != self.ui.track.title || t.artist != self.ui.track.artist {
+                    if t.source != self.ui.track.source
+                        || t.title != self.ui.track.title
+                        || t.artist != self.ui.track.artist
+                    {
                         self.ui.saved = false;
                     }
                     self.ui.track = t;
                     changed = true;
                 }
                 Update::Message(m) => self.message(m),
-                Update::Refreshed(provider, ok) => {
+                Update::Favorite(selection, result) => {
+                    self.ui.saving = false;
+                    if selection.matches(&self.ui.track) {
+                        self.ui.saved = result == Some(0);
+                        if self.page == Some(Page::Media) {
+                            self.message(match result {
+                                Some(0) => "В избранном Spotify",
+                                Some(2) => "Подключение · barlets-spotify connect CLIENT_ID",
+                                Some(3) => "Подключите Spotify повторно",
+                                Some(4) => "В Spotify сейчас другой трек",
+                                Some(6) => "Слишком много запросов. Попробуйте позже",
+                                _ => "Не удалось добавить в избранное",
+                            })
+                        }
+                    }
+                    changed = true;
+                }
+                Update::Refreshed(ok) => {
                     self.ui.refreshing = false;
                     self.reload();
-                    if self.page == Some(Page::Limits) && self.ui.cfg.preferred == provider {
+                    if self.page == Some(Page::Limits) {
                         self.message(if ok {
                             "Данные обновлены"
                         } else {
@@ -440,18 +472,30 @@ impl Host {
                 unsafe { PostQuitMessage(0) }
                 return;
             }
-            Action::Provider(i) => {
-                cfg.preferred = CLIENTS[i].0.into();
-                self.ui.group = 0;
-                self.ui.status.clear();
+            Action::Clock => cfg.clock = !cfg.clock,
+            Action::ShowProvider(i) => cfg.toggle_provider(CLIENTS[i].0),
+            Action::SelectPriority(v) => cfg.priority = v,
+            Action::More => {
+                self.ui.group = self.ui.group.wrapping_add(1);
+                self.place_card(false)
             }
-            Action::More => self.ui.group = self.ui.group.wrapping_add(1),
-            Action::Refresh => {
-                if self.mode.demo {
+            Action::Refresh(i) => {
+                if self.mode.isolated() {
                     self.message("Пример · без запросов")
-                } else if !self.ui.refreshing && self.mode.sample.is_none() {
-                    self.ui.refreshing = true;
-                    self.tx.refresh(cfg.preferred.clone());
+                } else if !self.ui.refreshing {
+                    let providers: Vec<_> = self
+                        .ui
+                        .providers()
+                        .into_iter()
+                        .filter(|&j| j < 2 && (i == usize::MAX || i == j))
+                        .map(|j| CLIENTS[j].0)
+                        .collect();
+                    if providers.is_empty() {
+                        self.message("Данные передаёт клиент")
+                    } else {
+                        self.ui.refreshing = true;
+                        self.tx.refresh(providers);
+                    }
                 }
             }
             Action::Control(action) => {
@@ -466,14 +510,21 @@ impl Host {
                 }
             }
             Action::Star => {
-                if self.mode.demo {
+                if !self.ui.spotify_track() || self.ui.saved || self.ui.saving {
+                    return;
+                }
+                if self.page != Some(Page::Media) {
+                    self.open(Page::Media);
+                }
+                if self.mode.isolated() {
                     self.ui.saved = true;
                     self.message("Пример · библиотека не изменена")
-                } else {
-                    self.message("Для избранного нужен доступ Spotify")
+                } else if let Some(request) = self.ui.track.selection() {
+                    self.ui.saving = true;
+                    self.message("Сверяем трек со Spotify…");
+                    self.tx.favorite(request);
                 }
             }
-
             Action::SetFilter(f) => {
                 if cfg.filter == f {
                     return;
@@ -509,6 +560,9 @@ impl Host {
             {
                 self.sync_workers()
             }
+            if old.media != self.ui.cfg.media || old.filter != self.ui.cfg.filter {
+                self.ui.saved = false;
+            }
             if old.ai != self.ui.cfg.ai {
                 self.reload()
             }
@@ -528,7 +582,7 @@ impl Host {
             T_FRAME if self.animating => {
                 self.frames += 1;
                 self.ui.frame = self.ui.frame.wrapping_add(1);
-                self.player.repaint();
+                self.player.animate(&self.ui);
             }
             T_TIME => {
                 self.repaint();
@@ -537,6 +591,9 @@ impl Host {
             T_STOP => unsafe { PostQuitMessage(0) },
             T_MESSAGE => {
                 self.ui.status.clear();
+                if self.page == Some(Page::Limits) {
+                    self.place_card(false)
+                }
                 self.fly.repaint();
             }
             T_POSITION => self.layout(),
@@ -573,7 +630,8 @@ impl Host {
     }
     fn handle(&mut self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let card = hwnd == self.fly.raw;
-        if msg == self.created && msg != 0 {
+        if msg == self.created && msg != 0 && hwnd == self.control.raw {
+            self.shell_events = ShellEvents::attach();
             if !self.mode.demo {
                 self.tray = None;
                 self.tray = Tray::add(self.control.raw);
@@ -731,6 +789,40 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     response.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, w, l) })
 }
 
+// Subscribe only to the Explorer process that owns the primary taskbar. In particular,
+// text carets and window movements in other applications never wake this message loop.
+struct ShellEvents(HWINEVENTHOOK);
+impl ShellEvents {
+    fn attach() -> Self {
+        let mut pid = 0;
+        // A zero PID would subscribe globally. Stay detached until TaskbarCreated instead.
+        unsafe {
+            let bar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
+            if bar.is_null() || GetWindowThreadProcessId(bar, &mut pid) == 0 || pid == 0 {
+                return Self(null_mut());
+            }
+            Self(SetWinEventHook(
+                EVENT_OBJECT_LOCATIONCHANGE,
+                EVENT_OBJECT_LOCATIONCHANGE,
+                null_mut(),
+                Some(location),
+                pid,
+                0,
+                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            ))
+        }
+    }
+}
+impl Drop for ShellEvents {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // Destruction happens on the same thread that registered the hook.
+            unsafe {
+                UnhookWinEvent(self.0);
+            }
+        }
+    }
+}
 unsafe extern "system" fn location(
     _: HWINEVENTHOOK,
     _: u32,
@@ -748,12 +840,7 @@ unsafe extern "system" fn location(
     let class = String::from_utf16_lossy(&name[..len as usize]);
     if !matches!(
         class.as_str(),
-        "Shell_TrayWnd"
-            | "ReBarWindow32"
-            | "MSTaskSwWClass"
-            | "TrayNotifyWnd"
-            | "WirelessBatteryWidget"
-            | "WirelessBatteryNowPlaying"
+        "Shell_TrayWnd" | "ReBarWindow32" | "MSTaskSwWClass" | "TrayNotifyWnd"
     ) {
         return;
     }
@@ -773,6 +860,12 @@ fn main() {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let other = FindWindowW(wide(&mode.class).as_ptr(), null());
+        if std::env::args().skip(1).any(|s| s == "--quit") {
+            if !other.is_null() {
+                PostMessageW(other, WM_CLOSE, 0, 0);
+            }
+            return;
+        }
         if !other.is_null() {
             let id = match mode.initial {
                 Some(Page::Media) => 1,
@@ -788,34 +881,25 @@ fn main() {
         };
         app.start();
         HOST.with(|c| *c.borrow_mut() = Some(app));
-        let hook = SetWinEventHook(
-            EVENT_OBJECT_LOCATIONCHANGE,
-            EVENT_OBJECT_LOCATIONCHANGE,
-            null_mut(),
-            Some(location),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
-        );
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        if !hook.is_null() {
-            UnhookWinEvent(hook);
-        }
         if let Some(mut host) = HOST.with(|cell| cell.borrow_mut().take()) {
             if host.mode.sample.is_some() {
                 eprintln!(
-                    "frames={} strip_paints={} card_paints={} hid_attempts={} session={} playing={} quotas={}",
+                    "frames={} strip_paints={} card_paints={} hid_attempts={} session={} playing={} quotas={} player_visible={} metrics_visible={} tray={}",
                     host.frames,
                     host.strip_paints,
                     host.card_paints,
                     host.readings,
                     host.ui.track.source.is_some(),
                     host.ui.track.playing,
-                    host.ui.data.len()
+                    host.ui.data.len(),
+                    host.player.visible(),
+                    host.strip.visible(),
+                    host.tray.is_some()
                 );
             }
             host.tray = None;

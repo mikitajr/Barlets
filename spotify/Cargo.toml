@@ -1,0 +1,22 @@
+[package]
+name = "barlets-spotify"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish = false
+description = "Optional per-action Spotify Personal integration for Barlets"
+
+[dependencies]
+oauth2 = { version = "5.1.0", default-features = false, features = ["reqwest", "reqwest-blocking", "native-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Storage_FileSystem","Win32_Security"] }
+zeroize = "1"
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+lto = true
+strip = "symbols"
+panic = "abort"

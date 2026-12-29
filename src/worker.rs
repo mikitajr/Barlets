@@ -1,7 +1,7 @@
 //! Blocking sources and explicit imports, never run in a window callback.
 use barlets::{
     devices::{Reading, Receiver},
-    media::{Track, Transport, Watch},
+    media::{Selection, Track, Transport, Watch},
     model::Filter,
 };
 use std::{
@@ -25,7 +25,8 @@ pub enum Update {
     Battery(Option<Reading>),
     Music(Track),
     Message(&'static str),
-    Refreshed(String, bool),
+    Refreshed(bool),
+    Favorite(Selection, Option<i32>),
 }
 #[derive(Clone)]
 pub struct Relay {
@@ -41,25 +42,56 @@ impl Relay {
         // Only a wake-up crosses the window boundary. No memory address is sent to Win32.
         self.tx.send(event).is_ok() && unsafe { PostMessageW(self.hwnd as _, WAKE, 0, 0) != 0 }
     }
-    pub fn refresh(&self, provider: String) {
+    pub fn favorite(&self, request: Selection) {
         let relay = self.clone();
         thread::spawn(move || {
-            let ok = std::env::current_exe()
-                .ok()
-                .and_then(|path| {
-                    Command::new(path.with_file_name("barlets-feed.exe"))
-                        .args(["--refresh", &provider])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .status()
-                        .ok()
-                })
-                .is_some_and(|s| s.success());
-            relay.post(Update::Refreshed(provider, ok));
+            let code = save_song(&request);
+            relay.post(Update::Favorite(request, code));
         });
     }
+    pub fn refresh(&self, providers: Vec<&'static str>) {
+        let relay = self.clone();
+        thread::spawn(move || {
+            // Sequential helpers keep the CLI memory peaks from overlapping.
+            let mut ok = true;
+            for provider in providers {
+                ok &= std::env::current_exe()
+                    .ok()
+                    .and_then(|path| {
+                        Command::new(path.with_file_name("barlets-feed.exe"))
+                            .args(["--refresh", provider])
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .status()
+                            .ok()
+                    })
+                    .is_some_and(|s| s.success());
+            }
+            relay.post(Update::Refreshed(ok));
+        });
+    }
+}
+fn save_song(request: &Selection) -> Option<i32> {
+    let program = std::env::current_exe()
+        .ok()?
+        .with_file_name("barlets-spotify.exe");
+    let mut child = Command::new(program)
+        .arg("save")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .ok()?;
+    // Close stdin before waiting for the helper to finish parsing the bounded payload.
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|stdin| serde_json::to_writer(stdin, request).is_ok());
+    let result = child.wait().ok()?;
+    if sent { result.code() } else { None }
 }
 enum MediaCommand {
     Changed,

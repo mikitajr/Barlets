@@ -2,7 +2,7 @@ use crate::{
     canvas::{R, Surface},
     devices::Display,
     media::{Track, Transport},
-    model::{BatteryStyle, Filter, Kind},
+    model::{BatteryStyle, Filter, Kind, Priority},
     quota::{Quota, Snapshot},
     storage::Settings,
 };
@@ -13,15 +13,18 @@ pub enum Page {
     Media,
     Battery,
     Settings,
+    Providers,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Open(Page),
     Close,
     Quit,
-    Provider(usize),
+    Clock,
     More,
-    Refresh,
+    Refresh(usize),
+    ShowProvider(usize),
+    SelectPriority(Priority),
     Control(Transport),
     Star,
     SetFilter(Filter),
@@ -50,9 +53,11 @@ pub struct Ui {
     pub data: Vec<Snapshot>,
     pub clients: Vec<&'static str>,
     pub group: usize,
+    pub max_height: i32,
     pub frame: u32,
     pub status: String,
     pub refreshing: bool,
+    pub has_spotify: bool,
     pub saved: bool,
     pub saving: bool,
     pub demo: bool,
@@ -62,8 +67,17 @@ mod cards;
 mod limits;
 use crate::canvas::{Color, blend};
 use crate::devices::Battery;
-use crate::quota::{CLIENTS, title};
+use crate::quota::CLIENTS;
 
+fn caption(input: &str) -> &str {
+    match input {
+        "gemini-5h" => "Gemini · 5 ч",
+        "gemini-weekly" => "Gemini · Неделя",
+        "3p-weekly" => "Claude/GPT · Неделя",
+        "5 часов" => "5 часов",
+        _ => input,
+    }
+}
 const W: i32 = 356;
 #[derive(Clone, Copy)]
 struct Theme {
@@ -228,6 +242,7 @@ impl Ui {
         };
         Self {
             demo: true,
+            has_spotify: true,
             track: Track {
                 source: Some(Kind::Spotify),
                 title: "Peach Skies".into(),
@@ -253,9 +268,9 @@ impl Ui {
                 snapshot(
                     "antigravity",
                     vec![
-                        bucket("Gemini", 61., 6300),
-                        bucket("Pro", 35., 43140),
-                        bucket("Flash", 12., 86580),
+                        bucket("gemini-5h", 64., 6300),
+                        bucket("gemini-weekly", 35., 230900),
+                        bucket("3p-weekly", 12., 86580),
                     ],
                 ),
                 snapshot(
@@ -268,53 +283,81 @@ impl Ui {
         }
     }
     pub fn providers(&self) -> Vec<usize> {
-        CLIENTS
-            .iter()
-            .enumerate()
-            .filter(|(_, pair)| {
-                self.cfg.preferred == pair.0
-                    || self.clients.contains(&pair.1)
-                    || self.data.iter().any(|s| s.provider == pair.0)
-            })
-            .map(|(i, _)| i)
-            .collect()
+        let mut ids = Vec::new();
+        for (i, &(id, name)) in CLIENTS.iter().enumerate() {
+            if self.clients.contains(&name)
+                || (id == "kimi" && self.clients.contains(&"Kimi Code"))
+                || (id == "grok" && self.clients.contains(&"Grok Build"))
+                || self.data.iter().any(|s| s.provider == id)
+            {
+                ids.push(i);
+            }
+        }
+        ids
     }
-    pub fn selected(&self) -> Option<&Snapshot> {
-        self.data.iter().find(|s| s.provider == self.cfg.preferred)
+    fn snapshot(&self, i: usize) -> Option<&Snapshot> {
+        self.data.iter().find(|s| s.provider == CLIENTS[i].0)
+    }
+    fn ordered(&self, i: usize) -> Vec<&Quota> {
+        let mut rows: Vec<_> = self
+            .snapshot(i)
+            .map(|s| s.rows.iter().collect())
+            .unwrap_or_default();
+        rows.sort_by_key(|r| match r.label.as_str() {
+            "5 часов" | "gemini-5h" => 0,
+            "Неделя" | "gemini-weekly" => 1,
+            _ => 2,
+        });
+        rows
+    }
+    fn badge(&self, provider: usize, now: i64) -> Option<&Quota> {
+        let rows = self.ordered(provider);
+        let available = rows.into_iter().filter(|q| q.reset.is_none_or(|t| t > now));
+        let first = available.clone().next();
+        match self.cfg.priority {
+            Priority::Short => first,
+            Priority::Weekly => available
+                .clone()
+                .find(|q| q.label.contains("Неделя") || q.label.ends_with("-weekly"))
+                .or(first),
+            Priority::Lowest => available
+                .filter(|q| q.percent.is_some())
+                .min_by(|a, b| {
+                    a.percent
+                        .unwrap_or_default()
+                        .total_cmp(&b.percent.unwrap_or_default())
+                })
+                .or(first),
+        }
+    }
+    fn visible_providers(&self) -> impl Iterator<Item = usize> + '_ {
+        self.providers()
+            .into_iter()
+            .filter(|&i| self.cfg.provider_visible(CLIENTS[i].0) && self.snapshot(i).is_some())
+    }
+    pub fn metrics_width(&self) -> i32 {
+        self.ai_width() + if self.cfg.battery { 70 } else { 0 }
     }
     fn ai_width(&self) -> i32 {
         if !self.cfg.ai {
             return 0;
         }
-        match self.cfg.preferred.as_str() {
-            "antigravity" => 129,
-            "claude" => 122,
-            "deepseek" => 155,
-            "kimi" => 116,
-            _ => 91,
-        }
+        self.visible_providers()
+            .map(|i| if CLIENTS[i].0 == "deepseek" { 116 } else { 70 })
+            .sum()
     }
     pub fn spotify_track(&self) -> bool {
-        self.track.source == Some(Kind::Spotify) && !self.track.title.is_empty()
+        self.has_spotify && self.track.can_select()
     }
     pub fn size(&self, page: Option<Page>) -> (i32, i32) {
         match page {
-            None => (
-                (self.ai_width() + if self.cfg.battery { 70 } else { 0 }).max(1),
-                40,
-            ),
+            None => (self.metrics_width().max(1), 40),
             Some(Page::PlayerStrip) => (if self.spotify_track() { 307 } else { 279 }, 40),
-            Some(Page::Limits) => (
-                W,
-                if self.selected().is_some_and(|s| s.rows.len() > 1) {
-                    346
-                } else {
-                    263
-                },
-            ),
+            Some(Page::Limits) => (W, self.limit_height()),
             Some(Page::Media) => (W, 264),
             Some(Page::Battery) => (W, 229),
             Some(Page::Settings) => (W, 455),
+            Some(Page::Providers) => (W, 248 + self.providers().len().max(1) as i32 * 38),
         }
     }
     pub fn draw(
@@ -350,6 +393,7 @@ impl Ui {
             Some(Page::Limits) => self.limits(&mut p),
             Some(Page::Battery) => self.device_card(&mut p),
             Some(Page::Settings) => self.options(&mut p),
+            Some(Page::Providers) => self.provider_settings(&mut p),
             Some(Page::Media) => self.player(&mut p),
         }
         p.s.finish();
@@ -370,19 +414,37 @@ impl Ui {
             p.s.icon(r, '\u{e8d6}', r.3 / 2, p.t.muted);
         }
     }
+    // The title ends at y=20 and the subtitle begins at x=63. This small area has a
+    // uniform background even when the track action is highlighted.
+    pub fn draw_motion(&self, s: &mut Surface, hover: Option<Action>) {
+        if !self.track.playing || !self.cfg.motion {
+            return;
+        }
+        let t = theme(self.light_bar);
+        let back = if hover == Some(Action::Open(Page::Media)) {
+            0xff000000 | t.raised
+        } else {
+            0x01000000
+        };
+        s.clear_region(R(44, 21, 15, 15), back);
+        for i in 0..4 {
+            let h = [4, 8, 11, 6, 9, 3, 6, 10, 5, 7, 3][(self.frame as usize + i * 2) % 11];
+            s.fill(R(46 + 3 * i as i32, 28 - h / 2, 2, h), 1, t.muted);
+        }
+    }
     fn now_playing(&self, p: &mut Paint) {
         let t = p.t;
         let track = &self.track;
         p.bare(R(0, 0, 193, 40), Action::Open(Page::Media));
         self.art(p, R(3, 3, 34, 34));
         p.s.left(
-            R(46, 2, 144, 18),
+            R(46, 1, 144, 19),
             if track.title.is_empty() {
                 "Медиа"
             } else {
                 &track.title
             },
-            13,
+            14,
             600,
             t.ink,
         );
@@ -395,13 +457,10 @@ impl Ui {
         };
         let mut text_x = 46;
         if track.playing && self.cfg.motion {
-            for i in 0..4 {
-                let h = [4, 8, 11, 6, 9, 3, 6, 10, 5, 7, 3][(self.frame as usize + i * 2) % 11];
-                p.s.fill(R(46 + 3 * i as i32, 28 - h / 2, 2, h), 1, t.muted);
-            }
+            self.draw_motion(p.s, p.hover);
             text_x += 17;
         }
-        p.s.left(R(text_x, 19, 188 - text_x, 17), subtitle, 11, 400, t.muted);
+        p.s.left(R(text_x, 19, 188 - text_x, 17), subtitle, 12, 500, t.muted);
         for (i, a) in [Transport::Previous, Transport::Toggle, Transport::Next]
             .iter()
             .enumerate()
@@ -418,7 +477,13 @@ impl Ui {
         }
         p.s.icon(
             r,
-            if self.saved { '\u{e735}' } else { '\u{e734}' },
+            if self.saving {
+                '\u{e823}'
+            } else if self.saved {
+                '\u{e735}'
+            } else {
+                '\u{e734}'
+            },
             15,
             if self.saved { p.t.accent } else { p.t.ink },
         );
@@ -426,47 +491,28 @@ impl Ui {
     fn metrics(&self, p: &mut Paint) {
         let t = p.t;
         let x = self.ai_width();
-        if self.cfg.ai {
-            let q = self.selected().and_then(|s| s.latest(p.now));
-            let amount = q.map(|q| q.value(p.now)).unwrap_or_else(|| "—".into());
-            let pct = q.and_then(|q| q.percent);
-            let c = if pct.is_some_and(|v| v <= 10.) {
-                t.warning
-            } else {
-                t.ink
-            };
-            let id = title(&self.cfg.preferred);
-            let left = if self.cfg.preferred == "deepseek" {
-                66
-            } else {
-                x - 45
-            };
+        if x > 0 {
             p.bare(R(0, 0, x, 40), Action::Open(Page::Limits));
-            let y = if pct.is_some() { 6 } else { 10 };
-            p.s.left(R(8, y, left - 6, 20), id, 12, 500, t.ink);
-            p.s.right(
-                R(left, y, x - left - 8, 20),
-                &amount,
-                12,
-                600,
-                if q.is_some() { c } else { t.muted },
-            );
-            if let Some(remaining) = pct {
-                let bar = x - 16;
-                p.s.fill(
-                    R(8, 28, bar, 2),
-                    1,
-                    if self.light_bar { 0xbababa } else { 0x585858 },
-                );
-                p.s.fill(
-                    R(8, 28, (bar as f64 * remaining / 100.).round() as i32, 2),
-                    1,
-                    if remaining <= 10. {
-                        t.warning
-                    } else {
-                        t.accent
-                    },
-                );
+            let mut left = 0;
+            for i in self.visible_providers() {
+                let id = CLIENTS[i].0;
+                let width = if id == "deepseek" { 116 } else { 70 };
+                let row = self.badge(i, p.now);
+                let fresh = self.snapshot(i).is_some_and(|s| s.fresh(p.now));
+                let value = row
+                    .filter(|_| fresh)
+                    .map(|v| v.value(p.now))
+                    .unwrap_or_else(|| "—".into());
+                let color = if !fresh {
+                    t.dim
+                } else if row.is_some_and(|q| q.percent.is_some_and(|v| v <= 10.)) {
+                    t.warning
+                } else {
+                    t.ink
+                };
+                p.s.brand(R(left + 5, 12, 16, 16), id, self.light_bar);
+                p.s.left(R(left + 27, 8, width - 27, 24), &value, 13, 600, color);
+                left += width;
             }
         }
         if self.cfg.battery {
@@ -511,6 +557,91 @@ mod tests {
         let mut s = Surface::new(w, h, dpi).unwrap();
         let hits = ui.draw(&mut s, page, NOW, None);
         (s, hits)
+    }
+    #[test]
+    fn visibility_only_affects_the_taskbar_and_priority_changes_its_value() {
+        use crate::model::Priority;
+        let mut ui = Ui::demo(NOW);
+        let all = ui.size(None).0;
+        let card = ui.size(Some(Page::Limits));
+        assert_eq!(ui.badge(0, NOW).unwrap().percent, Some(72.));
+        ui.cfg.priority = Priority::Weekly;
+        assert_eq!(ui.badge(0, NOW).unwrap().percent, Some(41.));
+        assert_eq!(ui.badge(1, NOW).unwrap().percent, Some(35.));
+        ui.cfg.priority = Priority::Lowest;
+        assert_eq!(ui.badge(1, NOW).unwrap().percent, Some(12.));
+        ui.data[1].rows[2].reset = Some(NOW - 1);
+        assert_eq!(ui.badge(1, NOW).unwrap().percent, Some(35.));
+        ui.cfg.toggle_provider("claude");
+        assert_eq!(ui.size(None).0, all - 70);
+        assert_eq!(ui.size(Some(Page::Limits)), card);
+        let (_, targets) = render(&ui, Some(Page::Providers), 96);
+        assert!(targets.0.iter().any(|(_, a)| *a == Action::ShowProvider(2)));
+        ui.cfg.toggle_provider("claude");
+        assert_eq!(ui.size(None).0, all);
+    }
+    #[test]
+    fn no_fake_clients_and_all_installed_aliases_have_matching_badges() {
+        let mut ui = Ui::default();
+        assert_eq!(ui.providers(), Vec::<usize>::new());
+        assert_eq!(ui.size(None).0, 70);
+        ui.clients = vec!["Kimi Code", "Grok Build"];
+        assert_eq!(ui.providers(), vec![3, 4]);
+        // Discovery is only a hint for the settings screen. No phantom dash in the taskbar.
+        assert_eq!(ui.size(None).0, 70);
+        assert!(
+            render(&ui, None, 96)
+                .1
+                .0
+                .iter()
+                .all(|(_, a)| *a != Action::Open(Page::Limits))
+        );
+    }
+    #[test]
+    fn one_card_shows_all_providers_and_windows_at_once() {
+        let ui = Ui::demo(NOW);
+        let empty = Ui::default();
+        let card = Some(Page::Limits);
+        let (w, h) = ui.size(card);
+        assert!(w <= 356 && h <= 490);
+        assert!(ui.size(None).0 > empty.size(None).0);
+        let (s, _) = render(&ui, card, 96);
+        // Changing a different provider's last row must affect the same open card.
+        let mut other = Ui::demo(NOW);
+        for id in ["codex", "antigravity", "claude"] {
+            let last = other
+                .data
+                .iter_mut()
+                .find(|q| q.provider == id)
+                .unwrap()
+                .rows
+                .last_mut()
+                .unwrap();
+            let original = last.percent;
+            last.percent = Some(96.);
+            assert!(s.pixels() != render(&other, card, 96).0.pixels(), "{id}");
+            other
+                .data
+                .iter_mut()
+                .find(|q| q.provider == id)
+                .unwrap()
+                .rows
+                .last_mut()
+                .unwrap()
+                .percent = original;
+        }
+        other.cfg.clock = true;
+        assert!(s.pixels() != render(&other, card, 96).0.pixels());
+    }
+    #[test]
+    fn limits_show_compact_descriptive_technical_buckets() {
+        let mut ui = Ui::demo(NOW);
+        ui.data[1].rows[0].label = "gemini-weekly".into();
+        ui.data[1].rows[1].label = "gemini-5h".into();
+        ui.data[1].rows[2].label = "3p-weekly".into();
+        let rows = ui.ordered(1);
+        assert_eq!(rows[0].label, "gemini-5h");
+        assert_eq!(caption(&rows[2].label), "Claude/GPT · Неделя");
     }
     #[test]
     fn strip_opens_each_card_and_removes_hidden_targets() {
@@ -583,6 +714,7 @@ mod tests {
                 Some(Page::Media),
                 Some(Page::Battery),
                 Some(Page::Settings),
+                Some(Page::Providers),
                 None,
             ] {
                 let (w, h) = ui.size(page);
@@ -607,6 +739,69 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn animation_matches_complete_redraw_at_fractional_and_high_dpi() {
+        let mut ui = Ui::demo(NOW);
+        let page = Some(Page::PlayerStrip);
+        let (w, h) = ui.size(page);
+        for dpi in [96, 120, 144, 192] {
+            for hover in [None, Some(Action::Open(Page::Media))] {
+                let mut inc = Surface::new(w, h, dpi).unwrap();
+                let mut full = Surface::new(w, h, dpi).unwrap();
+                ui.draw(&mut inc, page, NOW, hover);
+                for i in 0..11 {
+                    ui.frame = i;
+                    ui.draw_motion(&mut inc, hover);
+                    ui.draw(&mut full, page, NOW, hover);
+                    let difference = inc
+                        .pixels()
+                        .iter()
+                        .zip(full.pixels())
+                        .position(|(a, b)| a != b);
+                    assert_eq!(
+                        difference,
+                        None,
+                        "dpi={dpi}, hover={hover:?}, frame={i}, width={}",
+                        inc.size().0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn favorite_requires_helper_spotify_and_unambiguous_metadata() {
+        let mut ui = Ui::demo(NOW);
+        let star = |ui: &Ui| {
+            render(ui, Some(Page::PlayerStrip), 96)
+                .1
+                .0
+                .iter()
+                .any(|(_, a)| *a == Action::Star)
+        };
+        assert!(star(&ui));
+        let song = ui.track.selection().unwrap();
+        assert_eq!(
+            serde_json::to_value(&song).unwrap(),
+            serde_json::json!({"title":"Peach Skies","artist":"Luna Arcade"})
+        );
+        ui.has_spotify = false;
+        assert!(!star(&ui));
+        ui.has_spotify = true;
+        ui.saving = true;
+        assert!(!star(&ui));
+        ui.saving = false;
+        ui.saved = true;
+        assert!(!star(&ui));
+        ui.saved = false;
+        ui.track.source = Some(Kind::Browser);
+        assert!(ui.track.selection().is_none() && !star(&ui));
+        ui.track.source = Some(Kind::Spotify);
+        ui.track.artist.clear();
+        assert!(ui.track.selection().is_none() && !star(&ui));
+        assert!(!song.matches(&ui.track));
+    }
+
     #[test]
     fn media_bars_change_only_when_playing_and_animation_is_enabled() {
         let mut ui = Ui::demo(NOW);
@@ -638,6 +833,8 @@ mod tests {
                     ("media", Some(Page::Media)),
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
+                    ("providers", Some(Page::Providers)),
+                    ("clock", Some(Page::Limits)),
                     ("empty", Some(Page::Limits)),
                 ] {
                     let mut ui = if name == "empty" {
@@ -646,6 +843,7 @@ mod tests {
                         Ui::demo(NOW)
                     };
                     ui.cfg.light = light;
+                    ui.cfg.clock = name == "clock";
                     ui.light_bar = light;
                     let (s, _) = render(&ui, page, dpi);
                     let (w, h) = s.size();

@@ -198,6 +198,19 @@ impl Window {
             }
         }
     }
+    pub fn animate(&mut self, ui: &Ui) {
+        if !self.visible() {
+            return;
+        }
+        if let Some(s) = self.canvas.as_mut() {
+            ui.draw_motion(s, self.focus);
+            // The UI thread owns both the backing DIB and the taskbar child.
+            if unsafe { s.present(self.raw) } {
+                return;
+            }
+        }
+        self.repaint();
+    }
     pub fn paint(&mut self, ui: &Ui, page: Option<Page>, now: i64) {
         if !self.visible() {
             return;
@@ -431,35 +444,19 @@ impl Tray {
             uCallbackMessage: TRAY,
             ..Default::default()
         };
-        let mut rgba = [0u32; 32 * 32];
-        let mut mask = [0xffu8; 32 * 4];
-        for (x, height, color) in [
-            (3, 16, 0xffacdafa),
-            (13, 28, 0xff6abbf5),
-            (23, 20, 0xff4090d6),
-        ] {
-            for y in 16 - height / 2..16 + height / 2 {
-                for col in x..x + 6 {
-                    let i = y * 32 + col;
-                    rgba[i] = color;
-                    mask[i / 8] &= !(1 << (7 - i % 8));
-                }
-            }
-        }
         let tip = wide("Barlets  ·  Лимиты, музыка и заряд");
         data.szTip[..tip.len()].copy_from_slice(&tip);
-        // 32×32 pixel XOR data and one-bit AND mask remain valid through CreateIcon.
+        // Resource 1 contains native small sizes. LoadIconMetric returns a caller-owned icon.
         unsafe {
-            data.hIcon = CreateIcon(
+            use windows_sys::Win32::UI::Controls::{LIM_SMALL, LoadIconMetric};
+            if LoadIconMetric(
                 GetModuleHandleW(null()),
-                32,
-                32,
-                1,
-                32,
-                mask.as_ptr(),
-                rgba.as_ptr().cast(),
-            );
-            if data.hIcon.is_null() {
+                std::ptr::without_provenance::<u16>(1),
+                LIM_SMALL,
+                &mut data.hIcon,
+            ) < 0
+                || data.hIcon.is_null()
+            {
                 return None;
             }
             let icon = Self(data);

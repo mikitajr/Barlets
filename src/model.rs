@@ -16,6 +16,14 @@ pub enum BatteryStyle {
     Bar,
     Number,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Priority {
+    #[default]
+    Short,
+    Weekly,
+    Lowest,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Spotify,

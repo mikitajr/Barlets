@@ -100,8 +100,21 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     let height = || rect(fly).bottom - rect(fly).top;
     let scale = |v| px(v, unsafe { GetDpiForWindow(fly) });
     click(strip, 47, 20);
-    wait(|| visible() && height() == scale(346));
+    wait(|| visible() && height() == scale(474));
     assert!(rect(fly).bottom <= rect(strip).top);
+    click(fly, 204, 20);
+    click(fly, 204, 20);
+    click(fly, 297, 22);
+    wait(|| visible() && height() == scale(362));
+    let width = || rect(strip).right - rect(strip).left;
+    let original = width();
+    click(fly, 307, 174);
+    wait(|| width() == scale(210));
+    click(fly, 307, 174);
+    wait(|| width() == original);
+    click(fly, 260, 252);
+    click(fly, 160, 328);
+    wait(|| visible() && height() == scale(474));
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
     click(player, 86, 18);
@@ -117,7 +130,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
     for _ in 0..10 {
-        click(strip, 126, 18);
+        click(strip, 245, 18);
         wait(|| visible() && height() == scale(229));
         send(fly, WM_KEYDOWN, 27, 0);
         wait(|| !visible());

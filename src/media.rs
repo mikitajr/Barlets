@@ -19,7 +19,29 @@ pub enum Transport {
     Toggle,
     Next,
 }
+/// The optional save adapter receives only these fields over a pipe, never the cover or session.
+#[derive(serde::Serialize)]
+pub struct Selection {
+    title: String,
+    artist: String,
+}
+impl Selection {
+    pub fn matches(&self, track: &Track) -> bool {
+        track.can_select() && self.title == track.title && self.artist == track.artist
+    }
+}
 impl Track {
+    pub fn can_select(&self) -> bool {
+        self.source == Some(Kind::Spotify)
+            && !self.title.trim().is_empty()
+            && !self.artist.trim().is_empty()
+    }
+    pub fn selection(&self) -> Option<Selection> {
+        self.can_select().then(|| Selection {
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+        })
+    }
     pub fn allows(&self, revision: u64, action: Transport) -> bool {
         self.source.is_some()
             && self.revision == revision

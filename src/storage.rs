@@ -1,4 +1,4 @@
-use crate::model::{BatteryStyle, Filter};
+use crate::model::{BatteryStyle, Filter, Priority};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -10,8 +10,22 @@ pub struct Settings {
     pub filter: Filter,
     pub motion: bool,
     pub ai: bool,
-    pub preferred: String,
+    pub clock: bool,
+    pub priority: Priority,
+    pub hidden_providers: Vec<String>,
     pub tray_only: bool,
+}
+impl Settings {
+    pub fn provider_visible(&self, id: &str) -> bool {
+        !self.hidden_providers.iter().any(|entry| entry == id)
+    }
+    pub fn toggle_provider(&mut self, id: &str) {
+        if self.provider_visible(id) {
+            self.hidden_providers.push(id.into());
+        } else {
+            self.hidden_providers.retain(|entry| entry != id);
+        }
+    }
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -23,7 +37,9 @@ impl Default for Settings {
             filter: Filter::All,
             motion: true,
             ai: true,
-            preferred: "codex".into(),
+            clock: false,
+            priority: Priority::default(),
+            hidden_providers: Vec::new(),
             tray_only: false,
         }
     }
@@ -90,11 +106,7 @@ fn read<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     serde_json::from_slice(&bounded(fs::File::open(file(key).ok()?).ok()?).ok()?).ok()
 }
 pub fn settings() -> Settings {
-    let mut cfg = read::<Settings>("settings").unwrap_or_default();
-    if !CLIENTS.iter().any(|c| c.0 == cfg.preferred) {
-        cfg.preferred = "codex".into();
-    }
-    cfg
+    read::<Settings>("settings").unwrap_or_default()
 }
 pub fn snapshot(provider: &str) -> Option<Snapshot> {
     read::<Snapshot>(provider).filter(|s| {
@@ -120,12 +132,15 @@ mod tests {
     #[test]
     fn settings_migrate_missing_fields_and_remember_disabled_states() {
         let mut s: Settings =
-            serde_json::from_str(r#"{"filter":"spotify","battery":false}"#).unwrap();
+            serde_json::from_str(r#"{"filter":"spotify","battery":false,"preferred":"codex"}"#)
+                .unwrap();
         assert!(!s.battery);
         assert!(s.media && s.ai && s.motion);
-        assert_eq!(s.preferred, "codex");
         assert_eq!(s.filter, Filter::Spotify);
         s.style = BatteryStyle::Number;
+        s.clock = true;
+        s.toggle_provider("grok");
+        s.priority = Priority::Weekly;
         assert_eq!(
             s,
             serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap()

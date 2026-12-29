@@ -34,12 +34,29 @@ fn found(dirs: &[PathBuf], names: &[&str]) -> bool {
     })
 }
 
+// An orchestration host puts its own versioned agents on the child process PATH.
+// Those binaries are not evidence of a separate client or a connected account.
+fn standalone_dir(path: &std::path::Path) -> bool {
+    if !path.is_absolute() || path.as_os_str().to_string_lossy().starts_with(r"\\") {
+        return false;
+    }
+    let mut previous_is_host = false;
+    for name in path.iter() {
+        let name = name.to_string_lossy();
+        if previous_is_host && name.eq_ignore_ascii_case("agent-runtimes") {
+            return false;
+        }
+        previous_is_host = name.eq_ignore_ascii_case("orca");
+    }
+    true
+}
+
 pub fn detect() -> Vec<&'static str> {
     let mut found_apps = Vec::new();
     // Ignore relative paths, the current directory and network shares. A matching name is a
     // hint for the user, never authority to run an executable.
     let mut dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-        .filter(|path| path.is_absolute() && !path.as_os_str().to_string_lossy().starts_with(r"\\"))
+        .filter(|path| standalone_dir(path))
         .collect();
     if let Some(home) = env::var_os("USERPROFILE") {
         dirs.push(PathBuf::from(home).join(".local/bin"));
@@ -311,4 +328,22 @@ mod tests {
             .is_err()
         );
     }
+}
+
+#[test]
+fn discovery_ignores_runtimes_bundled_in_a_host_application() {
+    assert!(!standalone_dir(std::path::Path::new(
+        r"C:\Apps\Orca\agent-runtimes\claude\2.1.358"
+    )));
+    assert!(!standalone_dir(std::path::Path::new(
+        r"C:\Users\demo\AppData\Roaming\orca\agent-runtimes\codex\6"
+    )));
+    assert!(standalone_dir(std::path::Path::new(
+        r"C:\Users\demo\.local\bin"
+    )));
+    assert!(standalone_dir(std::path::Path::new(
+        r"C:\Tools\OrcaTools\bin"
+    )));
+    assert!(!standalone_dir(std::path::Path::new(r"\\nas\share\bin")));
+    assert!(!standalone_dir(std::path::Path::new("tools")));
 }

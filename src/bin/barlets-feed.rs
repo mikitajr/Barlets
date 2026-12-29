@@ -122,6 +122,23 @@ fn refresh(provider: &str) -> Result<Value> {
     let _ = child.wait();
     outcome
 }
+fn print_line(snapshot: &Snapshot, now: i64) {
+    // Avoid terminal control sequences or additional client data in custom status lines.
+    let mut line = barlets::quota::title(&snapshot.provider).to_string();
+    for q in snapshot.rows.iter().take(6) {
+        let period = match q.label.as_str() {
+            "5 часов" => "5 ч",
+            "Неделя" => "7 д",
+            "Расходы" => "Расходы",
+            "gemini-5h" => "Gemini 5 ч",
+            "gemini-weekly" => "Gemini 7 д",
+            "3p-weekly" => "Claude/GPT 7 д",
+            _ => "Лимит",
+        };
+        line.push_str(&format!(" · {period} {}", q.value(now)));
+    }
+    println!("{line}");
+}
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--detect"] {
@@ -131,17 +148,39 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let [mode, provider] = args.as_slice() else {
-        return Err("barlets-feed --detect | --stdin PROVIDER | --refresh codex|antigravity");
+        return Err(
+            "barlets-feed --detect | --stdin PROVIDER | --refresh codex|antigravity | --statusline claude|antigravity",
+        );
     };
+    let status = mode == "--statusline";
+    if status && !matches!(provider.as_str(), "claude" | "antigravity") {
+        return Err("Expected claude or antigravity for --statusline");
+    }
     let raw = match mode.as_str() {
-        "--stdin" => serde_json::from_slice(
+        "--stdin" | "--statusline" => serde_json::from_slice(
             &storage::bounded(io::stdin().lock()).map_err(|_| "Invalid input size")?,
         )
         .map_err(|_| "Invalid JSON")?,
         "--refresh" => refresh(provider)?,
         _ => return Err("Expected --refresh or --stdin"),
     };
-    let snapshot = Snapshot::from_json(provider, &raw, chrono::Utc::now().timestamp())?;
+    let now = chrono::Utc::now().timestamp();
+    let snapshot = match Snapshot::from_json(provider, &raw, now) {
+        Ok(value) => value,
+        // Missing quotas at startup are normal for a custom status line.
+        Err("No usable quota or balance in this snapshot") if status => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if status {
+        print_line(&snapshot, now);
+        // Clients may request redraws several times per second. Publish only new data or
+        // a single heartbeat each minute, without keeping the bridge resident.
+        if storage::snapshot(provider).is_some_and(|s| {
+            s.rows == snapshot.rows && (0..60).contains(&now.saturating_sub(s.captured))
+        }) {
+            return Ok(());
+        }
+    }
     storage::save(provider, &snapshot).map_err(|_| "Cannot save snapshot")?;
     // Notification carries no user data. The UI reopens only known, bounded cache files.
     unsafe {
