@@ -1,0 +1,413 @@
+//! Match only the candidate receiver collections. No raw key or mouse events are registered.
+use std::{
+    io,
+    mem::size_of,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr::{null, null_mut},
+};
+use windows_sys::Win32::{
+    Devices::HumanInterfaceDevice::*, Foundation::*, Storage::FileSystem::*, UI::Input::*,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Id(u16, u16);
+
+const MOUSE: Id = Id(0x373b, 0x11fe);
+const CANDIDATES: [Id; 4] = [
+    MOUSE,
+    Id(0x320f, 0x5088),
+    Id(0x320f, 0x5055),
+    Id(0x0951, 0x173f),
+];
+
+struct Collection {
+    id: Id,
+    path: Vec<u16>,
+    page: u16,
+    usage: u16,
+}
+
+fn collections() -> io::Result<Vec<Collection>> {
+    let mut list = Vec::new();
+    let mut count = 0;
+    let size = size_of::<RAWINPUTDEVICELIST>() as u32;
+    // Windows writes no more than count records. A hot-plug during enumeration can require a retry.
+    for _ in 0..3 {
+        if unsafe { GetRawInputDeviceList(null_mut(), &mut count, size) } == u32::MAX {
+            return Err(io::Error::last_os_error());
+        }
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        list.resize(count as usize, RAWINPUTDEVICELIST::default());
+        let n = unsafe { GetRawInputDeviceList(list.as_mut_ptr(), &mut count, size) };
+        if n == u32::MAX {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+                continue;
+            }
+            return Err(error);
+        }
+        return Ok(list[..n as usize].iter().filter_map(collection).collect());
+    }
+    Err(io::Error::other("HID device list is changing"))
+}
+
+fn collection(item: &RAWINPUTDEVICELIST) -> Option<Collection> {
+    if item.dwType != RIM_TYPEHID {
+        return None;
+    }
+    let mut bytes = size_of::<RID_DEVICE_INFO>() as u32;
+    let mut info = RID_DEVICE_INFO {
+        cbSize: bytes,
+        ..Default::default()
+    };
+    // Only read the HID member after validating the tag on the returned union.
+    unsafe {
+        if GetRawInputDeviceInfoW(
+            item.hDevice,
+            RIDI_DEVICEINFO,
+            (&raw mut info).cast(),
+            &mut bytes,
+        ) == u32::MAX
+            || info.dwType != RIM_TYPEHID
+        {
+            return None;
+        }
+        let h = info.Anonymous.hid;
+        let id = Id(
+            h.dwVendorId.try_into().ok()?,
+            h.dwProductId.try_into().ok()?,
+        );
+        if !CANDIDATES.contains(&id) || h.usUsagePage < 0xff00 {
+            return None;
+        }
+        let mut len = 0;
+        if GetRawInputDeviceInfoW(item.hDevice, RIDI_DEVICENAME, null_mut(), &mut len) == u32::MAX
+            || !(1..=32768).contains(&len)
+        {
+            return None;
+        }
+        let mut path = vec![0u16; len as usize + 1];
+        if GetRawInputDeviceInfoW(
+            item.hDevice,
+            RIDI_DEVICENAME,
+            path.as_mut_ptr().cast(),
+            &mut len,
+        ) == u32::MAX
+        {
+            return None;
+        }
+        Some(Collection {
+            id,
+            path,
+            page: h.usUsagePage,
+            usage: h.usUsage,
+        })
+    }
+}
+
+impl Collection {
+    fn open(&self, access: u32) -> io::Result<(OwnedHandle, HIDP_CAPS, String)> {
+        // The path is NUL terminated. Use shared access so the OS and existing apps can keep using the device.
+        unsafe {
+            let raw = CreateFileW(
+                self.path.as_ptr(),
+                access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                null_mut(),
+            );
+            if raw == INVALID_HANDLE_VALUE {
+                return Err(io::Error::last_os_error());
+            }
+            let file = OwnedHandle::from_raw_handle(raw);
+            let mut attrs = HIDD_ATTRIBUTES {
+                Size: size_of::<HIDD_ATTRIBUTES>() as u32,
+                ..Default::default()
+            };
+            if !HidD_GetAttributes(file.as_raw_handle(), &mut attrs) {
+                return Err(io::Error::last_os_error());
+            }
+            let mut data = 0;
+            if !HidD_GetPreparsedData(raw, &mut data) {
+                return Err(io::Error::last_os_error());
+            }
+            let mut caps = HIDP_CAPS::default();
+            let status = HidP_GetCaps(data, &mut caps);
+            HidD_FreePreparsedData(data);
+            if status != HIDP_STATUS_SUCCESS
+                || Id(attrs.VendorID, attrs.ProductID) != self.id
+                || caps.UsagePage != self.page
+                || caps.Usage != self.usage
+            {
+                return Err(io::Error::other("HID identity changed"));
+            }
+            let mut buf = [0u16; 128];
+            if !HidD_GetProductString(raw, buf.as_mut_ptr().cast(), size_of::<[u16; 128]>() as u32)
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let len = buf.iter().position(|&w| w == 0).unwrap_or(buf.len());
+            Ok((file, caps, String::from_utf16_lossy(&buf[..len])))
+        }
+    }
+}
+
+pub fn inspect() -> io::Result<()> {
+    for c in collections()? {
+        print!(
+            "{:04X}:{:04X} {:04X}:{:04X} ",
+            c.id.0, c.id.1, c.page, c.usage
+        );
+        match c.open(0) {
+            Ok((_, caps, name)) => println!(
+                "in={} out={} feature={} {}",
+                caps.InputReportByteLength,
+                caps.OutputReportByteLength,
+                caps.FeatureReportByteLength,
+                name
+            ),
+            Err(error) => println!("{error}"),
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Battery {
+    pub percent: u8,
+    pub charging: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Reading {
+    Live(Battery),
+    NoLink,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Display {
+    Live(Battery),
+    LastKnown(u8),
+    #[default]
+    Unknown,
+}
+
+impl Display {
+    /// Only a live sample can assert that the mouse is charging.
+    pub fn observe(self, sample: Option<Reading>) -> Self {
+        match sample {
+            Some(Reading::Live(b)) => Self::Live(b),
+            Some(Reading::NoLink) | None => match self {
+                Self::Live(b) => Self::LastKnown(b.percent),
+                other => other,
+            },
+        }
+    }
+}
+
+// Fixed COMPX GetBatteryLevel report. No writable addresses, configuration or pairing commands.
+// Wire format: https://github.com/S1berla/vxe-r1-pro-max-battery/blob/main/docs/protocol.md
+const QUERY: [u8; 17] = [8, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x49];
+const LINK: [u8; 17] = [8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x4a];
+
+fn online(frame: &[u8; 17]) -> io::Result<bool> {
+    if frame[..3] != [8, 3, 0]
+        || frame[5] != 1
+        || frame[6] > 1
+        || frame.iter().copied().fold(0u8, u8::wrapping_add) != 0x55
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid link response",
+        ));
+    }
+    Ok(frame[6] == 1)
+}
+
+fn parse(frame: &[u8]) -> Option<Battery> {
+    if frame.len() != QUERY.len()
+        || frame[..3] != [8, 4, 0]
+        || frame[5] != 2
+        || frame[6] > 100
+        || frame[7] > 1
+        || frame.iter().copied().fold(0u8, u8::wrapping_add) != 0x55
+    {
+        return None;
+    }
+    Some(Battery {
+        percent: frame[6],
+        charging: frame[7] == 1,
+    })
+}
+
+pub struct Receiver(Collection);
+impl Receiver {
+    pub fn find() -> io::Result<Self> {
+        let candidates = collections()?;
+        let mut mouse = candidates
+            .into_iter()
+            .filter(|c| c.id == MOUSE && c.page == 0xff02 && c.usage == 2);
+        let c = mouse.next().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "373B:11FE FF02:0002 not found")
+        })?;
+        if mouse.next().is_some() {
+            return Err(io::Error::other("Multiple matching receivers"));
+        }
+        Ok(Self(c))
+    }
+
+    pub fn read(&self) -> io::Result<Reading> {
+        let (file, caps, product) = self.0.open(GENERIC_READ | GENERIC_WRITE)?;
+        if caps.InputReportByteLength != 17
+            || caps.OutputReportByteLength != 17
+            || product != "Wireless mouse 8k NANO dongle-L"
+        {
+            return Err(io::Error::other("Unexpected receiver or report layout"));
+        }
+        let link = request(&file, LINK)?;
+        if !online(&link)? {
+            return Ok(Reading::NoLink);
+        }
+        let reply = request(&file, QUERY)?;
+        parse(&reply)
+            .map(Reading::Live)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Invalid battery response"))
+    }
+}
+
+fn request(file: &OwnedHandle, mut packet: [u8; 17]) -> io::Result<[u8; 17]> {
+    let cmd = packet[1];
+    exchange(file, &mut packet, true, 250)
+        .map_err(|e| io::Error::new(e.kind(), format!("HID {cmd:02x} send: {e}")))?;
+    let mut reply = [0; 17];
+    exchange(file, &mut reply, false, 600)
+        .map_err(|e| io::Error::new(e.kind(), format!("HID {cmd:02x} receive: {e}")))?;
+    Ok(reply)
+}
+
+fn exchange(
+    device: &OwnedHandle,
+    packet: &mut [u8; 17],
+    send: bool,
+    timeout: u32,
+) -> io::Result<()> {
+    use windows_sys::Win32::System::IO::*;
+    let handle = device.as_raw_handle();
+    let mut op = OVERLAPPED::default();
+    let mut bytes = 0;
+    // The local handle has at most one operation in flight. Before releasing either buffer we
+    // always wait for completion, including after a timeout and cancellation.
+    unsafe {
+        let started = if send {
+            WriteFile(
+                handle,
+                packet.as_ptr(),
+                packet.len() as u32,
+                null_mut(),
+                &mut op,
+            )
+        } else {
+            ReadFile(
+                handle,
+                packet.as_mut_ptr(),
+                packet.len() as u32,
+                null_mut(),
+                &mut op,
+            )
+        };
+        if started == 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                return Err(error);
+            }
+        }
+        if GetOverlappedResultEx(handle, &op, &mut bytes, timeout, 0) == 0 {
+            let error = io::Error::last_os_error();
+            CancelIoEx(handle, &op);
+            GetOverlappedResult(handle, &op, &mut bytes, 1);
+            return Err(error);
+        }
+    }
+    if bytes != packet.len() as u32 {
+        return Err(io::Error::other("Short HID transfer"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn link_and_battery_queries_are_distinct() {
+        let mut reply = LINK;
+        reply[5] = 1;
+        reply[16] -= 1;
+        assert!(!online(&reply).unwrap());
+        reply[6] = 1;
+        reply[16] -= 1;
+        assert!(online(&reply).unwrap());
+        assert!(parse(&reply).is_none());
+        reply[7] = 3;
+        assert!(online(&reply).is_err());
+        assert!(online(&response(0, 0)).is_err());
+    }
+    #[test]
+    fn a_silent_mouse_never_becomes_a_false_zero_or_live_charging() {
+        let offline = Some(Reading::NoLink);
+        assert_eq!(Display::Unknown.observe(offline), Display::Unknown);
+        let live = Battery {
+            percent: 36,
+            charging: true,
+        };
+        let state = Display::Unknown.observe(Some(Reading::Live(live)));
+        assert_eq!(state, Display::Live(live));
+        assert_eq!(state.observe(None), Display::LastKnown(36));
+        assert_eq!(state.observe(offline), Display::LastKnown(36));
+        let empty = Battery {
+            percent: 0,
+            charging: false,
+        };
+        assert_eq!(
+            state.observe(offline).observe(Some(Reading::Live(empty))),
+            Display::Live(empty)
+        );
+    }
+    fn response(pct: u8, charging: u8) -> [u8; 17] {
+        let mut bytes = [0u8; 17];
+        bytes[..8].copy_from_slice(&[8, 4, 0, 0, 0, 2, pct, charging]);
+        bytes[16] = bytes[..16].iter().copied().fold(0x55, u8::wrapping_sub);
+        bytes
+    }
+    #[test]
+    fn distinguishes_empty_full_unknown() {
+        for p in [0, 20, 99, 100] {
+            for c in [0, 1] {
+                assert_eq!(
+                    parse(&response(p, c)),
+                    Some(Battery {
+                        percent: p,
+                        charging: c == 1
+                    })
+                );
+            }
+        }
+        assert_eq!(parse(&response(101, 1)), None);
+        assert_eq!(parse(&response(0, 2)), None);
+        assert_eq!(parse(&response(255, 0)), None);
+        assert_eq!(parse(&QUERY), None);
+    }
+    #[test]
+    fn rejects_truncated_and_damaged_packets() {
+        let frame = response(77, 1);
+        for n in 0..frame.len() {
+            assert_eq!(parse(&frame[..n]), None);
+            let mut corrupted = frame;
+            corrupted[n] ^= 1;
+            assert_eq!(parse(&corrupted), None);
+        }
+    }
+}
