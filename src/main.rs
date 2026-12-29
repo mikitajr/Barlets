@@ -266,10 +266,13 @@ impl Host {
         if self.mode.demo {
             return;
         }
-        let enabled = self.ui.cfg.enabled_devices;
+        let enabled = worker::Probes::from_settings(&self.ui.cfg);
+        if !enabled.bluetooth || !self.ui.cfg.battery {
+            self.ui.accessories.clear();
+        }
         let eco = self.ui.cfg.eco;
-        if self.ui.cfg.battery && enabled.into_iter().any(|e| e) {
-            for (state, active) in self.ui.devices.0.iter_mut().zip(enabled) {
+        if self.ui.cfg.battery && (enabled.bluetooth || enabled.hid.into_iter().any(|e| e)) {
+            for (state, active) in self.ui.devices.0.iter_mut().zip(enabled.hid) {
                 if !active {
                     state.sample = Sample::default();
                 }
@@ -407,6 +410,7 @@ impl Host {
         self.fly.focus = None;
         self.popup_epoch = self.popup_epoch.wrapping_add(1);
         self.ui.scroll = 0;
+        self.ui.device_page = 0;
         self.page = Some(page);
         if page == Page::Mixer {
             self.start_audio();
@@ -559,11 +563,16 @@ impl Host {
         let mut changed = false;
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                Update::Devices(enabled, samples)
-                    if self.ui.cfg.battery && self.ui.cfg.enabled_devices == enabled =>
+                Update::Devices(enabled, samples, accessories)
+                    if self.ui.cfg.battery
+                        && worker::Probes::from_settings(&self.ui.cfg) == enabled =>
                 {
                     self.readings += 1;
-                    changed |= self.ui.devices.observe(samples, now()) || self.ui.probing;
+                    changed |= self.ui.devices.observe(samples, now())
+                        || self.ui.probing
+                        || self.ui.accessories != accessories;
+                    self.ui.accessories = accessories;
+                    self.ui.device_page %= self.ui.device_pages();
                     self.ui.probing = false;
                 }
                 Update::Progress(key, revision, value)
@@ -929,6 +938,15 @@ impl Host {
             Action::Style(style) => cfg.style = style,
             Action::Light(light) => cfg.light = light,
             Action::Battery => cfg.battery = !cfg.battery,
+            Action::Bluetooth => {
+                cfg.bluetooth = !cfg.bluetooth;
+                self.ui.device_page = 0;
+            }
+            Action::NextDevices => {
+                self.ui.device_page = (self.ui.device_page + 1) % self.ui.device_pages();
+                self.fly.repaint();
+                return;
+            }
             Action::Device(device) => {
                 let v = &mut cfg.enabled_devices[device as usize];
                 *v = !*v;
@@ -989,6 +1007,7 @@ impl Host {
                 || old.filter != self.ui.cfg.filter
                 || old.battery != self.ui.cfg.battery
                 || old.enabled_devices != self.ui.cfg.enabled_devices
+                || old.bluetooth != self.ui.cfg.bluetooth
                 || old.eco != self.ui.cfg.eco
             {
                 self.sync_workers()
@@ -1295,7 +1314,11 @@ impl Host {
             WM_TIMECHANGE | WM_POWERBROADCAST | WM_DEVICECHANGE => {
                 self.exposure_changed();
                 if (msg == WM_DEVICECHANGE
-                    || msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize)
+                    || msg == WM_POWERBROADCAST
+                        && matches!(
+                            w as u32,
+                            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL
+                        ))
                     && let Some(m) = &self.hardware
                 {
                     m.refresh();

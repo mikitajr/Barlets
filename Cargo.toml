@@ -19,6 +19,9 @@ windows = { version = "0.62.2", features = [
     "Win32_System_Threading", "Foundation", "Foundation_Collections", "Graphics_Imaging", "Storage_Streams", "Media_Control", "Win32_System_WinRT", "Win32_Graphics_DirectWrite", "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_DeviceQuery",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

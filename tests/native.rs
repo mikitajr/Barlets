@@ -293,3 +293,53 @@ fn one_quick_test_from_the_button() {
         report.bytes
     );
 }
+
+#[test]
+#[ignore = "temporarily uses the real local devices with isolated settings"]
+fn resume_and_replug_schedule_one_device_read_per_burst() {
+    use std::{io::Read, process::Stdio};
+    // Simulate notifications only for the test window. No system power, device,
+    // settings or radio state changes, and no refresh of external accounts.
+    let mut owned = Owned(
+        Command::new(env!("CARGO_BIN_EXE_barlets"))
+            .args(["--sample", "live", "50"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let control = find(&format!("Barlets.Sample.{}", owned.0.id()), &owned.0);
+    sleep(Duration::from_secs(2));
+    for _ in 0..4 {
+        send(control, WM_POWERBROADCAST, PBT_APMRESUMESUSPEND as usize, 0);
+    }
+    sleep(Duration::from_secs(2));
+    for _ in 0..6 {
+        send(control, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED as usize, 0);
+        send(
+            control,
+            WM_POWERBROADCAST,
+            PBT_APMRESUMEAUTOMATIC as usize,
+            0,
+        );
+    }
+    sleep(Duration::from_secs(2));
+    send(control, WM_CLOSE, 0, 0);
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while owned.0.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline);
+        sleep(Duration::from_millis(20));
+    }
+    let mut report = String::new();
+    owned
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut report)
+        .unwrap();
+    assert!(owned.0.wait().unwrap().success());
+    let reads = report
+        .split_whitespace()
+        .find_map(|s| s.strip_prefix("hid_attempts="));
+    assert_eq!(reads, Some("3"), "{report}");
+}

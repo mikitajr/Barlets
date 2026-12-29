@@ -651,6 +651,24 @@ impl Ui {
             Accent::Mint.rgb(c.light),
             Some((Action::Battery, c.battery)),
         );
+        let bt = R(x + 189, y + 10, 79, 29);
+        p.button(
+            bt,
+            Action::Bluetooth,
+            if c.bluetooth {
+                blend(t.raised, t.accent, 0.17)
+            } else {
+                t.raised
+            },
+            7,
+        );
+        p.s.center(
+            bt,
+            "Bluetooth",
+            12,
+            600,
+            if c.bluetooth { t.accent } else { t.muted },
+        );
         if c.battery && !self.probing {
             p.glyph(
                 R(x + 270, y + 9, 30, 30),

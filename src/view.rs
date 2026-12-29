@@ -58,6 +58,8 @@ pub enum Action {
     Offline,
     Low(u8),
     ReadDevices,
+    Bluetooth,
+    NextDevices,
     Media,
     Ai,
     Motion(Option<Effect>),
@@ -98,6 +100,8 @@ pub struct Ui {
     pub preview_time: Option<i64>,
     pub reduced: bool,
     pub devices: DeviceBook,
+    pub accessories: Vec<crate::devices::bluetooth::Accessory>,
+    pub device_page: usize,
     pub probing: bool,
     pub data: Vec<Snapshot>,
     pub clients: Vec<&'static str>,
@@ -525,7 +529,14 @@ impl Ui {
             Some(Page::Limits) => (W, self.limit_height()),
             Some(Page::Media) => (W, if self.timeline.is_some() { 308 } else { 264 }),
             Some(Page::Spotify) => (W, if self.connected { 248 } else { 460 }),
-            Some(Page::Battery) => (W, 344),
+            Some(Page::Battery) => (
+                W,
+                if self.cfg.bluetooth && self.cfg.battery {
+                    374
+                } else {
+                    344
+                },
+            ),
             Some(Page::Settings) => self.settings_size(),
         }
     }
@@ -798,6 +809,44 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn bluetooth_requires_an_opt_in_and_never_promotes_wired_devices() {
+        let mut ui = Ui::demo(NOW);
+        let width = ui.battery_width();
+        let card = Some(Page::Battery);
+        ui.accessories = (0..5)
+            .map(|i| crate::devices::bluetooth::Accessory {
+                name: format!("Устройство {i}"),
+                percent: i * 20,
+            })
+            .collect();
+        assert_eq!(width, ui.battery_width());
+        assert_eq!(ui.device_pages(), 1);
+        assert!(
+            render(&ui, Some(Page::Settings), 96)
+                .1
+                .0
+                .iter()
+                .any(|e| e.1 == Action::Bluetooth)
+        );
+        ui.cfg.bluetooth = true;
+        assert_eq!(ui.device_pages(), 3);
+        assert_eq!(ui.battery_width(), width + 5 * 42);
+        for i in 0..3 {
+            ui.device_page = i;
+            let (_, hits) = render(&ui, card, 144);
+            assert!(hits.0.iter().any(|e| e.1 == Action::NextDevices));
+            assert!(
+                hits.0
+                    .iter()
+                    .any(|e| e.1 == Action::Style(BatteryStyle::Under))
+            );
+        }
+        let (strip, _) = render(&ui, Some(Page::Strip(Widget::Battery)), 120);
+        assert!(strip.has_sheen());
+        ui.cfg.battery = false;
+        assert_eq!(ui.battery_width(), 0);
     }
     #[test]
     fn hardware_card_has_three_sources_and_disconnected_devices_can_hide() {

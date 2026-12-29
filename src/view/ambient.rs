@@ -31,8 +31,7 @@ impl Ui {
             let style = self.cfg.style;
             let density = self.cfg.density[2];
             let unit = equipment::unit(style, density);
-            for (i, device) in self.devices_visible().enumerate() {
-                let d = self.devices.0[device as usize];
+            for (i, (_, d, _)) in self.devices_visible().enumerate() {
                 let Some(b) = d.sample.battery else { continue };
                 let left = unit * i as i32;
                 let color = equipment::charge_color(t, d, self.cfg.low_level, self.light_bar);

@@ -366,6 +366,7 @@ fn transfer(
     }
     Ok(bytes as usize)
 }
+pub mod bluetooth;
 mod history;
 pub use history::{DeviceBook, DeviceState, History, LastReading};
 mod peripherals;

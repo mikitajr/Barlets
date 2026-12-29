@@ -24,7 +24,11 @@ use windows_sys::Win32::{
 
 pub const WAKE: u32 = WM_APP + 10;
 pub enum Update {
-    Devices([bool; 3], [Sample; 3]),
+    Devices(
+        Probes,
+        [Sample; 3],
+        Vec<barlets::devices::bluetooth::Accessory>,
+    ),
     Speed(barlets::speed::Event),
     Mixer(usize, u64, barlets::mixer::Snapshot, bool),
     Music(MediaBinding, Track, Option<Timeline>),
@@ -282,19 +286,32 @@ fn should_write(previous: History, current: History) -> bool {
             _ => before != after,
         })
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Probes {
+    pub hid: [bool; 3],
+    pub bluetooth: bool,
+}
+impl Probes {
+    pub fn from_settings(cfg: &barlets::storage::Settings) -> Self {
+        Self {
+            hid: cfg.enabled_devices,
+            bluetooth: cfg.bluetooth,
+        }
+    }
+}
 enum HardwareRequest {
     Refresh,
-    Configure([bool; 3], bool),
+    Configure(Probes, bool),
 }
 pub struct Hardware {
     cmd: Sender<HardwareRequest>,
-    enabled: [bool; 3],
+    enabled: Probes,
     eco: bool,
 }
 impl Hardware {
     pub fn start(
         out: Relay,
-        initial: [bool; 3],
+        initial: Probes,
         economy: bool,
         mut book: DeviceBook,
         store: bool,
@@ -308,13 +325,13 @@ impl Hardware {
             let mut written = book.history();
             loop {
                 let mask = poll_mask(
-                    enabled,
+                    enabled.hid,
                     missed.map(|at| at.elapsed().as_secs().min(u32::MAX as u64) as u32),
                 );
                 let mut samples = poll_devices(mask);
                 if mask[1] {
                     missed = samples[1].battery.is_none().then(Instant::now);
-                } else if enabled[1] {
+                } else if enabled.hid[1] {
                     samples[1] = book.0[1].sample;
                 }
                 book.observe(samples, now());
@@ -325,7 +342,12 @@ impl Hardware {
                 {
                     written = history;
                 }
-                if !out.post(Update::Devices(enabled, samples)) {
+                let accessories = if enabled.bluetooth {
+                    barlets::devices::bluetooth::read()
+                } else {
+                    Vec::new()
+                };
+                if !out.post(Update::Devices(enabled, samples, accessories)) {
                     break;
                 }
                 let mut pending =
@@ -340,7 +362,7 @@ impl Hardware {
                     match pending {
                         HardwareRequest::Refresh => missed = None,
                         HardwareRequest::Configure(next, value) => {
-                            if enabled[1] != next[1] {
+                            if enabled.hid[1] != next.hid[1] {
                                 missed = None
                             }
                             enabled = next;
@@ -361,7 +383,7 @@ impl Hardware {
             eco: economy,
         }
     }
-    pub fn configure(&mut self, enabled: [bool; 3], eco: bool) {
+    pub fn configure(&mut self, enabled: Probes, eco: bool) {
         if self.enabled != enabled || self.eco != eco {
             self.enabled = enabled;
             self.eco = eco;

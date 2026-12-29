@@ -1,4 +1,6 @@
 //! One-shot quota bridge. The UI never runs a shell or passes sensitive fields in arguments.
+#[path = "barlets-feed/profile.rs"]
+mod profile;
 use barlets::{
     quota::Snapshot,
     sources,
@@ -48,7 +50,7 @@ fn request_codex(mut input: impl Write, output: impl Read) -> Result<Value> {
     }
     Err("Codex did not return rate limits")
 }
-fn refresh(provider: &str) -> Result<Value> {
+fn refresh(provider: &str, profile: bool) -> Result<Value> {
     let mut cmd = match provider {
         "codex" => {
             let mut paths = Vec::new();
@@ -83,6 +85,7 @@ fn refresh(provider: &str) -> Result<Value> {
         }
         _ => return Err("On-demand refresh is supported for codex and antigravity"),
     };
+    let mut watch = profile.then(profile::Profile::new);
     let mut child = cmd
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::piped())
@@ -105,11 +108,29 @@ fn refresh(provider: &str) -> Result<Value> {
         };
         let _ = send.send(reply);
     });
-    let outcome = recv
-        .recv_timeout(Duration::from_secs(25))
-        .unwrap_or(Err("Client timed out"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(25);
+    let outcome = loop {
+        let mut timeout = deadline.saturating_duration_since(std::time::Instant::now());
+        if timeout.is_zero() {
+            break Err("Client timed out");
+        }
+        if let Some(stats) = watch.as_mut() {
+            stats.sample(&child);
+            timeout = timeout.min(Duration::from_millis(12));
+        }
+        match recv.recv_timeout(timeout) {
+            Ok(reply) => break reply,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err("Client closed the response pipe");
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+        }
+    };
     // The stdin pipe closes when the reader completes. Only reap the short-lived child we own.
     for _ in 0..15 {
+        if let Some(stats) = watch.as_mut() {
+            stats.sample(&child);
+        }
         if let Ok(Some(exit)) = child.try_wait() {
             if !codex && !exit.success() {
                 return Err("Client exited unsuccessfully");
@@ -161,7 +182,7 @@ fn run() -> Result<()> {
     }
     let [mode, provider] = args.as_slice() else {
         return Err(
-            "barlets-feed --devices | --detect | --stdin PROVIDER | --refresh codex|antigravity | --statusline claude|antigravity",
+            "barlets-feed --devices | --detect | --stdin PROVIDER | --refresh codex|antigravity | --profile codex|antigravity | --statusline claude|antigravity",
         );
     };
     let status = mode == "--statusline";
@@ -173,7 +194,7 @@ fn run() -> Result<()> {
             &storage::bounded(io::stdin().lock()).map_err(|_| "Invalid input size")?,
         )
         .map_err(|_| "Invalid JSON")?,
-        "--refresh" => refresh(provider)?,
+        "--refresh" | "--profile" => refresh(provider, mode == "--profile")?,
         _ => return Err("Expected --refresh or --stdin"),
     };
     let now = chrono::Utc::now().timestamp();
@@ -183,6 +204,9 @@ fn run() -> Result<()> {
         Err("No usable quota or balance in this snapshot") if status => return Ok(()),
         Err(e) => return Err(e),
     };
+    if mode == "--profile" {
+        return Ok(());
+    }
     if status {
         print_line(&snapshot, now);
         // Clients may request redraws several times per second. Publish only new data or

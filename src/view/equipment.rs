@@ -80,14 +80,38 @@ pub(super) fn charge_color(t: Theme, d: DeviceState, low: u8, light: bool) -> Co
     }
 }
 impl Ui {
-    pub(super) fn devices_visible(&self) -> impl Iterator<Item = Peripheral> + '_ {
-        Peripheral::ALL.into_iter().filter(|&device| {
-            let d = self.devices.0[device as usize];
+    fn extra(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
+        self.accessories
+            .iter()
+            .filter(|a| self.cfg.battery && self.cfg.bluetooth && a.percent <= 100)
+            .take(8)
+            .map(|a| {
+                let mut sample = Sample::status(Connection::Wireless);
+                sample.battery = Some(Battery {
+                    percent: a.percent,
+                    charging: false,
+                });
+                (None, DeviceState { sample, last: None }, a.name.as_str())
+            })
+    }
+    fn equipment(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
+        Peripheral::ALL
+            .into_iter()
+            .map(|d| (Some(d), self.devices.0[d as usize], d.label()))
+            .chain(self.extra())
+    }
+    pub(super) fn devices_visible(
+        &self,
+    ) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
+        self.equipment().filter(|&(device, d, _)| {
             self.cfg.battery
-                && self.cfg.enabled_devices[device as usize]
+                && device.is_none_or(|dev| self.cfg.enabled_devices[dev as usize])
                 && d.sample.connection != Connection::Usb
                 && (d.sample.battery.is_some() || (self.cfg.show_offline && d.present()))
         })
+    }
+    pub fn device_pages(&self) -> usize {
+        (3 + self.extra().count()).div_ceil(3)
     }
     pub(super) fn battery_width(&self) -> i32 {
         self.devices_visible().count() as i32 * unit(self.cfg.style, self.cfg.density[2])
@@ -100,8 +124,7 @@ impl Ui {
         p.bare(R(x, 0, width, 40), Action::Open(Page::Battery));
         let density = self.cfg.density[2];
         let w = unit(self.cfg.style, density);
-        for (i, device) in self.devices_visible().enumerate() {
-            let d = self.devices.0[device as usize];
+        for (i, (device, d, _)) in self.devices_visible().enumerate() {
             let rect = R(x + w * i as i32, 0, w, 40);
             let ink = charge_color(p.t, d, self.cfg.low_level, self.light_bar);
             p.device_tile(rect, device, d, self.cfg.style, density, ink);
@@ -115,11 +138,23 @@ impl Ui {
         } else if self.cfg.battery {
             p.glyph(R(236, 11, 32, 32), Action::ReadDevices, '\u{e72c}', 15)
         }
-        for device in Peripheral::ALL {
-            let i = device as usize;
+        let pages = self.device_pages();
+        let page = self.device_page % pages;
+        if pages > 1 {
+            let turn = R(159, 12, 70, 30);
+            p.button(turn, Action::NextDevices, t.raised, 7);
+            p.s.center(
+                turn,
+                &format!("{} / {}  ›", page + 1, pages),
+                13,
+                500,
+                t.ink,
+            );
+        }
+        for (i, (device, d, name)) in self.equipment().skip(page * 3).take(3).enumerate() {
             let y = 53 + i as i32 * 74;
-            let on = self.cfg.enabled_devices[i] && self.cfg.battery;
-            let d = self.devices.0[i];
+            let on =
+                device.is_none_or(|dev| self.cfg.enabled_devices[dev as usize]) && self.cfg.battery;
             let (value, pct, fresh) = level(d);
             let color = charge_color(t, d, self.cfg.low_level, self.cfg.light);
             let ink = if on && (fresh || d.sample.connection == Connection::Usb) {
@@ -129,12 +164,12 @@ impl Ui {
             };
             p.s.fill(R(15, y, 326, 68), 10, t.surface);
             p.s.fill(R(26, y + 12, 39, 39), 12, blend(t.surface, color, 0.12));
-            p.s.peripheral(
+            p.equipment_icon(
                 R(34, y + 20, 23, 23),
                 device,
                 if on { color } else { t.dim },
             );
-            p.s.left(R(76, y + 7, 193, 23), device.label(), 14, 600, ink);
+            p.s.left(R(76, y + 7, 193, 23), name, 14, 600, ink);
             p.s.right(
                 R(267, y + 7, 62, 23),
                 if on { &value } else { "Выкл" },
@@ -142,7 +177,9 @@ impl Ui {
                 600,
                 if on && fresh { color } else { t.muted },
             );
-            let status = if on {
+            let status = if device.is_none() {
+                "Bluetooth · данные Windows".to_string()
+            } else if on {
                 state_label(d, p.now)
             } else {
                 "Опрос отключён".into()
@@ -153,6 +190,17 @@ impl Ui {
             }
         }
         p.styles(R(15, 280, 326, 50), self.cfg.style);
+        if self.cfg.bluetooth && self.cfg.battery {
+            let n = self.extra().count();
+            let text = if self.probing {
+                "Получаем данные Bluetooth…".to_owned()
+            } else if n == 0 {
+                "Bluetooth · Windows не передала заряд".into()
+            } else {
+                format!("Bluetooth · устройств с зарядом {n}")
+            };
+            p.s.center(R(15, 334, 326, 29), &text, 12, 500, t.dim);
+        }
     }
 }
 impl Paint<'_> {
@@ -175,10 +223,27 @@ impl Paint<'_> {
             }
         }
     }
+    fn equipment_icon(&mut self, r: R, device: Option<Peripheral>, ink: Color) {
+        if let Some(device) = device {
+            self.s.peripheral(r, device, ink);
+            return;
+        }
+        let R(x, y, w, h) = r;
+        let points = [
+            (0.23, 0.25),
+            (0.76, 0.74),
+            (0.5, 0.95),
+            (0.5, 0.05),
+            (0.76, 0.26),
+            (0.23, 0.75),
+        ]
+        .map(|(a, b)| (x as f32 + a * w as f32, y as f32 + b * h as f32));
+        self.s.line(&points, (w as f32 * 0.095).max(1.35), ink);
+    }
     fn device_tile(
         &mut self,
         r: R,
-        device: Peripheral,
+        device: Option<Peripheral>,
         d: DeviceState,
         style: BatteryStyle,
         density: Density,
@@ -212,7 +277,7 @@ impl Paint<'_> {
                 } else {
                     28
                 };
-                self.s.peripheral(
+                self.equipment_icon(
                     R(x + (w - size) / 2, y + 16 - size / 2, size, size),
                     device,
                     icon,
@@ -250,8 +315,7 @@ impl Paint<'_> {
                     4
                 };
                 let rect = R(x + a, y + 20 - diameter / 2, diameter, diameter);
-                self.s
-                    .peripheral(rect.inset(if small { 4 } else { 5 }), device, icon);
+                self.equipment_icon(rect.inset(if small { 4 } else { 5 }), device, icon);
                 if let Some(v) = pct {
                     self.s.ring(rect, 2, v as f32 / 100., t.raised, color);
                 }
@@ -277,8 +341,7 @@ impl Paint<'_> {
                 };
                 if !mini {
                     let sz = if small { 16 } else { 19 };
-                    self.s
-                        .peripheral(R(x + start - sz, cy - sz / 2, sz, sz), device, icon);
+                    self.equipment_icon(R(x + start - sz, cy - sz / 2, sz, sz), device, icon);
                 }
                 self.s.center(
                     R(x + start, cy - 11, w - start, 22),
