@@ -2,6 +2,7 @@
 //! UI thread, window events, visibility and scheduling.
 mod drag;
 mod native;
+mod spotify;
 mod worker;
 
 use barlets::{
@@ -141,6 +142,7 @@ struct Host {
     readings: u32,
     attempts: [i64; 2],
     report_refresh: bool,
+    shortcut: Option<(u64, HWND, std::time::Instant)>,
 }
 impl Host {
     fn new(mode: Mode) -> Option<Self> {
@@ -160,6 +162,8 @@ impl Host {
         } else {
             Ui {
                 cfg: storage::settings(),
+                connected: spotify::connected(),
+                can_bind: spotify::built_in().is_some(),
                 devices: storage::devices(now()),
                 clients: barlets::sources::detect(),
                 has_spotify: std::env::current_exe()
@@ -219,6 +223,7 @@ impl Host {
             readings: 0,
             attempts: [0; 2],
             report_refresh: false,
+            shortcut: None,
         })
     }
     fn start(&mut self) {
@@ -332,7 +337,7 @@ impl Host {
     }
     fn place_card(&mut self, activate: bool) {
         let anchor = match self.page {
-            Some(Page::Media) => Some(Widget::Player),
+            Some(Page::Media | Page::Spotify) => Some(Widget::Player),
             Some(Page::Battery) => Some(Widget::Battery),
             Some(Page::Limits) => Some(Widget::Limits),
             _ => self.anchor,
@@ -423,6 +428,9 @@ impl Host {
             KillTimer(self.control.raw, T_OUTSIDE);
         }
         self.page = None;
+        if self.shortcut.take().is_some() {
+            self.ui.saving = false;
+        }
         self.fly.hide();
         self.down = None;
         self.ui.status.clear();
@@ -565,14 +573,60 @@ impl Host {
                     changed = true;
                 }
                 Update::Message(m) => self.message(m),
+                Update::Shortcut(revision, confirmed) => {
+                    if let Some((id, previous, start)) = self.shortcut.take() {
+                        self.ui.saving = false;
+                        if !confirmed
+                            || revision != id
+                            || self.ui.track.revision != revision
+                            || !self.ui.spotify_track()
+                            || start.elapsed().as_millis() > 2000
+                            || unsafe { GetForegroundWindow() } != previous
+                        {
+                            self.message("Команда отменена. Сменился трек или окно");
+                        } else if !self.mode.isolated() {
+                            match spotify::desktop_toggle() {
+                                Ok(()) => self.close(),
+                                Err(problem) => {
+                                    if self.page != Some(Page::Spotify) {
+                                        self.open(Page::Spotify);
+                                    }
+                                    self.message(problem)
+                                }
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+                Update::SpotifyAccount(login, code) => {
+                    self.ui.authorizing = false;
+                    self.ui.connected = spotify::connected();
+                    self.ui.saved = false;
+                    self.ui.spotify_notice = match (code, login) {
+                        (Some(0), true) if self.ui.connected => "Spotify подключён",
+                        (Some(0), false) => "Локальный доступ удалён",
+                        (Some(7), _) => "Вход отменён",
+                        (Some(2), _) => "Проверьте Client ID и Redirect URI",
+                        _ => "Не удалось изменить подключение",
+                    }
+                    .into();
+                    changed = true;
+                }
                 Update::Favorite(selection, result) => {
                     self.ui.saving = false;
+                    if matches!(result, Some(2) | Some(3)) {
+                        self.ui.connected = false;
+                        self.ui.spotify_notice = "Подключите Spotify повторно".into();
+                        if self.page == Some(Page::Media) {
+                            self.open(Page::Spotify);
+                        }
+                    }
                     if selection.matches(&self.ui.track) {
                         self.ui.saved = result == Some(0);
                         if self.page == Some(Page::Media) {
                             self.message(match result {
                                 Some(0) => "В избранном Spotify",
-                                Some(2) => "Подключение · barlets-spotify connect CLIENT_ID",
+                                Some(2) => "Подключите Spotify в настройках",
                                 Some(3) => "Подключите Spotify повторно",
                                 Some(4) => "В Spotify сейчас другой трек",
                                 Some(6) => "Слишком много запросов. Попробуйте позже",
@@ -668,20 +722,92 @@ impl Host {
                     m.control(self.ui.track.revision, action)
                 }
             }
-            Action::Star => {
-                if !self.ui.spotify_track() || self.ui.saved || self.ui.saving {
+            Action::Spotify => {
+                self.open(Page::Spotify);
+                return;
+            }
+            Action::QuickLike => cfg.spotify_quick = !cfg.spotify_quick,
+            Action::SpotifyLogin
+            | Action::SpotifyDisconnect
+            | Action::SpotifyDashboard
+            | Action::SpotifyCallback => {
+                if self.mode.isolated() {
+                    self.message("Пример · команды отключены");
                     return;
                 }
-                if self.page != Some(Page::Media) {
-                    self.open(Page::Media);
+                if self.page != Some(Page::Spotify) || !self.ui.has_spotify {
+                    return;
+                }
+                match a {
+                    Action::SpotifyDashboard => {
+                        if !spotify::dashboard(self.fly.raw) {
+                            self.message("Не удалось открыть кабинет")
+                        }
+                    }
+                    Action::SpotifyCallback => {
+                        self.message(if spotify::copy_callback(self.fly.raw) {
+                            "Redirect URI скопирован"
+                        } else {
+                            "Не удалось скопировать URI"
+                        })
+                    }
+                    _ if !self.ui.saving && !self.ui.authorizing => {
+                        let id = if a == Action::SpotifyLogin {
+                            let Some(id) = spotify::client_id(self.fly.raw) else {
+                                self.message("Скопируйте Client ID из кабинета Spotify");
+                                return;
+                            };
+                            Some(id)
+                        } else {
+                            None
+                        };
+                        self.ui.authorizing = true;
+                        self.ui.status.clear();
+                        self.ui.spotify_notice.clear();
+                        self.tx.account(id);
+                    }
+                    _ => {}
+                }
+            }
+            Action::Star | Action::LikeHere => {
+                if !self.ui.spotify_track()
+                    || self.ui.saved
+                    || self.ui.saving
+                    || self.ui.authorizing
+                {
+                    return;
+                }
+                if !self.ui.connected && a == Action::Star && !self.ui.cfg.spotify_quick {
+                    self.open(Page::Spotify);
+                    return;
                 }
                 if self.mode.isolated() {
-                    self.ui.saved = true;
                     self.message("Пример · библиотека не изменена")
-                } else if let Some(request) = self.ui.track.selection() {
-                    self.ui.saving = true;
-                    self.message("Сверяем трек со Spotify…");
-                    self.tx.favorite(request);
+                } else if self.ui.connected && a == Action::Star {
+                    if self.page != Some(Page::Media) {
+                        self.open(Page::Media);
+                    }
+                    if let Some(request) = self.ui.track.selection() {
+                        self.ui.saving = true;
+                        self.message("Сверяем трек со Spotify…");
+                        self.tx.favorite(request);
+                    }
+                } else if !self.ui.connected
+                    && ((self.page == Some(Page::Spotify) && a == Action::LikeHere)
+                        || self.ui.cfg.spotify_quick)
+                    && let Some(media) = self.media.as_ref()
+                {
+                    let id = self.ui.track.revision;
+                    if media.check_spotify(id) {
+                        self.shortcut = Some((
+                            id,
+                            unsafe { GetForegroundWindow() },
+                            std::time::Instant::now(),
+                        ));
+                        self.ui.saving = true;
+                    } else {
+                        self.message("Сессия Spotify недоступна");
+                    }
                 }
             }
             Action::SetFilter(f) => {

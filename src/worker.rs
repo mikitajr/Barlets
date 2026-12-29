@@ -28,6 +28,8 @@ pub enum Update {
     Message(&'static str),
     Refreshed(bool),
     Favorite(Selection, Option<i32>),
+    SpotifyAccount(bool, Option<i32>),
+    Shortcut(u64, bool),
 }
 #[derive(Clone)]
 pub struct Relay {
@@ -42,6 +44,28 @@ impl Relay {
     fn post(&self, event: Update) -> bool {
         // Only a wake-up crosses the window boundary. No memory address is sent to Win32.
         self.tx.send(event).is_ok() && unsafe { PostMessageW(self.hwnd as _, WAKE, 0, 0) != 0 }
+    }
+    pub fn account(&self, client: Option<String>) {
+        let relay = self.clone();
+        thread::spawn(move || {
+            let login = client.is_some();
+            let code = std::env::current_exe().ok().and_then(|path| {
+                let mut cmd = Command::new(path.with_file_name("barlets-spotify.exe"));
+                if let Some(id) = client {
+                    cmd.args(["connect", id.as_str()]);
+                } else {
+                    cmd.arg("disconnect");
+                }
+                cmd.stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+                    .ok()?
+                    .code()
+            });
+            relay.post(Update::SpotifyAccount(login, code));
+        });
     }
     pub fn favorite(&self, request: Selection) {
         let relay = self.clone();
@@ -99,6 +123,7 @@ enum MediaCommand {
     Changed,
     Filter(Filter),
     Control(u64, Transport),
+    ConfirmSpotify(u64),
     Stop,
 }
 pub struct Media {
@@ -153,6 +178,12 @@ impl Media {
                 match next {
                     Ok(MediaCommand::Position) => unreachable!(),
                     Ok(MediaCommand::Changed) => queued.store(false, Ordering::Relaxed),
+                    Ok(MediaCommand::ConfirmSpotify(revision)) => {
+                        let matches = watch
+                            .refresh(filter)
+                            .is_ok_and(|t| t.revision == revision && t.can_select());
+                        out.post(Update::Shortcut(revision, matches));
+                    }
                     Ok(MediaCommand::Control(revision, action)) => {
                         if !watch.control(filter, revision, action).unwrap_or(false) {
                             out.post(Update::Message("Источник сменился или команда недоступна"));
@@ -164,6 +195,11 @@ impl Media {
             }
         });
         Self { cmd }
+    }
+    pub fn check_spotify(&self, revision: u64) -> bool {
+        self.cmd
+            .send(MediaCommand::ConfirmSpotify(revision))
+            .is_ok()
     }
     pub fn control(&self, id: u64, a: Transport) {
         let _ = self.cmd.send(MediaCommand::Control(id, a));

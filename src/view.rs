@@ -14,6 +14,7 @@ pub enum Page {
     Media,
     Battery,
     Settings,
+    Spotify,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -27,6 +28,13 @@ pub enum Action {
     SelectPriority(Priority),
     Control(Transport),
     Star,
+    Spotify,
+    LikeHere,
+    QuickLike,
+    SpotifyDashboard,
+    SpotifyCallback,
+    SpotifyLogin,
+    SpotifyDisconnect,
     SetFilter(Filter),
     Style(BatteryStyle),
     Light(bool),
@@ -82,6 +90,10 @@ pub struct Ui {
     pub status: String,
     pub refreshing: bool,
     pub has_spotify: bool,
+    pub connected: bool,
+    pub authorizing: bool,
+    pub can_bind: bool,
+    pub spotify_notice: String,
     pub saved: bool,
     pub saving: bool,
     pub demo: bool,
@@ -456,6 +468,7 @@ impl Ui {
             Some(Page::Strip(Widget::Player)) => (self.player_geometry().width, 40),
             Some(Page::Limits) => (W, self.limit_height()),
             Some(Page::Media) => (W, 264),
+            Some(Page::Spotify) => (W, if self.connected { 248 } else { 460 }),
             Some(Page::Battery) => (W, 344),
             Some(Page::Settings) => self.settings_size(),
         }
@@ -537,6 +550,7 @@ impl Ui {
             Some(Page::Battery) => self.device_card(&mut p),
             Some(Page::Settings) => self.options(&mut p),
             Some(Page::Media) => self.player(&mut p),
+            Some(Page::Spotify) => self.spotify_options(&mut p),
         }
         p.s.finish();
         if page == Some(Page::Strip(Widget::Player)) {
@@ -877,6 +891,34 @@ mod tests {
         assert!(ui.size(None).0 < full);
     }
     #[test]
+    fn spotify_shortcut_must_be_explicit_and_never_appears_for_the_wrong_session() {
+        let mut ui = Ui::demo(NOW);
+        let choices = |ui: &Ui| {
+            render(ui, Some(Page::Spotify), 96)
+                .1
+                .0
+                .iter()
+                .map(|(_, a)| *a)
+                .collect::<Vec<_>>()
+        };
+        assert!(!ui.cfg.spotify_quick);
+        assert!(choices(&ui).contains(&Action::LikeHere));
+        assert!(choices(&ui).contains(&Action::SpotifyLogin));
+        ui.track.source = Some(Kind::Browser);
+        assert!(!choices(&ui).contains(&Action::LikeHere));
+        ui.connected = true;
+        assert!(choices(&ui).contains(&Action::SpotifyDisconnect));
+        assert!(!choices(&ui).contains(&Action::QuickLike));
+        ui.authorizing = true;
+        assert!(!choices(&ui).contains(&Action::SpotifyDisconnect));
+    }
+    #[test]
+    fn settings_can_manage_spotify_without_invoking_a_terminal() {
+        let ui = Ui::demo(NOW);
+        let (_, targets) = render(&ui, Some(Page::Settings), 96);
+        assert!(targets.0.iter().any(|&(_, a)| a == Action::Spotify));
+    }
+    #[test]
     fn only_spotify_track_can_offer_a_star() {
         let mut ui = Ui::demo(NOW);
         let has_star = |ui: &Ui| {
@@ -981,6 +1023,7 @@ mod tests {
                 Some(Page::Limits),
                 Some(Page::Media),
                 Some(Page::Battery),
+                Some(Page::Spotify),
                 Some(Page::Settings),
                 None,
             ] {
@@ -1102,6 +1145,7 @@ mod tests {
                     ("playing", Some(Page::Strip(Widget::Player))),
                     ("limits", Some(Page::Limits)),
                     ("media", Some(Page::Media)),
+                    ("spotify", Some(Page::Spotify)),
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
                     ("clock", Some(Page::Limits)),
