@@ -142,6 +142,13 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
         assert!(visible() && height() == scale(536));
     };
     use barlets::view::Section;
+    tab(Section::App);
+    // Isolated input may explore update options, never execute a network helper.
+    click(fly, 666, 222);
+    click(fly, 666, 222);
+    click(fly, 605, 268);
+    click(fly, 572, 34);
+    assert!(visible() && height() == scale(536));
     tab(Section::Alerts);
     click(fly, 447, 150);
     click(fly, 570, 34);

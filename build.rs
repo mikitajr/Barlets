@@ -1,3 +1,5 @@
+mod build_icon;
+mod build_version;
 #[path = "src/providers.rs"]
 mod providers;
 fn main() {
@@ -6,7 +8,10 @@ fn main() {
     generate_controls();
     println!("cargo:rerun-if-changed=barlets.manifest");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        application_resources();
+        build_version::component("barlets-feed", "Barlets AI Usage");
+        build_version::component("barlets-speed", "Barlets Speed Test");
+        let icon = build_icon::application_icon("assets/barlets.svg");
+        build_icon::resource(&icon, "barlets", "Barlets", "barlets.exe");
         let path = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
             .join("barlets.manifest");
         // A modern compatibility declaration is required for WS_EX_LAYERED on child HWNDs.
@@ -161,45 +166,4 @@ fn generate_marks() {
         }
     }
     std::fs::write(out.join("marks.bgra"), atlas).unwrap();
-}
-
-/// A single SVG source feeds both small notification icons and Explorer. Windows selects
-/// the closest raster without decoding any vector data in the resident application.
-fn application_resources() {
-    use resvg::{tiny_skia, usvg};
-    println!("cargo:rerun-if-changed=assets/barlets.svg");
-    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
-    let source = std::fs::read_to_string("assets/barlets.svg").unwrap();
-    let tree = usvg::Tree::from_str(&source, &usvg::Options::default()).unwrap();
-    let sizes = [16u32, 20, 24, 28, 32, 40, 48, 64, 96, 128, 256];
-    let mut directory = vec![0, 0, 1, 0, sizes.len() as u8, 0];
-    let mut payload = Vec::new();
-    for size in sizes {
-        let mut raster = tiny_skia::Pixmap::new(size, size).unwrap();
-        let scale = size as f32 / tree.size().width();
-        resvg::render(
-            &tree,
-            tiny_skia::Transform::from_scale(scale, scale),
-            &mut raster.as_mut(),
-        );
-        let bytes = raster.encode_png().unwrap();
-        if size == 128 {
-            std::fs::write(out.join("barlets.png"), &bytes).unwrap();
-        }
-        // In the ICO directory a 256-pixel dimension is represented by a zero byte.
-        directory.extend([size as u8, size as u8, 0, 0, 1, 0, 32, 0]);
-        directory.extend((bytes.len() as u32).to_le_bytes());
-        directory.extend(((6 + 16 * sizes.len() + payload.len()) as u32).to_le_bytes());
-        payload.extend(bytes);
-    }
-    directory.extend(payload);
-    let path = out.join("barlets.ico");
-    std::fs::write(&path, directory).unwrap();
-    winresource::WindowsResource::new()
-        .set_icon(path.to_str().unwrap())
-        .set("FileDescription", "Barlets")
-        .set("ProductName", "Barlets")
-        .set("OriginalFilename", "barlets.exe")
-        .compile_for("barlets")
-        .unwrap();
 }

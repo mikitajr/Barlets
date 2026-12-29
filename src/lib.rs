@@ -11,4 +11,5 @@ pub mod shortcut;
 pub mod sources;
 pub mod speed;
 pub mod storage;
+pub mod updates;
 pub mod view;

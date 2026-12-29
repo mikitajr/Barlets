@@ -27,6 +27,9 @@ pub struct Settings {
     pub show_offline: bool,
     pub low_level: u8,
     pub low_notice: bool,
+    pub release_notice: bool,
+    pub check_updates: bool,
+    pub auto_install: bool,
     pub corner: crate::notice::Corner,
     pub notice_secs: u8,
     pub eco: bool,
@@ -49,6 +52,9 @@ pub struct Settings {
     pub tray_only: bool,
 }
 impl Settings {
+    pub fn notify_release(&self) -> bool {
+        self.release_notice && self.check_updates
+    }
     pub fn chord(&self) -> crate::shortcut::Chord {
         crate::shortcut::Chord::parse(&self.spotify_key).unwrap_or(crate::shortcut::Chord::DEFAULT)
     }
@@ -89,6 +95,9 @@ impl Default for Settings {
             show_offline: true,
             low_level: 20,
             low_notice: true,
+            release_notice: true,
+            check_updates: true,
+            auto_install: false,
             corner: Default::default(),
             notice_secs: 8,
             eco: false,
@@ -137,7 +146,9 @@ pub fn folder() -> io::Result<PathBuf> {
     Ok(base.join("Barlets"))
 }
 fn file(key: &str) -> io::Result<PathBuf> {
-    if !matches!(key, "settings" | "devices" | "speed") && !CLIENTS.iter().any(|c| c.0 == key) {
+    if !matches!(key, "settings" | "devices" | "speed" | "updates" | "alerts")
+        && !CLIENTS.iter().any(|c| c.0 == key)
+    {
         return Err(io::Error::other("Invalid key"));
     }
     Ok(folder()?.join(format!("{key}.json")))
@@ -172,6 +183,14 @@ pub fn save(key: &str, value: &impl Serialize) -> io::Result<()> {
 }
 fn read<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     serde_json::from_slice(&bounded(fs::File::open(file(key).ok()?).ok()?).ok()?).ok()
+}
+pub fn alerts(now: i64) -> crate::devices::LowCharge {
+    read::<crate::devices::LowCharge>("alerts")
+        .unwrap_or_default()
+        .restored(now)
+}
+pub fn updates() -> crate::updates::Record {
+    read("updates").unwrap_or_default()
 }
 pub fn speed(now: i64) -> crate::speed::State {
     crate::speed::State::from_history(read("speed").unwrap_or_default(), now)

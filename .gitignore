@@ -10,3 +10,5 @@
 /private/
 *.dpapi
 /spotify/target/
+/delivery/target/
+/dist/

@@ -1,0 +1,418 @@
+//! Same embedded Onest, antialiased curves and monochrome controls as Barlets.
+use crate::{
+    files::Error,
+    form::{Control, Form, Phase, WizardMode},
+};
+use Control::*;
+use WizardMode::*;
+use barlets::{
+    canvas::{Color, EffectSpec, Mark, R, Surface},
+    model::Effect,
+    updates::Version,
+    view::sample,
+};
+pub const W: i32 = 504;
+pub const H: i32 = 458;
+const BG: Color = 0x101013;
+const INK: Color = 0xf8f8f7;
+const DIM: Color = 0xb3b4be;
+const PANEL: Color = 0x1b1b20;
+const HAIR: Color = 0x2d2d34;
+const ALERT: Color = 0xff9481;
+#[derive(Clone, Copy)]
+pub struct Screen {
+    pub form: Form,
+    pub hover: Option<Control>,
+    pub error: Option<Error>,
+    pub current: Option<Version>,
+    pub portable_pid: Option<u32>,
+    pub frame: u32,
+}
+impl Screen {
+    pub fn new(form: Form, current: Option<Version>) -> Self {
+        Self {
+            form,
+            hover: None,
+            error: None,
+            current,
+            portable_pid: None,
+            frame: 0,
+        }
+    }
+    fn upgrading(&self) -> bool {
+        self.current.is_some_and(|v| v < Version::current())
+    }
+    fn label(&self) -> (&'static str, &'static str, &'static str) {
+        match (self.form.phase, self.form.mode) {
+            (Phase::Working, Remove) => (
+                "Удаляем Barlets",
+                "Освобождаем панель задач и удаляем ярлыки.",
+                "",
+            ),
+            (Phase::Working, _) => (
+                "Устанавливаем Barlets",
+                "Подготавливаем файлы и проверяем запуск.",
+                "",
+            ),
+            (Phase::Done, Remove) => (
+                "Barlets удалён",
+                "Настройки сохранены для повторной установки.",
+                "Готово",
+            ),
+            (Phase::Done, _) => (
+                "Всё готово",
+                "Barlets уже запущен. Выберите, что видеть на панели задач.",
+                "Настроить",
+            ),
+            (_, Remove) => (
+                "Удалить Barlets?",
+                "Программа закроется. Её файлы и ярлыки будут удалены.",
+                "Удалить",
+            ),
+            (_, Repair) if self.upgrading() => (
+                "Обновить Barlets",
+                "Ваши настройки и порядок индикаторов сохранятся.",
+                "Обновить",
+            ),
+            (_, Repair) => (
+                "Восстановить Barlets",
+                "Заменим файлы программы и сохраним настройки.",
+                "Восстановить",
+            ),
+            (_, Install) if self.portable_pid.is_some() => (
+                "Установить Barlets",
+                "Barlets перезапустится с вашими настройками.",
+                "Установить",
+            ),
+            (_, Install) => (
+                "Установить Barlets",
+                "Только для вашей учётной записи Windows.",
+                "Установить",
+            ),
+        }
+    }
+    fn rect(&self, c: Control) -> R {
+        match c {
+            Close => R(W - 54, 13, 36, 36),
+            Startup => R(22, 239, W - 44, 42),
+            Desktop => R(22, 284, W - 44, 42),
+            Cancel => R(22, H - 65, 108, 42),
+            Primary => R(W - 220, H - 65, 190, 42),
+        }
+    }
+    pub fn hit(&self, x: i32, y: i32) -> Option<Control> {
+        [Close, Startup, Desktop, Primary, Cancel]
+            .into_iter()
+            .find(|&c| self.form.available(c) && self.rect(c).hit(x, y))
+    }
+    fn brand(&self, s: &mut Surface) {
+        s.fill(R(30, 23, 24, 7), 4, INK);
+        s.fill(R(30, 34, 16, 7), 4, DIM);
+        s.left(R(64, 10, 89, 44), "Barlets", 21, 780, INK);
+        s.left(
+            R(153, 12, 134, 42),
+            &format!("v{}", Version::current()),
+            13,
+            560,
+            DIM,
+        );
+        if self.form.available(Close) {
+            let r = self.rect(Close);
+            if self.hover == Some(Close) {
+                s.fill(r, 18, 0x2b2b32);
+            }
+            s.mark(r.inset(9), Mark::Close, INK);
+        }
+    }
+    fn preview(&self, s: &mut Surface) {
+        s.fill(R(30, 68, W - 60, 78), 17, PANEL);
+        let art = R(48, 89, 36, 36);
+        let image = sample::cover(0);
+        s.glow(art, &image, 0xfdb78a, false);
+        s.art(art, &image);
+        s.left(R(95, 87, 99, 21), "Peach Skies", 14, 690, INK);
+        s.left(R(95, 106, 99, 20), "Luna Arcade", 12, 540, DIM);
+        for x in [201, 208] {
+            s.fill(R(x, 99, 4, 16), 2, INK);
+        }
+        s.prepare_effect(
+            EffectSpec {
+                line: R(96, 128, 115, 3),
+                style: Effect::Line,
+                accent: 0xff9a81,
+                light: false,
+            },
+            Some(&image),
+        );
+        s.play_effect(11, Some(0.65));
+        for x in [232, 373] {
+            s.fill(R(x, 92, 1, 30), 0, 0x39393f);
+        }
+        for (x, id, label) in [(247, "codex", "72%"), (310, "antigravity", "64%")] {
+            s.brand(R(x - 1, 97, 20, 20), id, false);
+            s.left(R(x + 23, 89, 38, 36), label, 13, 640, INK);
+        }
+        for (x, glyph, width) in [(393, Mark::Mouse, 20), (431, Mark::Headphones, 14)] {
+            s.mark(R(x, 91, 23, 23), glyph, INK);
+            s.fill(R(x, 119, 23, 3), 2, 0x48484e);
+            s.fill(R(x, 119, width, 3), 2, INK);
+        }
+    }
+    fn choice(&self, s: &mut Surface, c: Control, label: &str, on: bool) {
+        let R(x, y, w, h) = self.rect(c);
+        if self.hover == Some(c) {
+            s.fill(R(x, y, w, h), 12, PANEL);
+        }
+        s.left(R(x + 8, y, w - 75, h), label, 15, 575, INK);
+        let x = x + w - 46;
+        s.fill(R(x, y + 10, 38, 22), 11, if on { INK } else { 0x3e3e45 });
+        s.fill(
+            R(x + if on { 19 } else { 3 }, y + 13, 16, 16),
+            8,
+            if on { BG } else { INK },
+        );
+    }
+    fn info(&self, s: &mut Surface) {
+        let working = self.form.phase == Phase::Working;
+        let done = self.form.phase == Phase::Done;
+        if working || done || self.form.mode == Remove {
+            s.fill(R(30, 246, W - 60, 94), 16, PANEL);
+            let (icon, text, sub) = match (self.form.mode, working, done) {
+                (Remove, true, _) => (
+                    Mark::Trash,
+                    "Завершаем удаление",
+                    "Это окно закроется по вашей команде.",
+                ),
+                (_, true, _) => (
+                    Mark::Package,
+                    "Проверка установки",
+                    "Дождитесь первого запуска приложения.",
+                ),
+                (Remove, _, true) => (
+                    Mark::Done,
+                    "Настройки остались на компьютере",
+                    "Вы сможете продолжить с прежним оформлением.",
+                ),
+                (_, _, true) => (
+                    Mark::Done,
+                    "Подсказка",
+                    "Правый клик по индикатору откроет его настройки.",
+                ),
+                _ => (
+                    Mark::Folder,
+                    "Настройки останутся на компьютере",
+                    "Включая подписи устройств и выбранные стили.",
+                ),
+            };
+            s.mark(R(50, 278, 30, 30), icon, INK);
+            s.left(R(99, 262, 362, 28), text, 15, 660, INK);
+            s.left(R(99, 290, 362, 28), sub, 13, 510, DIM);
+            if working {
+                let x = (self.frame % 100) as i32;
+                s.fill(R(30, 364, W - 60, 3), 2, HAIR);
+                s.fill(R(30 + 7 * x.min(100 - x), 364, 94, 3), 2, INK);
+            }
+        } else {
+            self.choice(s, Startup, "Запускать вместе с Windows", self.form.startup);
+            self.choice(
+                s,
+                Desktop,
+                "Создать ярлык на рабочем столе",
+                self.form.desktop,
+            );
+            s.mark(R(30, 341, 18, 18), Mark::Folder, DIM);
+            s.left(
+                R(58, 333, W - 95, 34),
+                r"%LOCALAPPDATA%\Programs\Barlets",
+                13,
+                520,
+                DIM,
+            );
+        }
+    }
+    fn actions(&self, s: &mut Surface, primary: &str) {
+        s.fill(R(30, H - 86, W - 60, 1), 0, HAIR);
+        if self.form.available(Cancel) {
+            let r = self.rect(Cancel);
+            let destructive = self.form.mode == Remove;
+            if destructive || self.hover == Some(Cancel) {
+                s.fill(r, 21, if destructive { INK } else { PANEL });
+            }
+            s.center(r, "Отмена", 15, 620, if destructive { BG } else { DIM });
+        }
+        if self.form.available(Primary) {
+            let R(x, y, w, h) = self.rect(Primary);
+            let danger = self.form.mode == Remove && self.form.phase != Phase::Done;
+            let over = self.hover == Some(Primary);
+            let col = match (danger, over) {
+                (true, true) => 0x402827,
+                (true, false) => PANEL,
+                (false, true) => 0xdddee2,
+                (false, false) => INK,
+            };
+            let text = if danger { ALERT } else { BG };
+            s.fill(self.rect(Primary), 21, col);
+            let label = if self.form.phase == Phase::Failed {
+                "Повторить"
+            } else {
+                primary
+            };
+            if self.form.mode == Remove && self.form.phase == Phase::Done {
+                s.center(self.rect(Primary), label, 15, 670, text);
+            } else {
+                let left = x + (w - s.text_width(label, 15, 660) - 27) / 2;
+                s.left(R(left, y, w - 35, h), label, 15, 660, text);
+                s.mark(
+                    R(x + w - (left - x) - 18, y + 12, 18, 18),
+                    if danger { Mark::Trash } else { Mark::Forward },
+                    text,
+                );
+            }
+        }
+    }
+    pub fn draw(&self, dpi: u32) -> Option<Surface> {
+        let mut s = Surface::new(W, H, dpi)?;
+        s.clear(0);
+        s.fill(R(0, 0, W, H), 20, 0x3c3c44);
+        s.fill(R(1, 1, W - 2, H - 2), 19, BG);
+        if let Some(selected) = self.form.focus.filter(|c| self.form.available(*c)) {
+            let rect = self.rect(selected);
+            let rad = if matches!(selected, Startup | Desktop) {
+                12
+            } else {
+                21
+            };
+            s.fill(rect.inset(-3), rad + 3, 0xb6b8bf);
+            s.fill(rect.inset(-1), rad + 1, BG);
+        }
+        self.brand(&mut s);
+        self.preview(&mut s);
+        let (title, details, primary) = self.label();
+        s.left(R(30, 162, W - 60, 39), title, 25, 740, INK);
+        if self.form.phase == Phase::Failed {
+            let error = self.error.unwrap_or(Error::Io);
+            s.left(R(30, 201, W - 60, 29), failure(error), 13, 575, ALERT);
+        } else {
+            s.left(R(30, 201, W - 60, 29), details, 14, 500, DIM);
+        }
+        self.info(&mut s);
+        if self.form.phase != Phase::Working {
+            self.actions(&mut s, primary);
+        }
+        s.finish();
+        Some(s)
+    }
+}
+pub fn failure(error: Error) -> &'static str {
+    match error {
+        Error::Busy => "Файлы заняты. Закройте другие окна установки и повторите.",
+        Error::Foreign => "Папка или ярлык заняты другой программой.",
+        Error::Conflict => "Закройте другую копию Barlets и повторите установку.",
+        Error::Launch => "Приложение не запустилось. Повторите установку.",
+        Error::Invalid => "Состояние установки повреждено. Проверьте файлы.",
+        Error::Shell => "Не удалось создать или изменить ярлыки Windows.",
+        Error::Cancelled => "Установка приостановлена. Можно повторить позже.",
+        Error::RolledBack | Error::Blocked => "Новая версия не запустилась. Возвращена предыдущая.",
+        Error::Recovery => "Не удалось вернуть прежнюю версию. Запустите мастер снова.",
+        Error::Older => "Уже установлена более новая версия Barlets.",
+        Error::Io => "Не удалось записать файлы. Проверьте место на диске.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(mode: WizardMode, phase: Phase) -> Screen {
+        let mut f = Form::new(mode, mode == Repair, false);
+        f.phase = phase;
+        let mut page = Screen::new(f, None);
+        if phase == Phase::Failed {
+            page.error = Some(Error::Conflict);
+        }
+        page
+    }
+    #[test]
+    fn wizard_discloses_the_restart_before_the_user_installs() {
+        let mut s = sample(Install, Phase::Ready);
+        assert!(s.portable_pid.is_none());
+        let normal = s.label();
+        s.portable_pid = Some(42);
+        let installing = s.label();
+        assert_ne!(normal.1, installing.1);
+        assert!(installing.1.contains("перезапуст"));
+        assert_eq!(normal.2, installing.2);
+        let canvas = Surface::new(W, H, 96).unwrap();
+        assert!(canvas.text_width(installing.1, 14, 575) <= W - 60);
+    }
+
+    #[test]
+    fn layout_is_keyboard_equivalent_and_has_no_clipped_errors() {
+        let s = Surface::new(W, H, 96).unwrap();
+        for m in [Install, Repair, Remove] {
+            for p in [Phase::Ready, Phase::Working, Phase::Failed, Phase::Done] {
+                let page = sample(m, p);
+                for c in [Startup, Desktop, Close, Primary, Cancel] {
+                    let R(x, y, w, h) = page.rect(c);
+                    assert_eq!(
+                        page.hit(x + w / 2, y + h / 2),
+                        page.form.available(c).then_some(c)
+                    );
+                }
+                let (title, details, _) = page.label();
+                assert!(s.text_width(title, 25, 740) <= W - 60);
+                assert!(s.text_width(details, 14, 500) <= W - 60, "{details}");
+            }
+        }
+        use Error::*;
+        for e in [
+            Busy, Conflict, Foreign, Invalid, Io, Cancelled, Recovery, Older, RolledBack, Launch,
+            Shell,
+        ] {
+            assert!(
+                s.text_width(failure(e), 13, 575) <= W - 60,
+                "{}",
+                failure(e)
+            );
+        }
+    }
+    #[test]
+    #[ignore = "Writes the synthetic setup UI to target/previews"]
+    fn export_setup() {
+        use barlets::canvas::blend;
+        let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/previews");
+        std::fs::create_dir_all(&out).unwrap();
+        for dpi in [96, 120, 144, 192] {
+            for (file, m, p) in [
+                ("setup", Install, Phase::Ready),
+                ("migrate", Install, Phase::Ready),
+                ("repair", Repair, Phase::Ready),
+                ("installed", Install, Phase::Done),
+                ("uninstall", Remove, Phase::Ready),
+                ("setup-failed", Install, Phase::Failed),
+                ("setup-busy", Install, Phase::Working),
+            ] {
+                let mut screen = sample(m, p);
+                if file == "migrate" {
+                    screen.portable_pid = Some(42);
+                }
+                let s = screen.draw(dpi).unwrap();
+                let (w, h) = s.size();
+                let file =
+                    std::fs::File::create(out.join(format!("{file}-dark-{dpi}.png"))).unwrap();
+                let mut png = png::Encoder::new(file, w as u32, h as u32);
+                png.set_color(png::ColorType::Rgb);
+                png.set_depth(png::BitDepth::Eight);
+                let bytes = s
+                    .pixels()
+                    .iter()
+                    .map(|&p| (p & 0xffffff) + blend(0, 0x202020, (255 - (p >> 24)) as f32 / 255.))
+                    .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, p as u8])
+                    .collect::<Vec<_>>();
+                png.write_header()
+                    .unwrap()
+                    .write_image_data(&bytes)
+                    .unwrap();
+            }
+        }
+    }
+}

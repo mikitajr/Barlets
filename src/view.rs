@@ -74,11 +74,18 @@ pub enum Action {
     Offline,
     Low(u8),
     LowNotice,
+    ReleaseNotice,
     NoticeCorner(crate::notice::Corner),
     NoticeDuration(u8),
     TestNotice,
     HideNotice,
     ReadNotice,
+    CheckNow,
+    Automatic(bool),
+    UpdateChecks,
+    InstallUpdate,
+    OpenRelease,
+    Releases,
     GoTo(Section),
     ReadDevices,
     Bluetooth,
@@ -112,6 +119,7 @@ impl Hits {
 #[derive(Default)]
 pub struct Ui {
     pub notice: Option<crate::notice::Notice>,
+    pub program: crate::updates::Dashboard,
     pub section: Section,
     pub cfg: Settings,
     pub audio: crate::mixer::Snapshot,
@@ -325,6 +333,16 @@ impl Ui {
         };
         Self {
             demo: true,
+            program: crate::updates::Dashboard {
+                helper: true,
+                installed: true,
+                record: crate::updates::Record {
+                    last: Some(now - 240),
+                    status: crate::updates::Check::Release(crate::updates::Version::current()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
             audio: crate::mixer::Snapshot::example(),
             speed: crate::speed::State::from_history(
                 (0..4)
@@ -1323,6 +1341,63 @@ mod tests {
         ui.cfg.enabled_devices[Peripheral::Mouse as usize] = false;
         assert_eq!(ui.devices_visible().count(), 1);
     }
+
+    #[test]
+    fn release_state_glyph_stays_inside_the_status_card() {
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::App;
+        for (limit, x0) in [(706, 220), (404, 78)] {
+            ui.max_width = limit;
+            let (s, _) = render(&ui, Some(Page::Settings), 96);
+            let pixels = s.pixels();
+            let stride = s.size().0;
+            let has_light =
+                (105..172).any(|y| (x0 + 15..x0 + 51).any(|x| pixels[y * stride + x] & 255 > 135));
+            assert!(has_light, "missing card icon at {limit}");
+        }
+    }
+    #[test]
+    fn updates_have_one_install_button_only_for_an_installed_available_release() {
+        use crate::updates::{Activity, Check, Version};
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::App;
+        ui.program.helper = true;
+        ui.program
+            .record
+            .complete(Check::Release(Version::parse("999.9.9").unwrap()));
+        for installed in [true, false] {
+            ui.program.installed = installed;
+            for activity in [Activity::Idle, Activity::Checking, Activity::Downloading] {
+                ui.program.activity = activity;
+                for width in [404, 706] {
+                    ui.max_width = width;
+                    let (_, targets) = render(&ui, Some(Page::Settings), 96);
+                    let has = |a| targets.0.iter().any(|e| e.1 == a);
+                    assert_eq!(has(Action::CheckNow), activity == Activity::Idle);
+                    assert_eq!(
+                        has(Action::Automatic(true)),
+                        installed && activity != Activity::Downloading
+                    );
+                    assert_eq!(
+                        has(Action::InstallUpdate),
+                        installed && activity == Activity::Idle
+                    );
+                    assert_eq!(
+                        has(Action::OpenRelease),
+                        !installed && activity == Activity::Idle
+                    );
+                    assert_eq!(has(Action::UpdateChecks), activity != Activity::Downloading);
+                }
+            }
+        }
+        ui.program.helper = false;
+        ui.program.activity = Activity::Idle;
+        let (_, targets) = render(&ui, Some(Page::Settings), 96);
+        assert!(targets.0.iter().all(|e| !matches!(
+            e.1,
+            Action::InstallUpdate | Action::CheckNow | Action::UpdateChecks
+        )));
+    }
     #[test]
     fn corner_selectors_and_popup_do_not_share_click_targets() {
         let mut ui = Ui::demo(NOW);
@@ -1341,6 +1416,9 @@ mod tests {
                     );
                 }
                 assert!(targets.0.iter().any(|e| e.1 == Action::TestNotice));
+                for control in [Action::LowNotice, Action::ReleaseNotice] {
+                    assert_eq!(targets.0.iter().filter(|e| e.1 == control).count(), 1);
+                }
                 let (_, hits) = render(&ui, Some(Page::Notice), dpi);
                 assert_eq!(hits.hit(16, 54), Some(Action::ReadNotice));
                 let (w, h) = ui.size(Some(Page::Notice));
@@ -1438,6 +1516,7 @@ mod tests {
             Action::Device(Peripheral::Keyboard),
             Action::EditDevice(Peripheral::Keyboard),
             Action::LowNotice,
+            Action::ReleaseNotice,
             Action::Style(BatteryStyle::Under),
             Action::Style(BatteryStyle::Cells),
             Action::SetFilter(Filter::Spotify),
@@ -1790,6 +1869,10 @@ mod tests {
                     ("settings-sound", Some(Page::Settings)),
                     ("settings-network", Some(Page::Settings)),
                     ("settings-alerts", Some(Page::Settings)),
+                    ("settings-updates", Some(Page::Settings)),
+                    ("settings-update-narrow", Some(Page::Settings)),
+                    ("settings-update-portable", Some(Page::Settings)),
+                    ("toast-update", Some(Page::Notice)),
                     ("toast", Some(Page::Notice)),
                     ("settings-narrow", Some(Page::Settings)),
                     ("mic", Some(Page::Strip(Widget::Microphone))),
@@ -1820,6 +1903,26 @@ mod tests {
                         "settings-sound" => Section::Sound,
                         "settings-network" => Section::Network,
                         "settings-alerts" => Section::Alerts,
+                        "settings-updates" | "settings-update-narrow" | "toast-update" => {
+                            let ver = crate::updates::Version::parse("0.2.0").unwrap();
+                            ui.program
+                                .record
+                                .complete(crate::updates::Check::Release(ver));
+                            if name == "settings-update-narrow" {
+                                ui.max_width = 404;
+                            }
+                            if name == "toast-update" {
+                                ui.notice = Some(crate::notice::Notice::Update {
+                                    version: ver.to_string(),
+                                });
+                            }
+                            Section::App
+                        }
+                        "settings-update-portable" => {
+                            ui.program.installed = false;
+                            ui.program.record.status = crate::updates::Check::Unpublished;
+                            Section::App
+                        }
                         "toast" => {
                             ui.notice = Some(crate::notice::Notice::sample());
                             Section::Alerts

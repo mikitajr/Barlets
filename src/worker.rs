@@ -35,6 +35,7 @@ pub enum Update {
     Progress(MediaBinding, u64, Option<Timeline>),
     Message(&'static str),
     Refreshed(bool),
+    Release(crate::updater::Task, barlets::updates::Reply),
     Discovered(Vec<&'static str>, [bool; 2]),
     Favorite(Selection, Option<i32>),
     SpotifyAccount(bool, Option<i32>),
@@ -51,7 +52,7 @@ impl Relay {
         let (tx, rx) = mpsc::channel();
         (Self { hwnd, tx }, rx)
     }
-    fn post(&self, event: Update) -> bool {
+    pub(super) fn post(&self, event: Update) -> bool {
         // Only a wake-up crosses the window boundary. No memory address is sent to Win32.
         self.tx.send(event).is_ok() && unsafe { PostMessageW(self.hwnd as _, WAKE, 0, 0) != 0 }
     }

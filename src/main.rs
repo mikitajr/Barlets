@@ -10,6 +10,7 @@ mod scrub;
 use scrub::T_PLAYHEAD;
 mod spotify;
 mod toast;
+mod updater;
 mod worker;
 
 use barlets::{
@@ -53,6 +54,7 @@ fn now() -> i64 {
 
 struct Mode {
     class: String,
+    updates: bool,
     demo: bool,
     smoke: bool,
     sample: Option<String>,
@@ -76,7 +78,7 @@ impl Mode {
                 scenario,
                 "animation" | "limits" | "settings" | "media" | "static" | "ambient"
             );
-        let initial = if flag("--settings") || scenario == "settings" {
+        let initial = if flag("--settings") || flag("--updates") || scenario == "settings" {
             Some(Page::Settings)
         } else if flag("--mixer") || scenario == "mixer" {
             Some(Page::Mixer)
@@ -110,6 +112,7 @@ impl Mode {
         };
         Self {
             class,
+            updates: flag("--updates"),
             demo,
             smoke,
             sample,
@@ -123,6 +126,7 @@ impl Mode {
 }
 struct Host {
     ui: Ui,
+    updater: updater::Controller,
     control: Window,
     slots: [Window; barlets::layout::N],
     drag: Option<drag::Drag>,
@@ -227,8 +231,18 @@ impl Host {
         if tray.is_none() {
             ui.cfg.tray_only = false
         }
+        if mode.updates {
+            ui.section = Section::App;
+        }
+        let updater = updater::Controller::new(&mut ui.program, mode.isolated());
+        let low_charge = if !mode.isolated() && ui.cfg.low_notice {
+            storage::alerts(now())
+        } else {
+            Default::default()
+        };
         Some(Self {
             ui,
+            updater,
             control,
             slots: [
                 "Player",
@@ -270,7 +284,7 @@ impl Host {
             strip_paints: 0,
             card_paints: 0,
             readings: 0,
-            low_charge: Default::default(),
+            low_charge,
             attempts: [0; 2],
             report_refresh: false,
             shortcut: None,
@@ -517,6 +531,22 @@ impl Host {
             SetTimer(self.control.raw, T_MESSAGE, 6000, None);
         }
     }
+    fn idle_update_allowed(&self) -> bool {
+        self.ui.cfg.check_updates
+            && self.ui.cfg.auto_install
+            && !self.mode.isolated()
+            && self.page.is_none()
+            && self.drag.is_none()
+            && self.down.is_none()
+            && self.scrub.is_none()
+            && self.speed.is_none()
+            && self.shortcut.is_none()
+            && self.delivery.is_none()
+            && self.ui.notice.is_none()
+            && !self.ui.track.playing
+            && barlets::updates::idle()
+            && native::notifications_allowed()
+    }
     fn save(&mut self) {
         if !self.mode.isolated() && storage::save("settings", &self.ui.cfg).is_err() {
             self.message("Не удалось сохранить настройки");
@@ -534,6 +564,7 @@ impl Host {
         self.ui.reduced = !self.system_motion;
         self.motion();
         self.playback_clock();
+        self.release_timer(false);
         // All quota, device age and import timers fire at their next relevant boundary.
         unsafe {
             KillTimer(self.control.raw, T_IMPORT);
@@ -609,21 +640,30 @@ impl Host {
                         && worker::Probes::from_settings(&self.ui.cfg) == enabled =>
                 {
                     self.readings += 1;
-                    if !self.mode.isolated()
-                        && self.ui.cfg.low_notice
-                        && native::notifications_allowed()
-                        && let Some(items) = self.low_charge.observe(
+                    let time = now();
+                    if !self.mode.isolated() && self.ui.cfg.low_notice {
+                        let before = self.low_charge;
+                        let allowed = self.ui.notice.is_none() && native::notifications_allowed();
+                        if let Some(items) = self.low_charge.observe_at(
                             self.ui.cfg.profiles.thresholds(self.ui.cfg.low_level),
                             &samples,
                             &accessories,
-                        )
-                    {
-                        self.show_notice(barlets::notice::Notice::Battery {
-                            items,
-                            preview: false,
-                        });
+                            time,
+                            allowed,
+                        ) {
+                            self.show_notice(barlets::notice::Notice::Battery {
+                                items,
+                                preview: false,
+                            });
+                            if self.ui.notice.is_none() {
+                                self.low_charge = before;
+                            }
+                        }
+                        if before != self.low_charge {
+                            let _ = storage::save("alerts", &self.low_charge);
+                        }
                     }
-                    changed |= self.ui.devices.observe(samples, now())
+                    changed |= self.ui.devices.observe(samples, time)
                         || self.ui.probing
                         || self.ui.accessories != accessories;
                     self.ui.accessories = accessories;
@@ -773,6 +813,7 @@ impl Host {
                     self.ui.commands = commands;
                     changed = true;
                 }
+                Update::Release(task, result) => self.release_result(task, result),
                 Update::Refreshed(ok) => {
                     self.ui.refreshing = false;
                     self.reload();
@@ -1136,7 +1177,18 @@ impl Host {
                 *v = !*v;
             }
             Action::Low(level) => cfg.low_level = level,
+            Action::CheckNow | Action::InstallUpdate | Action::OpenRelease | Action::Releases => {
+                self.release_action(a);
+                return;
+            }
+            Action::Automatic(idle) => {
+                if self.ui.program.installed && cfg.check_updates {
+                    cfg.auto_install = idle;
+                }
+            }
+            Action::UpdateChecks => cfg.check_updates = !cfg.check_updates,
             Action::LowNotice => cfg.low_notice = !cfg.low_notice,
+            Action::ReleaseNotice => cfg.release_notice = !cfg.release_notice,
             Action::NoticeDuration(seconds) => cfg.notice_secs = seconds,
             Action::NoticeCorner(corner) => cfg.corner = corner,
             Action::TestNotice => {
@@ -1153,7 +1205,10 @@ impl Host {
                         self.hide_notice()
                     }
                     Some(barlets::notice::Notice::Battery { .. }) => self.open(Page::Battery),
-                    Some(barlets::notice::Notice::Update { .. }) => self.open(Page::Settings),
+                    Some(barlets::notice::Notice::Update { .. }) => {
+                        self.ui.section = Section::App;
+                        self.open(Page::Settings)
+                    }
                     None => {}
                 }
                 return;
@@ -1212,8 +1267,23 @@ impl Host {
             if old.microphone != self.ui.cfg.microphone || old.tray_only != self.ui.cfg.tray_only {
                 self.sync_audio();
             }
-            if old.low_notice && !self.ui.cfg.low_notice {
+            if old.notify_release()
+                && !self.ui.cfg.notify_release()
+                && matches!(self.ui.notice, Some(barlets::notice::Notice::Update { .. }))
+            {
                 self.hide_notice();
+            }
+            if old.low_notice && !self.ui.cfg.low_notice {
+                if matches!(
+                    self.ui.notice,
+                    Some(barlets::notice::Notice::Battery { .. })
+                ) {
+                    self.hide_notice();
+                }
+                self.low_charge = Default::default();
+                if !self.mode.isolated() {
+                    let _ = storage::save("alerts", &self.low_charge);
+                }
             }
             if old.corner != self.ui.cfg.corner
                 || old.notice_secs != self.ui.cfg.notice_secs
@@ -1221,9 +1291,6 @@ impl Host {
             {
                 self.place_notice();
                 self.tick_notice();
-            }
-            if !self.ui.cfg.low_notice {
-                self.low_charge = Default::default();
             }
             if old.media != self.ui.cfg.media
                 || old.filter != self.ui.cfg.filter
@@ -1263,6 +1330,7 @@ impl Host {
             toast::T_NOTICE => self.tick_notice(),
             spotify::T_SHORTCUT => self.advance_shortcut(),
             T_EXPOSURE => self.exposure_changed(),
+            updater::T_UPDATE => self.release_tick(),
             T_IMPORT => {
                 self.refresh(None);
                 self.schedule();
@@ -1580,6 +1648,34 @@ impl Host {
                     self.close()
                 }
             }
+            barlets::updates::HEALTH if hwnd == self.control.raw => {
+                let ready = self.tray.is_some()
+                    || self.slots.iter().any(|slot| slot.visible())
+                    || self.mode.smoke;
+                return Some(match w {
+                    0 => isize::from(ready),
+                    1 => isize::from(ready && self.idle_update_allowed()),
+                    barlets::updates::PORTABLE
+                        if ready
+                            && (self.mode.smoke
+                                || (!self.mode.isolated() && !self.ui.program.installed))
+                            && self.ui.program.activity == barlets::updates::Activity::Idle
+                            && self.ui.device_draft.is_none()
+                            && !self.ui.recording_shortcut
+                            && !self.ui.authorizing
+                            && !self.ui.saving
+                            && self.delivery.is_none()
+                            && self.shortcut.is_none()
+                            && self.drag.is_none()
+                            && self.down.is_none()
+                            && self.scrub.is_none()
+                            && self.speed.is_none() =>
+                    {
+                        barlets::updates::PORTABLE as isize
+                    }
+                    _ => 0,
+                });
+            }
             WM_TIMER => self.timer(w),
             WM_CLOSE if card => self.close(),
             WM_CLOSE => unsafe { PostQuitMessage(0) },
@@ -1603,6 +1699,15 @@ impl Host {
                 }
             }
             WM_TIMECHANGE | WM_POWERBROADCAST | WM_DEVICECHANGE => {
+                if msg == WM_TIMECHANGE
+                    || (msg == WM_POWERBROADCAST
+                        && matches!(
+                            w as u32,
+                            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL
+                        ))
+                {
+                    self.release_timer(true);
+                }
                 self.exposure_changed();
                 if (msg == WM_DEVICECHANGE
                     || msg == WM_POWERBROADCAST
@@ -1632,6 +1737,10 @@ impl Host {
                 }),
                 _ => {}
             },
+            REQUEST if w == 6 => {
+                self.ui.section = Section::App;
+                self.open(Page::Settings);
+            }
             REQUEST => self.open(match w {
                 1 => Page::Media,
                 2 => Page::Battery,
@@ -1737,6 +1846,7 @@ fn main() {
         }
         if !other.is_null() {
             let id = match mode.initial {
+                _ if mode.updates => 6,
                 Some(Page::Media) => 1,
                 Some(Page::Battery) => 2,
                 Some(Page::Limits) => 3,

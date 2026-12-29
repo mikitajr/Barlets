@@ -1,4 +1,6 @@
 //! Compare a fresh Barlets window and an optional existing process with the same Windows 11 counters.
+#[path = "shared/counters.rs"]
+mod counters;
 use std::{
     env, io,
     mem::size_of,
@@ -174,8 +176,48 @@ fn scenario(mode: &str) -> bool {
             | "mixer"
     )
 }
+/// One explicitly requested, read-only update check. This helper is not
+/// distributed or invoked by the normal application.
+fn updater_cost() -> Result<()> {
+    use windows_sys::Win32::{Foundation::WAIT_TIMEOUT, System::Threading::WaitForSingleObject};
+    let file = env::current_exe()?.with_file_name("barlets-update.exe");
+    let start = Instant::now();
+    let mut child = Command::new(file)
+        .args(["--check", env!("CARGO_PKG_VERSION")])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut peak = counters::Stats::default();
+    while unsafe { WaitForSingleObject(child.as_raw_handle(), 12) } == WAIT_TIMEOUT {
+        peak.sample(child.as_raw_handle());
+        if start.elapsed() > Duration::from_secs(45) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Update helper timed out".into());
+        }
+    }
+    peak.sample(child.as_raw_handle());
+    let result = child.wait_with_output()?;
+    let reply = barlets::updates::Reply::read(&result.stdout);
+    eprintln!("wall_ms={} response={reply:?}", start.elapsed().as_millis());
+    peak.print("updater");
+    if result.status.success()
+        && matches!(
+            reply,
+            barlets::updates::Reply::State(
+                barlets::updates::Check::Unpublished | barlets::updates::Check::Release(_)
+            )
+        )
+    {
+        Ok(())
+    } else {
+        Err("No usable response from GitHub Releases".into())
+    }
+}
 fn main() -> Result<()> {
-    const HELP: &str = "Usage: measure idle|live|ambient|animation|static|limits|media|settings|mixer|microphone SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
+    const HELP: &str = "Usage: measure idle|live|ambient|animation|static|limits|media|settings|mixer|microphone SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\n       measure update (one anonymous release check)\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
     let mut args = env::args().skip(1).peekable();
     if matches!(
         args.peek().map(String::as_str),
@@ -185,6 +227,9 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mode = args.next().ok_or(HELP)?;
+    if mode == "update" && args.peek().is_none() {
+        return updater_cost();
+    }
     if !scenario(&mode) && mode != "attached" {
         return Err(HELP.into());
     }

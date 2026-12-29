@@ -2,7 +2,7 @@
 
 ## Product
 
-Barlets is a set of small, glanceable Windows indicators. Keep controls optional and status legible. Use one application, native Rust executables, x64 Windows 11 as the primary target. UI strings in Russian, identifiers in English. Use the custom Ink palette, white active controls on black, rounded selectors, high contrast, keyboard focus, reduced motion and system DPI. Keep six settings sections, a matching light palette, and separate click targets for silent actions and destructive changes. Space, type and colour have to reinforce the hierarchy. Use restrained ambient movement on visible indicators by default. Honour reduced motion and provide an explicit energy-saving mode.
+Barlets is a set of small, glanceable Windows indicators. Keep controls optional and status legible. Use one application, native Rust executables, x64 Windows 11 as the primary target. UI strings in Russian, identifiers in English. Use the custom Ink palette, white active controls on black, rounded selectors, high contrast, keyboard focus, reduced motion and system DPI. Keep eight settings sections, a matching light palette, and separate click targets for silent actions and destructive changes. Space, type and colour have to reinforce the hierarchy. Use restrained ambient movement on visible indicators by default. Honour reduced motion and provide an explicit energy-saving mode.
 
 ## Runtime
 
@@ -20,3 +20,7 @@ Keep private data local. Never commit user caches, account data, API responses, 
 ## Delivery
 
 Test decisions independently of Win32. For changes to behavior, reproduce failures with tests, then verify the fix. Run cargo fmt --check, cargo test --locked --all-targets, a release build, and the UI smoke checks. Run clippy where available. Exercise both themes, keyboard dismissal, correct stale-data handling, settings persistence, 100% and high DPI. For performance-sensitive changes repeat the benchmark and record relevant conditions. No public release without an explicit decision about code licensing and third-party integrations.
+
+## Installation and updates
+
+Use the stable channel of this repository, with no embedded GitHub credentials. Check every 30 minutes while enabled, separately from 10-minute AI refreshes and manual-only speed tests. Keep the signer separate from all published payloads. Validate the exact signed manifest and installer, extract only allowlisted files, and test failure handling using a temporary install tree. Never use a user's actual Windows startup entries, personal shortcuts, media library, or mute state as a test fixture. Run tools/package.ps1 before checking the delivery bundle feature.

@@ -120,7 +120,22 @@ mod tests {
         }
     }
     #[test]
-    fn new_settings_use_a_single_enabled_notice_and_keep_an_explicit_opt_out() {
+    fn disabling_release_notices_keeps_checks_and_charge_alerts_independent() {
+        let cfg: crate::storage::Settings =
+            serde_json::from_str(r#"{"release_notice":false}"#).unwrap();
+        assert!(!cfg.release_notice && cfg.check_updates && cfg.low_notice);
+        let old: crate::storage::Settings =
+            serde_json::from_str(r#"{"low_notice":false}"#).unwrap();
+        assert!(old.release_notice && !old.low_notice);
+        let disabled = crate::storage::Settings {
+            check_updates: false,
+            ..Default::default()
+        };
+        assert!(!cfg.notify_release() && !disabled.notify_release() && old.notify_release());
+    }
+
+    #[test]
+    fn new_settings_enable_charge_alerts_and_keep_an_explicit_opt_out() {
         let cfg = crate::storage::Settings::default();
         assert!(cfg.low_notice);
         assert_eq!(cfg.corner, Corner::BottomRight);

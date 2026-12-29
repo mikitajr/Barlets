@@ -14,6 +14,9 @@ url = "2"
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography","Win32_UI_Shell","Win32_UI_WindowsAndMessaging","Win32_Storage_FileSystem","Win32_Security"] }
 zeroize = "1"
 
+[build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 [profile.release]
 opt-level = "s"
 codegen-units = 1

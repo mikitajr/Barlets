@@ -3,34 +3,62 @@
 use super::{Connection, Peripheral, Sample, bluetooth::Accessory};
 use crate::notice::Charge;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LowCharge {
-    held: [bool; 4],
-    previous: [u8; 4],
+    held: [Option<Episode>; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Episode {
+    at: i64,
+    threshold: u8,
 }
 
 impl LowCharge {
-    pub fn observe(
+    /// Suppress a duplicate after a restart. Discard old entries because a charge
+    /// cycle may have happened while the process was away.
+    pub fn restored(mut self, now: i64) -> Self {
+        for entry in &mut self.held {
+            *entry = entry.filter(|e| {
+                e.at > 0
+                    && (0..86_400).contains(&now.saturating_sub(e.at))
+                    && matches!(e.threshold, 10 | 20 | 30)
+            });
+        }
+        self
+    }
+
+    #[cfg(test)]
+    fn observe(
         &mut self,
         thresholds: [u8; 4],
         samples: &[Sample; 3],
         others: &[Accessory],
     ) -> Option<Vec<Charge>> {
+        self.observe_at(thresholds, samples, others, 1000, true)
+    }
+
+    pub fn observe_at(
+        &mut self,
+        thresholds: [u8; 4],
+        samples: &[Sample; 3],
+        others: &[Accessory],
+        now: i64,
+        allowed: bool,
+    ) -> Option<Vec<Charge>> {
         let mut items = Vec::new();
         let mut check = |i: usize, pct: u8, approx: bool, charging: bool| {
             let threshold = thresholds[i].min(100);
-            if self.previous[i] != threshold {
-                self.held[i] = false;
-                self.previous[i] = threshold;
-            }
             if pct > 100 {
                 return;
             }
-            if pct >= threshold.saturating_add(5) {
-                self.held[i] = false;
+            if self.held[i].is_some_and(|e| e.threshold != threshold)
+                || pct >= threshold.saturating_add(5)
+            {
+                self.held[i] = None;
             }
-            if !self.held[i] && !charging && pct <= threshold {
-                self.held[i] = true;
+            if allowed && self.held[i].is_none() && !charging && pct <= threshold {
+                self.held[i] = Some(Episode { at: now, threshold });
                 items.push(Charge {
                     device: Peripheral::ALL.get(i).copied(),
                     percent: pct,
@@ -73,6 +101,63 @@ mod tests {
             mv: None,
         }
     }
+    #[test]
+    fn restart_remembers_only_recent_episodes_and_rejects_future_dates() {
+        let t = 1_800_000_000;
+        let mut a = LowCharge::default();
+        let data = [low(8), Sample::default(), Sample::default()];
+        assert!(a.observe_at([20; 4], &data, &[], t, true).is_some());
+        let serialized = serde_json::to_string(&a).unwrap();
+        let restart = |at| {
+            serde_json::from_str::<LowCharge>(&serialized)
+                .unwrap()
+                .restored(at)
+        };
+        let mut b = restart(t + 100);
+        assert!(b.observe_at([20; 4], &data, &[], t + 101, true).is_none());
+        assert!(
+            restart(t + 86400)
+                .observe_at([20; 4], &data, &[], t + 86400, true)
+                .is_some()
+        );
+        assert!(
+            restart(t - 1)
+                .observe_at([20; 4], &data, &[], t - 1, true)
+                .is_some()
+        );
+        assert_eq!(restart(i64::MAX), LowCharge::default());
+    }
+
+    #[test]
+    fn a_suppressed_low_does_not_consume_the_alert_and_a_silent_recovery_rearms_it() {
+        let mut a = LowCharge::default();
+        let mut read = |s, allowed| {
+            a.observe_at(
+                [20; 4],
+                &[s, Sample::default(), Sample::default()],
+                &[],
+                12,
+                allowed,
+            )
+        };
+        assert!(read(low(20), false).is_none());
+        assert!(read(low(19), true).is_some());
+        assert!(read(low(12), false).is_none());
+        assert!(read(low(10), true).is_none());
+        assert!(read(low(25), false).is_none());
+        assert!(read(low(17), true).is_some());
+    }
+
+    #[test]
+    fn normal_readings_do_not_change_any_persisted_bytes() {
+        let mut a = LowCharge::default();
+        assert!(
+            a.observe([10, 20, 30, 20], &[low(47), low(89), low(60)], &[])
+                .is_none()
+        );
+        assert_eq!(a, LowCharge::default());
+    }
+
     #[test]
     fn a_personal_threshold_only_affects_the_chosen_physical_device() {
         let mut a = LowCharge::default();

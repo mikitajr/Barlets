@@ -22,9 +22,10 @@ pub enum Section {
     Sound,
     Network,
     Alerts,
+    App,
 }
 impl Section {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Player,
         Self::Devices,
@@ -32,6 +33,7 @@ impl Section {
         Self::Sound,
         Self::Network,
         Self::Alerts,
+        Self::App,
     ];
 
     pub fn from_page(page: Page) -> Self {
@@ -64,6 +66,7 @@ impl Section {
             Self::Sound => ("Звук", Mark::Mix, Some(Page::Mixer)),
             Self::Network => ("Скорость сети", Mark::Dial, Some(Page::Speed)),
             Self::Alerts => ("Уведомления", Mark::Bell, None),
+            Self::App => ("Обновления", Mark::Download, None),
         }
     }
 }
@@ -361,6 +364,17 @@ impl Ui {
                 Mark::Open,
             );
         }
+        if self.section == Section::App
+            && self.program.helper
+            && self.program.activity == crate::updates::Activity::Idle
+        {
+            p.link(
+                R(close.0 - 130, offset + 20, 118, 32),
+                Action::CheckNow,
+                "Проверить",
+                Mark::Refresh,
+            );
+        }
         if self.section == Section::Alerts {
             p.link(
                 R(close.0 - 114, offset + 20, 102, 32),
@@ -379,6 +393,7 @@ impl Ui {
             Section::Sound => self.mixer_options(p, b),
             Section::Network => self.speed_options(p, b),
             Section::Alerts => self.alert_options(p, b),
+            Section::App => self.app_options(p, b),
         }
         if !self.status.is_empty() {
             p.s.left(
@@ -394,6 +409,176 @@ impl Ui {
             let y = 15 + (h - 30 - thumb) * -offset / self.max_scroll();
             p.s.fill(R(w - 8, y, 3, thumb), 2, blend(t.bg, t.ink, 0.35));
         }
+    }
+    fn app_options(&self, p: &mut Paint, b: Body) {
+        use crate::updates::{Activity, Check, Version};
+        let u = self.program;
+        let t = p.t;
+        let x = b.x;
+        let y = b.y;
+        let w = b.w;
+        let slim = w < 380;
+        let can_check = u.helper && u.activity == Activity::Idle;
+        let can_configure = u.helper && matches!(u.activity, Activity::Idle | Activity::Checking);
+        let offer = u.record.offer().filter(|_| can_check);
+        let (mark, headline, alert) = match (u.helper, u.activity, u.record.status) {
+            (false, _, _) => (Mark::Package, "Нет модуля обновлений".into(), false),
+            (_, Activity::Checking, _) => (Mark::Refresh, "Проверяем выпуск…".into(), false),
+            (_, Activity::Downloading, _) => {
+                (Mark::Download, "Загружаем обновление…".into(), false)
+            }
+            (_, Activity::Started, _) => (Mark::Package, "Устанавливаем обновление…".into(), false),
+            (_, _, Check::Waiting) => (Mark::Clock, "Проверок пока не было".into(), false),
+            (_, _, Check::Release(v)) if offer.is_some() => {
+                (Mark::Download, format!("Доступна версия {v}"), false)
+            }
+            (_, _, Check::Release(_)) => (Mark::Done, "Установлена последняя версия".into(), false),
+            (_, _, Check::RolledBack(_)) => (Mark::Back, "Возвращена рабочая версия".into(), true),
+            (_, _, Check::Offline) => (Mark::Globe, "Нет связи с GitHub".into(), true),
+            (_, _, Check::Unpublished) => (Mark::Package, "Нет доступного выпуска".into(), false),
+            (_, _, Check::Invalid) => (Mark::Shield, "Выпуск не прошёл проверку".into(), true),
+            (_, _, Check::Failed) => (Mark::Refresh, "Не удалось обновить Barlets".into(), true),
+        };
+        let row = if slim && offer.is_some() { 129 } else { 100 };
+        p.s.fill(R(x, y + 88, w, row), 16, t.surface);
+        p.s.mark(
+            R(x + 17, y + 88 + if row > 100 { 24 } else { 34 }, 30, 30),
+            mark,
+            if alert { t.warning } else { t.ink },
+        );
+        let ty = y + if row > 100 { 103 } else { 112 };
+        let avail = w - if !slim && offer.is_some() { 200 } else { 76 };
+        p.s.left(
+            R(x + 61, ty, avail, 28),
+            &headline,
+            if slim { 14 } else { 16 },
+            660,
+            t.ink,
+        );
+        let stamp = if !u.helper {
+            "Нет файла barlets-update.exe".into()
+        } else if self.demo {
+            "Пример данных".into()
+        } else if let Some(time) = u
+            .record
+            .last
+            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+        {
+            format!(
+                "Проверка  ·  {}",
+                time.with_timezone(&chrono::Local).format("%d.%m  ·  %H:%M")
+            )
+        } else {
+            "Стабильный канал".into()
+        };
+        p.s.left(R(x + 61, ty + 28, avail, 20), &stamp, 12, 520, t.dim);
+        if offer.is_some() {
+            let (action, label) = if u.installed {
+                (Action::InstallUpdate, "Установить")
+            } else {
+                (Action::OpenRelease, "К выпуску")
+            };
+            let r = if slim {
+                R(x + 16, y + 168, w - 32, 34)
+            } else {
+                R(x + w - 129, y + 120, 113, 36)
+            };
+            p.button(r, action, t.accent, 18);
+            p.s.center(r, label, 13, 650, t.contrast);
+        }
+        let base = 103 + row;
+        if can_configure {
+            p.check(
+                b,
+                base,
+                "Проверять каждые 30 минут",
+                Action::UpdateChecks,
+                self.cfg.check_updates,
+            );
+            if u.installed && self.cfg.check_updates {
+                p.row(
+                    b,
+                    base + 49,
+                    "Установка",
+                    &[
+                        ("Спросить", Action::Automatic(false)),
+                        ("В простое", Action::Automatic(true)),
+                    ],
+                    Action::Automatic(self.cfg.auto_install),
+                );
+                p.small(
+                    b,
+                    base + 92,
+                    if self.cfg.auto_install {
+                        if slim {
+                            "Через 2 мин без ввода, когда плеер на паузе."
+                        } else {
+                            "Через 2 минуты без ввода, когда плеер на паузе."
+                        }
+                    } else if !self.cfg.release_notice {
+                        "Уведомления о новых версиях выключены."
+                    } else if slim {
+                        "Установка только после подтверждения."
+                    } else {
+                        "При новом выпуске Barlets покажет уведомление."
+                    },
+                );
+            } else if !self.cfg.check_updates {
+                p.small(b, base + 46, "Доступна ручная проверка вверху окна.");
+            } else {
+                p.small(b, base + 46, "Вы используете переносную версию.");
+                p.small(
+                    b,
+                    base + 69,
+                    if slim {
+                        "Для автоустановки нужен установщик."
+                    } else {
+                        "Установите Barlets для автоматической замены и отката."
+                    },
+                );
+            }
+        } else if u.helper {
+            p.small(b, base, "Проверим подпись и перезапустим Barlets.");
+            p.small(b, base + 24, "Настройки сохранятся.");
+        } else {
+            p.small(b, base, "Восстановите Barlets из установщика");
+            p.small(b, base + 24, "или распакуйте архив полностью.");
+        }
+        p.rule(x, y + 360, w);
+        p.s.left(
+            R(x, y + 377, w - 110, 29),
+            &format!("Barlets {}", Version::current()),
+            17,
+            670,
+            t.ink,
+        );
+        p.link(
+            R(x + w - 96, y + 377, 96, 32),
+            Action::Releases,
+            "GitHub",
+            Mark::Open,
+        );
+        p.small(
+            b,
+            406,
+            if u.installed {
+                "Windows x64  ·  Стабильный канал"
+            } else {
+                "Windows x64  ·  Переносная версия"
+            },
+        );
+        p.s.mark(R(x, y + 453, 19, 19), Mark::Shield, t.muted);
+        p.s.left(
+            R(x + 28, y + 445, w - 28, 35),
+            if slim {
+                "Проверка подписи и целостности"
+            } else {
+                "Проверка подписи выпуска и целостности файлов"
+            },
+            12,
+            520,
+            t.muted,
+        );
     }
     fn alert_options(&self, p: &mut Paint, b: Body) {
         use crate::notice::Corner;
@@ -501,22 +686,22 @@ impl Ui {
             "Устройства",
             Mark::Right,
         );
-        p.small(
+        p.check(
             b,
-            459,
-            if small {
-                "Без звука и смены фокуса."
-            } else {
-                "Уведомления не забирают фокус и не издают звуков."
-            },
+            451,
+            "Новые версии Barlets",
+            Action::ReleaseNotice,
+            c.release_notice,
         );
         p.small(
             b,
-            481,
-            if small {
-                "Нажмите, чтобы открыть устройства."
+            494,
+            if !c.check_updates && c.release_notice {
+                "Автопроверка обновлений выключена."
+            } else if small {
+                "Без звука и смены фокуса."
             } else {
-                "Нажатие на уведомление открывает список устройств."
+                "Тихие уведомления не отвлекают от ввода."
             },
         );
     }

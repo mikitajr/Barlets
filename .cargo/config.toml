@@ -1,0 +1,4 @@
+# The very first EXE (the per-user installer) must also run on a clean Windows
+# desktop without separately installing machine-wide Visual C++ runtimes.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
