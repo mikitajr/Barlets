@@ -10,6 +10,7 @@ pub struct Track {
     pub playing: bool,
     pub previous: bool,
     pub toggle: bool,
+    pub seekable: bool,
     pub next: bool,
     pub revision: u64,
 }
@@ -18,6 +19,7 @@ pub enum Transport {
     Previous,
     Toggle,
     Next,
+    Seek(i64, i64),
 }
 /// The optional save adapter receives only these fields over a pipe, never the cover or session.
 #[derive(serde::Serialize)]
@@ -49,6 +51,7 @@ impl Track {
                 Transport::Previous => self.previous,
                 Transport::Toggle => self.toggle,
                 Transport::Next => self.next,
+                Transport::Seek(_, _) => self.seekable,
             }
     }
 }
@@ -142,8 +145,39 @@ pub struct Timeline {
     pub total_ms: i64,
     pub updated_ms: i64,
     pub rate_milli: i32,
+    pub seek: Option<SeekRange>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeekRange {
+    start: i64,
+    pub first: i64,
+    pub last: i64,
+}
+impl SeekRange {
+    pub fn new(start: i64, end: i64, minimum: i64, maximum: i64) -> Option<Self> {
+        let first = minimum.max(start).checked_sub(start)?;
+        let last = maximum.min(end).checked_sub(start)?;
+        (first < last && last <= 7 * 86_400_000).then_some(Self { start, first, last })
+    }
+}
+
 impl Timeline {
+    pub fn at_x(self, x: i32, left: i32, width: i32) -> Option<i64> {
+        let span = i64::from(width.saturating_sub(1).max(1));
+        let offset = i64::from(x.saturating_sub(left)).clamp(0, span);
+        self.clamp_position(self.total_ms.checked_mul(offset)? / span)
+    }
+    pub fn clamp_position(self, pos: i64) -> Option<i64> {
+        let bounds = self.seek?;
+        Some(pos.clamp(bounds.first, bounds.last))
+    }
+    /// Validate again on the current session, then return absolute 100-ns ticks.
+    fn request(self, pos: i64, total: i64) -> Option<i64> {
+        if self.total_ms != total || self.clamp_position(pos)? != pos {
+            return None;
+        }
+        self.seek?.start.checked_add(pos)?.checked_mul(10_000)
+    }
     fn new(position: i64, start: i64, end: i64, updated_ms: i64, rate: f64) -> Option<Self> {
         let total_ms = end.checked_sub(start)?;
         let at_ms = position.checked_sub(start)?;
@@ -159,6 +193,7 @@ impl Timeline {
             total_ms,
             updated_ms,
             rate_milli: (rate * 1000.).round() as i32,
+            seek: None,
         })
     }
     pub fn elapsed(self, ms: i64, playing: bool) -> i64 {
@@ -191,18 +226,49 @@ impl Timeline {
         if stamp <= 0 || stamp > now || now - stamp > 7 * 86_400_000 {
             stamp = now
         }
-        Self::new(
+        let start = p.StartTime().ok()?.Duration / 10_000;
+        let end = p.EndTime().ok()?.Duration / 10_000;
+        let mut line = Self::new(
             p.Position().ok()?.Duration / 10_000,
-            p.StartTime().ok()?.Duration / 10_000,
-            p.EndTime().ok()?.Duration / 10_000,
+            start,
+            end,
             stamp,
             rate,
-        )
+        )?;
+        if let (Ok(min), Ok(max)) = (p.MinSeekTime(), p.MaxSeekTime()) {
+            line.seek = SeekRange::new(start, end, min.Duration / 10_000, max.Duration / 10_000);
+        }
+        Some(line)
     }
 }
 #[cfg(test)]
 mod position_tests {
     use super::*;
+    #[test]
+    fn seek_uses_the_source_range_and_requires_the_same_duration_and_session() {
+        let mut line = Timeline::new(7000, 1000, 31000, 5000, 1.5).unwrap();
+        assert_eq!(line.request(19000, 30000), None);
+        line.seek = SeekRange::new(1000, 31000, 3000, 26000);
+        assert_eq!(line.request(19000, 30000), Some(20000 * 10000));
+        assert_eq!(line.request(2000, 30000), Some(3000 * 10000));
+        for (at, duration) in [(0, 30000), (26000, 30000), (10000, 30001), (-1, 30000)] {
+            assert_eq!(line.request(at, duration), None);
+        }
+        assert_eq!(line.at_x(120, 10, 221), Some(15000));
+        assert_eq!(line.at_x(-100, 10, 221), Some(2000));
+        assert_eq!(line.at_x(9000, 10, 221), Some(25000));
+        assert!(SeekRange::new(0, 20000, 0, 0).is_none());
+        let action = Transport::Seek(2000, 30000);
+        let mut track = Track {
+            revision: 2,
+            source: Some(Kind::Spotify),
+            ..Default::default()
+        };
+        assert!(!track.allows(2, action));
+        track.seekable = true;
+        assert!(track.allows(2, action));
+        assert!(!track.allows(3, action));
+    }
     #[test]
     fn progress_follows_the_real_clock_seek_pause_and_playback_rate() {
         let t = Timeline::new(7000, 1000, 31000, 5000, 1.5).unwrap();
@@ -317,6 +383,7 @@ impl Watch {
                 cover,
                 playing: choices[i].playing,
                 toggle: controls.IsPlayPauseToggleEnabled()?,
+                seekable: controls.IsPlaybackPositionEnabled().unwrap_or(false),
                 previous: controls.IsPreviousEnabled()?,
                 next: controls.IsNextEnabled()?,
                 revision: 0,
@@ -366,6 +433,12 @@ impl Watch {
             Transport::Previous => s.TrySkipPreviousAsync()?.join(),
             Transport::Toggle => s.TryTogglePlayPauseAsync()?.join(),
             Transport::Next => s.TrySkipNextAsync()?.join(),
+            Transport::Seek(pos, total) => {
+                let Some(ticks) = self.timeline().and_then(|line| line.request(pos, total)) else {
+                    return Ok(false);
+                };
+                s.TryChangePlaybackPositionAsync(ticks)?.join()
+            }
         }
     }
 }
@@ -396,7 +469,12 @@ fn live_media_probe() {
             t.cover.is_some(),
             t.toggle
         );
-        println!("timeline available={}", w.timeline().is_some());
+        println!(
+            "timeline available={} seekable={} bounds={}",
+            w.timeline().is_some(),
+            t.seekable,
+            w.timeline().is_some_and(|l| l.seek.is_some())
+        );
         if f == Filter::Spotify {
             assert!(matches!(t.source, None | Some(Kind::Spotify)))
         }

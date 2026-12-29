@@ -153,7 +153,13 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
     click(player, 86, 18);
-    wait(|| visible() && height() == scale(264));
+    wait(|| visible() && height() == scale(308));
+    // The preview changes on drag. Only release issues a seek, in the mock session.
+    let at = |x: i32| (scale(x) as u16 as usize | ((scale(143) as usize) << 16)) as isize;
+    send(fly, WM_LBUTTONDOWN, 1, at(100));
+    send(fly, WM_MOUSEMOVE, 1, at(234));
+    send(fly, WM_LBUTTONUP, 0, at(193));
+    send(fly, WM_KEYDOWN, 37, 0);
     click(fly, 288, 28);
     wait(|| height() == scale(852));
     click(fly, 350, 447);

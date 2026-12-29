@@ -5,6 +5,8 @@ mod drag;
 mod motion;
 use motion::{T_EXPOSURE, VISIBILITY};
 mod native;
+mod scrub;
+use scrub::T_PLAYHEAD;
 mod spotify;
 mod worker;
 
@@ -130,6 +132,7 @@ struct Host {
     rx: Receiver<Update>,
     media: Option<Media>,
     hardware: Option<Hardware>,
+    scrub: Option<scrub::Scrub>,
     controls: audio_control::Controls,
     speed: Option<worker::SpeedJob>,
     tray: Option<Tray>,
@@ -220,6 +223,7 @@ impl Host {
             rx,
             media: None,
             hardware: None,
+            scrub: None,
             controls: Default::default(),
             speed: None,
             tray,
@@ -290,7 +294,7 @@ impl Host {
             }
         }
         if self.ui.cfg.media {
-            if let Some(m) = &self.media {
+            if let Some(m) = &mut self.media {
                 m.filter(self.ui.cfg.filter)
             } else {
                 self.media = Some(Media::start(self.tx.clone(), self.ui.cfg.filter))
@@ -394,6 +398,7 @@ impl Host {
         );
     }
     fn open(&mut self, page: Page) {
+        self.cancel_scrub();
         if self.page == Some(Page::Mixer) {
             self.stop_audio();
         }
@@ -441,6 +446,7 @@ impl Host {
         self.close();
     }
     fn close(&mut self) {
+        self.cancel_scrub();
         unsafe {
             KillTimer(self.control.raw, T_OUTSIDE);
         }
@@ -482,6 +488,7 @@ impl Host {
     fn schedule(&mut self) {
         self.ui.reduced = !self.system_motion;
         self.motion();
+        self.playback_clock();
         // All quota, device age and import timers fire at their next relevant boundary.
         unsafe {
             KillTimer(self.control.raw, T_IMPORT);
@@ -559,14 +566,36 @@ impl Host {
                     changed |= self.ui.devices.observe(samples, now()) || self.ui.probing;
                     self.ui.probing = false;
                 }
-                Update::Progress(value) if self.ui.cfg.media => {
+                Update::Progress(key, revision, value)
+                    if self.media.as_ref().is_some_and(|m| m.binding == key)
+                        && self.ui.track.revision == revision =>
+                {
+                    let before = self.ui.timeline;
                     self.ui.timeline = value;
                     self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
-                    if self.page == Some(Page::Media) {
+                    if self.page == Some(Page::Media) && before != value {
+                        if before.map(|t| (t.total_ms, t.seek))
+                            != value.map(|t| (t.total_ms, t.seek))
+                        {
+                            self.cancel_scrub();
+                            self.place_card(false);
+                        }
+                        self.playback_clock();
                         self.fly.repaint();
                     }
                 }
-                Update::Music(t, value) if self.ui.cfg.media => {
+                Update::Music(key, t, value)
+                    if self.media.as_ref().is_some_and(|m| m.binding == key) =>
+                {
+                    if self.ui.track.revision != t.revision
+                        && matches!(
+                            self.down,
+                            Some(Action::Star | Action::LikeHere | Action::Control(_))
+                        )
+                    {
+                        self.down = None;
+                    }
+                    self.cancel_scrub();
                     self.ui.timeline = value;
                     self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
                     if t.source != self.ui.track.source
@@ -600,7 +629,9 @@ impl Host {
                     }
                 }
                 Update::Message(m) => self.message(m),
-                Update::Shortcut(revision, confirmed) => {
+                Update::Shortcut(key, revision, confirmed)
+                    if self.media.as_ref().is_some_and(|m| m.binding == key) =>
+                {
                     if let Some((id, previous, start)) = self.shortcut.take() {
                         self.ui.saving = false;
                         if !confirmed
@@ -785,6 +816,7 @@ impl Host {
                 self.place_card(false)
             }
             Action::Refresh(i) => self.refresh(Some(i)),
+            Action::Seek(_) => return,
             Action::Control(action) => {
                 if self.mode.demo {
                     if action == barlets::media::Transport::Toggle {
@@ -963,6 +995,9 @@ impl Host {
             }
             if old.media != self.ui.cfg.media || old.filter != self.ui.cfg.filter {
                 self.ui.saved = false;
+                if self.shortcut.take().is_some() {
+                    self.ui.saving = false;
+                }
             }
             if old.ai != self.ui.cfg.ai {
                 self.reload()
@@ -993,6 +1028,10 @@ impl Host {
                 self.repaint();
                 self.schedule();
             }
+            T_PLAYHEAD if self.page == Some(Page::Media) => {
+                self.playback_clock();
+                self.fly.repaint();
+            }
             T_STOP => unsafe { PostQuitMessage(0) },
             T_MESSAGE => {
                 self.ui.status.clear();
@@ -1021,6 +1060,9 @@ impl Host {
         }
     }
     fn keyboard(&mut self, key: u32) {
+        if self.page == Some(Page::Media) && self.seek_keys(key as u16) {
+            return;
+        }
         match key as u16 {
             VK_ESCAPE => self.close(),
             VK_LEFT | VK_RIGHT
@@ -1120,6 +1162,9 @@ impl Host {
                 }
                 _ => {}
             }
+        }
+        if card && self.page == Some(Page::Media) && self.scrub_event(msg, l) {
+            return Some(0);
         }
         if card && self.page == Some(Page::Mixer) && self.slider_event(msg, l) {
             return Some(0);

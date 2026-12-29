@@ -399,9 +399,10 @@ fn connect(client: &str) -> Result<()> {
     println!("Spotify connected. To remove local access, run barlets-spotify disconnect.");
     Ok(())
 }
-fn check_status(res: reqwest::blocking::Response) -> Result<reqwest::blocking::Response> {
-    match res.status().as_u16() {
-        200 => Ok(res),
+fn response_status(status: u16, saving: bool) -> Result<()> {
+    match status {
+        200 => Ok(()),
+        204 if saving => Ok(()),
         204 => Err(Fault::Unmatched),
         401 | 403 => Err(Fault::Connect),
         429 => Err(Fault::Slow),
@@ -430,17 +431,17 @@ fn save() -> Result<()> {
         .bearer_auth(&grant.access)
         .send()
         .map_err(|_| Fault::Remote)?;
-    let payload: Value = serde_json::from_slice(&read_bounded(check_status(current)?)?)
-        .map_err(|_| Fault::Remote)?;
+    response_status(current.status().as_u16(), false)?;
+    let payload: Value =
+        serde_json::from_slice(&read_bounded(current)?).map_err(|_| Fault::Remote)?;
     let uri = save_uri(&payload, &request.title, &request.artist)?;
-    check_status(
-        http.put(LIBRARY)
-            .bearer_auth(&grant.access)
-            .query(&[("uris", uri)])
-            .send()
-            .map_err(|_| Fault::Remote)?,
-    )?;
-    Ok(())
+    let saved = http
+        .put(LIBRARY)
+        .bearer_auth(&grant.access)
+        .query(&[("uris", uri)])
+        .send()
+        .map_err(|_| Fault::Remote)?;
+    response_status(saved.status().as_u16(), true)
 }
 fn disconnect() -> Result<()> {
     match fs::remove_file(path()?) {
@@ -487,6 +488,14 @@ fn main() {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn no_active_track_and_empty_save_response_have_different_meanings() {
+        assert_eq!(response_status(204, false), Err(Fault::Unmatched));
+        assert_eq!(response_status(204, true), Ok(()));
+        assert_eq!(response_status(200, true), Ok(()));
+        assert_eq!(response_status(403, true), Err(Fault::Connect));
+        assert_eq!(response_status(429, false), Err(Fault::Slow));
+    }
     #[test]
     fn callback_needs_correct_state_path_and_single_code() {
         assert_eq!(

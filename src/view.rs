@@ -29,6 +29,7 @@ pub enum Action {
     ShowProvider(usize),
     SelectPriority(Priority),
     Control(Transport),
+    Seek(u64),
     Star,
     Spotify,
     LikeHere,
@@ -94,6 +95,7 @@ pub struct Ui {
     pub track: Track,
     pub timeline: Option<crate::media::Timeline>,
     pub clock_ms: i64,
+    pub preview_time: Option<i64>,
     pub reduced: bool,
     pub devices: DeviceBook,
     pub probing: bool,
@@ -122,6 +124,7 @@ mod cards;
 mod equipment;
 mod limits;
 mod mixer;
+pub mod sample;
 mod settings;
 mod speed;
 mod strip;
@@ -329,17 +332,19 @@ impl Ui {
                 at_ms: 106000,
                 updated_ms: now * 1000,
                 rate_milli: 1000,
+                seek: crate::media::SeekRange::new(0, 200000, 0, 200000),
             }),
             clock_ms: now * 1000,
             track: Track {
                 source: Some(Kind::Spotify),
                 title: "Peach Skies".into(),
                 name: "Spotify",
-                cover: None,
+                cover: Some(sample::cover(0)),
                 artist: "Luna Arcade".into(),
                 playing: true,
                 previous: true,
                 toggle: true,
+                seekable: true,
                 next: true,
                 revision: 1,
             },
@@ -518,7 +523,7 @@ impl Ui {
                 },
             ),
             Some(Page::Limits) => (W, self.limit_height()),
-            Some(Page::Media) => (W, 264),
+            Some(Page::Media) => (W, if self.timeline.is_some() { 308 } else { 264 }),
             Some(Page::Spotify) => (W, if self.connected { 248 } else { 460 }),
             Some(Page::Battery) => (W, 344),
             Some(Page::Settings) => self.settings_size(),
@@ -1317,6 +1322,26 @@ mod tests {
         assert!(!song.matches(&ui.track));
     }
 
+    #[test]
+    fn progress_bar_is_interactive_only_for_seekable_sessions() {
+        let mut ui = Ui::demo(NOW);
+        let action = Action::Seek(ui.track.revision);
+        let seek = |ui: &Ui| {
+            render(ui, Some(Page::Media), 120)
+                .1
+                .0
+                .iter()
+                .any(|e| e.1 == action)
+        };
+        assert!(seek(&ui));
+        ui.track.seekable = false;
+        assert!(!seek(&ui));
+        ui.track.seekable = true;
+        ui.timeline.as_mut().unwrap().seek = None;
+        assert!(!seek(&ui));
+        ui.timeline = None;
+        assert!(!seek(&ui));
+    }
     #[test]
     fn media_bars_change_only_when_playing_and_animation_is_enabled() {
         let mut ui = Ui::demo(NOW);

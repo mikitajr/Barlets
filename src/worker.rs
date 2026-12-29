@@ -27,13 +27,13 @@ pub enum Update {
     Devices([bool; 3], [Sample; 3]),
     Speed(barlets::speed::Event),
     Mixer(usize, u64, barlets::mixer::Snapshot, bool),
-    Music(Track, Option<Timeline>),
-    Progress(Option<Timeline>),
+    Music(MediaBinding, Track, Option<Timeline>),
+    Progress(MediaBinding, u64, Option<Timeline>),
     Message(&'static str),
     Refreshed(bool),
     Favorite(Selection, Option<i32>),
     SpotifyAccount(bool, Option<i32>),
-    Shortcut(u64, bool),
+    Shortcut(MediaBinding, u64, bool),
 }
 #[derive(Clone)]
 pub struct Relay {
@@ -122,19 +122,59 @@ fn save_song(request: &Selection) -> Option<i32> {
     let result = child.wait().ok()?;
     if sent { result.code() } else { None }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaBinding {
+    filter: Filter,
+    epoch: u64,
+}
+impl MediaBinding {
+    fn new(filter: Filter) -> Self {
+        use std::sync::atomic::AtomicU64;
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self {
+            filter,
+            epoch: NEXT.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+    fn select(&mut self, filter: Filter) -> bool {
+        if self.filter == filter {
+            return false;
+        }
+        *self = Self::new(filter);
+        true
+    }
+}
+// Switching filters clears the UI selection. Publish again even when two filters
+// select the same track, and reject events queued by the previous worker.
+fn announce(
+    previous: &mut Option<(MediaBinding, Track)>,
+    binding: MediaBinding,
+    track: &Track,
+) -> bool {
+    if previous
+        .as_ref()
+        .is_some_and(|(key, last)| *key == binding && last == track)
+    {
+        return false;
+    }
+    *previous = Some((binding, track.clone()));
+    true
+}
 enum MediaCommand {
     Position,
     Changed,
-    Filter(Filter),
+    Filter(MediaBinding),
     Control(u64, Transport),
     ConfirmSpotify(u64),
     Stop,
 }
 pub struct Media {
+    pub binding: MediaBinding,
     cmd: Sender<MediaCommand>,
 }
 impl Media {
     pub fn start(out: Relay, initial: Filter) -> Self {
+        let binding = MediaBinding::new(initial);
         let (cmd, rx) = mpsc::channel();
         let signal = cmd.clone();
         let progress = cmd.clone();
@@ -157,14 +197,15 @@ impl Media {
                     let _ = progress.send(MediaCommand::Position);
                 }
             });
-            let mut filter = initial;
+            let mut key = binding;
             let mut previous = None;
             'sessions: loop {
+                let filter = key.filter;
                 let track = watch.refresh(filter).unwrap_or_default();
-                if previous.as_ref() != Some(&track) {
-                    previous = Some(track.clone());
+                let revision = track.revision;
+                if announce(&mut previous, key, &track) {
                     watch.watch_position(position.clone());
-                    if !out.post(Update::Music(track, watch.timeline())) {
+                    if !out.post(Update::Music(key, track, watch.timeline())) {
                         break;
                     }
                 }
@@ -172,7 +213,7 @@ impl Media {
                     match rx.recv() {
                         Ok(MediaCommand::Position) => {
                             moving.store(false, Ordering::Relaxed);
-                            if !out.post(Update::Progress(watch.timeline())) {
+                            if !out.post(Update::Progress(key, revision, watch.timeline())) {
                                 break 'sessions;
                             }
                         }
@@ -186,19 +227,21 @@ impl Media {
                         let matches = watch
                             .refresh(filter)
                             .is_ok_and(|t| t.revision == revision && t.can_select());
-                        out.post(Update::Shortcut(revision, matches));
+                        out.post(Update::Shortcut(key, revision, matches));
                     }
                     Ok(MediaCommand::Control(revision, action)) => {
                         if !watch.control(filter, revision, action).unwrap_or(false) {
                             out.post(Update::Message("Источник сменился или команда недоступна"));
+                        } else if matches!(action, Transport::Seek(_, _)) {
+                            out.post(Update::Progress(key, revision, watch.timeline()));
                         }
                     }
-                    Ok(MediaCommand::Filter(next)) => filter = next,
+                    Ok(MediaCommand::Filter(next)) => key = next,
                     Ok(MediaCommand::Stop) | Err(_) => break,
                 }
             }
         });
-        Self { cmd }
+        Self { cmd, binding }
     }
     pub fn check_spotify(&self, revision: u64) -> bool {
         self.cmd
@@ -208,8 +251,10 @@ impl Media {
     pub fn control(&self, id: u64, a: Transport) {
         let _ = self.cmd.send(MediaCommand::Control(id, a));
     }
-    pub fn filter(&self, f: Filter) {
-        let _ = self.cmd.send(MediaCommand::Filter(f));
+    pub fn filter(&mut self, f: Filter) {
+        if self.binding.select(f) {
+            let _ = self.cmd.send(MediaCommand::Filter(self.binding));
+        }
     }
 }
 impl Drop for Media {
@@ -429,6 +474,29 @@ impl Drop for SpeedJob {
 mod tests {
     use super::*;
     use barlets::devices::LastReading;
+    #[test]
+    fn changing_filter_republishes_unmodified_tracks_and_invalidates_old_replies() {
+        let mut last = None;
+        let mut active = MediaBinding::new(Filter::All);
+        let mut other = active;
+        let song = Track {
+            revision: 7,
+            title: "Track".into(),
+            ..Default::default()
+        };
+        assert!(announce(&mut last, active, &song));
+        assert!(!announce(&mut last, active, &song));
+        assert!(active.select(Filter::Spotify));
+        assert_ne!(other, active);
+        assert!(announce(&mut last, active, &song));
+        assert!(!active.select(Filter::Spotify));
+        assert!(!announce(&mut last, active, &song));
+        assert!(active.select(Filter::All));
+        assert_ne!(active, other);
+        assert!(announce(&mut last, active, &song));
+        other = MediaBinding::new(Filter::All);
+        assert_ne!(active, other);
+    }
     #[test]
     fn missing_keyboard_has_backoff_and_does_not_suspend_other_devices() {
         assert_eq!(poll_mask([true; 3], Some(120)), [true, false, true]);
