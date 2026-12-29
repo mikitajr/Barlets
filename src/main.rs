@@ -2,6 +2,8 @@
 //! UI thread, window events, visibility and scheduling.
 mod audio_control;
 mod drag;
+mod motion;
+use motion::{T_EXPOSURE, VISIBILITY};
 mod native;
 mod spotify;
 mod worker;
@@ -68,7 +70,7 @@ impl Mode {
             || smoke
             || matches!(
                 scenario,
-                "animation" | "limits" | "settings" | "media" | "static"
+                "animation" | "limits" | "settings" | "media" | "static" | "ambient"
             );
         let initial = if flag("--settings") || scenario == "settings" {
             Some(Page::Settings)
@@ -138,7 +140,10 @@ struct Host {
     popup_epoch: usize,
     pointer_was_down: bool,
     down: Option<Action>,
-    animating: bool,
+    period: u32,
+    exposure: Option<motion::Exposure>,
+    ticks: u32,
+    highlights: u64,
     system_motion: bool,
 
     frames: u64,
@@ -182,8 +187,12 @@ impl Host {
             if s == "idle" {
                 ui.cfg.filter = Filter::Spotify;
                 ui.cfg.motion = false;
+                ui.cfg.eco = true;
             }
             if s == "static" {
+                ui.cfg.eco = true;
+            }
+            if matches!(s, "static" | "ambient" | "settings") {
                 ui.track.playing = false;
             }
         }
@@ -221,7 +230,10 @@ impl Host {
             popup_epoch: 0,
             pointer_was_down: false,
             down: None,
-            animating: false,
+            period: 0,
+            exposure: None,
+            ticks: 0,
+            highlights: 0,
             system_motion: native::system_motion(),
 
             frames: 0,
@@ -328,6 +340,7 @@ impl Host {
         if self.page.is_some() {
             self.place_card(false)
         }
+        self.exposure_changed();
         self.schedule();
     }
     fn place_card(&mut self, activate: bool) {
@@ -468,23 +481,9 @@ impl Host {
     }
     fn schedule(&mut self) {
         self.ui.reduced = !self.system_motion;
-        let visible = self.widget(Widget::Player).visible();
-        let active = animate(
-            self.ui.track.playing,
-            self.ui.cfg.motion && !self.ui.cfg.eco && self.system_motion && self.ui.cfg.media,
-            visible,
-        );
-        // Only a visible, playing session may have a periodic frame timer. Time-sensitive
-        // values instead schedule the next visible boundary or expiration once.
+        self.motion();
+        // All quota, device age and import timers fire at their next relevant boundary.
         unsafe {
-            if active != self.animating {
-                if active {
-                    self.animating = SetTimer(self.control.raw, T_FRAME, 32, None) != 0
-                } else {
-                    KillTimer(self.control.raw, T_FRAME);
-                    self.animating = false;
-                }
-            }
             KillTimer(self.control.raw, T_IMPORT);
             if !self.mode.isolated()
                 && let Some(delay) = self
@@ -981,14 +980,8 @@ impl Host {
             }
         }
         match id {
-            T_FRAME if self.animating => {
-                self.frames += 1;
-                self.ui.frame = self.ui.frame.wrapping_add(1);
-                if !self.mode.demo {
-                    self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
-                }
-                self.slots[Widget::Player as usize].animate(&self.ui);
-            }
+            T_FRAME => self.next_frame(),
+            T_EXPOSURE => self.exposure_changed(),
             T_IMPORT => {
                 self.refresh(None);
                 self.schedule();
@@ -1152,6 +1145,9 @@ impl Host {
                     },
                     now(),
                 );
+                if matches!(part, Some(Widget::Battery | Widget::Limits)) {
+                    self.motion();
+                }
             }
             WM_ERASEBKGND => return Some(1),
             WM_MOUSEACTIVATE if !card => return Some(MA_NOACTIVATE as isize),
@@ -1243,7 +1239,16 @@ impl Host {
                     SetTimer(self.control.raw, T_POSITION, 150, None);
                 }
             }
+            VISIBILITY | WM_WTSSESSION_CHANGE => {
+                // Allow shell state to settle after a task switch.
+                if self.exposure.is_some() {
+                    unsafe {
+                        SetTimer(self.control.raw, T_EXPOSURE, 140, None);
+                    }
+                }
+            }
             WM_TIMECHANGE | WM_POWERBROADCAST | WM_DEVICECHANGE => {
+                self.exposure_changed();
                 if (msg == WM_DEVICECHANGE
                     || msg == WM_POWERBROADCAST && w == PBT_APMRESUMEAUTOMATIC as usize)
                     && let Some(m) = &self.hardware
@@ -1396,8 +1401,9 @@ fn main() {
         if let Some(mut host) = HOST.with(|cell| cell.borrow_mut().take()) {
             if host.mode.sample.is_some() {
                 eprintln!(
-                    "frames={} strip_paints={} card_paints={} hid_attempts={} session={} playing={} quotas={} player_visible={} metrics_visible={} battery_visible={} tray={}",
+                    "frames={} highlights={} strip_paints={} card_paints={} hid_attempts={} session={} playing={} quotas={} player_visible={} metrics_visible={} battery_visible={} tray={}",
                     host.frames,
+                    host.highlights,
                     host.strip_paints,
                     host.card_paints,
                     host.readings,
@@ -1410,6 +1416,7 @@ fn main() {
                     host.tray.is_some()
                 );
             }
+            host.exposure = None;
             host.tray = None;
             host.media = None;
             host.hardware = None;

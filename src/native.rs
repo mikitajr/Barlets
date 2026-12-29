@@ -6,6 +6,7 @@ use barlets::{
     view::{Action, Hits, Page, Ui},
 };
 use std::{
+    cell::Cell,
     mem::size_of,
     ptr::{null, null_mut},
 };
@@ -22,6 +23,7 @@ pub struct Window {
     pub hits: Hits,
     pub focus: Option<Action>,
     canvas: Option<Surface>,
+    queued: Cell<bool>,
     embedded: bool,
     class: String,
 }
@@ -77,6 +79,7 @@ impl Window {
             hits: Default::default(),
             focus: None,
             canvas: None,
+            queued: Cell::new(false),
             embedded: false,
             class: class.into(),
         })
@@ -99,6 +102,7 @@ impl Window {
             hits: Default::default(),
             focus: None,
             canvas: None,
+            queued: Cell::new(false),
             embedded: true,
             class,
         }
@@ -181,6 +185,7 @@ impl Window {
             }
         }
         self.raw = null_mut();
+        self.queued.set(false);
         self.canvas = None;
         self.hits.0.clear();
     }
@@ -220,11 +225,28 @@ impl Window {
         self.focus = None;
     }
     pub fn repaint(&self) {
-        if self.visible() {
-            unsafe {
-                PostMessageW(self.raw, RENDER, 0, 0);
-            }
+        if !self.queued.get() && self.visible() {
+            self.queued
+                .set(unsafe { PostMessageW(self.raw, RENDER, 0, 0) != 0 });
         }
+    }
+    pub fn has_sheen(&self) -> bool {
+        self.canvas.as_ref().is_some_and(Surface::has_sheen) && self.visible()
+    }
+    pub fn shimmer(&mut self, frame: u32) -> bool {
+        if self.queued.get() || !self.has_sheen() {
+            return false;
+        }
+        if let Some(s) = self.canvas.as_mut()
+            && s.shimmer(frame)
+        {
+            // The UI thread owns both handles. No full repaint for a successful update.
+            if unsafe { s.present(self.raw) } {
+                return true;
+            }
+            self.repaint();
+        }
+        false
     }
     pub fn animate(&mut self, ui: &Ui) {
         if !self.visible() {
@@ -240,6 +262,7 @@ impl Window {
         self.repaint();
     }
     pub fn paint(&mut self, ui: &Ui, page: Option<Page>, now: i64) {
+        self.queued.set(false);
         if !self.visible() {
             return;
         }
@@ -426,6 +449,37 @@ pub fn flyout_position(target: RECT, size: (i32, i32)) -> (POINT, u32) {
     };
     let y = y.clamp(area.top + gap, (area.bottom - h - gap).max(area.top + gap));
     (POINT { x, y }, dpi)
+}
+/// Called on shell events, never on a frame tick. No window text is inspected.
+pub fn taskbar_exposed() -> bool {
+    unsafe {
+        let bar = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
+        let mut r = RECT::default();
+        if bar.is_null() || IsWindowVisible(bar) == 0 || GetWindowRect(bar, &mut r) == 0 {
+            return false;
+        }
+        let (screen, _) = monitor(POINT {
+            x: (r.left + r.right) / 2,
+            y: (r.top + r.bottom) / 2,
+        });
+        if !barlets::model::on_screen(
+            r.top,
+            r.bottom,
+            screen.rcMonitor.top,
+            screen.rcMonitor.bottom,
+        ) {
+            return false;
+        }
+        let mut state = 0;
+        SHQueryUserNotificationState(&mut state) < 0
+            || !matches!(
+                state,
+                QUNS_BUSY
+                    | QUNS_RUNNING_D3D_FULL_SCREEN
+                    | QUNS_NOT_PRESENT
+                    | QUNS_PRESENTATION_MODE
+            )
+    }
 }
 pub fn system_motion() -> bool {
     let mut enabled = 1i32;

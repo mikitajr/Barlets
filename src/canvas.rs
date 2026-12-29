@@ -2,6 +2,7 @@ pub type Color = u32;
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct R(pub i32, pub i32, pub i32, pub i32);
 use crate::storage::wide;
+mod ambient;
 mod effect;
 mod symbols;
 mod typeface;
@@ -73,6 +74,7 @@ pub struct Surface {
     mask: Option<Box<Surface>>,
     text_engine: typeface::Fonts,
     effect: Option<effect::Layer>,
+    sheen: ambient::Sheen,
 }
 impl Surface {
     pub fn new(w: i32, h: i32, dpi: u32) -> Option<Self> {
@@ -128,6 +130,7 @@ impl Surface {
                 mask: None,
                 text_engine: typeface::Fonts::new(),
                 effect: None,
+                sheen: Default::default(),
             })
         }
     }
@@ -203,6 +206,7 @@ impl Surface {
     }
     pub fn clear(&mut self, c: Color) {
         self.effect = None;
+        self.reset_sheen();
         self.labels.clear();
         self.buf().fill(c)
     }

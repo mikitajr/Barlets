@@ -105,6 +105,7 @@ pub struct Ui {
     pub scroll: i32,
     pub moving: Option<Widget>,
     pub frame: u32,
+    pub ambient_frame: u32,
     pub status: String,
     pub refreshing: bool,
     pub has_spotify: bool,
@@ -116,6 +117,7 @@ pub struct Ui {
     pub saving: bool,
     pub demo: bool,
 }
+mod ambient;
 mod cards;
 mod equipment;
 mod limits;
@@ -608,6 +610,9 @@ impl Ui {
         p.s.finish();
         if page == Some(Page::Strip(Widget::Player)) {
             self.player_effect(p.s, t);
+        }
+        if let Some(Page::Strip(part @ (Widget::Battery | Widget::Limits))) = page {
+            self.decorate(p.s, part, t, now);
         }
         p.hits
     }
@@ -1197,6 +1202,57 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn gentle_effects_reuse_the_mask_and_stop_in_energy_saving_mode() {
+        let mut ui = Ui::demo(NOW);
+        for dpi in [96, 120, 144, 192] {
+            for &(style, _) in &equipment::STYLES {
+                ui.cfg.style = style;
+                for part in [Widget::Battery, Widget::Limits] {
+                    let page = Some(Page::Strip(part));
+                    ui.ambient_frame = 0;
+                    let (mut original, _) = render(&ui, page, dpi);
+                    assert!(original.has_sheen(), "{style:?} {dpi} {part:?}");
+                    let before = original.pixels().to_vec();
+                    ui.ambient_frame = 23;
+                    assert!(original.shimmer(ui.ambient_frame));
+                    assert_ne!(before, original.pixels(), "{style:?} {dpi}");
+                    assert!(
+                        before
+                            .iter()
+                            .zip(original.pixels())
+                            .all(|(&a, &b)| a >> 24 == b >> 24)
+                    );
+                    let (full, _) = render(&ui, page, dpi);
+                    assert!(
+                        full.pixels() == original.pixels(),
+                        "mismatch {part:?} {style:?} {dpi}"
+                    );
+                    assert!(!original.shimmer(ui.ambient_frame));
+                    assert!(original.shimmer(0));
+                    assert!(original.pixels() == before);
+                }
+            }
+        }
+        let page = Some(Page::Strip(Widget::Battery));
+        ui.cfg.eco = true;
+        assert!(!render(&ui, page, 96).0.has_sheen());
+        ui.cfg.eco = false;
+        ui.reduced = true;
+        assert!(!render(&ui, page, 96).0.has_sheen());
+        ui.reduced = false;
+        ui.devices.0[0].sample = Sample::status(Connection::NoLink);
+        ui.devices.0[2].sample = Sample::status(Connection::NoLink);
+        assert!(!render(&ui, page, 96).0.has_sheen());
+        for s in &mut ui.data {
+            s.captured -= 7200;
+        }
+        assert!(
+            !render(&ui, Some(Page::Strip(Widget::Limits)), 96)
+                .0
+                .has_sheen()
+        );
     }
     #[test]
     fn animation_matches_complete_redraw_at_fractional_and_high_dpi() {

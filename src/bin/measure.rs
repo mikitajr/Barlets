@@ -6,7 +6,7 @@ use std::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
     },
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -136,8 +136,8 @@ fn stats(mut values: Vec<usize>) -> [f64; 4] {
     .map(|v| v / 1048576.0)
 }
 
-fn measure(child: &Child, mut comparison: Option<Series>, seconds: u64) -> Result<()> {
-    let mut probe = Series::new("barlets", child.id())?;
+fn measure(pid: u32, mut comparison: Option<Series>, seconds: u64) -> Result<()> {
+    let mut probe = Series::new("barlets", pid)?;
     let cores = unsafe { GetActiveProcessorCount(u16::MAX) };
     if cores == 0 {
         return Err(io::Error::last_os_error().into());
@@ -159,8 +159,22 @@ fn measure(child: &Child, mut comparison: Option<Series>, seconds: u64) -> Resul
     Ok(())
 }
 
+fn scenario(mode: &str) -> bool {
+    matches!(
+        mode,
+        "idle"
+            | "live"
+            | "animation"
+            | "limits"
+            | "static"
+            | "media"
+            | "settings"
+            | "ambient"
+            | "mixer"
+    )
+}
 fn main() -> Result<()> {
-    const HELP: &str = "Usage: measure idle|live|animation|static|limits|media|settings SECONDS [REFERENCE_PID]\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
+    const HELP: &str = "Usage: measure idle|live|ambient|animation|static|limits|media|settings|mixer SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
     let mut args = env::args().skip(1).peekable();
     if matches!(
         args.peek().map(String::as_str),
@@ -170,16 +184,20 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mode = args.next().ok_or(HELP)?;
-    if !matches!(
-        mode.as_str(),
-        "idle" | "live" | "animation" | "limits" | "static" | "media" | "settings"
-    ) {
+    if !scenario(&mode) && mode != "attached" {
         return Err(HELP.into());
     }
     eprintln!("scenario={mode}");
     let secs: u64 = args.next().ok_or(HELP)?.parse()?;
     if !(5..=1800).contains(&secs) || secs % 5 != 0 {
         return Err("Expected 5..1800 seconds, multiple of 5".into());
+    }
+    if mode == "attached" {
+        let pid = args.next().ok_or(HELP)?.parse()?;
+        if args.next().is_some() {
+            return Err(HELP.into());
+        }
+        return measure(pid, None, secs);
     }
     let reference = args
         .next()
@@ -196,7 +214,7 @@ fn main() -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let result = measure(&child, reference, secs);
+    let result = measure(child.id(), reference, secs);
     // Always reap the probe we launched. Never signal the user's reference process.
     if result.is_err() {
         let _ = child.kill();
@@ -225,6 +243,22 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn measured_scenarios_are_explicit() {
+        for name in [
+            "idle",
+            "ambient",
+            "settings",
+            "mixer",
+            "animation",
+            "live",
+            "static",
+        ] {
+            assert!(scenario(name));
+        }
+        assert!(!scenario("test"));
+        assert!(!scenario("speed"));
+    }
     #[test]
     fn quantiles_are_in_mib() {
         let mb = 1048576;

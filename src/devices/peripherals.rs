@@ -59,6 +59,19 @@ fn one(list: &[Collection], id: Id, page: u16, usage: u16) -> Option<&Collection
     let current = iter.next()?;
     iter.next().is_none().then_some(current)
 }
+fn can_query(input: u16) -> bool {
+    matches!(input, 32 | 64)
+}
+fn choose_keyboard(cable: Sample, radio: Sample) -> Sample {
+    if cable.connection == Connection::Usb {
+        Sample {
+            battery: cable.battery.or(radio.battery),
+            ..cable
+        }
+    } else {
+        radio
+    }
+}
 pub fn poll_devices(enabled: [bool; 3]) -> [Sample; 3] {
     if !enabled.iter().any(|&v| v) {
         return [Sample::default(); 3];
@@ -89,9 +102,8 @@ pub fn poll_devices(enabled: [bool; 3]) -> [Sample; 3] {
         if samples[1].battery.is_none()
             && let Some(c) = radio
             && let Ok(value) = keyboard(c)
-            && (value.battery.is_some() || samples[1].connection != Connection::Usb)
         {
-            samples[1] = value;
+            samples[1] = choose_keyboard(samples[1], value);
         }
     }
     if enabled[2]
@@ -139,6 +151,11 @@ fn keyboard(c: &Collection) -> io::Result<Sample> {
         Connection::Wireless
     };
     let missing = Sample::status(if wire { link } else { Connection::NoLink });
+    // The short wired collection cannot return the ten required bytes. Skip
+    // both the request and its timeout, retaining USB status for the device list.
+    if !can_query(caps.InputReportByteLength) {
+        return Ok(missing);
+    }
     // Evision request 1A only. No configuration session, key map or lighting changes.
     let seq = SEQUENCE
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -277,4 +294,29 @@ fn headset(c: &Collection) -> io::Result<Sample> {
         .as_ref()
         .and_then(|b| parse_headset(b))
         .unwrap_or_else(|| Sample::status(Connection::Unavailable)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn short_wired_layout_is_status_only_and_radio_cannot_add_a_duplicate() {
+        assert!(!can_query(8));
+        assert!(can_query(32));
+        assert!(can_query(64));
+        let cable = Sample::status(Connection::Usb);
+        let disconnected = Sample::status(Connection::NoLink);
+        let radio = Sample::reading(
+            Battery {
+                percent: 44,
+                charging: false,
+            },
+            Connection::Wireless,
+        );
+        assert_eq!(choose_keyboard(cable, disconnected), cable);
+        let linked = choose_keyboard(cable, radio);
+        assert_eq!(linked.connection, Connection::Usb);
+        assert_eq!(linked.battery, radio.battery);
+        assert_eq!(choose_keyboard(Sample::default(), radio), radio);
+    }
 }

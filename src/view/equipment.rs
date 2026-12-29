@@ -58,7 +58,7 @@ fn state_label(d: DeviceState, now: i64) -> String {
         status.into()
     }
 }
-fn unit(style: BatteryStyle, density: Density) -> i32 {
+pub(super) fn unit(style: BatteryStyle, density: Density) -> i32 {
     match style {
         BatteryStyle::Under | BatteryStyle::Cells => [42, 34, 28][density as usize],
         BatteryStyle::Ring => [80, 64, 32][density as usize],

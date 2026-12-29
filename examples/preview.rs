@@ -3,7 +3,7 @@
 use barlets::{
     canvas::{R, Surface, blend},
     layout::Widget,
-    model::Effect,
+    model::{BatteryStyle, Effect},
     view::{Page, Ui},
 };
 use std::{
@@ -96,6 +96,16 @@ fn encode(label: &str, mut frame: impl FnMut(usize) -> Vec<u32>) {
     assert!(video.wait().unwrap().success());
 }
 fn main() {
+    match std::env::args().nth(1).as_deref() {
+        Some("battery") => battery(),
+        Some("player") => player(),
+        _ => {
+            player();
+            battery();
+        }
+    }
+}
+fn header(subtitle: &str) -> Surface {
     let mut board = Surface::new(640, 380, 192).unwrap();
     board.clear(0xff17181b);
     for (i, (size, col)) in [(13, 0xc6a0ff), (24, 0x80caf8), (18, 0x57dfb4)]
@@ -105,13 +115,11 @@ fn main() {
         board.fill(R(25 + i as i32 * 8, 34 - size / 2, 6, size), 3, col);
     }
     board.left(R(60, 12, 215, 42), "Barlets", 22, 650, 0xfafafa);
-    board.right(
-        R(320, 12, 294, 42),
-        "Плеер  /  Горизонтальные эффекты",
-        14,
-        500,
-        0xb7bdca,
-    );
+    board.right(R(320, 12, 294, 42), subtitle, 14, 500, 0xb7bdca);
+    board
+}
+fn player() {
+    let mut board = header("Плеер  /  Горизонтальные эффекты");
     let mut rows = Vec::new();
     for (i, (title, mode, song, artist)) in [
         ("Линия", Effect::Line, "After the Rain", "Luna Arcade"),
@@ -154,5 +162,61 @@ fn main() {
             paste(&mut pixels, s, 350, *y * 2 + 86 - s.size().1 / 2);
         }
         pixels
+    });
+}
+
+fn render(ui: &Ui, page: Page, dpi: u32) -> Surface {
+    let size = ui.size(Some(page));
+    let mut tile = Surface::new(size.0, size.1, dpi).unwrap();
+    ui.draw(&mut tile, Some(page), NOW, None);
+    tile
+}
+fn battery() {
+    let variants = [
+        (BatteryStyle::Under, "Линия"),
+        (BatteryStyle::Cells, "Деления"),
+        (BatteryStyle::Number, "Число"),
+        (BatteryStyle::Bar, "Шкала"),
+        (BatteryStyle::Ring, "Кольцо"),
+    ];
+    let mut board = header("Заряд  /  Пять вариантов");
+    let mut tiles = Vec::new();
+    for (i, &(style, title)) in variants.iter().enumerate() {
+        let y = 66 + 58 * i as i32;
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.style = style;
+        board.fill(R(20, y, 284, 50), 11, 0x24262b);
+        board.left(R(36, y + 8, 78, 34), title, 14, 500, 0xd1d4de);
+        let strip = render(&ui, Page::Strip(Widget::Battery), 215);
+        let card = render(&ui, Page::Battery, 160);
+        tiles.push((strip, card));
+    }
+    board.center(
+        R(15, 349, 610, 26),
+        "Демонстрационные данные   ·   USB видны только в списке устройств",
+        12,
+        500,
+        0x9ea5b6,
+    );
+    board.finish();
+    let mut marker = Surface::new(4, 22, 192).unwrap();
+    marker.fill(R(0, 0, 4, 22), 2, 0x80caf8);
+    encode("barlets-battery", move |tick| {
+        let mut frame = board.pixels().to_vec();
+        let selected = tick / 48;
+        for (i, (s, panel)) in tiles.iter_mut().enumerate() {
+            s.shimmer((tick / 2) as u32);
+            paste(
+                &mut frame,
+                s,
+                410 - s.size().0 / 2,
+                182 + i * 116 - s.size().1 / 2,
+            );
+            if i == selected {
+                paste(&mut frame, panel, 646, 120);
+                paste(&mut frame, &marker, 40, 160 + i * 116);
+            }
+        }
+        frame
     });
 }

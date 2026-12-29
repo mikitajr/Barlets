@@ -81,6 +81,20 @@ pub fn choose(filter: Filter, sessions: &[Candidate]) -> Option<usize> {
         .min_by_key(|(_, s)| (!s.playing, !s.current))
         .map(|(i, _)| i)
 }
+pub fn frame_period(exposed: bool, music: bool, sheen: bool) -> u32 {
+    match (exposed, music, sheen) {
+        (true, true, _) => 32,
+        (true, false, true) => 64,
+        _ => 0,
+    }
+}
+/// An auto-hidden taskbar can remain visible to Win32 with only two pixels on screen.
+pub fn on_screen(top: i32, bottom: i32, screen_top: i32, screen_bottom: i32) -> bool {
+    let shown = bottom
+        .min(screen_bottom)
+        .saturating_sub(top.max(screen_top));
+    shown > 0 && shown >= (bottom.saturating_sub(top) / 2).max(1)
+}
 pub fn animate(playing: bool, motion: bool, visible: bool) -> bool {
     playing && motion && visible
 }
@@ -161,6 +175,22 @@ mod tests {
             choose(Filter::All, &[b, Candidate { current: true, ..b }]),
             Some(1)
         );
+    }
+    #[test]
+    fn one_timer_follows_the_fastest_visible_effect_and_stops_when_obscured() {
+        for music in [false, true] {
+            for sheen in [false, true] {
+                assert_eq!(frame_period(false, music, sheen), 0);
+            }
+        }
+        assert_eq!(frame_period(true, false, false), 0);
+        assert_eq!(frame_period(true, false, true), 64);
+        assert_eq!(frame_period(true, true, true), 32);
+        assert_eq!(frame_period(true, true, false), 32);
+        assert!(on_screen(1032, 1080, 0, 1080));
+        assert!(!on_screen(1078, 1126, 0, 1080));
+        assert!(on_screen(-1080, -1032, -1080, 0));
+        assert!(!on_screen(-110, -62, -58, 1022));
     }
     #[test]
     fn animation_cannot_run_hidden_paused_or_disabled() {
