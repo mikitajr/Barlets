@@ -30,6 +30,15 @@ fn extract(index: usize, data: &[u8], output: &mut impl std::io::Write) -> Resul
     Ok(())
 }
 
+/// Exercise the final setup executable without opening a window, creating an
+/// installation tree, or writing to the shell. Only checks internal consistency.
+pub fn verify_payload() -> Result<()> {
+    for (index, bytes) in payload()?.parts.iter().enumerate() {
+        extract(index, bytes, &mut std::io::sink())?;
+    }
+    Ok(())
+}
+
 pub fn payload() -> Result<&'static Bundle<'static>> {
     static DATA: OnceLock<Bundle<'static>> = OnceLock::new();
     if env!("CARGO_PKG_VERSION") != Version::current().to_string() {

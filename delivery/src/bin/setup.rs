@@ -15,6 +15,7 @@ fn run(args: &[String]) -> Result<()> {
     let b = payload()?;
     match args {
         [] => wizard::show(Job::Install(b)),
+        [cmd] if cmd == "--verify-payload" => barlets_delivery::embedded::verify_payload(),
         [cmd, raw] if matches!(cmd.as_str(), "--update" | "--update-idle") => {
             let current = Version::parse(raw).ok_or(Error::Invalid)?;
             let mut sys = Windows::updater(cmd == "--update-idle");

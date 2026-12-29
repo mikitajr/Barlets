@@ -5,6 +5,9 @@ param([switch]$SignManifest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'build-paths.ps1')
+$PathMap = Get-BarletsPathMap $Root
+$PreviousFlags = $env:CARGO_ENCODED_RUSTFLAGS
 $Stage = Join-Path $Root 'delivery/target/payload'
 $Destination = if ($SignManifest) { Join-Path $Root 'dist' } else { Join-Path $Root 'dist/local' }
 $Portable = Join-Path $Destination 'Barlets-portable-x64.zip'
@@ -37,6 +40,7 @@ function Assert-BarletsRuntime([string]$Path) {
 
 function Assert-BarletsVersion([string]$Path, [string]$ExpectedName, [string]$ExpectedVersion) {
     Assert-BarletsRuntime $Path
+    Assert-BarletsBuildPaths $Path $PathMap
     $metadata = (Get-Item -LiteralPath $Path).VersionInfo
     if ($metadata.ProductName -cne 'Barlets' -or
         $metadata.OriginalFilename -cne $ExpectedName -or
@@ -111,6 +115,7 @@ try {
         throw 'Use an x64 MSVC Rust toolchain on x64 Windows.'
     }
     if ($env:CARGO_TARGET_DIR -or $env:CARGO_BUILD_TARGET) { throw 'Use the standard Cargo target folders for this packaging command.' }
+    $env:CARGO_ENCODED_RUSTFLAGS = Get-BarletsBuildFlags $PathMap
     $Dumpbin = Find-BarletsDumpbin
     if (!$Dumpbin) { Write-Warning 'dumpbin.exe unavailable. Check Windows DLL dependencies before distribution.' }
     $toolchain = & rustc -vV
@@ -158,12 +163,23 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Local manifest signing failed.' }
         & $publisher verify
         if ($LASTEXITCODE -ne 0) { throw 'Local manifest verification failed.' }
+        Invoke-BarletsCargo @('test','--manifest-path','delivery/Cargo.toml','--release','--locked','--lib',
+            'signed_package_runs_with_the_update_file_lock','--','--ignored','--nocapture')
+    } else {
+        $test = Start-Process -FilePath $Installer -WindowStyle Hidden -ArgumentList '--verify-payload' -Wait -PassThru
+        if ($test.ExitCode -ne 0) { throw 'Installer payload check failed.' }
     }
-    foreach ($artifact in @($Installer,$Portable)) {
+    $artifacts = @($Installer, $Portable)
+    if ($SignManifest) { $artifacts += Join-Path $Destination 'barlets-stable.json' }
+    $checksums = foreach ($artifact in $artifacts) {
         $size = (Get-Item -LiteralPath $artifact).Length
         $digest = (Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash
-        Write-Output "$(Split-Path -Leaf $artifact)  $size bytes  SHA256 $digest"
+        Write-Host "$(Split-Path -Leaf $artifact)  $size bytes  SHA256 $digest"
+        "$($digest.ToLowerInvariant())  $(Split-Path -Leaf $artifact)"
     }
+    $sums = Join-Path $Destination 'SHA256SUMS.txt'
+    [IO.File]::WriteAllText($sums, ($checksums -join "`n") + "`n", [Text.Encoding]::ASCII)
 } finally {
+    $env:CARGO_ENCODED_RUSTFLAGS = $PreviousFlags
     Pop-Location
 }

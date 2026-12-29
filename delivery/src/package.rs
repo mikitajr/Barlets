@@ -187,6 +187,50 @@ mod tests {
     use super::*;
     use std::io::Write;
     const SOURCE: &[u8] = b"simulated download";
+    // The local packaging command runs this explicitly after signing. Keep
+    // the offline bundle tests usable in a clean clone without a private key.
+    #[cfg(not(feature = "bundle"))]
+    #[test]
+    #[ignore = "Requires the signed local dist pair. Starts the authenticated setup in verify-only mode."]
+    fn signed_package_runs_with_the_update_file_lock() {
+        use std::{io::Read, path::Path};
+        let dist = Path::new(env!("CARGO_MANIFEST_DIR")).join("../dist");
+        let mut document = Vec::new();
+        File::open(dist.join(manifest::MANIFEST_NAME))
+            .unwrap()
+            .take(manifest::MAX_MANIFEST as u64 + 1)
+            .read_to_end(&mut document)
+            .unwrap();
+        let item = manifest::verify(
+            &document,
+            &manifest::pinned().unwrap(),
+            manifest::now(),
+            Version::current(),
+        )
+        .unwrap();
+        assert_eq!(item.version, Version::current());
+        let mut files = Cache::new().unwrap();
+        let path = files.path.clone();
+        let file = File::open(dist.join(manifest::INSTALLER_NAME)).unwrap();
+        files
+            .write(|out| {
+                std::io::copy(&mut file.take(item.size as u64 + 1), out)
+                    .and_then(|_| out.sync_all())
+                    .map_err(|_| Check::Failed)
+            })
+            .unwrap();
+        let guard = files.verified(&item).unwrap();
+        let mut child = files.command().arg("--verify-payload").spawn().unwrap();
+        drop(guard);
+        let status = child.wait().unwrap();
+        drop(files);
+        assert!(status.success(), "setup self-check failed: {status}");
+        assert!(!path.exists() && !path.parent().unwrap().exists());
+        println!(
+            "verified signed installer bytes={} version={}",
+            item.size, item.version
+        );
+    }
     #[test]
     fn exact_installer_is_required_and_locked_until_launch() {
         let mut files = Cache::new().unwrap();
