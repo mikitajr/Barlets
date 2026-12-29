@@ -197,7 +197,7 @@ fn latency_stats_ms(samples: &[u64; LATENCY_SAMPLES]) -> Result<(f64, f64, f64),
     let adj_sum: f64 = samples.windows(2).map(|w| w[0].abs_diff(w[1]) as f64).sum();
     let latency_ms = median_us / 1000.0;
     let jitter_ms = adj_sum / ((LATENCY_SAMPLES - 1) as f64 * 1000.0);
-    // Conservative half-RTT baseline anchored to the minimum measured RTT.
+    // Use the shortest warm round trip to reduce the effect of queueing.
     let baseline_us = sorted[0] as f64;
     if !(latency_ms.is_finite() && latency_ms > 0.0 && jitter_ms.is_finite() && jitter_ms >= 0.0) {
         return Err(Failure::Invalid);
@@ -207,7 +207,6 @@ fn latency_stats_ms(samples: &[u64; LATENCY_SAMPLES]) -> Result<(f64, f64, f64),
 
 fn sample_mbps(sample: Sample, baseline_us: f64) -> Result<f64, Failure> {
     let raw_us = sample.elapsed_us as f64;
-    // Subtract baseline only when duration exceeds 2x baseline so net time never collapses.
     // The transfers reuse the warm HTTPS connection. Subtract at most one
     // minimum measured RTT. A noisy clock can never make a transfer instantaneous.
     let eff_us = (raw_us - baseline_us).max(raw_us * 0.1);
@@ -234,7 +233,7 @@ fn robust_high_mbps(samples: &[(u32, f64)]) -> Result<f64, Failure> {
         return Err(Failure::Invalid);
     }
     speeds.sort_by(f64::total_cmp);
-    // Nearest-rank 75th percentile over larger transfers ignores peak spikes and RTT-bound probes.
+    // Lower order statistic at p90 over the larger transfers rejects a single peak.
     let val = speeds[((speeds.len() - 1) * 9) / 10];
     if !(val.is_finite() && val > 0.0) {
         return Err(Failure::Invalid);

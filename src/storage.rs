@@ -24,6 +24,9 @@ pub struct Settings {
     pub low_level: u8,
     pub eco: bool,
     pub refresh_mins: u16,
+    pub mixer: bool,
+    pub audio_step: u8,
+    pub active_only: bool,
     pub speed: bool,
     pub extended: bool,
     pub show_rates: bool,
@@ -72,6 +75,9 @@ impl Default for Settings {
             low_level: 20,
             eco: false,
             refresh_mins: 10,
+            mixer: false,
+            audio_step: 2,
+            active_only: false,
             speed: false,
             extended: false,
             show_rates: true,
@@ -163,6 +169,9 @@ fn decode_settings(value: serde_json::Value) -> Settings {
     let legacy = value.get("enabled_devices").is_none();
     let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
     // In v1 Ring was the only default. Preserve all explicit styles after this migration.
+    if !matches!(cfg.audio_step, 1 | 2 | 5 | 10) {
+        cfg.audio_step = 2;
+    }
     if legacy && cfg.style == BatteryStyle::Ring {
         cfg.style = BatteryStyle::Under;
     }

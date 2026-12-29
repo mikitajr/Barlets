@@ -31,7 +31,12 @@ fn find(name: &str, child: &Child) -> HWND {
     while hwnd.is_null() && Instant::now() < end {
         // Windows are labelled with an isolated class and PID checked before use.
         hwnd = unsafe {
-            if name.ends_with("Metrics") || name.ends_with("Player") || name.ends_with("Battery") {
+            if name.ends_with("Metrics")
+                || name.ends_with("Player")
+                || name.ends_with("Battery")
+                || name.ends_with("Speed")
+                || name.ends_with("Mixer")
+            {
                 let shell = FindWindowW(wide("Shell_TrayWnd").as_ptr(), null());
                 FindWindowExW(shell, std::ptr::null_mut(), wide(name).as_ptr(), null())
             } else {
@@ -155,6 +160,32 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     wait(|| unsafe { IsWindowVisible(strip) == 0 });
     click(fly, 350, 447);
     wait(|| unsafe { IsWindowVisible(strip) != 0 });
+    // Both optional strips use the same Explorer child-window path. The synthetic
+    // audio controls do not touch the user's output, mic or application sessions.
+    click(fly, 350, 692);
+    click(fly, 735, 692);
+    let speed = find("Barlets.Smoke.v1.Speed", &owned.0);
+    let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
+    for hwnd in [speed, mixer] {
+        wait(|| unsafe { IsWindowVisible(hwnd) != 0 });
+        assert_eq!(unsafe { GetAncestor(hwnd, GA_PARENT) }, shell);
+    }
+    send(fly, WM_KEYDOWN, 27, 0);
+    wait(|| !visible());
+    click(speed, 17, 20);
+    wait(|| visible() && height() == scale(451));
+    send(fly, WM_KEYDOWN, 27, 0);
+    wait(|| !visible());
+    click(mixer, 17, 20);
+    wait(|| visible() && height() == scale(458));
+    let point = |x: i32| (scale(x) as u16 as usize | ((scale(237) as usize) << 16)) as isize;
+    send(fly, WM_LBUTTONDOWN, 1, point(100));
+    send(fly, WM_MOUSEMOVE, 1, point(300));
+    send(fly, WM_LBUTTONUP, 0, point(244));
+    send(fly, WM_KEYDOWN, 39, 0);
+    click(fly, 37, 226);
+    click(fly, 292, 22);
+    wait(|| visible() && height() == scale(852));
     click(fly, 680, 27);
     send(fly, WM_KEYDOWN, 27, 0);
     wait(|| !visible());
@@ -181,4 +212,78 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
         sleep(Duration::from_millis(20));
     }
     assert!(owned.0.wait().unwrap().success());
+}
+
+#[test]
+#[ignore = "opt-in single quick transfer to speed.cloudflare.com, up to 12 MB"]
+fn one_quick_test_from_the_button() {
+    // All ignored offline tests can still safely be run together. Networking needs
+    // an explicit second opt-in and a desktop where no ordinary instance exists.
+    if std::env::var("BARLETS_BUTTON_TEST").as_deref() != Ok("once") {
+        eprintln!("No network request. Set BARLETS_BUTTON_TEST=once to exercise the button.");
+        return;
+    }
+    let class = barlets::storage::CLASS;
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        assert!(
+            FindWindowW(wide(class).as_ptr(), null()).is_null(),
+            "exit the normal app first"
+        );
+    }
+    let base = std::env::current_dir()
+        .unwrap()
+        .join(format!("target/transfer-{}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    let data = base.join("Barlets");
+    std::fs::create_dir(&data).unwrap();
+    let prefs = data.join("settings.json");
+    std::fs::write(&prefs,br#"{"media":false,"ai":false,"battery":false,"speed":true,"tray_only":true,"extended":false}"#).unwrap();
+    let mut owned = Owned(
+        Command::new(env!("CARGO_BIN_EXE_barlets"))
+            .arg("--speed")
+            .env("LOCALAPPDATA", &base)
+            .spawn()
+            .unwrap(),
+    );
+    let control = find(class, &owned.0);
+    let fly = find(&format!("{class}.Flyout"), &owned.0);
+    wait(|| unsafe { IsWindowVisible(fly) != 0 });
+    sleep(Duration::from_millis(650));
+    let file = data.join("speed.json");
+    assert!(!file.exists());
+    assert!(unsafe { IsWindowVisible(fly) != 0 });
+    click(fly, 170, 270);
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(49) && !file.exists() {
+        sleep(Duration::from_millis(100));
+    }
+    send(control, WM_CLOSE, 0, 0);
+    let cleanup = Instant::now();
+    while owned.0.try_wait().unwrap().is_none() {
+        assert!(cleanup.elapsed() < Duration::from_secs(3));
+        sleep(Duration::from_millis(35));
+    }
+    let rows = std::fs::read(&file).ok();
+    for path in [&file, &prefs] {
+        if path.is_file() {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    std::fs::remove_dir(&data).unwrap();
+    std::fs::remove_dir(&base).unwrap();
+    let bytes = rows.expect("quick test did not return a result");
+    let values: Vec<barlets::speed::Reading> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(values.len(), 1);
+    let report = values[0].report;
+    assert!(report.plausible() && report.bytes <= 12_000_000);
+    eprintln!(
+        "one result in {:.2}s, down {:.1} Mbps, up {:.1} Mbps, latency {:.1} ms, jitter {:.1} ms, payload {} B",
+        start.elapsed().as_secs_f64(),
+        report.down_mbps,
+        report.up_mbps,
+        report.latency_ms,
+        report.jitter_ms,
+        report.bytes
+    );
 }

@@ -1,9 +1,11 @@
 //! Blocking sources and explicit imports, never run in a window callback.
+mod mixer;
 use barlets::{
     devices::{DeviceBook, History, Sample, poll_devices},
     media::{Selection, Timeline, Track, Transport, Watch},
     model::Filter,
 };
+pub use mixer::Mixer;
 use std::{
     os::windows::process::CommandExt,
     process::{Command, Stdio},
@@ -24,6 +26,7 @@ pub const WAKE: u32 = WM_APP + 10;
 pub enum Update {
     Devices([bool; 3], [Sample; 3]),
     Speed(barlets::speed::Event),
+    Mixer(usize, u64, barlets::mixer::Snapshot, bool),
     Music(Track, Option<Timeline>),
     Progress(Option<Timeline>),
     Message(&'static str),

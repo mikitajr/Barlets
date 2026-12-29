@@ -1,0 +1,411 @@
+//! All Core Audio objects belong to one non-UI MTA thread. No samples are captured.
+use super::{
+    Channel, Edit, Id, Snapshot, Value,
+    notify::{PKEY_DEVICE_FRIENDLY_NAME, Sinks},
+    percentage,
+};
+use std::{
+    hash::{BuildHasher, RandomState},
+    marker::PhantomData,
+    rc::Rc,
+    sync::Arc,
+};
+use windows::Win32::{
+    Foundation::{CloseHandle, S_OK},
+    Media::Audio::{
+        AudioSessionStateActive, AudioSessionStateExpired, DEVICE_STATE_ACTIVE, EDataFlow,
+        Endpoints::IAudioEndpointVolume, IAudioSessionControl2, IAudioSessionManager2, IMMDevice,
+        IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eCapture, eMultimedia,
+        eRender,
+    },
+    System::{
+        Com::{
+            CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
+            CoUninitialize, STGM_READ,
+            StructuredStorage::{PropVariantClear, PropVariantToStringAlloc},
+        },
+        Threading::{
+            OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+            QueryFullProcessImageNameW,
+        },
+    },
+};
+use windows_core::{GUID, Interface, PWSTR, Result};
+
+const CONTEXT: GUID = GUID::from_u128(0x6261726c_6574_4d69_9865_724576743031);
+
+struct Apartment(PhantomData<Rc<()>>);
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        // Paired with a successful CoInitializeEx, including S_FALSE, on this thread.
+        unsafe { CoUninitialize() };
+    }
+}
+
+// SAFETY: only pass strings returned as owned task-allocated PWSTRs by Core Audio.
+unsafe fn consume(ptr: PWSTR) -> Option<String> {
+    if ptr.is_null() {
+        return None;
+    }
+    let text = unsafe { ptr.to_string() }.ok();
+    unsafe { CoTaskMemFree(Some(ptr.0.cast())) };
+    text.filter(|s| !s.is_empty())
+}
+
+fn friendly_name(device: &IMMDevice) -> Option<String> {
+    // All values returned by GetValue, including conversion failures, must be cleared.
+    unsafe {
+        let properties = device.OpenPropertyStore(STGM_READ).ok()?;
+        let mut v = properties.GetValue(&PKEY_DEVICE_FRIENDLY_NAME).ok()?;
+        let name = PropVariantToStringAlloc(&v).ok().and_then(|p| consume(p));
+        let _ = PropVariantClear(&mut v);
+        name
+    }
+}
+fn app_label(ctrl: &IAudioSessionControl2) -> Option<String> {
+    // IsSystemSoundsSession reports S_FALSE for normal apps, also a success HRESULT.
+    if unsafe { ctrl.IsSystemSoundsSession() } == S_OK {
+        return Some("Системные звуки".into());
+    }
+    // Query only the executable basename of the process that owns this audio session.
+    let pid = unsafe { ctrl.GetProcessId() }.ok().filter(|&p| p != 0)?;
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buffer = [0u16; 1024];
+    let mut size = buffer.len() as u32;
+    // The local buffer has exactly size UTF16 units. Close the handle on both paths.
+    let result = unsafe {
+        QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut size,
+        )
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    result.ok()?;
+    let path = String::from_utf16_lossy(buffer.get(..size as usize)?);
+    let name = std::path::Path::new(&path).file_stem()?.to_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let mut name = name.to_owned();
+    if let Some(first) = name.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    Some(name)
+}
+
+struct Session {
+    id: Id,
+    name: String,
+    control: IAudioSessionControl2,
+    volume: ISimpleAudioVolume,
+}
+struct Device {
+    id: Id,
+    key: String,
+    name: String,
+    volume: IAudioEndpointVolume,
+}
+
+pub struct Audio {
+    devices: IMMDeviceEnumerator,
+    output: Option<Device>,
+    mic: Option<Device>,
+    manager: Option<IAudioSessionManager2>,
+    apps: Vec<Session>,
+    sinks: Sinks,
+    keys: RandomState,
+    // Struct fields drop in declaration order. COM must outlive every interface above.
+    _apartment: Apartment,
+}
+
+impl Audio {
+    pub fn open(wake: Arc<dyn Fn(bool) + Send + Sync>) -> Result<Self> {
+        // SAFETY: callers own a fresh thread. !Send prevents moving it out of the MTA.
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+        let apartment = Apartment(PhantomData);
+        let devices: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
+        let sinks = Sinks::new(wake);
+        unsafe { devices.RegisterEndpointNotificationCallback(&sinks.device)? };
+        let mut audio = Self {
+            devices,
+            output: None,
+            mic: None,
+            manager: None,
+            apps: Vec::new(),
+            sinks,
+            keys: RandomState::new(),
+            _apartment: apartment,
+        };
+        audio.rebind();
+        Ok(audio)
+    }
+    fn default_device(&self, flow: EDataFlow) -> Option<(IMMDevice, String)> {
+        // SAFETY: device IDs are unique strings owned by the caller.
+        unsafe {
+            let dev = self
+                .devices
+                .GetDefaultAudioEndpoint(flow, eMultimedia)
+                .ok()?;
+            if dev.GetState().ok()? != DEVICE_STATE_ACTIVE {
+                return None;
+            }
+            let key = consume(dev.GetId().ok()?)?;
+            Some((dev, key))
+        }
+    }
+    fn endpoint(&self, flow: EDataFlow) -> Option<(IMMDevice, Device)> {
+        let (dev, key) = self.default_device(flow)?;
+        let name = friendly_name(&dev).unwrap_or_else(|| {
+            if flow == eRender {
+                "Вывод звука"
+            } else {
+                "Микрофон"
+            }
+            .into()
+        });
+        let id = Id(self.keys.hash_one((flow.0, &key)));
+        // SAFETY: Activate returns the requested typed COM interface. No audio stream opens.
+        let volume: IAudioEndpointVolume = unsafe { dev.Activate(CLSCTX_ALL, None) }.ok()?;
+        unsafe {
+            let _ = volume.RegisterControlChangeNotify(&self.sinks.volume);
+        }
+        Some((
+            dev,
+            Device {
+                id,
+                key,
+                name,
+                volume,
+            },
+        ))
+    }
+    fn disconnect(&mut self) {
+        // SAFETY: these are precisely the associated callback instances. A device may
+        // already be invalid. Release every other subscription even on disconnection.
+        unsafe {
+            if let Some(mgr) = self.manager.take() {
+                let _ = mgr.UnregisterSessionNotification(&self.sinks.created);
+            }
+            for app in self.apps.drain(..) {
+                let _ = app
+                    .control
+                    .UnregisterAudioSessionNotification(&self.sinks.session);
+            }
+            for device in [self.output.take(), self.mic.take()].into_iter().flatten() {
+                let _ = device
+                    .volume
+                    .UnregisterControlChangeNotify(&self.sinks.volume);
+            }
+        }
+    }
+    pub fn rebind(&mut self) {
+        self.disconnect();
+        self.mic = self.endpoint(eCapture).map(|p| p.1);
+        let Some((device, output)) = self.endpoint(eRender) else {
+            return;
+        };
+        self.output = Some(output);
+        // SAFETY: register before retrieving the count, as required by Core Audio.
+        // Session volume interfaces are held only while the panel remains open.
+        unsafe {
+            let Ok(mgr) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else {
+                return;
+            };
+            let _ = mgr.RegisterSessionNotification(&self.sinks.created);
+            self.manager = Some(mgr.clone());
+            let Ok(list) = mgr.GetSessionEnumerator() else {
+                return;
+            };
+            let Some(output) = self.output.as_ref() else {
+                return;
+            };
+            for i in 0..list.GetCount().unwrap_or_default() {
+                let Ok(control) = list
+                    .GetSession(i)
+                    .and_then(|s| s.cast::<IAudioSessionControl2>())
+                else {
+                    continue;
+                };
+                let Ok(state) = control.GetState() else {
+                    continue;
+                };
+                if state == AudioSessionStateExpired {
+                    continue;
+                }
+                let Some(instance) = control
+                    .GetSessionInstanceIdentifier()
+                    .ok()
+                    .and_then(|s| consume(s))
+                else {
+                    continue;
+                };
+                let id = Id(self.keys.hash_one((&output.key, &instance)));
+                if self.apps.iter().any(|a| a.id == id) {
+                    continue;
+                }
+                let Ok(volume) = control.cast::<ISimpleAudioVolume>() else {
+                    continue;
+                };
+                let name = app_label(&control).unwrap_or_else(|| "Приложение".to_owned());
+                let _ = control.RegisterAudioSessionNotification(&self.sinks.session);
+                self.apps.push(Session {
+                    id,
+                    name,
+                    control,
+                    volume,
+                });
+            }
+        }
+        self.apps
+            .sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.0.cmp(&b.id.0)));
+        for i in (1..self.apps.len()).rev() {
+            let n = self.apps[..i]
+                .iter()
+                .rev()
+                .take_while(|a| a.name == self.apps[i].name)
+                .count();
+            if n > 0 {
+                self.apps[i].name.push_str(&format!(" · {}", n + 1));
+            }
+        }
+    }
+    pub fn snapshot(&self) -> Snapshot {
+        // SAFETY: an app can close between two calls. Omit only that entry if it does.
+        unsafe {
+            let endpoint = |d: &Device, mic: bool| {
+                Some(Channel {
+                    id: d.id,
+                    name: d.name.clone(),
+                    muted: d.volume.GetMute().ok()?.as_bool(),
+                    active: true,
+                    volume: if mic {
+                        0
+                    } else {
+                        percentage(d.volume.GetMasterVolumeLevelScalar().ok()?)?
+                    },
+                })
+            };
+            let sessions = self
+                .apps
+                .iter()
+                .filter_map(|s| {
+                    let state = s.control.GetState().ok()?;
+                    if state == AudioSessionStateExpired {
+                        return None;
+                    }
+                    Some(Channel {
+                        id: s.id,
+                        name: s.name.clone(),
+                        active: state == AudioSessionStateActive,
+                        volume: percentage(s.volume.GetMasterVolume().ok()?)?,
+                        muted: s.volume.GetMute().ok()?.as_bool(),
+                    })
+                })
+                .collect();
+            Snapshot {
+                output: self.output.as_ref().and_then(|d| endpoint(d, false)),
+                mic: self.mic.as_ref().and_then(|d| endpoint(d, true)),
+                sessions,
+            }
+        }
+    }
+    /// Reject changes made against an old default device or an expired session.
+    /// No label- or PID-based fallback, even if a different session looks the same.
+    pub fn apply(&self, edit: Edit) -> bool {
+        let is_mic = self.mic.as_ref().is_some_and(|d| d.id == edit.target);
+        let device = if is_mic {
+            self.mic.as_ref()
+        } else {
+            self.output.as_ref()
+        };
+        let Some(device) = device else { return false };
+        let flow = if is_mic { eCapture } else { eRender };
+        if self
+            .default_device(flow)
+            .is_none_or(|(_, key)| key != device.key)
+        {
+            return false;
+        }
+        let scalar = |v: u8| f32::from(v.min(100)) / 100.;
+        // SAFETY: use only the retained instance and borrowed event context. Mute is
+        // independent of volume and this interface never changes microphone gain.
+        unsafe {
+            if edit.target == device.id {
+                return match edit.value {
+                    Value::Mute(b) => device.volume.SetMute(b, &CONTEXT).is_ok(),
+                    Value::Level(v) if !is_mic => device
+                        .volume
+                        .SetMasterVolumeLevelScalar(scalar(v), &CONTEXT)
+                        .is_ok(),
+                    _ => false,
+                };
+            }
+            let Some(app) = self.apps.iter().find(|a| a.id == edit.target) else {
+                return false;
+            };
+            if !app
+                .control
+                .GetState()
+                .is_ok_and(|s| s != AudioSessionStateExpired)
+            {
+                return false;
+            }
+            match edit.value {
+                Value::Mute(b) => app.volume.SetMute(b, &CONTEXT).is_ok(),
+                Value::Level(v) => app.volume.SetMasterVolume(scalar(v), &CONTEXT).is_ok(),
+            }
+        }
+    }
+}
+impl Drop for Audio {
+    fn drop(&mut self) {
+        // Callback never touches self, so a concurrent notification may finish safely.
+        unsafe {
+            let _ = self
+                .devices
+                .UnregisterEndpointNotificationCallback(&self.sinks.device);
+        }
+        self.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "read-only Windows audio probe, requires an interactive desktop"]
+    fn read_audio_without_opening_streams() {
+        std::thread::spawn(|| {
+            let mut audio = Audio::open(Arc::new(|_| {})).unwrap();
+            let state = audio.snapshot();
+            eprintln!(
+                "output={} microphone={} sessions={} active={} spotify={} browser={}",
+                state.output.is_some(),
+                state.mic.is_some(),
+                state.sessions.len(),
+                state.sessions.iter().filter(|a| a.active).count(),
+                state.sessions.iter().any(|a| a.name == "Spotify"),
+                state
+                    .sessions
+                    .iter()
+                    .any(|a| matches!(a.name.as_str(), "Brave" | "Chrome" | "Msedge" | "Firefox"))
+            );
+            assert!(state.output.is_some());
+            for ch in &state.sessions {
+                assert!(!ch.name.contains(['\\', '/']) && ch.volume <= 100);
+            }
+            audio.rebind();
+            assert_eq!(
+                audio.snapshot().output.map(|c| c.id),
+                state.output.map(|c| c.id)
+            );
+        })
+        .join()
+        .unwrap();
+    }
+}

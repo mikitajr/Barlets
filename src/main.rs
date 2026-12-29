@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 //! UI thread, window events, visibility and scheduling.
+mod audio_control;
 mod drag;
 mod native;
 mod spotify;
@@ -71,6 +72,8 @@ impl Mode {
             );
         let initial = if flag("--settings") || scenario == "settings" {
             Some(Page::Settings)
+        } else if flag("--mixer") || scenario == "mixer" {
+            Some(Page::Mixer)
         } else if flag("--speed") {
             Some(Page::Speed)
         } else if flag("--media") || scenario == "media" {
@@ -125,6 +128,7 @@ struct Host {
     rx: Receiver<Update>,
     media: Option<Media>,
     hardware: Option<Hardware>,
+    controls: audio_control::Controls,
     speed: Option<worker::SpeedJob>,
     tray: Option<Tray>,
     created: u32,
@@ -207,6 +211,7 @@ impl Host {
             rx,
             media: None,
             hardware: None,
+            controls: Default::default(),
             speed: None,
             tray,
             created,
@@ -330,6 +335,7 @@ impl Host {
             Some(Page::Media | Page::Spotify) => Some(Widget::Player),
             Some(Page::Battery) => Some(Widget::Battery),
             Some(Page::Speed) => Some(Widget::Speed),
+            Some(Page::Mixer) => Some(Widget::Mixer),
             Some(Page::Limits) => Some(Widget::Limits),
             _ => self.anchor,
         };
@@ -375,11 +381,18 @@ impl Host {
         );
     }
     fn open(&mut self, page: Page) {
+        if self.page == Some(Page::Mixer) {
+            self.stop_audio();
+        }
+        self.down = None;
         self.ui.status.clear();
         self.fly.focus = None;
         self.popup_epoch = self.popup_epoch.wrapping_add(1);
         self.ui.scroll = 0;
         self.page = Some(page);
+        if page == Page::Mixer {
+            self.start_audio();
+        }
         if !self.mode.smoke && self.mode.sample.is_none() {
             self.pointer_was_down = native::mouse_down();
             // The desktop, title bars and other MA_NOACTIVATE surfaces need not send
@@ -417,6 +430,9 @@ impl Host {
     fn close(&mut self) {
         unsafe {
             KillTimer(self.control.raw, T_OUTSIDE);
+        }
+        if self.page == Some(Page::Mixer) {
+            self.stop_audio();
         }
         self.page = None;
         if self.shortcut.take().is_some() {
@@ -562,6 +578,9 @@ impl Host {
                     }
                     self.ui.track = t;
                     changed = true;
+                }
+                Update::Mixer(epoch, serial, snapshot, ok) => {
+                    self.audio_update(epoch, serial, snapshot, ok)
                 }
                 Update::Speed(ev) => {
                     let end = matches!(ev, barlets::speed::Event::Finished(_));
@@ -710,6 +729,20 @@ impl Host {
             }
             Action::Quit => {
                 unsafe { PostQuitMessage(0) }
+                return;
+            }
+            Action::Mixer => cfg.mixer = !cfg.mixer,
+            Action::AudioStep(step) => cfg.audio_step = step,
+            Action::ActiveOnly => cfg.active_only = !cfg.active_only,
+            Action::AudioPage(index) => {
+                self.ui.audio_page = index.min(self.ui.audio_pages() - 1);
+                self.fly.focus = None;
+                self.fly.repaint();
+                return;
+            }
+            Action::Level(_) => return,
+            Action::Mute(id) => {
+                self.mute(id);
                 return;
             }
             Action::Speed => cfg.speed = !cfg.speed,
@@ -997,6 +1030,14 @@ impl Host {
     fn keyboard(&mut self, key: u32) {
         match key as u16 {
             VK_ESCAPE => self.close(),
+            VK_LEFT | VK_RIGHT
+                if self.page == Some(Page::Mixer)
+                    && matches!(self.fly.focus, Some(Action::Level(_))) =>
+            {
+                if let Some(Action::Level(id)) = self.fly.focus {
+                    self.nudge(id, if key as u16 == VK_LEFT { -1 } else { 1 });
+                }
+            }
             VK_PRIOR | VK_NEXT | VK_HOME | VK_END if self.page == Some(Page::Settings) => {
                 let height = self.ui.size(self.page).1 - 40;
                 self.scroll_by(
@@ -1087,6 +1128,9 @@ impl Host {
                 _ => {}
             }
         }
+        if card && self.page == Some(Page::Mixer) && self.slider_event(msg, l) {
+            return Some(0);
+        }
         let win = match part {
             Some(item) => &mut self.slots[item as usize],
             None if card => &mut self.fly,
@@ -1163,6 +1207,7 @@ impl Host {
                 win.focus = None;
                 win.repaint();
             }
+            WM_MOUSEWHEEL if card && self.page == Some(Page::Mixer) => self.mixer_wheel(w, l),
             WM_MOUSEWHEEL if card => self.scroll_by(-((w >> 16) as i16 as i32) * 84 / 120, true),
             WM_KEYDOWN if card => self.keyboard(w as u32),
             WM_ACTIVATE | WM_ACTIVATEAPP | WM_KILLFOCUS
@@ -1228,6 +1273,7 @@ impl Host {
                 2 => Page::Battery,
                 3 => Page::Limits,
                 4 => Page::Speed,
+                5 => Page::Mixer,
                 _ => Page::Settings,
             }),
             _ => return None,
@@ -1331,6 +1377,7 @@ fn main() {
                 Some(Page::Battery) => 2,
                 Some(Page::Limits) => 3,
                 Some(Page::Speed) => 4,
+                Some(Page::Mixer) => 5,
                 _ => 0,
             };
             PostMessageW(other, REQUEST, id, 0);
@@ -1367,6 +1414,7 @@ fn main() {
             host.media = None;
             host.hardware = None;
             host.speed = None;
+            host.stop_audio();
             for slot in &mut host.slots {
                 slot.destroy();
             }

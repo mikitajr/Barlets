@@ -2,6 +2,7 @@ pub mod canvas;
 pub mod devices;
 pub mod layout;
 pub mod media;
+pub mod mixer;
 pub mod model;
 pub mod quota;
 pub mod sources;

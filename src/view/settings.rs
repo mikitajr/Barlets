@@ -17,7 +17,11 @@ impl Paint<'_> {
         self.s.fill(r, 14, t.surface);
         let tag = R(x + 16, y + 12, 26, 26);
         self.s.fill(tag, 8, blend(t.surface, color, 0.13));
-        if glyph == '✦' {
+        if glyph == '◴' {
+            speed::meter(self, tag.inset(4), color);
+        } else if glyph == '≡' {
+            mixer::sliders(self, tag.inset(4), color);
+        } else if glyph == '✦' {
             let star_color = color;
             let (a, b) = ((x + 28) as f32, (y + 26) as f32);
             for (dx, dy, size) in [(0., 0., 6.), (6., -6., 2.)] {
@@ -193,6 +197,7 @@ impl Ui {
         self.layout_options(p, right, second + 325);
         let y = second + 607;
         self.speed_options(p, left, y);
+        self.mixer_options(p, right, y + if single { 132 } else { 0 });
         let bottom = self.full_height() + offset - 49;
         if !single {
             p.s.left(
@@ -364,13 +369,17 @@ impl Ui {
         p.s.left(R(18, 419, 324, 26), notice, 12, 500, t.muted);
     }
     fn speed_options(&self, p: &mut Paint, x: i32, y: i32) {
-        let t = p.t;
         p.block(
             R(x, y, COL, 120),
             "Скорость сети",
-            '\u{e968}',
+            '◴',
             Accent::Peach.rgb(self.cfg.light),
             Some((Action::Speed, self.cfg.speed)),
+        );
+        p.text_button(
+            R(x + 216, y + 10, 84, 29),
+            Action::Open(Page::Speed),
+            "Открыть",
         );
         let x = x + PAD;
         p.row(
@@ -390,7 +399,40 @@ impl Ui {
             Action::ShowRates,
             self.cfg.show_rates,
         );
-        let _ = t;
+    }
+    fn mixer_options(&self, p: &mut Paint, x: i32, y: i32) {
+        p.block(
+            R(x, y, COL, 120),
+            "Микшер",
+            '≡',
+            Accent::Lilac.rgb(self.cfg.light),
+            Some((Action::Mixer, self.cfg.mixer)),
+        );
+        p.text_button(
+            R(x + 216, y + 10, 84, 29),
+            Action::Open(Page::Mixer),
+            "Открыть",
+        );
+        let x = x + PAD;
+        p.row(
+            x,
+            y + 47,
+            "Шаг колеса",
+            &[
+                ("1%", Action::AudioStep(1)),
+                ("2%", Action::AudioStep(2)),
+                ("5%", Action::AudioStep(5)),
+                ("10%", Action::AudioStep(10)),
+            ],
+            Action::AudioStep(self.cfg.audio_step),
+        );
+        p.check(
+            x,
+            y + 80,
+            "Только активные приложения",
+            Action::ActiveOnly,
+            self.cfg.active_only,
+        );
     }
     fn media_options(&self, p: &mut Paint, x: i32, y: i32) {
         let c = &self.cfg;

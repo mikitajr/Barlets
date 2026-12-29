@@ -15,6 +15,7 @@ pub enum Page {
     Battery,
     Settings,
     Speed,
+    Mixer,
     Spotify,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +36,12 @@ pub enum Action {
     SpotifyDashboard,
     SpotifyCallback,
     SpotifyLogin,
+    Mixer,
+    AudioStep(u8),
+    ActiveOnly,
+    Level(crate::mixer::Id),
+    Mute(crate::mixer::Id),
+    AudioPage(usize),
     Speed,
     ShowRates,
     Extended(bool),
@@ -79,6 +86,9 @@ impl Hits {
 #[derive(Default)]
 pub struct Ui {
     pub cfg: Settings,
+    pub audio: crate::mixer::Snapshot,
+    pub audio_page: usize,
+    pub loading_audio: bool,
     pub speed: crate::speed::State,
     pub light_bar: bool,
     pub track: Track,
@@ -109,6 +119,7 @@ pub struct Ui {
 mod cards;
 mod equipment;
 mod limits;
+mod mixer;
 mod settings;
 mod speed;
 mod strip;
@@ -289,6 +300,7 @@ impl Ui {
         };
         Self {
             demo: true,
+            audio: crate::mixer::Snapshot::example(),
             speed: crate::speed::State::from_history(
                 (0..4)
                     .map(|i| crate::speed::Reading {
@@ -476,7 +488,7 @@ impl Ui {
                 Widget::Player => self.cfg.media,
                 Widget::Limits => self.ai_width() > 0,
                 Widget::Battery => self.battery_width() > 0,
-                Widget::Mixer => false,
+                Widget::Mixer => self.cfg.mixer,
                 Widget::Speed => self.cfg.speed,
             };
             if enabled {
@@ -492,7 +504,8 @@ impl Ui {
             Some(Page::Strip(Widget::Limits)) => (self.ai_width().max(1), 40),
             Some(Page::Strip(Widget::Battery)) => (self.battery_width().max(1), 40),
             Some(Page::Strip(Widget::Player)) => (self.player_geometry().width, 40),
-            Some(Page::Strip(Widget::Mixer)) => (1, 40),
+            Some(Page::Strip(Widget::Mixer)) => (36, 40),
+            Some(Page::Mixer) => (W, self.mixer_height()),
             Some(Page::Strip(Widget::Speed)) => (self.speed_width(), 40),
             Some(Page::Speed) => (
                 W,
@@ -582,7 +595,8 @@ impl Ui {
             Some(Page::Strip(Widget::Limits)) => self.badges(&mut p),
             Some(Page::Strip(Widget::Battery)) => self.charge(&mut p, 0),
             Some(Page::Strip(Widget::Player)) => self.now_playing(&mut p),
-            Some(Page::Strip(Widget::Mixer)) => {}
+            Some(Page::Strip(Widget::Mixer)) => self.mixer_strip(&mut p),
+            Some(Page::Mixer) => self.mixer_card(&mut p),
             Some(Page::Strip(Widget::Speed)) => self.speed_strip(&mut p),
             Some(Page::Speed) => self.speed_card(&mut p),
             Some(Page::Limits) => self.limits(&mut p),
@@ -952,6 +966,61 @@ mod tests {
         assert!(!choices(&ui).contains(&Action::SpotifyDisconnect));
     }
     #[test]
+    fn mixer_is_lazy_and_limits_app_rows_on_short_monitors() {
+        let mut ui = Ui::demo(NOW);
+        assert_eq!(ui.widths(96)[Widget::Mixer as usize], 0);
+        ui.cfg.mixer = true;
+        assert!(ui.widths(96)[Widget::Mixer as usize] > 0);
+        let (_, strip) = render(&ui, Some(Page::Strip(Widget::Mixer)), 96);
+        assert_eq!(strip.hit(14, 15), Some(Action::Open(Page::Mixer)));
+        let (_, settings) = render(&ui, Some(Page::Settings), 96);
+        for a in [
+            Action::Mixer,
+            Action::ActiveOnly,
+            Action::AudioStep(2),
+            Action::Open(Page::Mixer),
+        ] {
+            assert!(settings.0.iter().any(|e| e.1 == a));
+        }
+        let output = ui.audio.output.as_ref().unwrap().id;
+        let mic = ui.audio.mic.as_ref().unwrap().id;
+        ui.max_height = 340;
+        let page = Some(Page::Mixer);
+        let (_, hits) = render(&ui, page, 144);
+        assert!(ui.size(page).1 <= 340);
+        for action in [
+            Action::Level(output),
+            Action::Mute(output),
+            Action::Mute(mic),
+            Action::AudioPage(1),
+        ] {
+            assert!(hits.0.iter().any(|e| e.1 == action));
+        }
+        assert!(!hits.0.iter().any(|e| e.1 == Action::Level(mic)));
+        assert!(
+            hits.0
+                .iter()
+                .any(|e| e.1 == Action::Level(ui.audio.sessions[0].id))
+        );
+        ui.audio_page = 1;
+        let (_, other) = render(&ui, page, 144);
+        assert!(
+            !other
+                .0
+                .iter()
+                .any(|e| e.1 == Action::Level(ui.audio.sessions[0].id))
+        );
+        ui.max_height = 0;
+        ui.cfg.active_only = true;
+        let (_, active) = render(&ui, page, 96);
+        assert!(
+            !active
+                .0
+                .iter()
+                .any(|e| e.1 == Action::Level(ui.audio.sessions[3].id))
+        );
+    }
+    #[test]
     fn speed_panel_never_starts_measurements_from_a_draw_or_settings_change() {
         let mut ui = Ui::demo(NOW);
         ui.cfg.speed = true;
@@ -1071,7 +1140,24 @@ mod tests {
         ] {
             assert!(targets.0.iter().any(|&(_, v)| v == a), "{a:?}");
         }
-        assert!(!targets.0.iter().any(|(_, v)| matches!(v, Action::Open(_))))
+        // Direct tool launch is useful with a hidden strip. Preferences remain inline.
+        let launch: Vec<_> = targets
+            .0
+            .iter()
+            .filter_map(|(_, a)| match a {
+                Action::Open(p) => Some(*p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(launch, [Page::Speed, Page::Mixer]);
+        for a in [
+            Action::Mixer,
+            Action::AudioStep(2),
+            Action::Speed,
+            Action::Extended(false),
+        ] {
+            assert!(targets.0.iter().any(|&(_, v)| v == a));
+        }
     }
     #[test]
     fn interactive_targets_are_disjoint_and_keyboard_reachable() {
@@ -1082,6 +1168,7 @@ mod tests {
                 Some(Page::Battery),
                 Some(Page::Spotify),
                 Some(Page::Speed),
+                Some(Page::Mixer),
                 Some(Page::Settings),
                 None,
             ] {
@@ -1205,6 +1292,7 @@ mod tests {
                     ("media", Some(Page::Media)),
                     ("spotify", Some(Page::Spotify)),
                     ("speed", Some(Page::Speed)),
+                    ("mixer", Some(Page::Mixer)),
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
                     ("clock", Some(Page::Limits)),
