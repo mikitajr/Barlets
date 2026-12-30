@@ -258,6 +258,9 @@ impl Dashboard {
     pub fn managed(self) -> bool {
         self.installed || self.portable
     }
+    pub fn configurable(self) -> bool {
+        self.helper && matches!(self.activity, Activity::Idle | Activity::Checking)
+    }
     pub fn automatic_ready(self, enabled: bool, auto: bool, now: i64) -> bool {
         enabled
             && self.helper

@@ -137,7 +137,16 @@ mod tests {
             check_updates: false,
             ..Default::default()
         };
-        assert!(!cfg.notify_release() && !disabled.notify_release() && old.notify_release());
+        let updates = crate::updates::Dashboard {
+            helper: true,
+            installed: true,
+            ..Default::default()
+        };
+        assert!(
+            !cfg.notify_release(updates)
+                && !disabled.notify_release(updates)
+                && old.notify_release(updates)
+        );
     }
 
     #[test]

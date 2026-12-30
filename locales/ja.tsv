@@ -3,45 +3,17 @@ app_result_failed	結果を保存できませんでした
 app_site_denied	サイトが操作を拒否しました
 app_canceled	曲かウィンドウが変わり、操作を中止しました
 app_mic_key_taken	マイクで使用中のキーです
-app_detected	Spotifyのショートカットを取得しました
-app_not_detected	見つかりません。クリックして設定してください
-app_connected	Spotifyに接続済み
-app_local_removed	ローカルアクセスを解除しました
-app_login_canceled	ログインを中止しました
-app_check_client	Client IDとRedirect URIを確認してください
-app_connect_error	接続を変更できませんでした
-app_reconnect	Spotifyに再接続してください
-app_saved	「お気に入りの曲」に追加済み
-app_link_spotify	設定でSpotifyに接続してください
-app_mismatch	Spotifyで別の曲を再生中です
-app_rate_limit	リクエストが多すぎます。後でお試しください
-app_like_failed	曲をお気に入りに追加できませんでした
-app_refreshed	データを更新しました
-app_refresh_failed	データ更新に失敗しました
 app_demo_offline	プレビューではリクエストできません
 app_app_managed	アプリから取得
-app_busy_spotify	Spotifyのお気に入りで使用中です
 app_key_busy	使用中です。別のキーを選んでください
-app_key_default	Spotifyの既定のショートカット
 app_no_paste	プレビューでは貼り付けできません
-app_key_saved	ショートカットを保存しました
-app_paste_key	Alt + Shift + B などを貼り付けてください
-app_no_detect	プレビューでは検出できません
-app_no_control	プレビューでは操作できません
-app_no_dashboard	ダッシュボードを開けませんでした
-app_uri_copied	Redirect URIをコピーしました
-app_uri_failed	URIをコピーできませんでした
-app_copy_client	SpotifyのダッシュボードでClient IDをコピー
 app_demo_library	プレビューでライブラリは変わりません
-app_compare	Spotifyで曲を照合中…
 app_session_error	Spotifyのセッションは利用できません
 app_copied	クリップボードにコピーしました
 app_copy_error	曲の情報をコピーできませんでした
 app_port_copied	ポートをコピーしました
 app_port_failed	ポートをコピーできませんでした
 app_no_store	拡張機能ストアを開けませんでした
-app_rescanned	一覧を更新しました
-app_hint	CtrlまたはAltと英数字を組み合わせてください
 app_cooldown	30秒後にもう一度お試しください
 app_finish_action	Barletsで現在の操作を完了してください
 app_update_state	更新状況を保存できませんでした
@@ -53,7 +25,6 @@ app_no_sessions	メディアセッションにアクセスできません
 app_media_unavailable	再生元が変わったか、この操作は利用できません
 audio_mixer_offline	ミキサーが使えません
 audio_volume_failed	音量を変更できませんでした
-audio_key_reserved	マイク操作用のショートカットです
 audio_mic_failed	マイクを切り替えられませんでした
 audio_outputs_failed	出力先を取得できませんでした
 audio_switch_unavailable	出力先を切り替えられません
@@ -183,22 +154,18 @@ cfg_top_right	右上
 cfg_bottom_left	左下
 cfg_bottom_right	右下
 cfg_update_notification	Barletsの更新
-cfg_checks_disabled	更新の自動確認はオフです。
+cfg_color_threshold	色のしきい値
 cfg_dynamic	幅を自動調整
 cfg_max_width	最大幅
 cfg_width	幅
 cfg_gap	ボタンとの間隔
-cfg_simple	再生と一時停止のみ
+cfg_media_buttons	ボタン
 cfg_off	オフ
 cfg_wave	波
 cfg_rhythm	ビート
 cfg_flow	流れ
 cfg_backdrop	背景効果
 cfg_cover	カバーの色を使う
-cfg_liked	Spotifyのお気に入り
-cfg_add_only	追加のみ
-cfg_sign_in	ログイン設定
-cfg_app_button	アプリのボタン
 cfg_clear	リセット
 cfg_reset_name	名前をリセット
 cfg_position	表示順
@@ -250,39 +217,8 @@ cfg_traffic	通信量
 cfg_test_size	測定データ量
 cfg_mb_12	最大12 MB
 cfg_mb_40	最大40 MB
-cfg_selected	選択中
-cfg_choose	選択
-cfg_keys	ショートカット
 cfg_record	ショートカットを入力。Escでキャンセル
-cfg_detect	検出
 cfg_paste	貼り付け
-cfg_searching	Spotifyのショートカットを検索中…
-cfg_waiting_spotify	お待ちください…
-cfg_unlike	もう一度押すとお気に入りから削除します
-cfg_local	Spotifyアプリ
-cfg_matching	曲名とアーティストを照合中
-cfg_send_key	ショートカットを送信
-cfg_remove	お気に入りから削除
-cfg_add	お気に入りに追加
-cfg_local_method	上で操作方法を選んでください
-cfg_modifiers	CtrlまたはAltと英数字の組み合わせ
-cfg_play_spotify	Spotifyで曲を再生してください
-cfg_spotify_missing	ログインにはbarlets-spotify.exeが必要です
-cfg_signed_in	ログイン済み
-cfg_logout	このPCでログアウト
-cfg_web_save	Spotify Web APIで曲を保存します。
-cfg_redirect	ダッシュボードでRedirect URIを設定します。
-cfg_dashboard	ダッシュボード
-cfg_copy_uri	URIをコピー
-cfg_keep_liked	追加済みの曲はそのまま残ります。
-cfg_login	Spotifyでログイン
-cfg_paste_login	Client IDを貼り付けてログイン
-cfg_finish_login	ブラウザーでログインを完了してください…
-cfg_demo_disabled	プレビューでは操作できません
-cfg_web_only	Spotify Web APIで保存
-cfg_default_keys	Spotifyの既定値です。キーの設定を確認してください
-cfg_activate	キーを押すとSpotifyが前面に出ます
-cfg_no_sign_in	Barletsへのログインは不要です
 cfg_color	色
 cfg_indicator_colors	インジケーターの色
 cfg_lock	配置をロック
@@ -412,7 +348,6 @@ music_is_paused	一時停止中
 music_copy_track	曲名とアーティストをコピー  Ctrl+C
 music_demo	デモでは操作できません
 music_checking	お気に入りを確認中…
-music_shortcut	キー操作でお気に入りを登録または解除
 music_source_choice	ソースを選択
 quota_title	AI利用枠
 quota_reset_at	リセット時刻
@@ -479,6 +414,7 @@ screen_notifications	通知
 screen_cursor	カーソル
 screen_no_taskbar	画面{display}にはタスクバーがありません。
 screen_fallback	現在は画面1に表示しています。
+screen_no_room	タスク バーの空きが足りません。
 setup_removing	Barletsを削除中
 setup_removing_detail	タスクバーの表示とショートカットを削除しています。
 setup_installing	Barletsをインストール中
@@ -595,9 +531,8 @@ spotify_saved	「お気に入りの曲」に追加済み
 spotify_absent	「お気に入りの曲」に未追加
 spotify_added	「お気に入りの曲」に追加しました
 spotify_removed	「お気に入りの曲」から削除しました
-spotify_unconfirmed	Spotifyで変更を確認できませんでした
 spotify_open_player	このPCでSpotifyを開いてください
-spotify_button_unavailable	ボタンが使えません。キー操作をお試しください
+spotify_button_unavailable	Spotify の操作は利用できません
 spotify_canceled	操作を中止しました
 system_language	システムに従う
 system_choose	言語
@@ -607,7 +542,7 @@ system_indicators	インジケーター
 system_favorites	「お気に入りの曲」に追加済み
 system_absent	「お気に入りの曲」に未追加
 system_unknown	状態を取得できません
-system_unconfirmed	確認できませんでした
+system_unconfirmed	未確認です。もう一度クリックして状態を確認
 dl_title	ダウンロード
 dl_save	ダウンロード
 dl_url	リンクを貼り付け

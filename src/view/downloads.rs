@@ -156,6 +156,23 @@ impl Ui {
                 for x in [cx - 4, cx + 1] {
                     p.s.fill(R(x, 15, 3, 10), 1, color)
                 }
+            } else if d.progress.fraction.is_none()
+                && d.stage == Stage::Receiving
+                && d.progress.bytes > 0
+            {
+                // A fixed-length arc moves only with received blocks. Its length
+                // carries no completion estimate for an unknown total size.
+                // A prime number of positions avoids a full turn per common
+                // power-of-two transfer buffer, including 1 MiB and 4 MiB.
+                let angle =
+                    ((d.progress.bytes / BLOCK_SIZE) % 31) as f32 * std::f32::consts::TAU / 31.;
+                let radius = (side - 2) as f32 / 2.;
+                let points: [(f32, f32); 13] = std::array::from_fn(|i| {
+                    let a = angle + i as f32 * std::f32::consts::FRAC_PI_2 / 12.;
+                    (cx as f32 + a.sin() * radius, 20. - a.cos() * radius)
+                });
+                p.s.line(&points, 2., color);
+                p.s.mark(R(cx - 7, 13, 14, 14), Mark::Download, color);
             } else if d.progress.fraction.is_none() {
                 p.s.mark(R(cx - 7, 13, 14, 14), Mark::Clock, color);
             } else {
@@ -503,6 +520,47 @@ const BLOCK_SIZE: u64 = 64 * 1024;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_download_activity_changes_only_when_receiving_bytes() {
+        let mut ui = Ui::demo(1798538400);
+        ui.download.progress.fraction = None;
+        let render = |ui: &Ui, now| {
+            let mut s = Surface::new(36, 40, 144).unwrap();
+            ui.draw(&mut s, Some(Page::Strip(Widget::Downloads)), now, None);
+            s.pixels().to_vec()
+        };
+        for light in [false, true] {
+            ui.light_bar = light;
+            for size in [Density::Full, Density::Mini] {
+                ui.cfg.set_widget_size(Widget::Downloads, size);
+                ui.download.stage = Stage::Receiving;
+                ui.download.progress.bytes = BLOCK_SIZE;
+                let first = render(&ui, 1);
+                assert_eq!(first, render(&ui, 999));
+                ui.download.progress.bytes = BLOCK_SIZE * 5;
+                assert_ne!(first, render(&ui, 1), "{light} {size:?}");
+                for block in [1024 * 1024, 4 * 1024 * 1024] {
+                    ui.download.progress.bytes = block;
+                    let before = render(&ui, 1);
+                    ui.download.progress.bytes += block;
+                    assert!(before != render(&ui, 1), "unchanged after {block} bytes");
+                }
+                for stage in [Stage::Paused, Stage::Resolving, Stage::Stopping] {
+                    ui.download.stage = stage;
+                    let still = render(&ui, 1);
+                    ui.download.progress.bytes += BLOCK_SIZE * 3;
+                    assert_eq!(still, render(&ui, 99), "{stage:?}");
+                }
+                ui.download.stage = Stage::Receiving;
+                ui.download.progress.fraction = Some(0.5);
+                let known = render(&ui, 1);
+                ui.download.progress.bytes += BLOCK_SIZE * 5;
+                assert_eq!(known, render(&ui, 99));
+                ui.download.progress.fraction = None;
+            }
+        }
+    }
 
     #[test]
     fn mini_download_keeps_statuses_visible_and_inside_its_click_target() {

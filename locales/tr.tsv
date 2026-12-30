@@ -3,45 +3,17 @@ app_result_failed	Sonuç kaydedilemedi
 app_site_denied	Site komutu reddetti
 app_canceled	Parça veya pencere değişti. İşlem iptal edildi.
 app_mic_key_taken	Bu kısayolu mikrofon kullanıyor
-app_detected	Kısayol Spotify’dan alındı
-app_not_detected	Kısayol bulunamadı. Atamak için tıklayın.
-app_connected	Spotify bağlandı
-app_local_removed	Yerel erişim kaldırıldı
-app_login_canceled	Giriş iptal edildi
-app_check_client	Client ID ve Redirect URI’yi kontrol edin
-app_connect_error	Bağlantı değiştirilemedi
-app_reconnect	Spotify’ı yeniden bağlayın
-app_saved	Beğenilen Şarkılar’da
-app_link_spotify	Ayarlardan Spotify’ı bağlayın
-app_mismatch	Spotify’da başka bir parça çalıyor
-app_rate_limit	Çok fazla istek. Daha sonra tekrar deneyin.
-app_like_failed	Parça beğenilere eklenemedi
-app_refreshed	Veriler yenilendi
-app_refresh_failed	Yenileme başarısız
 app_demo_offline	Önizlemede istekler kapalı
 app_app_managed	Verileri uygulama sağlıyor
-app_busy_spotify	Kısayol Spotify beğenilerine atanmış
 app_key_busy	Kısayol kullanımda. Başka birini seçin.
-app_key_default	Varsayılan Spotify kısayolu
 app_no_paste	Önizlemede yapıştırma kapalı
-app_key_saved	Kısayol kaydedildi
-app_paste_key	Alt + Shift + B gibi bir kısayol yapıştırın
-app_no_detect	Önizlemede algılama kapalı
-app_no_control	Önizlemede denetimler kapalı
-app_no_dashboard	Kontrol paneli açılamadı
-app_uri_copied	Redirect URI kopyalandı
-app_uri_failed	URI kopyalanamadı
-app_copy_client	Spotify panelinden Client ID’yi kopyalayın
 app_demo_library	Önizlemede kitaplığınız değişmez
-app_compare	Parça Spotify ile eşleştiriliyor…
 app_session_error	Spotify oturumuna erişilemiyor
 app_copied	Panoya kopyalandı
 app_copy_error	Parça bilgileri kopyalanamadı
 app_port_copied	Port kopyalandı
 app_port_failed	Port kopyalanamadı
 app_no_store	Uzantı mağazası açılamadı
-app_rescanned	Liste yenilendi
-app_hint	Ctrl veya Alt ile bir harf ya da rakam girin
 app_cooldown	30 saniye sonra tekrar deneyin
 app_finish_action	Barlets’teki işlemi tamamlayın
 app_update_state	Güncelleme durumu kaydedilemedi
@@ -53,7 +25,6 @@ app_no_sessions	Medya oturumlarına erişilemiyor
 app_media_unavailable	Kaynak değişti veya komut kullanılamıyor
 audio_mixer_offline	Mikser kullanılamıyor
 audio_volume_failed	Ses düzeyi değiştirilemedi
-audio_key_reserved	Bu kısayol mikrofonu kontrol ediyor
 audio_mic_failed	Mikrofon durumu değiştirilemedi
 audio_outputs_failed	Ses çıkışları yüklenemedi
 audio_switch_unavailable	Ses çıkışı değiştirilemiyor
@@ -183,22 +154,18 @@ cfg_top_right	Sağ üst
 cfg_bottom_left	Sol alt
 cfg_bottom_right	Sağ alt
 cfg_update_notification	Barlets güncellemesi
-cfg_checks_disabled	Otomatik güncelleme denetimi kapalı.
+cfg_color_threshold	Renk eşiği
 cfg_dynamic	Dinamik oynatıcı genişliği
 cfg_max_width	Maks. genişlik
 cfg_width	Genişlik
 cfg_gap	Düğme aralığı
-cfg_simple	Yalnızca oynat ve duraklat
+cfg_media_buttons	Düğmeler
 cfg_off	Kapalı
 cfg_wave	Dalga
 cfg_rhythm	Ritim
 cfg_flow	Akış
 cfg_backdrop	Efekt
 cfg_cover	Kapak renklerini kullan
-cfg_liked	Spotify beğenileri
-cfg_add_only	Yalnızca ekle
-cfg_sign_in	Girişi ayarla
-cfg_app_button	Oynatıcı düğmesi
 cfg_clear	Sıfırla
 cfg_reset_name	Adı sıfırla
 cfg_position	Konum
@@ -250,39 +217,8 @@ cfg_traffic	Trafik
 cfg_test_size	Test boyutu
 cfg_mb_12	En çok 12 MB
 cfg_mb_40	En çok 40 MB
-cfg_selected	Seçili
-cfg_choose	Seç
-cfg_keys	Kısayol
 cfg_record	Kısayola basın. İptal için Esc.
-cfg_detect	Bul
 cfg_paste	Yapıştır
-cfg_searching	Spotify kısayolu aranıyor…
-cfg_waiting_spotify	Bekleyin…
-cfg_unlike	Tekrar tıklarsanız parça beğenilerden çıkar
-cfg_local	Spotify uygulaması
-cfg_matching	Parça adı ve sanatçı karşılaştırılıyor
-cfg_send_key	Kısayolu gönder
-cfg_remove	Beğenilerden çıkar
-cfg_add	Beğenilere ekle
-cfg_local_method	Yukarıdan yerel bir yöntem seçin
-cfg_modifiers	Ctrl veya Alt ile harf ya da rakam
-cfg_play_spotify	Spotify’da bir parça çalın
-cfg_spotify_missing	Giriş için barlets-spotify.exe gerekli
-cfg_signed_in	Giriş yapıldı
-cfg_logout	Bu cihazda çıkış yap
-cfg_web_save	Parçaları Spotify Web API ile kaydeder.
-cfg_redirect	Panelde Redirect URI’yi ayarlayın.
-cfg_dashboard	Kontrol paneli
-cfg_copy_uri	URI’yi kopyala
-cfg_keep_liked	Mevcut beğenileriniz değişmez.
-cfg_login	Spotify ile giriş yap
-cfg_paste_login	Client ID’yi yapıştır ve giriş yap
-cfg_finish_login	Tarayıcıda girişi tamamlayın…
-cfg_demo_disabled	Önizlemede denetimler kapalı
-cfg_web_only	Spotify Web API ile kaydet
-cfg_default_keys	Varsayılan kısayol. Spotify’dan doğrulayın.
-cfg_activate	Kısayol Spotify’ı öne getirir
-cfg_no_sign_in	Barlets’e giriş gerekmez
 cfg_color	Renk
 cfg_indicator_colors	Gösterge rengi
 cfg_lock	Düzeni kilitle
@@ -412,7 +348,6 @@ music_is_paused	Duraklatıldı
 music_copy_track	Başlığı ve sanatçıyı kopyala  Ctrl+C
 music_demo	Demoda denetimler kapalı
 music_checking	Beğeniler denetleniyor…
-music_shortcut	Kısayol beğeniyi ekler veya kaldırır
 music_source_choice	Kaynak seç
 quota_title	AI kotaları
 quota_reset_at	Sıfırlama
@@ -479,6 +414,7 @@ screen_notifications	Bildirimler
 screen_cursor	İmleç
 screen_no_taskbar	{display}. ekranda görev çubuğu yok.
 screen_fallback	Bileşenler şimdilik 1. ekranda.
+screen_no_room	Görev çubuğunda yeterli alan yok.
 setup_removing	Barlets kaldırılıyor
 setup_removing_detail	Görev çubuğu göstergeleri ve kısayollar kaldırılıyor.
 setup_installing	Barlets kuruluyor
@@ -595,9 +531,8 @@ spotify_saved	Beğenilen Şarkılar’da
 spotify_absent	Beğenilen Şarkılar’da değil
 spotify_added	Beğenilen Şarkılar’a eklendi
 spotify_removed	Beğenilen Şarkılar’dan çıkarıldı
-spotify_unconfirmed	Spotify değişikliği doğrulayamadı
 spotify_open_player	Bu bilgisayarda Spotify’ı açın
-spotify_button_unavailable	Düğme kullanılamıyor. Kısayolu deneyin
+spotify_button_unavailable	Spotify denetimi kullanılamıyor
 spotify_canceled	İşlem iptal edildi
 system_language	Sistem ayarı
 system_choose	Dil
@@ -607,7 +542,7 @@ system_indicators	Göstergeler
 system_favorites	Beğenilerde
 system_absent	Beğenilerde değil
 system_unknown	Durum bilinmiyor
-system_unconfirmed	Doğrulanamadı
+system_unconfirmed	Doğrulanamadı. Kontrol için tekrar tıklayın
 dl_title	İndirilenler
 dl_save	İndir
 dl_url	Bağlantı yapıştırın

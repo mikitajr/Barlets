@@ -19,7 +19,6 @@ pub enum Page {
     Downloads,
     Speed,
     Mixer,
-    Spotify,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -49,18 +48,6 @@ pub enum Action {
     Seek(u64),
     CopyTrack(u64),
     Star,
-    Spotify,
-    LikeHere,
-    UseLibrary(bool),
-    LocalKeys(bool),
-    CheckLiked,
-    RecordShortcut,
-    PasteShortcut,
-    DetectShortcut,
-    ResetShortcut,
-    SpotifyDashboard,
-    SpotifyCallback,
-    SpotifyLogin,
     Mixer,
     AudioStep(u8),
     ActiveOnly,
@@ -80,7 +67,6 @@ pub enum Action {
     StopSpeed,
     SpeedSite,
     SpeedPage(usize),
-    SpotifyDisconnect,
     AllSources,
     LanguageMenu,
     Language(crate::i18n::Language),
@@ -110,13 +96,14 @@ pub enum Action {
     HideNotice,
     ReadNotice,
     CheckNow,
-    Automatic(bool),
+    Automatic,
     UpdateChecks,
     InstallUpdate,
     DeferUpdate,
     OpenRelease,
     Releases,
     GoTo(Section),
+    WidgetSettings(Widget),
     ReadDevices,
     Bluetooth,
     BluetoothDevice(u64),
@@ -127,7 +114,7 @@ pub enum Action {
     FitTitle,
     ControlGap(u8),
     TitleLimit(u16),
-    Simple,
+    MediaButton(crate::storage::MediaButton),
     Artwork,
     Accent(crate::model::Accent),
     Density(Widget, Density),
@@ -138,6 +125,9 @@ pub enum Action {
 #[derive(Clone, Debug, Default)]
 pub struct Hits(pub Vec<(R, Action)>, Vec<selector::Rail>, Option<u32>);
 impl Hits {
+    pub fn contains(&self, action: Action) -> bool {
+        self.0.iter().any(|(_, a)| *a == action)
+    }
     pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
         self.0.iter().find(|(r, _)| r.hit(x, y)).map(|(_, a)| *a)
     }
@@ -147,6 +137,9 @@ pub struct Ui {
     pub slide: Option<Slide>,
     pub displays: Vec<crate::screens::Display>,
     pub screen_page: usize,
+    /// Runtime-only diagnostics for taskbars that could not honour a route.
+    pub screen_fallback: [bool; crate::layout::N],
+    pub screen_no_room: [bool; crate::layout::N],
     pub language_menu: bool,
     pub download: crate::download::State,
     pub download_editing: bool,
@@ -199,13 +192,6 @@ pub struct Ui {
     pub status: String,
     pub refreshing: bool,
     pub refreshes: refresh::Refreshes,
-    pub has_spotify: bool,
-    pub connected: bool,
-    pub authorizing: bool,
-    pub can_bind: bool,
-    pub spotify_notice: String,
-    pub recording_shortcut: bool,
-    pub detecting_shortcut: bool,
     pub favorite: Favorite,
     pub checking_liked: bool,
     pub saving: bool,
@@ -214,6 +200,8 @@ pub struct Ui {
 mod ambient;
 mod cards;
 mod chrome;
+#[cfg(test)]
+mod conditional_tests;
 mod refresh;
 #[cfg(test)]
 mod viewport_tests;
@@ -339,6 +327,16 @@ impl Paint<'_> {
         } else {
             self.t.dim
         };
+        self.transport_glyph(rect, a, track.playing, color);
+    }
+
+    fn transport_glyph(
+        &mut self,
+        rect: R,
+        a: Transport,
+        playing: bool,
+        color: crate::canvas::Color,
+    ) {
         let cx = (rect.0 + rect.2 / 2) as f32;
         let cy = (rect.1 + rect.3 / 2) as f32;
         let factor = if rect.2 >= 34 { 1.25 } else { 1. };
@@ -350,7 +348,7 @@ impl Paint<'_> {
             }
             self.s.line(&v[..pts.len()], w, color);
         };
-        if a == Transport::Toggle && track.playing {
+        if a == Transport::Toggle && playing {
             for x in [-2.7, 2.7] {
                 line(&[(x, -5.), (x, 5.)], 2.65 * factor)
             }
@@ -430,7 +428,6 @@ impl Ui {
                 control_gap: 4,
                 ..Settings::default()
             },
-            has_spotify: true,
             inventory: crate::music::Inventory {
                 installed: crate::music::Sources::example().apps(),
                 browser: true,
@@ -631,16 +628,6 @@ impl Ui {
             Some(Page::Speed) => (W, self.speed_height()),
             Some(Page::Limits) => (self.cfg.quota_style.width(), self.limit_height()),
             Some(Page::Media) => (W, if self.timeline.is_some() { 308 } else { 264 }),
-            Some(Page::Spotify) => (
-                W,
-                if !self.has_spotify {
-                    326
-                } else if self.connected {
-                    406
-                } else {
-                    492
-                },
-            ),
             Some(Page::Battery) => (W, self.device_card_height()),
             Some(Page::Settings) => self.settings_size(),
             Some(Page::Notice) => self
@@ -710,7 +697,6 @@ impl Ui {
             Some(Page::Settings) => self.options(&mut p),
             Some(Page::Notice) => self.notification(&mut p),
             Some(Page::Media) => self.player(&mut p),
-            Some(Page::Spotify) => self.spotify_options(&mut p),
         }
         p.s.finish();
         if page == Some(Page::Strip(Widget::Player)) {
@@ -736,7 +722,7 @@ impl Ui {
     }
     fn star(&self, p: &mut Paint, r: R) {
         let saved = self.favorite == Favorite::Saved;
-        if !self.saving && (!saved || !self.cfg.spotify_library) {
+        if !self.saving {
             p.bare(r, Action::Star);
         }
         let size = if r.3 >= 40 { 22 } else { 17 };
@@ -755,7 +741,7 @@ impl Ui {
 mod tests {
     use super::*;
     const NOW: i64 = 1798538400;
-    fn render(ui: &Ui, page: Option<Page>, dpi: u32) -> (Surface, Hits) {
+    pub(super) fn render(ui: &Ui, page: Option<Page>, dpi: u32) -> (Surface, Hits) {
         let (w, h) = ui.size(page);
         let mut s = Surface::new(w, h, dpi).unwrap();
         let hits = ui.draw(&mut s, page, NOW, None);
@@ -1101,6 +1087,49 @@ mod tests {
         );
     }
     #[test]
+    fn taskbar_ai_weight_also_changes_the_logo_without_moving_the_caption() {
+        use crate::charge::{Change, Weight};
+        let mut ui = Ui::demo(NOW);
+        ui.data.truncate(1);
+        ui.data[0].rows.truncate(1);
+        ui.data[0].rows[0].percent = Some(63.);
+        ui.cfg
+            .adjust_limit(None, Change::Style(BatteryStyle::Number));
+        let page = Some(Page::Strip(Widget::Limits));
+        for mode in [Density::Full, Density::Mini] {
+            ui.cfg.adjust_limit(None, Change::Size(mode));
+            for (dpi, light) in [(96, false), (120, true), (144, false), (192, true)] {
+                ui.light_bar = light;
+                let width = ui.size(page).0;
+                let rect = indicators::Gauge::limit(ui.cfg.limit_look(None))
+                    .tile(R(0, 0, width, 40))
+                    .icon
+                    .scaled(dpi);
+                let mass = [Weight::Fine, Weight::Regular, Weight::Bold].map(|weight| {
+                    ui.cfg.adjust_limit(None, Change::Weight(weight));
+                    assert_eq!(width, ui.size(page).0);
+                    let surface = render(&ui, page, dpi).0;
+                    let mut sum = 0;
+                    for row in surface
+                        .pixels()
+                        .chunks_exact(surface.size().0)
+                        .take(rect.bottom as usize)
+                        .skip(rect.top as usize)
+                    {
+                        for pixel in &row[rect.left as usize..rect.right as usize] {
+                            sum += pixel >> 24;
+                        }
+                    }
+                    sum
+                });
+                assert!(
+                    mass[0] < mass[1] && mass[1] < mass[2],
+                    "{mode:?} at {dpi} DPI, logo alpha coverage {mass:?}"
+                );
+            }
+        }
+    }
+    #[test]
     fn actual_limit_weights_change_the_taskbar_at_every_density() {
         use crate::charge::{Change, Space, Weight};
         let mut ui = Ui::demo(NOW);
@@ -1164,7 +1193,7 @@ mod tests {
         ui.cfg.battery = false;
         assert_eq!(ui.widths(96)[2], 0);
     }
-    fn disjoint_controls(ui: &Ui, dpi: u32) -> Hits {
+    pub(super) fn disjoint_controls(ui: &Ui, dpi: u32) -> Hits {
         let page = Some(Page::Settings);
         let (w, h) = ui.size(page);
         let (_, targets) = render(ui, page, dpi);
@@ -1370,7 +1399,10 @@ mod tests {
         ui.sessions = Sources::default();
         ui.track = Default::default();
         let hits = disjoint_controls(&ui, 96);
-        assert!(hits.0.iter().all(|(_, a)| !matches!(a, Action::Spotify)));
+        assert!(hits.0.iter().all(|(_, a)| !matches!(
+            a,
+            Action::MediaButton(crate::storage::MediaButton::Favorite)
+        )));
         let spot = Source::app(Spotify);
         let ytm = Source::site(Youtube);
         ui.inventory.browser = true;
@@ -1437,6 +1469,9 @@ mod tests {
     fn taskbar_owns_the_two_indicator_galleries_and_only_ai_loses_compact() {
         let mut ui = Ui::demo(NOW);
         let battery = Action::Detail(Detail::Battery(crate::charge::Scope::Common));
+        ui.cfg.speed = true;
+        ui.cfg.microphone = true;
+        ui.cfg.mixer = true;
         for width in [404, 623, 624, 706] {
             ui.max_width = width;
             ui.section = Section::Display;
@@ -2082,7 +2117,6 @@ mod tests {
                 Page::Battery,
                 Page::Mixer,
                 Page::Speed,
-                Page::Spotify,
             ] {
                 let (s, _) = render(&ui, Some(page), 96);
                 let (w, h) = s.size();
@@ -2187,32 +2221,28 @@ mod tests {
         assert!(ui.size(None).0 < full);
     }
     #[test]
-    fn local_button_is_default_and_shortcut_and_web_login_are_optional() {
+    fn player_settings_only_choose_taskbar_buttons_for_the_selected_players() {
+        use crate::storage::MediaButton::*;
         let mut ui = Ui::demo(NOW);
-        let choices = |ui: &Ui| {
-            render(ui, Some(Page::Spotify), 96)
+        ui.section = Section::Player;
+        let has = |ui: &Ui, button| {
+            render(ui, Some(Page::Settings), 120)
                 .1
-                .0
-                .iter()
-                .map(|(_, a)| *a)
-                .collect::<Vec<_>>()
+                .contains(Action::MediaButton(button))
         };
-        assert!(!ui.cfg.spotify_library);
-        assert!(choices(&ui).contains(&Action::CheckLiked));
-        assert!(choices(&ui).contains(&Action::LocalKeys(true)));
-        assert!(!choices(&ui).contains(&Action::RecordShortcut));
-        ui.cfg.spotify_shortcut = true;
-        assert!(choices(&ui).contains(&Action::RecordShortcut));
-        assert!(choices(&ui).contains(&Action::PasteShortcut));
-        assert!(choices(&ui).contains(&Action::LikeHere));
-        assert!(choices(&ui).contains(&Action::SpotifyLogin));
-        ui.track.source = Some(Kind::Browser);
-        assert!(!choices(&ui).contains(&Action::LikeHere));
-        ui.connected = true;
-        assert!(choices(&ui).contains(&Action::SpotifyDisconnect));
-        assert!(choices(&ui).contains(&Action::UseLibrary(true)));
-        ui.authorizing = true;
-        assert!(!choices(&ui).contains(&Action::SpotifyDisconnect));
+        for mode in [Density::Full, Density::Mini] {
+            ui.cfg.set_widget_size(Widget::Player, mode);
+            for b in [Previous, Play, Next, Favorite] {
+                assert!(has(&ui, b));
+            }
+        }
+        let mut other = crate::music::Sources::default();
+        other.include(crate::music::Source::app(crate::music::Player::Apple));
+        ui.cfg.music_selection = Some(other);
+        assert!(has(&ui, Play));
+        assert!(!has(&ui, Favorite));
+        ui.cfg.media = false;
+        assert!(!has(&ui, Play));
     }
     #[test]
     fn microphone_shortcuts_and_feedback_stay_separate_from_channel_controls() {
@@ -2603,13 +2633,6 @@ mod tests {
         }
     }
     #[test]
-    fn settings_can_manage_spotify_without_invoking_a_terminal() {
-        let mut ui = Ui::demo(NOW);
-        ui.section = Section::Player;
-        let (_, targets) = render(&ui, Some(Page::Settings), 96);
-        assert!(targets.0.iter().any(|&(_, a)| a == Action::Spotify));
-    }
-    #[test]
     fn only_spotify_track_can_offer_a_star() {
         let mut ui = Ui::demo(NOW);
         let has_star = |ui: &Ui| {
@@ -2852,7 +2875,7 @@ mod tests {
                         | Action::InstallUpdate
                         | Action::OpenRelease
                         | Action::UpdateChecks
-                        | Action::Automatic(_)
+                        | Action::Automatic
                         | Action::DeferUpdate
                 )));
             }
@@ -2886,20 +2909,18 @@ mod tests {
                 let hits = disjoint_controls(&ui, 144);
                 let has = |target| hits.0.iter().any(|e| e.1 == target);
                 assert!(has(Action::CheckNow));
-                assert!(has(Action::Automatic(true)));
-                assert!(!has(Action::Automatic(false)));
+                assert!(!has(Action::Automatic));
                 assert_eq!(has(Action::InstallUpdate), version > Version::current());
             }
         }
         ui.cfg.auto_install = true;
         ui.cfg.check_updates = true;
         let hits = disjoint_controls(&ui, 96);
-        assert!(hits.0.iter().any(|v| v.1 == Action::Automatic(false)));
-        assert!(!hits.0.iter().any(|v| v.1 == Action::Automatic(true)));
+        assert!(hits.0.iter().any(|v| v.1 == Action::Automatic));
         ui.program.activity = Activity::Downloading;
         assert!(disjoint_controls(&ui, 96).0.iter().all(|v| !matches!(
             v.1,
-            Action::CheckNow | Action::InstallUpdate | Action::Automatic(_)
+            Action::CheckNow | Action::InstallUpdate | Action::Automatic
         )));
     }
     #[test]
@@ -2952,7 +2973,7 @@ mod tests {
                     let has = |a| targets.0.iter().any(|e| e.1 == a);
                     assert_eq!(has(Action::CheckNow), activity == Activity::Idle);
                     assert_eq!(
-                        has(Action::Automatic(true)),
+                        has(Action::Automatic),
                         managed && activity != Activity::Downloading
                     );
                     assert_eq!(
@@ -3172,7 +3193,6 @@ mod tests {
                 Some(Page::Limits),
                 Some(Page::Media),
                 Some(Page::Battery),
-                Some(Page::Spotify),
                 Some(Page::Speed),
                 Some(Page::Mixer),
                 Some(Page::Downloads),
@@ -3315,7 +3335,7 @@ mod tests {
     }
 
     #[test]
-    fn shortcut_star_works_without_a_helper_and_requires_spotify_metadata() {
+    fn local_favorite_needs_desktop_spotify_metadata_and_never_a_helper() {
         let mut ui = Ui::demo(NOW);
         let star = |ui: &Ui| {
             render(ui, Some(Page::Strip(Widget::Player)), 96)
@@ -3326,23 +3346,12 @@ mod tests {
         };
         assert!(star(&ui));
         let song = ui.track.selection().unwrap();
-        assert_eq!(
-            serde_json::to_value(&song).unwrap(),
-            serde_json::json!({"title":"Peach Skies","artist":"Luna Arcade"})
-        );
-        ui.has_spotify = false;
-        assert!(star(&ui));
-        let (_, targets) = render(&ui, Some(Page::Spotify), 96);
-        assert!(!targets.0.iter().any(|e| e.1 == Action::SpotifyLogin));
-        ui.has_spotify = true;
+        assert!(song.matches(&ui.track));
         ui.saving = true;
         assert!(!star(&ui));
         ui.saving = false;
         ui.favorite = Favorite::Saved;
         assert!(star(&ui));
-        ui.cfg.spotify_library = true;
-        assert!(!star(&ui));
-        ui.cfg.spotify_library = false;
         ui.favorite = Favorite::Unconfirmed;
         assert!(star(&ui));
         ui.favorite = Favorite::Unknown;
@@ -3487,9 +3496,7 @@ mod tests {
                     ("playing-artist", Some(Page::Strip(Widget::Player))),
                     ("limits", Some(Page::Limits)),
                     ("media", Some(Page::Media)),
-                    ("spotify", Some(Page::Spotify)),
-                    ("spotify-keys", Some(Page::Spotify)),
-                    ("spotify-saved", Some(Page::Spotify)),
+                    ("spotify-saved", Some(Page::Media)),
                     ("speed", Some(Page::Speed)),
                     ("speed-live", Some(Page::Speed)),
                     ("speed-timeout", Some(Page::Speed)),
@@ -3511,6 +3518,7 @@ mod tests {
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
                     ("settings-display", Some(Page::Settings)),
+                    ("settings-display-mixed", Some(Page::Settings)),
                     ("settings-display-narrow", Some(Page::Settings)),
                     ("settings-refresh", Some(Page::Settings)),
                     ("settings-record", Some(Page::Settings)),
@@ -3536,6 +3544,7 @@ mod tests {
                     ("identify-2", None),
                     ("settings-screens", Some(Page::Settings)),
                     ("settings-screens-four", Some(Page::Settings)),
+                    ("settings-screens-four-mid", Some(Page::Settings)),
                     ("settings-screens-four-narrow", Some(Page::Settings)),
                     ("settings-screens-many", Some(Page::Settings)),
                     ("settings-system", Some(Page::Settings)),
@@ -3557,8 +3566,11 @@ mod tests {
                     ("settings-network-narrow", Some(Page::Settings)),
                     ("settings-network-history", Some(Page::Settings)),
                     ("settings-alerts", Some(Page::Settings)),
+                    ("settings-alerts-no-charge", Some(Page::Settings)),
                     ("settings-updates", Some(Page::Settings)),
                     ("settings-updates-current", Some(Page::Settings)),
+                    ("settings-updates-manual", Some(Page::Settings)),
+                    ("settings-updates-auto", Some(Page::Settings)),
                     ("settings-update-notes", Some(Page::Settings)),
                     ("settings-update-notes-narrow", Some(Page::Settings)),
                     ("settings-update-stable", Some(Page::Settings)),
@@ -3662,10 +3674,6 @@ mod tests {
                                 up: 872_255,
                             });
                             Section::Network
-                        }
-                        "spotify-keys" => {
-                            ui.cfg.spotify_shortcut = true;
-                            Section::Player
                         }
                         "spotify-saved" => {
                             ui.favorite = Favorite::Saved;
@@ -3822,6 +3830,7 @@ mod tests {
                         }
                         "settings-screens"
                         | "settings-screens-four"
+                        | "settings-screens-four-mid"
                         | "settings-screens-many"
                         | "settings-screens-four-narrow"
                         | "settings-screens-narrow"
@@ -3845,6 +3854,9 @@ mod tests {
                             };
                             if name.ends_with("narrow") {
                                 ui.max_width = 404
+                            }
+                            if name.ends_with("-mid") {
+                                ui.max_width = 624;
                             }
                             if !name.ends_with("offline") {
                                 ui.displays[1] = Display {
@@ -3905,7 +3917,9 @@ mod tests {
                             ui.device_draft = Some(draft);
                             Section::Devices
                         }
+                        "settings-display-mixed" => Section::Display,
                         "settings-display" | "settings-display-narrow" => {
+                            ui.cfg.speed = true;
                             if name.ends_with("narrow") {
                                 ui.max_width = 404;
                             }
@@ -3960,6 +3974,11 @@ mod tests {
                             Section::Network
                         }
                         "settings-alerts" => Section::Alerts,
+                        "settings-alerts-no-charge" => {
+                            ui.cfg.low_notice = false;
+                            ui.cfg.check_updates = false;
+                            Section::Alerts
+                        }
                         "settings-updates" | "settings-update-narrow" | "toast-update" => {
                             let ver = crate::updates::Version::parse("0.2.0").unwrap();
                             ui.program
@@ -3976,6 +3995,12 @@ mod tests {
                             Section::App
                         }
                         "settings-updates-current" => Section::App,
+                        "settings-updates-manual" | "settings-updates-auto" => {
+                            let auto = name == "settings-updates-auto";
+                            ui.cfg.check_updates = auto;
+                            ui.cfg.auto_install = auto;
+                            Section::App
+                        }
                         "settings-update-notes"
                         | "settings-update-notes-narrow"
                         | "settings-update-stable" => {

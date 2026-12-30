@@ -83,9 +83,15 @@ impl Ui {
             let ink = if connected { t.ink } else { t.dim };
             if multiple {
                 let number = (i + 1).to_string();
-                let title_width = width - 41;
                 let label = crate::tr!(screen_resolution, width = info.width, height = info.height);
-                let top = R(r.0 + 9, r.1 + 9, 23, 22);
+                // Four columns just above the sidebar breakpoint leave as little
+                // as 88 DIPs per display. Stack the label instead of clipping it.
+                let stacked = width < 104;
+                let top = if stacked {
+                    R(r.0 + (width - 22) / 2, r.1 + 4, 22, 18)
+                } else {
+                    R(r.0 + 9, r.1 + 9, 23, 22)
+                };
                 p.s.fill(top, 7, t.raised);
                 p.s.center(
                     top,
@@ -94,15 +100,29 @@ impl Ui {
                     700,
                     ink,
                 );
-                p.s.left(
-                    R(r.0 + 38, r.1 + 8, title_width, 24),
-                    title,
-                    label_size(p.s, title, title_width, 13, 600),
-                    600,
-                    ink,
-                );
+                if stacked {
+                    p.s.center(
+                        R(r.0 + 3, r.1 + 22, width - 6, 19),
+                        title,
+                        label_size(p.s, title, width - 6, 12, 600),
+                        600,
+                        ink,
+                    );
+                } else {
+                    p.s.left(
+                        R(r.0 + 38, r.1 + 8, width - 41, 24),
+                        title,
+                        label_size(p.s, title, width - 41, 13, 600),
+                        600,
+                        ink,
+                    );
+                }
                 p.s.center(
-                    R(r.0 + 3, r.1 + 31, width - 6, 23),
+                    if stacked {
+                        R(r.0 + 3, r.1 + 40, width - 6, 18)
+                    } else {
+                        R(r.0 + 3, r.1 + 31, width - 6, 23)
+                    },
                     &label,
                     label_size(p.s, &label, width - 6, 12, 500),
                     500,
@@ -144,15 +164,23 @@ impl Ui {
                 &status,
                 status_font,
                 500,
-                if connected { t.muted } else { t.dim },
+                if connected && !info.taskbar {
+                    t.warning
+                } else if connected {
+                    t.muted
+                } else {
+                    t.dim
+                },
             );
         }
         let rows = self.widget_rows();
+        let mut fallback = false;
+        let mut no_room = false;
         let label_width = b.w - b.width() - 32;
         for (i, (widget, label, mark, enabled)) in rows.into_iter().enumerate() {
             let y = 155 + 37 * i as i32;
             let a = |v| Action::Route(widget, v);
-            let link = Action::GoTo(Section::from_widget(widget));
+            let link = Action::WidgetSettings(widget);
             let ink = if enabled { t.ink } else { t.dim };
             let r = R(b.x, b.y + y, b.w - b.width() - 4, 34);
             p.target(r, link);
@@ -165,6 +193,24 @@ impl Ui {
                 mark,
                 if enabled { t.muted } else { t.dim },
             );
+            // The checks still describe the saved destinations. Only an
+            // affected widget gets a badge showing its current outcome.
+            if enabled {
+                let issue = if self.screen_no_room[widget as usize] {
+                    no_room = true;
+                    Some(("!", t.warning))
+                } else if self.screen_fallback[widget as usize] {
+                    fallback = true;
+                    Some(("1", t.accent))
+                } else {
+                    None
+                };
+                if let Some((symbol, tone)) = issue {
+                    let badge = R(b.x + 13, b.y + y + 18, 13, 13);
+                    p.s.fill(badge, 7, tone);
+                    p.s.center(badge, symbol, 10, 700, t.contrast);
+                }
+            }
             let font = label_size(p.s, label, label_width, b.text(), 500);
             p.s.left(R(b.x + 28, b.y + y, label_width, 34), label, font, 500, ink);
             let off = crate::tr!(screen_off);
@@ -312,21 +358,6 @@ impl Ui {
                 .get(idx)
                 .is_some_and(|d| d.connected() && !d.taskbar)
         });
-        let fallback =
-            first.taskbar
-                && rows.iter().any(|&(widget, _, _, enabled)| {
-                    enabled
-                        && !self.displays.iter().enumerate().any(|(i, d)| {
-                            d.taskbar && c.screens.selected(widget, i, &self.displays)
-                        })
-                });
-        let note = if let Some(idx) = missing {
-            Some(crate::tr!(screen_no_taskbar, display = idx + 1))
-        } else if fallback {
-            Some(crate::tr!(screen_fallback).to_owned())
-        } else {
-            None
-        };
         if first.connected() {
             let identify = crate::tr!(screen_identify);
             let button_width = (p.s.text_width(identify, 13, 600) + 38)
@@ -342,16 +373,27 @@ impl Ui {
                 t.ink,
             );
         }
-        if let Some(note) = note
-            && self.status.is_empty()
-        {
-            p.s.left(
-                R(b.x, b.y + 504, b.w, 24),
-                &note,
-                label_size(p.s, &note, b.w, 12, 500),
-                500,
-                t.muted,
-            );
+        if self.status.is_empty() {
+            let missing = missing.map(|idx| crate::tr!(screen_no_taskbar, display = idx + 1));
+            let notes = [
+                no_room.then_some((crate::tr!(screen_no_room), t.warning)),
+                fallback.then_some((crate::tr!(screen_fallback), t.muted)),
+                missing.as_deref().map(|note| (note, t.muted)),
+            ];
+            let h = if notes.iter().flatten().count() > 1 {
+                15
+            } else {
+                24
+            };
+            for (i, (note, tone)) in notes.into_iter().flatten().take(2).enumerate() {
+                p.s.left(
+                    R(b.x, b.y + 504 + i as i32 * h, b.w, h),
+                    note,
+                    label_size(p.s, note, b.w, 12, 500),
+                    500,
+                    tone,
+                );
+            }
         }
     }
 }
@@ -359,6 +401,60 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_affected_screen_rows_and_footer_change_when_a_widget_cannot_fit() {
+        use crate::screens::Display;
+        let now = 1_798_538_400;
+        let mut ui = Ui::demo(now);
+        ui.detail = Detail::Screens;
+        ui.cfg.media = true;
+        ui.cfg.mixer = true;
+        ui.displays = (1..=2)
+            .map(|id| Display {
+                id,
+                width: 1920,
+                height: 1080,
+                taskbar: true,
+                dpi: 96,
+                ..Default::default()
+            })
+            .collect();
+        ui.cfg
+            .route_on(Widget::Player, Route::Secondary, &ui.displays);
+        for (width, light) in [(404, false), (624, true)] {
+            ui.max_width = width;
+            ui.cfg.light = light;
+            let (w, h) = ui.size(Some(Page::Settings));
+            let draw = |ui: &Ui| {
+                let mut s = Surface::new(w, h, 96).unwrap();
+                let hits = ui.draw(&mut s, Some(Page::Settings), now, None);
+                (s.pixels().to_vec(), hits.0)
+            };
+            let (normal, targets) = draw(&ui);
+            let rows = |y: usize, h: usize| y * w as usize..(y + h) * w as usize;
+            let player = rows(155, 34);
+            let mixer = rows(155 + 37 * 4, 34);
+            let note = rows(504, 24);
+            ui.screen_fallback[Widget::Player as usize] = true;
+            let (fallback, links) = draw(&ui);
+            assert_eq!(targets, links);
+            assert!(normal[player.clone()] != fallback[player.clone()]);
+            assert!(normal[mixer.clone()] == fallback[mixer.clone()]);
+            assert!(normal[note.clone()] != fallback[note.clone()]);
+            ui.screen_fallback.fill(false);
+            ui.screen_no_room[Widget::Player as usize] = true;
+            let (full, links) = draw(&ui);
+            assert_eq!(targets, links);
+            assert!(normal[player.clone()] != full[player.clone()]);
+            assert!(fallback[player.clone()] != full[player]);
+            assert!(normal[mixer.clone()] == full[mixer]);
+            assert!(normal[note.clone()] != full[note.clone()]);
+            assert!(fallback[note.clone()] != full[note]);
+            ui.screen_no_room.fill(false);
+            assert!(normal == draw(&ui).0);
+        }
+    }
 
     #[test]
     fn identify_is_the_only_footer_control_when_all_screens_fit() {

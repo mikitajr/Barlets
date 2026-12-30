@@ -119,10 +119,6 @@ function Write-BarletsNotices([object[]]$Packages) {
         $folder = Split-Path -Parent $package.manifest_path
         $files = @(Get-ChildItem -LiteralPath $folder -File | Where-Object {
             $_.Name -match '^(LICENSE|LICENCE|COPYING|NOTICE|COPYRIGHT)' } | Sort-Object -Property Name)
-        if ($package.name -eq 'oauth2' -and $package.version -eq '5.1.0' -and -not $files.Count) {
-            if (!$notices.Contains('oauth2 5.1.0 / MIT')) { throw 'Missing oauth2 notice.' }
-            continue
-        }
         if (-not $files.Count) { throw "Missing license file for $($package.name) $($package.version)" }
         foreach ($file in $files) {
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash
@@ -151,24 +147,22 @@ try {
     $toolchain = & rustc -vV
     if ($toolchain -notcontains 'host: x86_64-pc-windows-msvc') { throw 'Select the x86_64-pc-windows-msvc toolchain.' }
     $null = New-Item -ItemType Directory -Force -Path $Stage,$Destination
-    $manifests = @('Cargo.toml','spotify/Cargo.toml','delivery/Cargo.toml')
+    $manifests = @('Cargo.toml','delivery/Cargo.toml')
     # Build exactly the packaged targets. A long-running measurement may own
     # measure.exe, and a normal package build does not require the publisher.
     $build = @('build','--locked','--release')
     Invoke-BarletsCargo ($build + @('--bin','barlets','--bin','barlets-feed','--bin','barlets-speed'))
-    Invoke-BarletsCargo ($build + @('--manifest-path','spotify/Cargo.toml','--bin','barlets-spotify'))
     $delivery = $build + @('--manifest-path','delivery/Cargo.toml','--bin','barlets-launch','--bin','barlets-update')
     if ($SignManifest) { $delivery += @('--bin','barlets-publish') }
     Invoke-BarletsCargo $delivery
     $metadata = @($manifests | ForEach-Object { Read-BarletsMetadata $_ })
     $versions = @($metadata.packages | Where-Object { -not $_.source } | Select-Object -ExpandProperty version -Unique)
-    if ($versions.Count -ne 1) { throw 'Align Barlets, Spotify and delivery package versions before staging.' }
+    if ($versions.Count -ne 1) { throw 'Align Barlets and delivery package versions before staging.' }
     Write-BarletsNotices $metadata.packages
     $copy = [ordered]@{
         'barlets.exe' = 'target/release'
         'barlets-feed.exe' = 'target/release'
         'barlets-speed.exe' = 'target/release'
-        'barlets-spotify.exe' = 'spotify/target/release'
         'barlets-update.exe' = 'delivery/target/release'
         'barlets-launch.exe' = 'delivery/target/release'
     }

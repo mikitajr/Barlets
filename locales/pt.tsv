@@ -3,45 +3,17 @@ app_result_failed	Falha ao salvar o resultado
 app_site_denied	O site recusou o comando
 app_canceled	A faixa ou a janela mudou
 app_mic_key_taken	O microfone já usa esse atalho
-app_detected	Atalho recebido do Spotify
-app_not_detected	Atalho não encontrado. Clique para definir um.
-app_connected	Spotify conectado
-app_local_removed	Acesso local removido
-app_login_canceled	Login cancelado
-app_check_client	Confira o Client ID e o URI de redirecionamento
-app_connect_error	Falha ao alterar a conexão
-app_reconnect	Reconecte o Spotify
-app_saved	Em Músicas Curtidas
-app_link_spotify	Conecte o Spotify nas configurações
-app_mismatch	O Spotify está tocando outra faixa
-app_rate_limit	Muitas solicitações. Tente mais tarde.
-app_like_failed	Falha ao salvar a faixa
-app_refreshed	Dados atualizados
-app_refresh_failed	Falha ao atualizar os dados
 app_demo_offline	Solicitações desativadas na demonstração
 app_app_managed	Dados fornecidos pelo app
-app_busy_spotify	Atalho usado para curtir no Spotify
 app_key_busy	Atalho em uso. Escolha outro.
-app_key_default	Atalho padrão do Spotify
 app_no_paste	Não é possível colar na demonstração
-app_key_saved	Atalho salvo
-app_paste_key	Cole um atalho como Alt + Shift + B
-app_no_detect	Detecção desativada na demonstração
-app_no_control	Controles desativados na demonstração
-app_no_dashboard	Falha ao abrir o painel
-app_uri_copied	URI de redirecionamento copiado
-app_uri_failed	Falha ao copiar o URI
-app_copy_client	Copie o Client ID do painel do Spotify
 app_demo_library	A demonstração não altera sua biblioteca
-app_compare	Conferindo a faixa no Spotify…
 app_session_error	Sessão do Spotify indisponível
 app_copied	Copiado para a área de transferência
 app_copy_error	Falha ao copiar os dados da faixa
 app_port_copied	Porta copiada
 app_port_failed	Falha ao copiar a porta
 app_no_store	Falha ao abrir a loja de extensões
-app_rescanned	Lista atualizada
-app_hint	Use Ctrl ou Alt com uma letra ou um número
 app_cooldown	Tente de novo em 30 segundos
 app_finish_action	Conclua a ação atual no Barlets
 app_update_state	Falha ao salvar o estado da atualização
@@ -53,7 +25,6 @@ app_no_sessions	Sem acesso às sessões de mídia
 app_media_unavailable	A fonte mudou ou o controle está indisponível
 audio_mixer_offline	Mixer indisponível
 audio_volume_failed	Falha ao ajustar o volume
-audio_key_reserved	Esse atalho controla o microfone
 audio_mic_failed	Falha ao ativar ou silenciar o microfone
 audio_outputs_failed	Falha ao listar as saídas de áudio
 audio_switch_unavailable	Não é possível trocar a saída de áudio
@@ -183,22 +154,18 @@ cfg_top_right	Sup. direito
 cfg_bottom_left	Inf. esquerdo
 cfg_bottom_right	Inf. direito
 cfg_update_notification	Atualização do Barlets
-cfg_checks_disabled	Busca automática de atualizações desativada.
+cfg_color_threshold	Limite de cor
 cfg_dynamic	Largura dinâmica do player
 cfg_max_width	Largura máx.
 cfg_width	Largura
 cfg_gap	Até os botões
-cfg_simple	Só reproduzir e pausar
+cfg_media_buttons	Botões
 cfg_off	Desl.
 cfg_wave	Onda
 cfg_rhythm	Ritmo
 cfg_flow	Fluxo
 cfg_backdrop	Efeito
 cfg_cover	Usar cores da capa
-cfg_liked	Curtidas no Spotify
-cfg_add_only	Só salvar
-cfg_sign_in	Configurar login
-cfg_app_button	Botão do player
 cfg_clear	Redefinir
 cfg_reset_name	Redefinir nome
 cfg_position	Posição
@@ -250,39 +217,8 @@ cfg_traffic	Tráfego
 cfg_test_size	Dados por teste
 cfg_mb_12	Até 12 MB
 cfg_mb_40	Até 40 MB
-cfg_selected	Em uso
-cfg_choose	Selecionar
-cfg_keys	Atalho
 cfg_record	Pressione o atalho ou Esc para cancelar
-cfg_detect	Detectar
 cfg_paste	Colar
-cfg_searching	Buscando atalho do Spotify…
-cfg_waiting_spotify	Aguarde…
-cfg_unlike	Clique de novo para remover das curtidas
-cfg_local	App do Spotify
-cfg_matching	Conferindo título e artista da faixa
-cfg_send_key	Enviar atalho
-cfg_remove	Remover das Músicas Curtidas
-cfg_add	Adicionar às Músicas Curtidas
-cfg_local_method	Escolha um método local acima
-cfg_modifiers	Ctrl ou Alt com uma letra ou um número
-cfg_play_spotify	Toque uma música no Spotify
-cfg_spotify_missing	O login requer barlets-spotify.exe
-cfg_signed_in	Conectado
-cfg_logout	Sair neste PC
-cfg_web_save	Salva músicas pela Spotify Web API.
-cfg_redirect	Defina o URI de redirecionamento no painel.
-cfg_dashboard	Painel do Spotify
-cfg_copy_uri	Copiar URI
-cfg_keep_liked	Suas curtidas atuais serão mantidas.
-cfg_login	Entrar com o Spotify
-cfg_paste_login	Colar Client ID e entrar
-cfg_finish_login	Conclua o login no navegador…
-cfg_demo_disabled	Controles desativados na demonstração
-cfg_web_only	Salvar pela Spotify Web API
-cfg_default_keys	Padrão do Spotify. Confira seu atalho.
-cfg_activate	O atalho traz o Spotify para a frente
-cfg_no_sign_in	Não é preciso entrar no Barlets
 cfg_color	Cor
 cfg_indicator_colors	Cor dos indicadores
 cfg_lock	Bloquear posições
@@ -412,7 +348,6 @@ music_is_paused	Em pausa
 music_copy_track	Copiar título e artista  Ctrl+C
 music_demo	Controles desativados na demonstração
 music_checking	Conferindo Músicas Curtidas…
-music_shortcut	O atalho adiciona ou remove a curtida
 music_source_choice	Escolher fontes
 quota_title	Limites de IA
 quota_reset_at	Renovação
@@ -479,6 +414,7 @@ screen_notifications	Notificações
 screen_cursor	Cursor
 screen_no_taskbar	A tela {display} não tem barra de tarefas.
 screen_fallback	Por enquanto, os widgets estão na tela 1.
+screen_no_room	Falta espaço na barra de tarefas.
 setup_removing	Desinstalando o Barlets
 setup_removing_detail	Removendo indicadores da barra de tarefas e atalhos.
 setup_installing	Instalando o Barlets
@@ -595,9 +531,8 @@ spotify_saved	Em Músicas Curtidas
 spotify_absent	Não está em Músicas Curtidas
 spotify_added	Adicionada às Músicas Curtidas
 spotify_removed	Removida das Músicas Curtidas
-spotify_unconfirmed	O Spotify não confirmou a alteração
 spotify_open_player	Abra o Spotify neste PC
-spotify_button_unavailable	Botão indisponível. Tente o atalho
+spotify_button_unavailable	Controle do Spotify indisponível
 spotify_canceled	Ação cancelada
 system_language	Do sistema
 system_choose	Idioma
@@ -607,7 +542,7 @@ system_indicators	Indicadores
 system_favorites	Em Músicas Curtidas
 system_absent	Não está em Músicas Curtidas
 system_unknown	Estado indisponível
-system_unconfirmed	Falha na confirmação
+system_unconfirmed	Sem confirmação. Clique de novo para verificar
 dl_title	Downloads
 dl_save	Baixar
 dl_url	Cole um link

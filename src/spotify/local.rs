@@ -30,15 +30,22 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 pub enum Task {
     Read,
     Inspect,
-    BeforeKey,
     Set(bool),
     AfterKey { before: Option<bool>, window: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyAction {
+    pub chord: super::Chord,
+    pub window: usize,
+    pub before: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Observed(bool),
     Changed(bool),
+    NeedsKey(KeyAction),
     Unconfirmed,
     Unavailable,
     Mismatch,
@@ -51,12 +58,47 @@ impl From<windows::core::Error> for Outcome {
     }
 }
 impl Task {
-    fn opens_menu(self) -> bool {
-        matches!(self, Self::Set(_) | Self::Inspect)
+    // A keyboard command has already been sent, even if the worker could
+    // not start or Spotify was closed before its reply.
+    pub fn result(self, outcome: Outcome) -> Outcome {
+        if matches!(self, Self::AfterKey { .. })
+            && !matches!(outcome, Outcome::Observed(_) | Outcome::Changed(_))
+        {
+            Outcome::Unconfirmed
+        } else {
+            outcome
+        }
+    }
+    fn proof(self) -> Option<Self> {
+        match self {
+            Self::Set(_) => Some(Self::Inspect),
+            Self::AfterKey { .. } => Some(self),
+            Self::Read | Self::Inspect => None,
+        }
+    }
+    fn permits_menu(self, active: usize) -> bool {
+        match self {
+            Self::Set(_) | Self::Inspect => true,
+            Self::AfterKey { window, .. } => window != 0 && window == active,
+            Self::Read => false,
+        }
+    }
+    fn can_open_menu(self) -> bool {
+        self.permits_menu(unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow()
+        } as usize)
     }
 }
 impl Outcome {
     pub fn after(self, task: Task, before: Favorite) -> Favorite {
+        // A failed inspection never clears the read-only guard. Only an
+        // actual state observation can make a later command safe again.
+        if before == Favorite::Unconfirmed
+            && matches!(task, Task::Read | Task::Inspect)
+            && !matches!(self, Self::Observed(_))
+        {
+            return before;
+        }
         // A passive refresh of the same revision cannot contradict a
         // confirmed save just because Spotify now labels the control generically.
         if self == Self::Ambiguous && task == Task::Read && before == Favorite::Saved {
@@ -79,8 +121,8 @@ impl Outcome {
             Self::Observed(false) => barlets::tr!(spotify_absent),
             Self::Changed(true) => barlets::tr!(spotify_added),
             Self::Changed(false) => barlets::tr!(spotify_removed),
-            Self::Unconfirmed => barlets::tr!(spotify_unconfirmed),
-            Self::Unavailable => barlets::tr!(spotify_open_player),
+            Self::Unconfirmed => Favorite::Unconfirmed.label(),
+            Self::NeedsKey(_) | Self::Unavailable => barlets::tr!(spotify_open_player),
             Self::Mismatch => barlets::tr!(spotify_track_mismatch),
             Self::Ambiguous => barlets::tr!(spotify_button_unavailable),
             Self::Cancelled => barlets::tr!(spotify_canceled),
@@ -111,6 +153,7 @@ impl Gate {
 fn valid_ticket(id: u64, active: u64, was: u64, now: u64) -> bool {
     id == active && was == now
 }
+#[derive(Clone)]
 pub struct Request {
     pub id: u64,
     pub revision: u64,
@@ -192,7 +235,7 @@ fn selected_button<T>(
     links: &[String],
     buttons: Vec<T>,
 ) -> Result<Option<T>, Outcome> {
-    // A keyboard fallback may tolerate an ambiguous button, never a mismatch.
+    // Even an exact button name is insufficient without matching credits.
     if links.iter().any(|name| name.trim().is_empty()) || !track.matches_links(links) {
         return Err(Outcome::Mismatch);
     }
@@ -295,6 +338,7 @@ impl Reader {
             Ok((bar.CurrentAriaRole()? == "complementary").then_some(bar))
         }
     }
+    #[cfg(test)]
     fn accelerator(&self) -> WinResult<Option<super::Chord>> {
         let Some(bar) = self.playback_bar()? else {
             return Ok(None);
@@ -392,111 +436,115 @@ impl Reader {
             selected_button(track, credit_names(track, &links, verified), buttons)
         }
     }
-    // Some releases replace the explicit button with an ambiguous playlist
-    // menu after saving. Only a *new*, exact accessibility status on the same
-    // track is admissible in that case, never the menu icon itself.
-    fn notice(&self) -> Result<Option<bool>, Outcome> {
-        unsafe {
-            let role = |name: &str| {
-                self.ui
-                    .CreatePropertyCondition(UIA_AriaRolePropertyId, &VARIANT::from(name))
-            };
-            let either = self
-                .ui
-                .CreateOrCondition(&role("alert")?, &role("status")?)?;
-            let regions = self.root.FindAll(TreeScope_Descendants, &either)?;
-            let mut found = Vec::new();
-            let total = regions.Length()?;
-            if total > 12 {
-                return Err(Outcome::Ambiguous);
-            }
-            for i in 0..total {
-                let area = regions.GetElement(i)?;
-                let text =
-                    area.FindAll(TreeScope_Descendants, &self.typed(UIA_TextControlTypeId)?)?;
-                let count = text.Length()?;
-                if count > 6 {
-                    return Err(Outcome::Ambiguous);
-                }
-                let mut words = String::new();
-                for n in 0..count {
-                    if n != 0 {
-                        words.push(' ');
-                    }
-                    words.push_str(&text.GetElement(n)?.CurrentName()?.to_string());
-                }
-                if let Some(v) = notice_state(&words) {
-                    found.push(v);
-                }
-            }
-            // Ambiguous or incomplete evidence must never be treated as an
-            // empty baseline. An old alert could otherwise appear new.
-            unique(found)
-        }
-    }
 }
-fn notice_state(text: &str) -> Option<bool> {
-    let text = text.trim();
-    match text
-        .strip_suffix('.')
-        .unwrap_or(text)
-        .to_lowercase()
-        .as_str()
-    {
-        "added to liked songs"
-        | "saved to liked songs"
-        | "добавлено в любимые треки"
-        | "добавлено в «любимые треки»"
-        | "трек добавлен в «любимые треки»" => Some(true),
-        "removed from liked songs"
-        | "удалено из любимых треков"
-        | "удалено из «любимых треков»"
-        | "трек удалён из «любимых треков»" => Some(false),
-        _ => None,
+
+fn inspected_result(before: Option<bool>, latest: Option<bool>) -> Outcome {
+    match (before, latest) {
+        (None, Some(saved)) => Outcome::Observed(saved),
+        (Some(old), Some(saved)) if old != saved => Outcome::Changed(saved),
+        _ => Outcome::Unconfirmed,
     }
 }
 
-fn probe_change(
-    r: &Reader,
+// The only positive evidence comes from controls tied to the current
+// playback bar. A Spotify notification can describe a different track.
+enum Finding<M> {
+    Pending,
+    Button(bool),
+    Menu(M),
+}
+
+fn verify_change<M>(
     request: &Request,
     before: Option<bool>,
-    check_notice: bool,
+    mut read: impl FnMut(&Selection) -> Result<Finding<M>, Outcome>,
+    inspect: impl FnOnce(&Request, M) -> Result<Outcome, Outcome>,
+    mut wait: impl FnMut(u64),
 ) -> Outcome {
     let mut latest = None;
-    for ms in [90, 165, 310, 530, 740] {
-        std::thread::sleep(Duration::from_millis(ms));
+    for (index, ms) in [90, 165, 310, 530, 740].into_iter().enumerate() {
+        wait(ms);
         if !request.gate.current(request.id) {
             return Outcome::Cancelled;
         }
-        match r.button(&request.selection) {
-            Ok(control) => {
-                latest = control.map(|v| v.saved);
-                let mut observed = latest;
-                if check_notice && observed.is_none() {
-                    observed = r.notice().ok().flatten();
+        let finding = read(&request.selection);
+        if !request.gate.current(request.id) {
+            return Outcome::Cancelled;
+        }
+        latest = match finding {
+            Ok(Finding::Button(saved)) => Some(saved),
+            // Allow time for Spotify to replace a stale control. A single
+            // read-only inspection is sufficient even on a failed response.
+            Ok(Finding::Menu(menu)) if index >= 2 => {
+                let Some(task) = request.task.proof() else {
+                    return Outcome::Unconfirmed;
+                };
+                let proof = Request {
+                    task,
+                    ..request.clone()
+                };
+                let result = inspect(&proof, menu);
+                if !request.gate.current(request.id) {
+                    return Outcome::Cancelled;
                 }
-                if let Some(changed) = settle(before, observed) {
-                    return Outcome::Changed(changed);
-                }
+                return match result {
+                    Ok(Outcome::Observed(saved)) => inspected_result(before, Some(saved)),
+                    _ => Outcome::Unconfirmed,
+                };
             }
+            Ok(Finding::Pending | Finding::Menu(_)) | Err(Outcome::Unavailable) => None,
             Err(_) => return Outcome::Unconfirmed,
+        };
+        if let Some(changed) = settle(before, latest) {
+            return Outcome::Changed(changed);
         }
     }
-    // With no baseline, describe only the observed current state. Do not
-    // attribute it to the shortcut or change the library a second time.
-    if before.is_none()
-        && let Some(v) = latest
-    {
-        return Outcome::Observed(v);
-    }
-    Outcome::Unconfirmed
+    inspected_result(before, latest)
 }
 
+fn probe_change(r: &Reader, request: &Request, before: Option<bool>) -> Outcome {
+    let start = Instant::now();
+    verify_change(
+        request,
+        before,
+        |selection| {
+            Ok(match r.control(selection)? {
+                Some(Control::Explicit(b)) => Finding::Button(b.saved),
+                Some(Control::Playlist(button)) => Finding::Menu(button),
+                None => Finding::Pending,
+            })
+        },
+        |proof, button| r.playlist(proof, &button, start),
+        |ms| std::thread::sleep(Duration::from_millis(ms)),
+    )
+}
+
+#[cfg(test)]
 pub(super) fn discover(hwnd: usize) -> Option<super::Chord> {
     let _apt = apartment().ok()?;
     let reader = Reader::open(hwnd).ok()?;
     let key = reader.accelerator().ok().flatten()?;
     reader.valid().then_some(key)
+}
+
+fn button_shortcut(button: &Button) -> WinResult<Option<super::Chord>> {
+    // The fallback belongs to the exact revalidated control. Other buttons
+    // in the playback bar may expose shortcuts for completely different work.
+    unsafe {
+        let item = &button.element;
+        let name = item.CurrentName()?.to_string();
+        let Some((_, inline)) = command(&name) else {
+            return Ok(None);
+        };
+        if action(&name) != Some(button.saved) {
+            return Ok(None);
+        }
+        Ok(super::shortcut_hint(
+            inline,
+            &item.CurrentAcceleratorKey()?.to_string(),
+            &item.CurrentHelpText()?.to_string(),
+        ))
+    }
 }
 
 fn perform(request: &Request) -> Outcome {
@@ -519,7 +567,7 @@ fn perform(request: &Request) -> Outcome {
         return Outcome::Unavailable;
     };
     if let Task::AfterKey { before, .. } = request.task {
-        return probe_change(&r, request, before, false);
+        return probe_change(&r, request, before);
     }
     let button = match r.control(&request.selection) {
         Ok(Some(Control::Explicit(b))) => b,
@@ -535,7 +583,6 @@ fn perform(request: &Request) -> Outcome {
     if desired == button.saved {
         return Outcome::Observed(desired);
     }
-    let no_notice = matches!(r.notice(), Ok(None));
     // Reacquire the current element after resolving metadata. The only possible
     // write is a single Invoke on a specific, still-matching Spotify command.
     let Ok(Some(fresh)) = r.button(&request.selection) else {
@@ -544,7 +591,7 @@ fn perform(request: &Request) -> Outcome {
     if fresh.saved != button.saved {
         return Outcome::Observed(fresh.saved);
     }
-    let invoked = unsafe {
+    unsafe {
         if !r
             .ui
             .CompareElements(&button.element, &fresh.element)
@@ -554,7 +601,28 @@ fn perform(request: &Request) -> Outcome {
             return Outcome::Mismatch;
         }
         let Ok(invoke) = Press::get(&fresh.element) else {
-            return Outcome::Unavailable;
+            if !request.gate.current(request.id)
+                || !r.valid()
+                || start.elapsed() > Duration::from_millis(1500)
+            {
+                return Outcome::Cancelled;
+            }
+            // A missing pattern is the only preflight failure that can allow
+            // a key. Never guess a shortcut when the client reports a different one.
+            let Ok(Some(chord)) = button_shortcut(&fresh) else {
+                return Outcome::Unavailable;
+            };
+            if start.elapsed() > Duration::from_millis(1500)
+                || !request.gate.current(request.id)
+                || !r.valid()
+            {
+                return Outcome::Cancelled;
+            }
+            return Outcome::NeedsKey(KeyAction {
+                chord,
+                window: r.hwnd,
+                before: fresh.saved,
+            });
         };
         if !r.valid()
             || start.elapsed() > Duration::from_millis(1500)
@@ -564,20 +632,12 @@ fn perform(request: &Request) -> Outcome {
         }
         // Even a timeout can follow a successful call. Never retry or fall
         // through to keyboard input. Read the resulting state instead.
-        invoke.send().is_ok()
-    };
-    probe_change(&r, request, Some(button.saved), invoked && no_notice)
+        let _ = invoke.send();
+    }
+    probe_change(&r, request, Some(button.saved))
 }
 pub fn run(request: Request) -> Reply {
-    let mut outcome = perform(&request);
-    if matches!(request.task, Task::AfterKey { .. })
-        && matches!(
-            outcome,
-            Outcome::Mismatch | Outcome::Unavailable | Outcome::Ambiguous
-        )
-    {
-        outcome = Outcome::Unconfirmed;
-    }
+    let outcome = request.task.result(perform(&request));
     Reply {
         id: request.id,
         revision: request.revision,
@@ -589,6 +649,247 @@ pub fn run(request: Request) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_lost_worker_reply_after_keyboard_input_is_uncertain() {
+        let task = Task::AfterKey {
+            before: Some(false),
+            window: 14,
+        };
+        for outcome in [
+            Outcome::Unavailable,
+            Outcome::Mismatch,
+            Outcome::Ambiguous,
+            Outcome::Cancelled,
+        ] {
+            assert_eq!(task.result(outcome), Outcome::Unconfirmed);
+            assert_eq!(Task::Read.result(outcome), outcome);
+        }
+        assert_eq!(task.result(Outcome::Changed(true)), Outcome::Changed(true));
+    }
+
+    #[test]
+    fn rechecking_an_uncertain_action_requires_real_evidence_before_a_second_click_can_write() {
+        for failure in [
+            Outcome::Unavailable,
+            Outcome::Mismatch,
+            Outcome::Ambiguous,
+            Outcome::Cancelled,
+            Outcome::Unconfirmed,
+        ] {
+            for task in [Task::Inspect, Task::Read] {
+                assert_eq!(
+                    failure.after(task, Favorite::Unconfirmed),
+                    Favorite::Unconfirmed
+                );
+            }
+        }
+        for state in [false, true] {
+            assert_eq!(
+                Outcome::Observed(state).after(Task::Inspect, Favorite::Unconfirmed),
+                Favorite::from_observation(state)
+            );
+        }
+    }
+
+    fn sample_request(task: Task) -> Request {
+        let gate = Gate::default();
+        let selection = barlets::media::Track {
+            source: Some(barlets::model::Kind::Spotify),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            ..Default::default()
+        }
+        .selection()
+        .unwrap();
+        Request {
+            id: gate.advance(),
+            revision: 1,
+            gate,
+            selection,
+            task,
+        }
+    }
+
+    #[test]
+    fn a_replaced_player_button_allows_one_read_only_check_on_the_same_track() {
+        for old in [false, true] {
+            let req = sample_request(Task::Set(!old));
+            let mut reads = 0;
+            let mut checks = 0;
+            let mut waited = 0;
+            let outcome = verify_change(
+                &req,
+                Some(old),
+                |selection| {
+                    assert!(selection.matches_links(&["Song".into(), "Artist".into()]));
+                    reads += 1;
+                    if reads == 1 {
+                        Err(Outcome::Unavailable)
+                    } else {
+                        Ok(Finding::Menu(23))
+                    }
+                },
+                |proof, button| {
+                    assert_eq!(button, 23);
+                    assert_eq!(proof.task, Task::Inspect);
+                    assert_eq!(proof.id, req.id);
+                    assert_eq!(proof.revision, req.revision);
+                    checks += 1;
+                    Ok(Outcome::Observed(!old))
+                },
+                |ms| waited += ms,
+            );
+            assert_eq!(outcome, Outcome::Changed(!old));
+            assert_eq!((reads, checks, waited), (3, 1, 565));
+        }
+    }
+
+    #[test]
+    fn confirmation_never_guesses_from_a_menu_a_failure_or_the_old_state() {
+        let req = sample_request(Task::Set(true));
+        for evidence in [
+            Err(Outcome::Unavailable),
+            Ok(Outcome::Observed(false)),
+            Ok(Outcome::Ambiguous),
+            Ok(Outcome::Changed(true)),
+        ] {
+            let mut checks = 0;
+            let outcome = verify_change(
+                &req,
+                Some(false),
+                |_| Ok(Finding::Menu(())),
+                |_, _| {
+                    checks += 1;
+                    evidence
+                },
+                |_| {},
+            );
+            assert_eq!(outcome, Outcome::Unconfirmed);
+            assert_eq!(checks, 1);
+        }
+        let mut reads = 0;
+        let outcome = verify_change(
+            &req,
+            Some(false),
+            |_| {
+                reads += 1;
+                Ok(Finding::<()>::Button(false))
+            },
+            |_, _| panic!(),
+            |_| {},
+        );
+        assert_eq!(reads, 5);
+        assert_eq!(outcome, Outcome::Unconfirmed);
+    }
+
+    #[test]
+    fn a_changed_or_cancelled_track_never_uses_an_obsolete_checkbox() {
+        for failure in [Outcome::Mismatch, Outcome::Ambiguous] {
+            let req = sample_request(Task::Set(true));
+            let mut reads = 0;
+            let outcome = verify_change(
+                &req,
+                Some(false),
+                |_| {
+                    reads += 1;
+                    Err::<Finding<()>, _>(failure)
+                },
+                |_, _| panic!(),
+                |_| {},
+            );
+            assert_eq!((reads, outcome), (1, Outcome::Unconfirmed));
+        }
+        let req = sample_request(Task::Set(true));
+        let outcome = verify_change(
+            &req,
+            Some(false),
+            |_| Ok(Finding::Menu(())),
+            |_, _| {
+                req.gate.advance();
+                Ok(Outcome::Observed(true))
+            },
+            |_| {},
+        );
+        assert_eq!(outcome, Outcome::Cancelled);
+        let req = sample_request(Task::Set(false));
+        let outcome = verify_change(
+            &req,
+            Some(true),
+            |_| {
+                req.gate.advance();
+                Ok(Finding::<()>::Button(false))
+            },
+            |_, _| panic!(),
+            |_| {},
+        );
+        assert_eq!(outcome, Outcome::Cancelled);
+    }
+    #[test]
+    fn delayed_explicit_button_confirms_without_ever_opening_the_menu() {
+        let req = sample_request(Task::Set(false));
+        let mut observations =
+            [Finding::Menu(()), Finding::Pending, Finding::Button(false)].into_iter();
+        let outcome = verify_change(
+            &req,
+            Some(true),
+            |_| Ok(observations.next().unwrap()),
+            |_, _| panic!(),
+            |_| {},
+        );
+        assert_eq!(outcome, Outcome::Changed(false));
+    }
+    #[test]
+    fn verifying_direct_save_is_read_only_even_when_spotify_replaces_the_button() {
+        for desired in [false, true] {
+            assert_eq!(Task::Set(desired).proof(), Some(Task::Inspect));
+        }
+        let key = Task::AfterKey {
+            window: 8,
+            before: Some(false),
+        };
+        assert_eq!(key.proof(), Some(key));
+        assert_eq!(Task::Read.proof(), None);
+        assert_eq!(Task::Inspect.proof(), None);
+    }
+    #[test]
+    fn after_a_spotify_key_only_the_same_foreground_player_can_be_inspected() {
+        let task = Task::AfterKey {
+            before: Some(false),
+            window: 37,
+        };
+        assert!(!task.permits_menu(0));
+        assert!(!task.permits_menu(99));
+        assert!(
+            !Task::AfterKey {
+                before: None,
+                window: 0
+            }
+            .permits_menu(0)
+        );
+        assert!(task.permits_menu(37));
+        assert!(!Task::Read.permits_menu(37));
+    }
+
+    #[test]
+    fn inspected_checkbox_proves_a_change_only_with_the_previous_state() {
+        for saved in [true, false] {
+            assert_eq!(
+                inspected_result(None, Some(saved)),
+                Outcome::Observed(saved)
+            );
+            assert_eq!(
+                inspected_result(Some(!saved), Some(saved)),
+                Outcome::Changed(saved)
+            );
+            assert_eq!(
+                inspected_result(Some(saved), Some(saved)),
+                Outcome::Unconfirmed
+            );
+            assert_eq!(inspected_result(Some(saved), None), Outcome::Unconfirmed);
+        }
+        assert_eq!(inspected_result(None, None), Outcome::Unconfirmed);
+    }
+
     #[test]
     fn playlist_menu_is_never_passively_opened_or_used_as_proof() {
         for label in ["Add to playlist", "Добавить в плейлист", "Edit playlists"] {
@@ -604,10 +905,9 @@ mod tests {
         ] {
             assert!(!is_playlist(label));
         }
-        assert!(!Task::Read.opens_menu());
-        assert!(!Task::BeforeKey.opens_menu());
-        assert!(Task::Inspect.opens_menu());
-        assert!(Task::Set(false).opens_menu());
+        assert!(!Task::Read.permits_menu(37));
+        assert!(Task::Inspect.permits_menu(37));
+        assert!(Task::Set(false).permits_menu(37));
     }
 
     #[test]
@@ -635,7 +935,7 @@ mod tests {
     }
 
     #[test]
-    fn stale_results_are_invalidated_and_generic_notifications_are_not_confirmation() {
+    fn stale_results_are_invalidated_before_they_can_change_the_icon() {
         let gate = Gate::default();
         let reply = Reply {
             id: gate.advance(),
@@ -646,11 +946,6 @@ mod tests {
         assert!(gate.applies(&reply, 44));
         gate.advance();
         assert!(!gate.applies(&reply, 44));
-        assert_eq!(notice_state("Added to Liked Songs."), Some(true));
-        assert_eq!(notice_state("Added to Liked Songs..."), None);
-        assert_eq!(notice_state("Removed from Liked Songs"), Some(false));
-        assert_eq!(notice_state("Added to playlist"), None);
-        assert_eq!(notice_state("Added to Liked Songs by someone else"), None);
     }
     #[test]
     #[ignore = "read-only check of the verified desktop player's current track and supported button"]
@@ -795,7 +1090,7 @@ mod tests {
         );
     }
     #[test]
-    fn multiple_old_notices_are_never_a_clean_baseline() {
+    fn repeated_matching_controls_are_ambiguous_even_if_their_states_agree() {
         assert_eq!(unique::<bool>(vec![]), Ok(None));
         assert_eq!(unique(vec![true]), Ok(Some(true)));
         assert_eq!(unique(vec![true, true]), Err(Outcome::Ambiguous));

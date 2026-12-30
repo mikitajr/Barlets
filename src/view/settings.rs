@@ -78,7 +78,7 @@ impl Section {
         match page {
             Page::Strip(w) => Self::from_widget(w),
             Page::Limits => Self::Limits,
-            Page::Media | Page::Spotify => Self::Player,
+            Page::Media => Self::Player,
             Page::Mixer => Self::Sound,
             Page::Speed => Self::Network,
             Page::Downloads => Self::Downloads,
@@ -160,6 +160,12 @@ impl Body {
             self.text()
         };
         (label, size, level)
+    }
+    fn shifted(self, dy: i32) -> Self {
+        Self {
+            y: self.y + dy,
+            ..self
+        }
     }
     fn row(self, dy: i32) -> R {
         R(self.x, self.y + dy, self.w, 36)
@@ -476,13 +482,7 @@ impl Ui {
                     p.link(r, Action::Open(page), caption, Mark::Open);
                 }
             }
-            if self.section == Section::App
-                && self.program.helper
-                && matches!(
-                    self.program.activity,
-                    crate::updates::Activity::Idle | crate::updates::Activity::Checking
-                )
-            {
+            if self.section == Section::App && self.program.configurable() {
                 self.refresh_button(
                     p,
                     R(close.0 - 130, offset + 20, 118, 32),
@@ -568,7 +568,7 @@ impl Ui {
         let w = b.w;
         let slim = w < 380;
         let can_check = u.helper && u.activity == Activity::Idle;
-        let can_configure = u.helper && matches!(u.activity, Activity::Idle | Activity::Checking);
+        let can_configure = u.configurable();
         let offer = u.record.offer().filter(|_| can_check);
         let (mark, headline, alert) = match (u.helper, u.activity, u.record.status) {
             (false, _, _) => (Mark::Package, crate::tr!(cfg_helper_missing).into(), false),
@@ -658,12 +658,16 @@ impl Ui {
                 Action::UpdateChecks,
                 self.cfg.check_updates,
             );
-            if u.managed() {
+            if !self.cfg.check_updates {
+                self.release_history(p, b, base + 52);
+                return;
+            }
+            if self.cfg.can_install_automatically(u) {
                 p.check(
                     b,
                     base + 48,
                     crate::tr!(cfg_update_auto),
-                    Action::Automatic(!self.cfg.auto_install),
+                    Action::Automatic,
                     self.cfg.auto_install,
                 );
             } else {
@@ -703,24 +707,31 @@ impl Ui {
         use crate::notice::Corner;
         let c = &self.cfg;
         let t = p.t;
-        p.check(
-            b,
-            85,
-            crate::tr!(cfg_low_devices),
-            Action::LowNotice,
-            c.low_notice,
-        );
-        p.row(
-            b,
-            130,
-            crate::tr!(cfg_threshold),
-            &[
-                ("10%", Action::Low(10)),
-                ("20%", Action::Low(20)),
-                ("30%", Action::Low(30)),
-            ],
-            Action::Low(c.low_level),
-        );
+        if c.battery {
+            p.check(
+                b,
+                85,
+                crate::tr!(cfg_low_devices),
+                Action::LowNotice,
+                c.low_notice,
+            );
+            p.row(
+                b,
+                130,
+                if c.low_notice {
+                    crate::tr!(cfg_threshold)
+                } else {
+                    crate::tr!(cfg_color_threshold)
+                },
+                &[
+                    ("10%", Action::Low(10)),
+                    ("20%", Action::Low(20)),
+                    ("30%", Action::Low(30)),
+                ],
+                Action::Low(c.low_level),
+            );
+        }
+        let b = if c.battery { b } else { b.shifted(-90) };
         p.row(
             b,
             175,
@@ -802,21 +813,30 @@ impl Ui {
                 if on { t.contrast } else { t.muted },
             );
         }
-        p.rule(b.x, b.y + 430, b.w);
-        p.check(
-            b,
-            451,
-            crate::tr!(cfg_update_notification),
-            Action::ReleaseNotice,
-            c.release_notice,
-        );
-        if !c.check_updates && c.release_notice && self.status.is_empty() {
-            p.small(b, 494, crate::tr!(cfg_checks_disabled));
+        if c.release_notice_available(self.program) {
+            p.rule(b.x, b.y + 430, b.w);
+            p.check(
+                b,
+                451,
+                crate::tr!(cfg_update_notification),
+                Action::ReleaseNotice,
+                c.release_notice,
+            );
         }
     }
     fn media_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         self.music_picker(p, b.row(84));
+        if c.media {
+            self.player_display_options(p, b);
+        } else {
+            p.s.center(b.row(143), crate::tr!(music_player_off), 14, 550, p.t.dim);
+            self.display_link(p, b, 183);
+        }
+    }
+
+    fn player_display_options(&self, p: &mut Paint, b: Body) {
+        let c = &self.cfg;
         let mut y = 139;
         if c.density[0] != Density::Mini {
             p.check(b, y, crate::tr!(cfg_dynamic), Action::FitTitle, c.fit_title);
@@ -865,15 +885,9 @@ impl Ui {
                 p.s.right(b.end(y, 48), &format!("{v} px"), 13, 600, t.ink);
                 y += 42;
             }
-            p.check(
-                b,
-                y,
-                crate::tr!(cfg_simple),
-                Action::Simple,
-                c.simple_controls,
-            );
-            y += 42;
         }
+        self.button_options(p, b, y);
+        y += 42;
         let choices = [
             (crate::tr!(cfg_off), Action::Motion(None)),
             (crate::tr!(cfg_wave), Action::Motion(Some(Effect::Light))),
@@ -893,49 +907,47 @@ impl Ui {
             Some(Action::Motion(c.motion.then_some(c.effect))),
         );
         y += 42;
-        if c.motion {
-            p.check(
-                b,
-                y,
-                crate::tr!(cfg_cover),
-                Action::Artwork,
-                c.artwork_colors,
-            );
-            y += 42;
-        }
-        if !self.spotify_installed() {
-            return;
-        }
-        let indent = if b.w >= 360 {
-            p.s.player_brand(
-                R(b.x, b.y + y + 8, 20, 20),
-                crate::music::Player::Spotify,
-                c.light,
-            );
-            28
-        } else {
-            0
-        };
-        p.s.left(
-            R(b.x + indent, b.y + y, b.w - 170 - indent, 36),
-            crate::tr!(cfg_liked),
-            b.text(),
-            500,
-            p.t.ink,
+        // Cover colour also controls the static glow in the open player.
+        p.check(
+            b,
+            y,
+            crate::tr!(cfg_cover),
+            Action::Artwork,
+            c.artwork_colors,
         );
-        let label = c.chord().label();
-        let mode = if c.spotify_library {
-            if self.connected && self.has_spotify {
-                crate::tr!(cfg_add_only)
+    }
+    fn button_options(&self, p: &mut Paint, b: Body, y: i32) {
+        use crate::music::{Player, Source};
+        use crate::storage::MediaButton::{Favorite, Next, Play, Previous};
+        let available =
+            self.spotify_installed() && self.cfg.music().allows(Source::app(Player::Spotify));
+        let options = self.cfg.player_buttons();
+        let count = if available { 4 } else { 3 };
+        let rail = b.end(y, b.width());
+        let gap = 6;
+        let width = (rail.2 + gap) / count;
+        p.label(b, y, crate::tr!(cfg_media_buttons));
+        for (i, key) in [Previous, Play, Next, Favorite]
+            .into_iter()
+            .take(count as usize)
+            .enumerate()
+        {
+            let on = options.enabled(key);
+            let ink = if on { p.t.contrast } else { p.t.muted };
+            let background = if on { p.t.accent } else { p.t.surface };
+            let r = R(rail.0 + i as i32 * width, rail.1 + 1, width - gap, 34);
+            p.button(r, Action::MediaButton(key), background, 17);
+            if key == Favorite {
+                p.s.mark(R(r.0 + r.2 / 2 - 9, r.1 + 8, 18, 18), Mark::Star, ink);
             } else {
-                crate::tr!(cfg_sign_in)
+                let transport = match key {
+                    Previous => Transport::Previous,
+                    Next => Transport::Next,
+                    _ => Transport::Toggle,
+                };
+                p.transport_glyph(r, transport, false, ink);
             }
-        } else if c.spotify_shortcut {
-            &label
-        } else {
-            crate::tr!(cfg_app_button)
-        };
-        p.link(b.end(y, 166), Action::Spotify, mode, Mark::Right);
+        }
     }
     fn profile_controls(&self, p: &mut Paint, b: Body, draft: &crate::devices::DeviceDraft) {
         let t = p.t;
@@ -1073,6 +1085,13 @@ impl Ui {
     fn device_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
         let c = &self.cfg;
+        if !c.battery {
+            let text = self.inventory_status();
+            let font = indicators::caption_size(p.s, text, b.w, 14, 550);
+            p.s.center(b.row(82), text, font, 550, t.muted);
+            self.display_link(p, b, 126);
+            return;
+        }
         let mut rows = 0;
         for (rank, device) in self.detected_devices().enumerate() {
             rows += 1;
@@ -1139,20 +1158,11 @@ impl Ui {
                 enabled,
             );
         }
-        if !c.battery {
-            let text = self.inventory_status();
-            let font = indicators::caption_size(p.s, text, b.w, 14, 550);
-            p.s.center(b.row(82), text, font, 550, t.muted);
-            self.display_link(p, b, 126);
-            rows = 2;
-        } else if rows == 0 && self.accessories.is_empty() {
+        if rows == 0 && (!c.bluetooth || self.accessories.is_empty()) {
             p.s.left(b.row(82), self.inventory_status(), 13, 500, t.muted);
             rows += 1;
         }
-        let b = Body {
-            y: b.y + 82 + rows * 44 - 243,
-            ..b
-        };
+        let b = b.shifted(82 + rows * 44 - 243);
         self.bluetooth_link(p, b);
         p.rule(b.x, b.y + 292, b.w);
         if let Some(draft) = &self.device_draft {
@@ -1176,49 +1186,56 @@ impl Ui {
             },
             Mark::Right,
         );
-        p.check(
-            b,
-            360,
-            crate::tr!(cfg_show_disconnected),
-            Action::Offline,
-            c.show_offline,
-        );
+        if c.enabled_devices.contains(&true) {
+            p.check(
+                b,
+                360,
+                crate::tr!(cfg_show_disconnected),
+                Action::Offline,
+                c.show_offline,
+            );
+        }
     }
     fn ai_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
         let c = &self.cfg;
-        p.row(
-            b,
-            83,
-            crate::tr!(cfg_remaining),
-            &[
-                (
-                    crate::tr!(cfg_five_hours),
-                    Action::SelectPriority(Priority::Short),
-                ),
-                (
-                    crate::tr!(cfg_week),
-                    Action::SelectPriority(Priority::Weekly),
-                ),
-                (
-                    crate::tr!(cfg_minimum),
-                    Action::SelectPriority(Priority::Lowest),
-                ),
-            ],
-            Action::SelectPriority(c.priority),
-        );
-        p.row(
-            b,
-            136,
-            crate::tr!(cfg_refresh),
-            &[
-                (crate::tr!(cfg_manual), Action::RefreshInterval(0)),
-                (crate::tr!(cfg_mins_10), Action::RefreshInterval(10)),
-                (crate::tr!(cfg_mins_30), Action::RefreshInterval(30)),
-            ],
-            Action::RefreshInterval(c.refresh_mins),
-        );
-        p.rule(b.x, b.y + 192, b.w);
+        let b = if c.ai {
+            p.row(
+                b,
+                83,
+                crate::tr!(cfg_remaining),
+                &[
+                    (
+                        crate::tr!(cfg_five_hours),
+                        Action::SelectPriority(Priority::Short),
+                    ),
+                    (
+                        crate::tr!(cfg_week),
+                        Action::SelectPriority(Priority::Weekly),
+                    ),
+                    (
+                        crate::tr!(cfg_minimum),
+                        Action::SelectPriority(Priority::Lowest),
+                    ),
+                ],
+                Action::SelectPriority(c.priority),
+            );
+            p.row(
+                b,
+                136,
+                crate::tr!(cfg_refresh),
+                &[
+                    (crate::tr!(cfg_manual), Action::RefreshInterval(0)),
+                    (crate::tr!(cfg_mins_10), Action::RefreshInterval(10)),
+                    (crate::tr!(cfg_mins_30), Action::RefreshInterval(30)),
+                ],
+                Action::RefreshInterval(c.refresh_mins),
+            );
+            p.rule(b.x, b.y + 192, b.w);
+            b
+        } else {
+            b.shifted(-121)
+        };
         let providers = self.providers();
         let pages = providers.len().div_ceil(PROVIDERS_PER_PAGE).max(1);
         let page = self.provider_page % pages;
@@ -1441,17 +1458,22 @@ impl Ui {
     fn speed_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         use crate::storage::SpeedView::{Icon, Live, Result};
-        p.row(
-            b,
-            86,
-            crate::tr!(cfg_indicator),
-            &[
-                (crate::tr!(cfg_icon), Action::SpeedView(Icon)),
-                (crate::tr!(cfg_test), Action::SpeedView(Result)),
-                (crate::tr!(cfg_traffic), Action::SpeedView(Live)),
-            ],
-            Action::SpeedView(c.speed_view()),
-        );
+        let b = if c.speed {
+            p.row(
+                b,
+                86,
+                crate::tr!(cfg_indicator),
+                &[
+                    (crate::tr!(cfg_icon), Action::SpeedView(Icon)),
+                    (crate::tr!(cfg_test), Action::SpeedView(Result)),
+                    (crate::tr!(cfg_traffic), Action::SpeedView(Live)),
+                ],
+                Action::SpeedView(c.speed_view()),
+            );
+            b
+        } else {
+            b.shifted(-59)
+        };
         p.row(
             b,
             145,
@@ -1464,266 +1486,5 @@ impl Ui {
         );
         p.rule(b.x, b.y + 205, b.w);
         self.history_table(p, Page::Settings, b.row(224));
-    }
-    pub(super) fn spotify_options(&self, p: &mut Paint) {
-        let t = p.t;
-        let primary = t.accent;
-        p.head_icon(
-            R(10, 9, 32, 32),
-            Action::Open(Page::Settings),
-            Mark::Back,
-            18,
-        );
-        p.s.player_brand(
-            R(49, 14, 22, 22),
-            crate::music::Player::Spotify,
-            self.cfg.light,
-        );
-        p.s.left(R(79, 9, 226, 32), crate::tr!(cfg_liked), 19, 700, t.ink);
-        p.head_icon(R(W - 40, 9, 32, 32), Action::Close, Mark::Close, 17);
-        let busy = self.authorizing || self.saving || self.detecting_shortcut;
-        let library = self.cfg.spotify_library;
-        let mode = |p: &mut Paint, y, selected: bool| {
-            let r = R(237, y, 91, 26);
-            if selected {
-                p.s.fill(r, 13, blend(t.surface, primary, 0.12));
-                p.s.center(r, crate::tr!(cfg_selected), 12, 600, primary);
-            } else if !busy {
-                p.text_button(r, Action::UseLibrary(!library), crate::tr!(cfg_choose));
-            }
-        };
-        p.rule(18, 50, W - 36);
-        let keys = self.cfg.spotify_shortcut;
-        p.choices(
-            R(20, 59, 316, 34),
-            &[
-                (crate::tr!(cfg_app_button), Action::LocalKeys(false)),
-                (crate::tr!(cfg_keys), Action::LocalKeys(true)),
-            ],
-            (!library).then_some(Action::LocalKeys(keys)),
-        );
-        if keys {
-            let key = R(28, 99, 300, 31);
-            if !busy {
-                p.button(
-                    key,
-                    Action::RecordShortcut,
-                    blend(
-                        t.raised,
-                        t.accent,
-                        if self.recording_shortcut { 0.22 } else { 0.02 },
-                    ),
-                    8,
-                );
-            }
-            let label = self.cfg.chord().label();
-            p.s.center(
-                key,
-                if self.recording_shortcut {
-                    crate::tr!(cfg_record)
-                } else {
-                    &label
-                },
-                13,
-                600,
-                t.accent,
-            );
-            if !self.recording_shortcut {
-                p.s.mark(R(300, 101, 16, 16), Mark::Edit, t.accent);
-            }
-            if !busy {
-                for (x, w, action, label) in [
-                    (28, 92, Action::DetectShortcut, crate::tr!(cfg_detect)),
-                    (126, 102, Action::PasteShortcut, crate::tr!(cfg_paste)),
-                    (234, 94, Action::ResetShortcut, crate::tr!(cfg_reset)),
-                ] {
-                    p.text_button(R(x, 132, w, 28), action, label);
-                }
-            } else {
-                p.s.center(
-                    R(28, 132, 300, 28),
-                    if self.detecting_shortcut {
-                        crate::tr!(cfg_searching)
-                    } else {
-                        crate::tr!(cfg_waiting_spotify)
-                    },
-                    12,
-                    500,
-                    t.dim,
-                );
-            }
-            p.s.left(
-                R(28, 165, 302, 26),
-                crate::tr!(cfg_unlike),
-                13,
-                500,
-                t.warning,
-            );
-        } else {
-            p.s.left(R(28, 102, 300, 24), crate::tr!(cfg_local), 15, 650, t.ink);
-            p.s.left(
-                R(28, 127, 300, 22),
-                crate::tr!(cfg_matching),
-                13,
-                500,
-                t.muted,
-            );
-            p.s.left(
-                R(28, 154, 198, 32),
-                if self.checking_liked {
-                    crate::tr!(cfg_checking_mic)
-                } else {
-                    self.favorite.label()
-                },
-                13,
-                550,
-                if self.favorite == Favorite::Unconfirmed {
-                    t.warning
-                } else {
-                    t.muted
-                },
-            );
-            if self.spotify_track() && !busy && !library {
-                self.refresh_button(
-                    p,
-                    R(220, 155, 108, 30),
-                    Action::CheckLiked,
-                    Some(crate::tr!(cfg_check)),
-                    self.checking_liked,
-                );
-            }
-        }
-        let button = R(28, 199, 300, 34);
-        if self.spotify_track() && !busy && !self.recording_shortcut && !library {
-            let title = if keys {
-                crate::tr!(cfg_send_key)
-            } else if self.favorite == Favorite::Saved {
-                crate::tr!(cfg_remove)
-            } else {
-                crate::tr!(cfg_add)
-            };
-            p.button(button, Action::LikeHere, primary, 17);
-            p.s.center(button, title, 13, 650, t.contrast);
-        } else {
-            let tip = if library {
-                crate::tr!(cfg_local_method)
-            } else if self.recording_shortcut {
-                crate::tr!(cfg_modifiers)
-            } else if busy {
-                crate::tr!(cfg_checking_mic)
-            } else {
-                crate::tr!(cfg_play_spotify)
-            };
-            p.s.center(button, tip, 13, 500, t.dim);
-        }
-        if !self.has_spotify {
-            p.s.left(
-                R(16, 253, 326, 24),
-                crate::tr!(cfg_spotify_missing),
-                13,
-                500,
-                t.dim,
-            );
-        } else {
-            p.rule(18, 249, W - 36);
-            p.s.left(
-                R(28, 268, 202, 26),
-                crate::tr!(cfg_add_only),
-                15,
-                600,
-                t.ink,
-            );
-            if self.connected {
-                mode(p, 268, library);
-                p.s.left(
-                    R(28, 304, 139, 38),
-                    crate::tr!(cfg_signed_in),
-                    13,
-                    600,
-                    primary,
-                );
-                if !busy {
-                    p.text_button(
-                        R(166, 306, 162, 34),
-                        Action::SpotifyDisconnect,
-                        crate::tr!(cfg_logout),
-                    );
-                }
-            } else {
-                p.s.left(
-                    R(28, 295, 301, 21),
-                    crate::tr!(cfg_web_save),
-                    13,
-                    500,
-                    t.muted,
-                );
-                if !self.can_bind {
-                    p.s.left(
-                        R(28, 315, 301, 21),
-                        crate::tr!(cfg_redirect),
-                        13,
-                        500,
-                        t.muted,
-                    );
-                    p.text_button(
-                        R(28, 344, 142, 31),
-                        Action::SpotifyDashboard,
-                        crate::tr!(cfg_dashboard),
-                    );
-                    p.text_button(
-                        R(177, 344, 151, 31),
-                        Action::SpotifyCallback,
-                        crate::tr!(cfg_copy_uri),
-                    );
-                } else {
-                    p.s.left(
-                        R(28, 320, 301, 21),
-                        crate::tr!(cfg_keep_liked),
-                        13,
-                        500,
-                        t.muted,
-                    );
-                }
-                let r = R(28, if self.can_bind { 365 } else { 388 }, 300, 38);
-                if !busy {
-                    p.button(
-                        r,
-                        Action::SpotifyLogin,
-                        blend(t.surface, t.accent, 0.13),
-                        19,
-                    );
-                    p.s.center(
-                        r,
-                        if self.can_bind {
-                            crate::tr!(cfg_login)
-                        } else {
-                            crate::tr!(cfg_paste_login)
-                        },
-                        13,
-                        600,
-                        t.accent,
-                    );
-                } else if self.authorizing {
-                    p.s.center(r, crate::tr!(cfg_finish_login), 13, 600, t.dim)
-                }
-            }
-        }
-        let notice = if !self.status.is_empty() {
-            self.status.as_str()
-        } else if !self.spotify_notice.is_empty() {
-            self.spotify_notice.as_str()
-        } else if self.demo {
-            crate::tr!(cfg_demo_disabled)
-        } else if library {
-            crate::tr!(cfg_web_only)
-        } else if keys && self.cfg.spotify_key.is_empty() {
-            crate::tr!(cfg_default_keys)
-        } else if keys {
-            crate::tr!(cfg_activate)
-        } else {
-            crate::tr!(cfg_no_sign_in)
-        };
-        let y = self.size(Some(Page::Spotify)).1 - 39;
-        p.s.left(R(18, y, 324, 26), notice, 12, 500, t.muted);
     }
 }

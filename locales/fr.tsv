@@ -3,45 +3,17 @@ app_result_failed	Résultat non enregistré
 app_site_denied	Le site a refusé la commande
 app_canceled	Annulé. Le titre ou la fenêtre a changé
 app_mic_key_taken	Ce raccourci est réservé au micro
-app_detected	Raccourci reçu de Spotify
-app_not_detected	Aucun raccourci. Cliquez pour en créer un.
-app_connected	Spotify connecté
-app_local_removed	Accès local supprimé
-app_login_canceled	Connexion annulée
-app_check_client	Vérifiez le Client ID et l’URI de redirection
-app_connect_error	Impossible de modifier la connexion
-app_reconnect	Reconnectez Spotify
-app_saved	Dans vos Titres likés
-app_link_spotify	Connectez Spotify dans les paramètres
-app_mismatch	Spotify lit un autre titre
-app_rate_limit	Trop de requêtes. Réessayez plus tard.
-app_like_failed	Impossible d’ajouter le titre aux favoris
-app_refreshed	Données à jour
-app_refresh_failed	Échec de l’actualisation
 app_demo_offline	Requêtes désactivées dans cet aperçu
 app_app_managed	Données de l’appli
-app_busy_spotify	Raccourci réservé aux Titres likés Spotify
 app_key_busy	Raccourci déjà pris. Choisissez-en un autre.
-app_key_default	Raccourci Spotify par défaut
 app_no_paste	Collage désactivé dans cet aperçu
-app_key_saved	Raccourci enregistré
-app_paste_key	Collez un raccourci comme Alt + Shift + B
-app_no_detect	Détection désactivée dans cet aperçu
-app_no_control	Commandes désactivées dans cet aperçu
-app_no_dashboard	Tableau de bord inaccessible
-app_uri_copied	URI de redirection copié
-app_uri_failed	Impossible de copier l’URI
-app_copy_client	Copiez le Client ID du tableau de bord Spotify
 app_demo_library	Cet aperçu ne modifie pas votre bibliothèque
-app_compare	Vérification du titre dans Spotify…
 app_session_error	Session Spotify indisponible
 app_copied	Copié dans le presse-papiers
 app_copy_error	Copie des infos du titre impossible
 app_port_copied	Port copié
 app_port_failed	Impossible de copier le port
 app_no_store	Boutique d’extensions inaccessible
-app_rescanned	Liste actualisée
-app_hint	Ctrl ou Alt avec une lettre ou un chiffre
 app_cooldown	Réessayez dans 30 secondes
 app_finish_action	Terminez l’action en cours dans Barlets
 app_update_state	État de la mise à jour non enregistré
@@ -53,7 +25,6 @@ app_no_sessions	Sessions multimédias inaccessibles
 app_media_unavailable	Source modifiée ou commande indisponible
 audio_mixer_offline	Mélangeur indisponible
 audio_volume_failed	Réglage du volume impossible
-audio_key_reserved	Ce raccourci commande le micro
 audio_mic_failed	Impossible de changer l’état du micro
 audio_outputs_failed	Impossible de charger les sorties audio
 audio_switch_unavailable	Changement de sortie impossible
@@ -183,22 +154,18 @@ cfg_top_right	Haut droite
 cfg_bottom_left	Bas gauche
 cfg_bottom_right	Bas droite
 cfg_update_notification	Mise à jour de Barlets
-cfg_checks_disabled	La recherche automatique est désactivée.
+cfg_color_threshold	Seuil de couleur
 cfg_dynamic	Largeur automatique du lecteur
 cfg_max_width	Largeur max.
 cfg_width	Largeur
 cfg_gap	Espacement
-cfg_simple	Lecture et pause uniquement
+cfg_media_buttons	Boutons
 cfg_off	Arrêt
 cfg_wave	Vague
 cfg_rhythm	Rythme
 cfg_flow	Flux
 cfg_backdrop	Effet
 cfg_cover	Couleurs de la pochette
-cfg_liked	Titres likés Spotify
-cfg_add_only	Ajout uniquement
-cfg_sign_in	Se connecter
-cfg_app_button	Bouton du lecteur
 cfg_clear	Rétablir
 cfg_reset_name	Nom initial
 cfg_position	Position
@@ -250,39 +217,8 @@ cfg_traffic	Trafic
 cfg_test_size	Volume du test
 cfg_mb_12	12 Mo max.
 cfg_mb_40	40 Mo max.
-cfg_selected	Sélectionné
-cfg_choose	Choisir
-cfg_keys	Raccourci
 cfg_record	Tapez le raccourci ou Esc pour annuler
-cfg_detect	Détecter
 cfg_paste	Coller
-cfg_searching	Recherche du raccourci Spotify…
-cfg_waiting_spotify	Patientez…
-cfg_unlike	Un second clic retire le titre des favoris
-cfg_local	Appli Spotify
-cfg_matching	Vérification du titre et de l’artiste
-cfg_send_key	Envoyer le raccourci
-cfg_remove	Retirer des Titres likés
-cfg_add	Ajouter aux Titres likés
-cfg_local_method	Choisissez une méthode locale ci-dessus
-cfg_modifiers	Ctrl ou Alt avec une lettre ou un chiffre
-cfg_play_spotify	Lancez un titre dans Spotify
-cfg_spotify_missing	barlets-spotify.exe requis pour la connexion
-cfg_signed_in	Connecté
-cfg_logout	Se déconnecter ici
-cfg_web_save	Enregistre les titres via Spotify Web API.
-cfg_redirect	Ajoutez l’URI de redirection au tableau de bord.
-cfg_dashboard	Tableau de bord
-cfg_copy_uri	Copier l’URI
-cfg_keep_liked	Vos titres déjà likés sont conservés.
-cfg_login	Se connecter avec Spotify
-cfg_paste_login	Coller le Client ID et se connecter
-cfg_finish_login	Terminez la connexion dans le navigateur…
-cfg_demo_disabled	Commandes désactivées dans cet aperçu
-cfg_web_only	Ajout via Spotify Web API
-cfg_default_keys	Vérifiez le raccourci Spotify par défaut.
-cfg_activate	Le raccourci met Spotify au premier plan
-cfg_no_sign_in	Aucune connexion à Barlets nécessaire
 cfg_color	Couleur
 cfg_indicator_colors	Couleur des indicateurs
 cfg_lock	Verrouiller la disposition
@@ -412,7 +348,6 @@ music_is_paused	En pause
 music_copy_track	Copier le titre et l’artiste  Ctrl+C
 music_demo	Commandes désactivées dans la démo
 music_checking	Vérification des Titres likés…
-music_shortcut	Le raccourci ajoute ou retire ce titre
 music_source_choice	Choisir les sources
 quota_title	Limites IA
 quota_reset_at	Échéance
@@ -479,6 +414,7 @@ screen_notifications	Notifications
 screen_cursor	Curseur
 screen_no_taskbar	Pas de barre des tâches sur l’écran {display}.
 screen_fallback	Widgets sur l’écran 1 pour le moment.
+screen_no_room	Pas assez de place dans la barre des tâches.
 setup_removing	Désinstallation de Barlets
 setup_removing_detail	Suppression des indicateurs et des raccourcis.
 setup_installing	Installation de Barlets
@@ -595,9 +531,8 @@ spotify_saved	Dans vos Titres likés
 spotify_absent	Absent des Titres likés
 spotify_added	Ajouté aux Titres likés
 spotify_removed	Retiré des Titres likés
-spotify_unconfirmed	Spotify n’a pas confirmé le changement
 spotify_open_player	Ouvrez Spotify sur ce PC
-spotify_button_unavailable	Bouton indisponible. Essayez le raccourci
+spotify_button_unavailable	Commande Spotify indisponible
 spotify_canceled	Action annulée
 system_language	Langue du système
 system_choose	Langue
@@ -607,7 +542,7 @@ system_indicators	Indicateurs
 system_favorites	Dans vos Titres likés
 system_absent	Absent des Titres likés
 system_unknown	État indisponible
-system_unconfirmed	Confirmation impossible
+system_unconfirmed	Non confirmé. Cliquez à nouveau pour vérifier
 dl_title	Téléchargements
 dl_save	Télécharger
 dl_url	Collez un lien

@@ -3,45 +3,17 @@ app_result_failed	Ergebnis nicht gespeichert
 app_site_denied	Website hat den Befehl abgelehnt
 app_canceled	Titel oder Fenster gewechselt
 app_mic_key_taken	Kürzel steuert das Mikrofon
-app_detected	Kürzel von Spotify übernommen
-app_not_detected	Kein Kürzel gefunden. Zum Festlegen klicken.
-app_connected	Spotify verbunden
-app_local_removed	Lokaler Zugriff entfernt
-app_login_canceled	Anmeldung abgebrochen
-app_check_client	Client ID und Redirect URI prüfen
-app_connect_error	Verbindung nicht geändert
-app_reconnect	Spotify erneut verbinden
-app_saved	In „Lieblingssongs“
-app_link_spotify	Spotify in den Einstellungen verbinden
-app_mismatch	Spotify spielt einen anderen Titel
-app_rate_limit	Zu viele Anfragen. Später erneut versuchen.
-app_like_failed	Titel nicht gespeichert
-app_refreshed	Daten aktualisiert
-app_refresh_failed	Aktualisierung fehlgeschlagen
 app_demo_offline	Keine Anfragen in der Vorschau
 app_app_managed	Daten von der App
-app_busy_spotify	Kürzel steuert Spotify-Likes
 app_key_busy	Kürzel belegt. Anderes wählen.
-app_key_default	Standardkürzel für Spotify
 app_no_paste	Einfügen in der Vorschau deaktiviert
-app_key_saved	Kürzel gespeichert
-app_paste_key	Kürzel wie Alt + Shift + B einfügen
-app_no_detect	Erkennung in der Vorschau deaktiviert
-app_no_control	Steuerung in der Vorschau deaktiviert
-app_no_dashboard	Dashboard konnte nicht geöffnet werden
-app_uri_copied	Redirect URI kopiert
-app_uri_failed	URI konnte nicht kopiert werden
-app_copy_client	Client ID aus dem Spotify-Dashboard kopieren
 app_demo_library	Die Vorschau ändert die Bibliothek nicht
-app_compare	Titel wird mit Spotify abgeglichen…
 app_session_error	Spotify-Sitzung nicht verfügbar
 app_copied	In die Zwischenablage kopiert
 app_copy_error	Titelinfos nicht kopiert
 app_port_copied	Port kopiert
 app_port_failed	Port konnte nicht kopiert werden
 app_no_store	Store für Erweiterungen nicht verfügbar
-app_rescanned	Liste aktualisiert
-app_hint	Ctrl oder Alt mit Buchstabe oder Ziffer
 app_cooldown	In 30 Sekunden erneut versuchen
 app_finish_action	Aktuelle Aktion in Barlets beenden
 app_update_state	Update-Status nicht gespeichert
@@ -53,7 +25,6 @@ app_no_sessions	Kein Zugriff auf Mediensitzungen
 app_media_unavailable	Quelle gewechselt oder Befehl nicht verfügbar
 audio_mixer_offline	Mixer nicht verfügbar
 audio_volume_failed	Lautstärke nicht geändert
-audio_key_reserved	Dieses Kürzel steuert das Mikrofon
 audio_mic_failed	Mikrofon nicht umgeschaltet
 audio_outputs_failed	Audioausgänge nicht geladen
 audio_switch_unavailable	Ausgabewechsel nicht möglich
@@ -183,22 +154,18 @@ cfg_top_right	Oben rechts
 cfg_bottom_left	Unten links
 cfg_bottom_right	Unten rechts
 cfg_update_notification	Barlets-Update
-cfg_checks_disabled	Automatische Update-Suche deaktiviert.
+cfg_color_threshold	Farbgrenze
 cfg_dynamic	Flexible Playerbreite
 cfg_max_width	Max. Breite
 cfg_width	Breite
 cfg_gap	Tastenabstand
-cfg_simple	Nur Wiedergabe und Pause
+cfg_media_buttons	Tasten
 cfg_off	Aus
 cfg_wave	Welle
 cfg_rhythm	Takt
 cfg_flow	Fluss
 cfg_backdrop	Effekt
 cfg_cover	Coverfarben nutzen
-cfg_liked	Spotify-Likes
-cfg_add_only	Nur speichern
-cfg_sign_in	Anmeldung einrichten
-cfg_app_button	Schaltfläche
 cfg_clear	Standard
 cfg_reset_name	Standardname
 cfg_position	Position
@@ -250,39 +217,8 @@ cfg_traffic	Datenrate
 cfg_test_size	Daten je Test
 cfg_mb_12	Bis 12 MB
 cfg_mb_40	Bis 40 MB
-cfg_selected	Gewählt
-cfg_choose	Wählen
-cfg_keys	Kürzel
 cfg_record	Kürzel drücken oder mit Esc abbrechen
-cfg_detect	Suchen
 cfg_paste	Einfügen
-cfg_searching	Spotify-Kürzel wird gesucht…
-cfg_waiting_spotify	Bitte warten…
-cfg_unlike	Erneut klicken, um das Like zu entfernen
-cfg_local	Spotify-App
-cfg_matching	Titel und Interpret werden verglichen
-cfg_send_key	Kürzel senden
-cfg_remove	Like entfernen
-cfg_add	Like vergeben
-cfg_local_method	Oben eine lokale Option wählen
-cfg_modifiers	Ctrl oder Alt mit Buchstabe oder Ziffer
-cfg_play_spotify	Titel in Spotify starten
-cfg_spotify_missing	Anmeldung erfordert barlets-spotify.exe
-cfg_signed_in	Angemeldet
-cfg_logout	Hier abmelden
-cfg_web_save	Speichert Titel über die Spotify Web API.
-cfg_redirect	Redirect URI im Dashboard eintragen.
-cfg_dashboard	Dashboard
-cfg_copy_uri	URI kopieren
-cfg_keep_liked	Vorhandene Likes bleiben erhalten.
-cfg_login	Mit Spotify anmelden
-cfg_paste_login	Client ID einfügen und anmelden
-cfg_finish_login	Anmeldung im Browser abschließen…
-cfg_demo_disabled	Steuerung in der Vorschau deaktiviert
-cfg_web_only	Über die Spotify Web API speichern
-cfg_default_keys	Spotify-Standard. Bitte Kürzel prüfen.
-cfg_activate	Das Kürzel holt Spotify in den Vordergrund
-cfg_no_sign_in	Keine Anmeldung bei Barlets nötig
 cfg_color	Farbe
 cfg_indicator_colors	Anzeigefarbe
 cfg_lock	Anordnung sperren
@@ -412,7 +348,6 @@ music_is_paused	Pausiert
 music_copy_track	Titel und Interpret kopieren  Ctrl+C
 music_demo	Steuerung in der Demo deaktiviert
 music_checking	Lieblingssongs werden geprüft…
-music_shortcut	Kürzel setzt oder entfernt das Like
 music_source_choice	Quellen wählen
 quota_title	KI-Limits
 quota_reset_at	Reset am
@@ -479,6 +414,7 @@ screen_notifications	Mitteilungen
 screen_cursor	Cursor
 screen_no_taskbar	Bildschirm {display} hat keine Taskleiste.
 screen_fallback	Widgets sind vorerst auf Bildschirm 1.
+screen_no_room	Zu wenig Platz in der Taskleiste.
 setup_removing	Barlets wird deinstalliert
 setup_removing_detail	Taskleistenanzeigen und Verknüpfungen werden entfernt.
 setup_installing	Barlets wird installiert
@@ -595,9 +531,8 @@ spotify_saved	In „Lieblingssongs“
 spotify_absent	Nicht in „Lieblingssongs“
 spotify_added	Zu „Lieblingssongs“ hinzugefügt
 spotify_removed	Aus „Lieblingssongs“ entfernt
-spotify_unconfirmed	Spotify hat die Änderung nicht bestätigt
 spotify_open_player	Spotify auf diesem PC öffnen
-spotify_button_unavailable	Schaltfläche inaktiv. Kürzel verwenden.
+spotify_button_unavailable	Spotify-Steuerelement nicht verfügbar
 spotify_canceled	Aktion abgebrochen
 system_language	Systemstandard
 system_choose	Sprache
@@ -607,7 +542,7 @@ system_indicators	Anzeigen
 system_favorites	In „Lieblingssongs“
 system_absent	Nicht in „Lieblingssongs“
 system_unknown	Status nicht verfügbar
-system_unconfirmed	Nicht bestätigt
+system_unconfirmed	Unbestätigt. Erneut klicken zum Prüfen
 dl_title	Downloads
 dl_save	Herunterladen
 dl_url	Link einfügen

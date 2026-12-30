@@ -6,7 +6,7 @@ mod mixer;
 mod traffic;
 use barlets::{
     devices::{DeviceBook, History, Sample},
-    media::{Selection, Timeline, Track, Transport, Watch},
+    media::{Timeline, Track, Transport, Watch},
     music::{self, Policy, web::Link},
 };
 pub use mixer::Mixer;
@@ -61,10 +61,8 @@ pub enum Update {
     Refreshed(bool),
     Release(crate::updater::Task, barlets::updates::Reply),
     Discovered(Vec<&'static str>, [bool; 2]),
-    Favorite(Selection, Option<i32>),
     DesktopFavorite(crate::spotify::local::Reply),
-    SpotifyAccount(bool, Option<i32>),
-    DetectedShortcut(usize, Option<barlets::shortcut::Chord>),
+
     Shortcut(MediaBinding, u64, bool),
 }
 #[derive(Clone)]
@@ -90,34 +88,7 @@ impl Relay {
             })
             .is_ok()
     }
-    pub fn detect_spotify_key(&self, epoch: usize) {
-        let relay = self.clone();
-        thread::spawn(move || {
-            relay.post(Update::DetectedShortcut(epoch, crate::spotify::discover()));
-        });
-    }
-    pub fn account(&self, client: Option<String>) {
-        let relay = self.clone();
-        thread::spawn(move || {
-            let login = client.is_some();
-            let code = std::env::current_exe().ok().and_then(|path| {
-                let mut cmd = Command::new(path.with_file_name("barlets-spotify.exe"));
-                if let Some(id) = client {
-                    cmd.args(["connect", id.as_str()]);
-                } else {
-                    cmd.arg("disconnect");
-                }
-                cmd.stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .status()
-                    .ok()?
-                    .code()
-            });
-            relay.post(Update::SpotifyAccount(login, code));
-        });
-    }
+
     pub fn desktop_favorite(&self, request: crate::spotify::local::Request) {
         let relay = self.clone();
         let id = request.id;
@@ -134,17 +105,11 @@ impl Relay {
                 id,
                 revision,
                 task,
-                outcome: crate::spotify::local::Outcome::Unavailable,
+                outcome: task.result(crate::spotify::local::Outcome::Unavailable),
             }));
         }
     }
-    pub fn favorite(&self, request: Selection) {
-        let relay = self.clone();
-        thread::spawn(move || {
-            let code = save_song(&request);
-            relay.post(Update::Favorite(request, code));
-        });
-    }
+
     pub fn discover(&self) -> bool {
         let relay = self.clone();
         thread::Builder::new()
@@ -183,26 +148,6 @@ impl Relay {
             })
             .is_ok()
     }
-}
-fn save_song(request: &Selection) -> Option<i32> {
-    let program = std::env::current_exe()
-        .ok()?
-        .with_file_name("barlets-spotify.exe");
-    let mut child = Command::new(program)
-        .arg("save")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()
-        .ok()?;
-    // Close stdin before waiting for the helper to finish parsing the bounded payload.
-    let sent = child
-        .stdin
-        .take()
-        .is_some_and(|stdin| serde_json::to_writer(stdin, request).is_ok());
-    let result = child.wait().ok()?;
-    if sent { result.code() } else { None }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediaBinding {

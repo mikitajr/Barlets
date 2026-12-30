@@ -164,7 +164,7 @@ impl Ui {
             let name = tool.name();
             let installed = panel.tools.map(|status| status[i]);
             p.s.mark(
-                R(b.x + 2, b.y + y + 9, 18, 18),
+                R(b.x + 2, b.y + y + 11, 18, 18),
                 if i == 0 {
                     Mark::Download
                 } else {
@@ -172,12 +172,30 @@ impl Ui {
                 },
                 t.muted,
             );
-            p.s.left(R(b.x + 31, b.y + y, 113, 36), name, 14, 600, t.ink);
-            let action = b.end(y, 134);
+            let action = b.end(y + 2, 134);
+            let caption = R(b.x + 31, b.y + y + 20, action.0 - b.x - 43, 20);
+            p.s.left(R(caption.0, b.y + y, caption.2, 22), name, 14, 600, t.ink);
+            let (status, ink) = if let Some((current, progress)) = panel.installing
+                && current == tool
+            {
+                (format!("{progress}%"), success(c.light))
+            } else if installed == Some(true) {
+                (crate::tr!(dl_system_path).into(), success(c.light))
+            } else if installed == Some(false) {
+                (crate::tr!(dl_not_installed).into(), t.muted)
+            } else {
+                ("…".into(), t.dim)
+            };
+            let pt = if p.s.text_width(&status, 12, 500) <= caption.2 {
+                12
+            } else {
+                11
+            };
+            p.s.left(caption, &status, pt, 500, ink);
             if let Some((current, progress)) = panel.installing
                 && current == tool
             {
-                let track = R(b.x + b.w - 167, b.y + y + 16, 77, 5);
+                let track = R(action.0, b.y + y + 18, action.2 - 46, 5);
                 p.s.fill(track, 3, t.raised);
                 if progress > 0 {
                     p.s.fill(
@@ -191,42 +209,10 @@ impl Ui {
                         success(c.light),
                     )
                 }
-                p.s.right(
-                    R(track.0 + 78, b.y + y, 48, 36),
-                    &format!("{progress}%"),
-                    13,
-                    600,
-                    t.ink,
-                );
-                p.head_icon(b.end(y, 34), a(D::StopInstall(tool)), Mark::Close, 17);
+                p.head_icon(b.end(y + 2, 34), a(D::StopInstall(tool)), Mark::Close, 17);
             } else if installed == Some(true) {
-                let text = crate::tr!(dl_system_path);
-                let pt = fitted(p.s, text, 140, 13);
-                let width = p.s.text_width(text, pt, 600).min(132);
-                let ink = success(c.light);
-                p.s.mark(
-                    R(b.x + b.w - width - 25, b.y + y + 9, 18, 18),
-                    Mark::Done,
-                    ink,
-                );
-                p.s.right(b.end(y, width + 2), text, pt, 600, ink);
+                p.s.mark(R(b.x + b.w - 26, b.y + y + 11, 18, 18), Mark::Done, ink);
             } else if installed.is_some() {
-                let absent = crate::tr!(dl_not_installed);
-                let width = if panel.installing.is_some() {
-                    b.w - 132
-                } else {
-                    b.w - 278
-                };
-                if width >= p.s.text_width(absent, 12, 500) + 4 {
-                    let end = if panel.installing.is_some() { 0 } else { 146 };
-                    p.s.right(
-                        R(b.x + b.w - end - width, b.y + y, width, 36),
-                        absent,
-                        12,
-                        500,
-                        t.muted,
-                    );
-                }
                 if panel.installing.is_some() {
                     continue;
                 }
@@ -238,8 +224,6 @@ impl Ui {
                 };
                 p.button(action, a(D::Install(tool)), t.surface, 18);
                 p.s.center(action, label, fitted(p.s, label, 134, 13), 600, t.ink)
-            } else {
-                p.s.right(action, "…", 13, 600, t.dim)
             }
         }
         p.rule(b.x, b.y + 427, b.w);
@@ -456,6 +440,119 @@ impl Ui {
 mod tests {
     use super::*;
     use crate::download::{edit::Line, history::Listing};
+
+    #[test]
+    fn both_download_tools_keep_a_readable_status_beside_install_actions() {
+        use crate::i18n::{self, Language};
+        let previous = i18n::language();
+        let mut ui = Ui::demo(1_798_538_400);
+        for language in Language::ALL {
+            i18n::set_language(language);
+            for dpi in [96, 144, 192] {
+                for light in [false, true] {
+                    ui.cfg.light = light;
+                    for width in [310, 464] {
+                        for (tools, installing, error) in [
+                            (Some([false; 2]), None, None),
+                            (Some([true; 2]), None, None),
+                            (None, None, None),
+                            (Some([false; 2]), Some((Tool::Video, 0)), None),
+                            (Some([false; 2]), Some((Tool::Gallery, 100)), None),
+                            (
+                                Some([false; 2]),
+                                None,
+                                Some((Tool::Video, crate::download::Error::Network)),
+                            ),
+                        ] {
+                            ui.download_panel.tools = tools;
+                            ui.download_panel.installing = installing;
+                            ui.download_panel.tool_error = error;
+                            let mut s = Surface::new(width, 550, dpi).unwrap();
+                            s.overflow = Some(Vec::new());
+                            let mut p = Paint {
+                                s: &mut s,
+                                t: window_theme(light),
+                                hits: Hits::default(),
+                                slide: None,
+                                hover: None,
+                                device: None,
+                                now: 1_798_538_400,
+                            };
+                            ui.download_options(
+                                &mut p,
+                                Body {
+                                    x: 0,
+                                    y: 36,
+                                    w: width,
+                                },
+                            );
+                            let hits = p.hits;
+                            s.finish();
+                            for (i, tool) in [Tool::Video, Tool::Gallery].into_iter().enumerate() {
+                                let area = R(31, 364 + i as i32 * 45, 130, 13).scaled(dpi);
+                                let visible = s
+                                    .pixels()
+                                    .chunks_exact(s.size().0)
+                                    .skip(area.top as usize)
+                                    .take((area.bottom - area.top) as usize)
+                                    .flat_map(|line| &line[area.left as usize..area.right as usize])
+                                    .filter(|&&pixel| pixel != 0)
+                                    .count();
+                                assert!(
+                                    visible > 12,
+                                    "status missing {language:?} {dpi} {width} {tool:?} tools={tools:?} installing={installing:?}"
+                                );
+                                let button = hits
+                                    .0
+                                    .iter()
+                                    .find(|(_, action)| *action == a(D::Install(tool)));
+                                assert_eq!(
+                                    button.is_some(),
+                                    tools.is_some_and(|s| !s[i]) && installing.is_none()
+                                );
+                                if let Some((r, action)) = button {
+                                    assert!(
+                                        r.0 >= 170 && r.0 + r.2 <= width && r.2 >= 100 && r.3 >= 32
+                                    );
+                                    assert_eq!(
+                                        hits.hit(r.0 + r.2 / 2, r.1 + r.3 / 2),
+                                        Some(*action)
+                                    );
+                                }
+                                let cancel = hits
+                                    .0
+                                    .iter()
+                                    .find(|(_, action)| *action == a(D::StopInstall(tool)));
+                                assert_eq!(
+                                    cancel.is_some(),
+                                    installing.is_some_and(|(current, _)| current == tool)
+                                );
+                                if let Some((r, action)) = cancel {
+                                    assert!(
+                                        r.0 >= 170 && r.0 + r.2 <= width && r.2 >= 32 && r.3 >= 32
+                                    );
+                                    assert_eq!(
+                                        hits.hit(r.0 + r.2 / 2, r.1 + r.3 / 2),
+                                        Some(*action)
+                                    );
+                                }
+                            }
+                            assert!(
+                                s.overflow
+                                    .as_ref()
+                                    .unwrap()
+                                    .iter()
+                                    .all(|(r, _, _)| r.1 < 337 || r.1 >= 427),
+                                "{:?}",
+                                s.overflow
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        i18n::set_language(previous);
+    }
 
     fn hit_targets(ui: &Ui, dpi: u32) -> Vec<Action> {
         let page = Some(Page::Settings);

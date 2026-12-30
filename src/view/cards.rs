@@ -161,51 +161,16 @@ impl Ui {
             crate::tr!(music_copy_track)
         } else if self.demo {
             crate::tr!(music_demo)
-        } else if self.spotify_track() && !self.cfg.spotify_library {
-            if self.checking_liked {
+        } else if self.spotify_track() {
+            if self.checking_liked || (self.saving && self.favorite == Favorite::Unconfirmed) {
                 crate::tr!(music_checking)
-            } else if self.favorite == Favorite::Unknown && self.cfg.spotify_shortcut {
-                crate::tr!(music_shortcut)
             } else {
                 self.favorite.label()
             }
         } else {
             crate::tr!(music_source_choice)
         };
-        let can_check = self.spotify_track()
-            && !self.cfg.spotify_library
-            && !self.demo
-            && !self.saving
-            && self.status.is_empty();
-        let expanded = self.refreshes.showing(Action::CheckLiked);
-        p.s.left(
-            R(
-                18,
-                180 + dy,
-                if can_check && expanded {
-                    198
-                } else if can_check {
-                    279
-                } else {
-                    323
-                },
-                22,
-            ),
-            note,
-            12,
-            500,
-            t.dim,
-        );
-        if can_check {
-            let width = if expanded { 110 } else { 28 };
-            self.refresh_button(
-                p,
-                R(330 - width, 177 + dy, width, 28),
-                Action::CheckLiked,
-                expanded.then_some(crate::tr!(cfg_check)),
-                self.checking_liked,
-            );
-        }
+        p.s.left(R(18, 180 + dy, 323, 22), note, 12, 500, t.dim);
         self.music_picker(p, R(16, 210 + dy, 324, 36));
     }
 }

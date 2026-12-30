@@ -82,7 +82,7 @@ fn plan(
         return Err(Outcome::Ambiguous);
     }
     match (task, initial, done) {
-        (Task::Inspect, None, false) => Ok(Plan::Close(saved)),
+        (Task::Inspect | Task::AfterKey { .. }, None, false) => Ok(Plan::Close(saved)),
         (Task::Set(desired), None, false) if desired == saved => Ok(Plan::Close(saved)),
         (Task::Set(_), None, false) => Ok(Plan::Change),
         (Task::Set(desired), Some(before), true) if saved != before && saved == desired => {
@@ -223,7 +223,7 @@ impl Reader {
         button: &IUIAutomationElement,
         start: Instant,
     ) -> Result<Outcome, Outcome> {
-        if !request.task.opens_menu() || self.menu_open()? || self.editor()?.is_some() {
+        if !request.task.can_open_menu() || self.menu_open()? || self.editor()?.is_some() {
             return Err(Outcome::Ambiguous);
         }
         let expand = unsafe {
@@ -232,7 +232,7 @@ impl Reader {
             )
         }
         .ok();
-        if !self.owned(request, button, start) {
+        if !self.owned(request, button, start) || !request.task.can_open_menu() {
             return Err(Outcome::Cancelled);
         }
         if let Some(e) = &expand {
@@ -244,7 +244,7 @@ impl Reader {
             }
         } else {
             let press = Press::get(button)?;
-            if !request.gate.current(request.id) {
+            if !request.gate.current(request.id) || !request.task.can_open_menu() {
                 return Err(Outcome::Cancelled);
             }
             press.send()?;
@@ -274,11 +274,22 @@ impl Reader {
             return Err(Outcome::Cancelled);
         }
         if let Plan::Close(saved) = action {
-            Press::get(&editor.cancel)?.send()?;
+            // Recheck the editor immediately before closing. If the user
+            // changed a selection, leave their editor and changes alone.
+            let clean = self.editor()?.ok_or(Outcome::Ambiguous)?;
+            if !self.same(&editor.container, &clean.container)
+                || !self.same(&editor.liked, &clean.liked)
+                || clean.done.is_some()
+                || clean.state()?.0 != saved
+                || !request.gate.current(request.id)
+            {
+                return Err(Outcome::Ambiguous);
+            }
+            Press::get(&clean.cancel)?.send()?;
             return Ok(Outcome::Observed(saved));
         }
+        let toggle = toggle.ok_or(Outcome::Unavailable)?;
         let before = self.other_checks(&editor)?;
-        let no_notice = matches!(self.notice(), Ok(None));
         if editor.state()?.0 != initial
             || !self.owned(request, button, start)
             || self
@@ -290,59 +301,223 @@ impl Reader {
         unsafe {
             toggle.Toggle().map_err(|_| Outcome::Unconfirmed)?;
         }
-        for ms in [70, 115, 175, 230] {
-            std::thread::sleep(Duration::from_millis(ms));
-            let Some(changed) = self.editor()? else {
-                continue;
-            };
-            if !self.same(&editor.container, &changed.container) {
-                return Err(Outcome::Unconfirmed);
+        // From here on a check may already have changed. Treat a timeout
+        // or a dismissed editor as an uncertain result, never as a retry.
+        let commit = || -> Result<Outcome, Outcome> {
+            for ms in [70, 115, 175, 230] {
+                std::thread::sleep(Duration::from_millis(ms));
+                let Some(changed) = self.editor()? else {
+                    continue;
+                };
+                if !self.same(&editor.container, &changed.container) {
+                    return Err(Outcome::Unconfirmed);
+                }
+                let Some(done) = &changed.done else { continue };
+                let after = self.other_checks(&changed)?;
+                let same = before.len() == after.len()
+                    && before.iter().zip(&after).all(|(a, b)| self.same(a, b));
+                let saved = changed.state()?.0;
+                if plan(request.task, Some(initial), saved, true, same) != Ok(Plan::Save) {
+                    return Err(Outcome::Unconfirmed);
+                }
+                let action = Press::get(done)?;
+                if !self.owned(request, button, start)
+                    || changed.state()?.0 != saved
+                    || !usable(done, self.pid)?
+                    || !request.gate.current(request.id)
+                {
+                    return Err(Outcome::Unconfirmed);
+                }
+                let _ = action.send();
+                return Ok(probe_change(self, request, Some(initial)));
             }
-            let Some(done) = &changed.done else { continue };
-            let after = self.other_checks(&changed)?;
-            let same = before.len() == after.len()
-                && before.iter().zip(&after).all(|(a, b)| self.same(a, b));
-            let saved = changed.state()?.0;
-            if plan(request.task, Some(initial), saved, true, same) != Ok(Plan::Save) {
-                return Err(Outcome::Unconfirmed);
-            }
-            let action = Press::get(done)?;
-            if !self.owned(request, button, start)
-                || changed.state()?.0 != saved
-                || !usable(done, self.pid)?
-                || !request.gate.current(request.id)
-            {
-                return Err(Outcome::Unconfirmed);
-            }
-            let sent = action.send().is_ok();
-            return Ok(probe_change(
-                self,
-                request,
-                Some(initial),
-                sent && no_notice,
-            ));
-        }
-        Err(Outcome::Unconfirmed)
+            Err(Outcome::Unconfirmed)
+        };
+        commit().map_err(|_| Outcome::Unconfirmed)
     }
 }
+
+fn legacy_checked(role: u32, state: u32) -> Option<bool> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        STATE_SYSTEM_BUSY, STATE_SYSTEM_CHECKED, STATE_SYSTEM_MIXED,
+    };
+    (role == ROLE_SYSTEM_CHECKBUTTON && state & (STATE_SYSTEM_MIXED | STATE_SYSTEM_BUSY) == 0)
+        .then_some(state & STATE_SYSTEM_CHECKED != 0)
+}
+// UIA exposes the ARIA attributes as a delimited string. Read only the
+// checked field of the unique menuitemcheckbox selected by Reader::editor.
+// The client has no need to accept arbitrary escaped attribute text.
+fn checkbox_evidence(properties: &str, legacy: Option<bool>) -> Result<bool, Outcome> {
+    if properties.len() > 2048 || properties.contains('\\') {
+        return Err(Outcome::Ambiguous);
+    }
+    let mut checked = None;
+    for field in properties.split(';').filter(|part| !part.is_empty()) {
+        let (key, value) = field.split_once('=').ok_or(Outcome::Ambiguous)?;
+        if key.is_empty() || key.trim() != key || value.contains('=') {
+            return Err(Outcome::Ambiguous);
+        }
+        match key {
+            "checked" if checked.is_none() => {
+                checked = Some(match value {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(Outcome::Ambiguous),
+                });
+            }
+            "checked" => return Err(Outcome::Ambiguous),
+            "busy" | "hidden" | "disabled" if value != "false" => return Err(Outcome::Ambiguous),
+            _ => {}
+        }
+    }
+    if let (Some(a), Some(b)) = (checked, legacy)
+        && a != b
+    {
+        return Err(Outcome::Ambiguous);
+    }
+    checked.or(legacy).ok_or(Outcome::Unavailable)
+}
+
 impl Editor {
-    fn state(&self) -> Result<(bool, IUIAutomationTogglePattern), Outcome> {
+    fn state(&self) -> Result<(bool, Option<IUIAutomationTogglePattern>), Outcome> {
         unsafe {
-            let pattern = self
-                .liked
-                .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)?;
-            let state = pattern.CurrentToggleState()?;
-            if state != ToggleState_On && state != ToggleState_Off {
-                return Err(Outcome::Ambiguous);
+            if !self.liked.CurrentIsEnabled()?.as_bool()
+                || self.liked.CurrentIsOffscreen()?.as_bool()
+            {
+                return Err(Outcome::Unavailable);
             }
-            let value = state == ToggleState_On;
-            Ok((value, pattern))
+            if let Ok(pattern) = self
+                .liked
+                .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+            {
+                let state = pattern.CurrentToggleState()?;
+                if state != ToggleState_On && state != ToggleState_Off {
+                    return Err(Outcome::Ambiguous);
+                }
+                return Ok((state == ToggleState_On, Some(pattern)));
+            }
+            // If TogglePattern is missing, ARIA and MSAA can still expose
+            // a read-only state. Conflicting or indeterminate results fail.
+            let legacy = self
+                .liked
+                .GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+                    UIA_LegacyIAccessiblePatternId,
+                )
+                .ok();
+            let state = if let Some(provider) = legacy
+                && provider.CurrentRole()? == ROLE_SYSTEM_CHECKBUTTON
+            {
+                Some(
+                    legacy_checked(ROLE_SYSTEM_CHECKBUTTON, provider.CurrentState()?)
+                        .ok_or(Outcome::Ambiguous)?,
+                )
+            } else {
+                None
+            };
+            let properties = self.liked.CurrentAriaProperties().unwrap_or_default();
+            let checked = checkbox_evidence(&properties.to_string(), state)?;
+            Ok((checked, None))
         }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playlist_checkbox_can_report_explicit_aria_state_without_a_toggle_pattern() {
+        for saved in [true, false] {
+            let properties = format!("checked={saved};disabled=false;level=1");
+            assert_eq!(checkbox_evidence(&properties, None), Ok(saved));
+            assert_eq!(checkbox_evidence(&properties, Some(saved)), Ok(saved));
+            assert_eq!(
+                checkbox_evidence(&properties, Some(!saved)),
+                Err(Outcome::Ambiguous)
+            );
+            assert_eq!(checkbox_evidence("", Some(saved)), Ok(saved));
+            assert_eq!(checkbox_evidence("checked=true;", None), Ok(true));
+        }
+        for properties in [
+            "",
+            "pressed=true",
+            "multiselectable=true",
+            "selected=true",
+            "available=false",
+        ] {
+            assert_eq!(
+                checkbox_evidence(properties, None),
+                Err(Outcome::Unavailable)
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_busy_mixed_or_duplicate_properties_cannot_confirm_a_save() {
+        for properties in [
+            "checked=true;checked=true",
+            "checked=false;checked=true",
+            "checked=mixed",
+            "checked=1",
+            "checked=TRUE",
+            "checked=true;disabled=true",
+            "checked=false;busy=true",
+            "checked=false;hidden=true",
+            r"label=property\;checked=true",
+            "checked=true;malformed",
+            "checked=true;=x",
+        ] {
+            for legacy in [None, Some(false), Some(true)] {
+                assert_eq!(
+                    checkbox_evidence(properties, legacy),
+                    Err(Outcome::Ambiguous),
+                    "{properties}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_state_can_only_prove_a_stable_checkbox() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            STATE_SYSTEM_BUSY, STATE_SYSTEM_CHECKED, STATE_SYSTEM_MIXED,
+        };
+        assert_eq!(legacy_checked(ROLE_SYSTEM_CHECKBUTTON, 0), Some(false));
+        assert_eq!(
+            legacy_checked(ROLE_SYSTEM_CHECKBUTTON, STATE_SYSTEM_CHECKED),
+            Some(true)
+        );
+        assert_eq!(
+            legacy_checked(ROLE_SYSTEM_PUSHBUTTON, STATE_SYSTEM_CHECKED),
+            None
+        );
+        for state in [STATE_SYSTEM_MIXED, STATE_SYSTEM_BUSY] {
+            assert_eq!(legacy_checked(ROLE_SYSTEM_CHECKBUTTON, state), None);
+            assert_eq!(
+                legacy_checked(ROLE_SYSTEM_CHECKBUTTON, state | STATE_SYSTEM_CHECKED),
+                None
+            );
+        }
+    }
+    #[test]
+    fn after_a_spotify_key_verification_never_edits_or_commits_a_playlist() {
+        for before in [None, Some(true), Some(false)] {
+            let task = Task::AfterKey { before, window: 7 };
+            for current in [true, false] {
+                assert_eq!(
+                    plan(task, None, current, false, true),
+                    Ok(Plan::Close(current))
+                );
+                assert!(plan(task, None, current, true, true).is_err());
+                assert!(plan(task, None, current, false, false).is_err());
+                for initial in [true, false] {
+                    for done in [true, false] {
+                        assert!(plan(task, Some(initial), current, done, true).is_err());
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn only_a_single_matching_change_enables_commit() {
         for before in [true, false] {
@@ -358,13 +533,7 @@ mod tests {
                 plan(Task::Set(!before), None, before, false, true),
                 Ok(Plan::Change)
             );
-            for task in [
-                Task::Read,
-                Task::BeforeKey,
-                Task::Inspect,
-                Task::Set(true),
-                Task::Set(false),
-            ] {
+            for task in [Task::Read, Task::Inspect, Task::Set(true), Task::Set(false)] {
                 assert!(plan(task, None, before, true, true).is_err());
                 for done in [true, false] {
                     for clean in [true, false] {

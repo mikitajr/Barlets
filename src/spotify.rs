@@ -1,51 +1,11 @@
 //! Explicit desktop commands. No background clipboard watch, input hooks or private API.
-//! The client ID is public. Refresh and access credentials stay inside the OAuth helper.
 pub(crate) mod local;
 use super::*;
 use barlets::shortcut::Chord;
-use native::clipboard::paste;
 use std::path::Path;
-use windows_sys::Win32::{
-    System::Threading::{
-        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-    },
-    UI::Shell::ShellExecuteW,
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
-const CALLBACK: &str = "http://127.0.0.1:8000/callback";
-const DASHBOARD: &str = "https://developer.spotify.com/dashboard";
-pub fn public_id(value: &str) -> bool {
-    value.len() == 32 && value.bytes().all(|v| v.is_ascii_hexdigit())
-}
-pub fn built_in() -> Option<&'static str> {
-    option_env!("BARLETS_SPOTIFY_CLIENT_ID").filter(|val| public_id(val))
-}
-pub fn connected() -> bool {
-    storage::folder().is_ok_and(|base| base.join("spotify.dpapi").is_file())
-}
-pub fn dashboard(hwnd: HWND) -> bool {
-    // Only the fixed Spotify developer dashboard is opened.
-    unsafe {
-        ShellExecuteW(
-            hwnd,
-            null(),
-            wide(DASHBOARD).as_ptr(),
-            null(),
-            null(),
-            SW_SHOWNORMAL,
-        ) as isize
-            > 32
-    }
-}
-pub fn client_id(hwnd: HWND) -> Option<String> {
-    if let Some(id) = built_in() {
-        return Some(id.to_owned());
-    }
-    let id = paste(hwnd, 40)?;
-    public_id(id.trim()).then(|| id.trim().to_owned())
-}
-pub fn copy_callback(hwnd: HWND) -> bool {
-    native::clipboard::copy(hwnd, CALLBACK)
-}
 fn spotify_path(path: &Path) -> bool {
     let Some(local) = std::env::var_os("APPDATA") else {
         return false;
@@ -109,9 +69,6 @@ fn desktop() -> Option<HWND> {
         }
     }
     found
-}
-pub fn paste_chord(hwnd: HWND) -> Option<Chord> {
-    binding(&paste(hwnd, 128)?)
 }
 /// A shortcut can be attached to a toggle. Only Add and Remove establish
 /// membership for the current song, and a generic library command does neither.
@@ -192,30 +149,36 @@ fn shortcut_hint(inline: Option<Chord>, accelerator: &str, help: &str) -> Option
     }
     consistent_binding([inline, key, tooltip].into_iter().flatten())
 }
-pub fn discover() -> Option<Chord> {
+#[cfg(test)]
+fn discover() -> Option<Chord> {
     local::discover(desktop()? as usize)
 }
 
 /// A late desktop response can update the icon. Only a click directly in
 /// the strip may present a problem, while the same window still has focus.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Feedback(Option<(usize, usize)>);
+pub(super) struct Feedback {
+    strip: bool,
+    epoch: usize,
+    foreground: usize,
+}
 impl Feedback {
     fn capture(strip: bool, epoch: usize, foreground: usize) -> Self {
-        Self((strip && foreground != 0).then_some((epoch, foreground)))
+        Self {
+            strip,
+            epoch,
+            foreground,
+        }
+    }
+    fn current(self, strip: bool, epoch: usize, foreground: usize) -> bool {
+        foreground != 0
+            && self.strip == strip
+            && self.epoch == epoch
+            && self.foreground == foreground
     }
     fn may_open(self, epoch: usize, foreground: usize) -> bool {
-        self.0 == Some((epoch, foreground))
+        self.current(true, epoch, foreground)
     }
-}
-/// Read held modifiers only for the focused shortcut editor or at the instant
-/// the user asks for an action. No global interception or registration.
-pub fn record(key: u16) -> Option<Chord> {
-    let held = |v: u16| unsafe { GetKeyState(i32::from(v)) < 0 };
-    if held(VK_LWIN) || held(VK_RWIN) {
-        return None;
-    }
-    Chord::from_parts(held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT), key)
 }
 fn idle_modifiers(shortcut: Chord) -> bool {
     [VK_SHIFT, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN]
@@ -261,11 +224,16 @@ pub(super) struct Dispatch {
     previous: HWND,
     revision: u64,
     shortcut: Chord,
+    before: bool,
     started: std::time::Instant,
 }
 impl Dispatch {
-    fn start(revision: u64, shortcut: Chord, previous: HWND) -> Result<Self, &'static str> {
+    fn start(revision: u64, key: local::KeyAction, previous: HWND) -> Result<Self, &'static str> {
+        let shortcut = key.chord;
         let target = desktop().ok_or(barlets::tr!(spotify_open_app))?;
+        if target as usize != key.window {
+            return Err(barlets::tr!(spotify_track_mismatch));
+        }
         if !idle_modifiers(shortcut) {
             return Err(barlets::tr!(spotify_release_keys));
         }
@@ -288,6 +256,7 @@ impl Dispatch {
             previous,
             revision,
             shortcut,
+            before: key.before,
             started: std::time::Instant::now(),
         })
     }
@@ -321,50 +290,153 @@ impl Dispatch {
         Ok(Step::Send)
     }
 }
+/// A request is tied to one click, player revision, foreground owner and time limit.
+#[derive(Clone, Copy)]
+pub(super) struct Pending {
+    revision: u64,
+    foreground: HWND,
+    started: std::time::Instant,
+    target: Intent,
+}
+#[derive(Clone, Copy)]
+enum Intent {
+    Direct(bool),
+    Fallback(local::KeyAction),
+}
+impl Pending {
+    fn valid(self, revision: u64, current: u64, foreground: HWND) -> bool {
+        self.revision == revision
+            && revision == current
+            && self.foreground == foreground
+            && self.started.elapsed() <= std::time::Duration::from_secs(2)
+    }
+}
 impl Host {
     pub(super) fn invalidate_favorite(&mut self) {
-        self.ui.refreshes.cancel(Action::CheckLiked);
         self.liked.advance();
         self.ui.checking_liked = false;
         self.ui.favorite = Favorite::Unknown;
-        self.ui.spotify_notice.clear();
-        if !self.ui.cfg.spotify_library {
-            self.ui.saving = false;
-            self.shortcut = None;
-            self.delivery = None;
-            unsafe {
-                KillTimer(self.control.raw, T_SHORTCUT);
-            }
+        self.ui.saving = false;
+        self.shortcut = None;
+        self.delivery = None;
+        if self.page == Some(Page::Media) {
+            self.ui.status.clear();
+        }
+        unsafe {
+            KillTimer(self.control.raw, T_SHORTCUT);
         }
     }
     pub(super) fn read_liked(&mut self) {
-        self.refresh_liked(local::Task::Read);
-    }
-    pub(super) fn refresh_liked(&mut self, task: local::Task) {
         if self.ui.saving
-            || self.ui.authorizing
             || self.ui.checking_liked
-            || self.ui.cfg.spotify_library
             || !self.ui.spotify_track()
             || self.mode.isolated()
+            || self.ui.favorite == Favorite::Unconfirmed
         {
             return;
         }
-        self.local_favorite(task);
+        self.local_favorite(local::Task::Read);
     }
-    pub(super) fn local_favorite(&mut self, task: local::Task) {
+    pub(super) fn request_favorite(&mut self) {
+        if self.ui.saving
+            || !self.ui.spotify_track()
+            || self
+                .last_shortcut
+                .is_some_and(|t| t.elapsed().as_millis() < 750)
+        {
+            return;
+        }
+        if self.mode.isolated() {
+            self.message(barlets::tr!(app_demo_library));
+            return;
+        }
+        self.ui.status.clear();
+        // An uncertain command is never repeated. The next click only reads
+        // the matching editor, including its Liked Songs checkbox if necessary.
+        if self.ui.favorite == Favorite::Unconfirmed {
+            self.local_favorite(local::Task::Inspect);
+            return;
+        }
+        self.queue_favorite(Intent::Direct(self.ui.favorite != Favorite::Saved));
+    }
+    fn queue_favorite(&mut self, target: Intent) {
+        let revision = self.ui.track.revision;
+        let foreground = unsafe { GetForegroundWindow() };
+        self.favorite_feedback =
+            Feedback::capture(self.page.is_none(), self.popup_epoch, foreground as usize);
+        if !self
+            .media
+            .as_ref()
+            .is_some_and(|m| m.check_spotify(revision))
+        {
+            self.key_error(barlets::tr!(app_session_error));
+            return;
+        }
+        self.liked.advance();
+        self.ui.checking_liked = false;
+        self.ui.saving = true;
+        self.shortcut = Some(Pending {
+            revision,
+            foreground,
+            started: std::time::Instant::now(),
+            target,
+        });
+        self.repaint_widget(Widget::Player);
+        if self.page == Some(Page::Media) {
+            self.fly.repaint();
+        }
+    }
+    pub(super) fn confirm_favorite(&mut self, revision: u64, confirmed: bool) {
+        let Some(pending) = self.shortcut.take() else {
+            return;
+        };
+        self.ui.saving = false;
+        if self.mode.isolated()
+            || !confirmed
+            || !self.ui.spotify_track()
+            || !pending.valid(revision, self.ui.track.revision, unsafe {
+                GetForegroundWindow()
+            })
+            || !self.favorite_feedback.current(
+                self.page.is_none(),
+                self.popup_epoch,
+                pending.foreground as usize,
+            )
+        {
+            self.key_error(barlets::tr!(app_canceled));
+            return;
+        }
+        match pending.target {
+            Intent::Direct(desired) => self.local_favorite(local::Task::Set(desired)),
+            Intent::Fallback(key) => {
+                if self.ui.cfg.mic_key.matches(key.chord) {
+                    self.key_error(barlets::tr!(app_mic_key_taken));
+                    return;
+                }
+                match Dispatch::start(revision, key, pending.foreground) {
+                    Ok(delivery) => {
+                        self.delivery = Some(delivery);
+                        self.ui.saving = true;
+                        self.advance_shortcut()
+                    }
+                    Err(problem) => self.key_error(problem),
+                }
+            }
+        }
+    }
+    fn local_favorite(&mut self, task: local::Task) {
         let Some(selection) = self.ui.track.selection() else {
             return;
         };
-        if self.mode.isolated() || self.ui.cfg.spotify_library {
+        if self.mode.isolated() {
             return;
         }
         self.favorite_feedback = Feedback::capture(
-            self.page.is_none() && matches!(task, local::Task::Set(_)),
+            self.page.is_none() && task != local::Task::Read,
             self.popup_epoch,
             unsafe { GetForegroundWindow() } as usize,
         );
-        self.ui.checking_liked = matches!(task, local::Task::Read | local::Task::Inspect);
+        self.ui.checking_liked = task == local::Task::Read;
         self.ui.saving = !self.ui.checking_liked;
         self.tx.desktop_favorite(local::Request {
             id: self.liked.advance(),
@@ -374,93 +446,75 @@ impl Host {
             task,
         });
         self.repaint_widget(Widget::Player);
-        if matches!(self.page, Some(Page::Media | Page::Spotify)) {
+        if self.page == Some(Page::Media) {
             self.fly.repaint();
         }
     }
     pub(super) fn apply_liked(&mut self, reply: local::Reply) {
         use local::{Outcome, Task};
-        if !self.liked.applies(&reply, self.ui.track.revision)
-            || self.ui.cfg.spotify_library
-            || !self.ui.spotify_track()
-        {
+        if !self.liked.applies(&reply, self.ui.track.revision) || !self.ui.spotify_track() {
             return;
         }
         self.liked.advance();
         self.ui.checking_liked = false;
         self.ui.saving = false;
-        self.ui.favorite = reply.outcome.after(reply.task, self.ui.favorite);
-        if reply.task == Task::Inspect {
-            self.ui.refreshes.finish(
-                Action::CheckLiked,
-                matches!(reply.outcome, Outcome::Observed(_) | Outcome::Changed(_)),
-            );
-        }
-        if reply.task == Task::BeforeKey {
-            if let Some((id, _, _, _)) = self.shortcut {
-                if !matches!(reply.outcome, Outcome::Mismatch | Outcome::Cancelled)
-                    && self.media.as_ref().is_some_and(|m| m.check_spotify(id))
-                {
-                    self.ui.saving = true;
-                    return;
-                }
-                self.shortcut = None;
-                self.key_error(barlets::tr!(spotify_track_mismatch));
+        let foreground = unsafe { GetForegroundWindow() } as usize;
+        let current =
+            self.favorite_feedback
+                .current(self.page.is_none(), self.popup_epoch, foreground);
+        // Only a missing invocation pattern can trigger keyboard fallback.
+        // Never retry an invocation, failed result or ambiguous response.
+        if let Outcome::NeedsKey(key) = reply.outcome {
+            if current && matches!(reply.task,Task::Set(desired) if key.before!=desired) {
+                self.ui.favorite = Favorite::from_observation(key.before);
+                self.queue_favorite(Intent::Fallback(key));
+            } else {
+                self.key_error(barlets::tr!(spotify_canceled));
             }
             return;
         }
+        self.ui.favorite = reply.outcome.after(reply.task, self.ui.favorite);
         if reply.task != Task::Read {
             self.last_shortcut = Some(std::time::Instant::now());
-        }
-        let note = if reply.task == Task::Read && self.ui.favorite == Favorite::Saved {
-            Outcome::Observed(true).note()
-        } else {
-            reply.outcome.note()
-        };
-        if !self.ui.detecting_shortcut && !self.ui.recording_shortcut {
-            self.ui.spotify_notice = note.into();
-        }
-        if self.page == Some(Page::Media) && !matches!(reply.task, Task::Read | Task::Inspect) {
-            self.message(note);
-        }
-        if matches!(reply.task, Task::Set(_))
-            && matches!(
-                reply.outcome,
-                Outcome::Unavailable
-                    | Outcome::Mismatch
-                    | Outcome::Ambiguous
-                    | Outcome::Unconfirmed
-            )
-            && self.page.is_none()
-            && self
-                .favorite_feedback
-                .may_open(self.popup_epoch, unsafe { GetForegroundWindow() } as usize)
-        {
-            self.open(Page::Media);
-            self.message(note);
+            if self.page.is_none()
+                && self
+                    .favorite_feedback
+                    .may_open(self.popup_epoch, foreground)
+                && matches!(
+                    reply.outcome,
+                    Outcome::Unavailable
+                        | Outcome::Mismatch
+                        | Outcome::Ambiguous
+                        | Outcome::Unconfirmed
+                )
+            {
+                self.open(Page::Media);
+                self.message(reply.outcome.note());
+            } else if self.page == Some(Page::Media)
+                && self.favorite_feedback.epoch == self.popup_epoch
+            {
+                self.message(reply.outcome.note());
+            }
         }
         self.repaint_widget(Widget::Player);
-        if matches!(self.page, Some(Page::Media | Page::Spotify)) {
+        if self.page == Some(Page::Media) {
             self.fly.repaint();
         }
     }
     fn key_error(&mut self, issue: &str) {
         self.ui.saving = false;
-        if self.page != Some(Page::Spotify) {
-            self.open(Page::Spotify);
+        if self.page.is_none()
+            && self
+                .favorite_feedback
+                .may_open(self.popup_epoch, unsafe { GetForegroundWindow() } as usize)
+        {
+            self.open(Page::Media);
+            self.message(issue);
+        } else if self.page == Some(Page::Media) && self.favorite_feedback.epoch == self.popup_epoch
+        {
+            self.message(issue);
         }
-        self.message(issue);
-        self.repaint();
-    }
-    pub(super) fn begin_shortcut(&mut self, revision: u64, shortcut: Chord, previous: HWND) {
-        match Dispatch::start(revision, shortcut, previous) {
-            Ok(delivery) => {
-                self.delivery = Some(delivery);
-                self.ui.saving = true;
-                self.advance_shortcut()
-            }
-            Err(problem) => self.key_error(problem),
-        }
+        self.repaint_widget(Widget::Player);
     }
     pub(super) fn advance_shortcut(&mut self) {
         let Some(delivery) = self.delivery.take() else {
@@ -470,7 +524,7 @@ impl Host {
             || !self.ui.cfg.media
             || !self.ui.spotify_track()
             || self.ui.track.revision != delivery.revision
-            || self.ui.cfg.chord() != delivery.shortcut
+            || self.ui.cfg.mic_key.matches(delivery.shortcut)
         {
             self.ui.saving = false;
             self.repaint();
@@ -487,11 +541,7 @@ impl Host {
             }
             Ok(Step::Send) => {
                 self.last_shortcut = Some(std::time::Instant::now());
-                let before = match self.ui.favorite {
-                    Favorite::Saved => Some(true),
-                    Favorite::Absent => Some(false),
-                    _ => None,
-                };
+                let before = Some(delivery.before);
                 self.close();
                 self.local_favorite(local::Task::AfterKey {
                     before,
@@ -501,7 +551,7 @@ impl Host {
             Ok(Step::Cancel) => {
                 self.ui.saving = false;
                 self.repaint();
-                if self.page == Some(Page::Spotify) {
+                if self.page == Some(Page::Media) {
                     self.message(barlets::tr!(spotify_shortcut_canceled))
                 }
             }
@@ -513,19 +563,23 @@ impl Host {
 mod tests {
     use super::*;
     #[test]
-    fn accept_only_a_public_id_shape() {
-        assert!(public_id("1234567890abcdef1234567890abcdef"));
-        for text in [
-            "",
-            "xyz",
-            "abc def",
-            "https://example.com",
-            "1234567890abcdef1234567890abcdef!",
-        ] {
-            assert!(!public_id(text))
-        }
+    fn stale_confirmation_never_changes_a_different_song_or_window() {
+        let pending = Pending {
+            revision: 42,
+            foreground: std::ptr::null_mut(),
+            started: std::time::Instant::now(),
+            target: Intent::Direct(true),
+        };
+        assert!(pending.valid(42, 42, pending.foreground));
+        assert!(!pending.valid(41, 42, pending.foreground));
+        assert!(!pending.valid(42, 43, pending.foreground));
+        assert!(!pending.valid(42, 42, std::ptr::dangling_mut()));
+        let stale = Pending {
+            started: pending.started - std::time::Duration::from_secs(3),
+            ..pending
+        };
+        assert!(!stale.valid(42, 42, stale.foreground));
     }
-
     #[test]
     fn custom_combination_has_matching_key_ups_in_reverse_order() {
         let shortcut = Chord::parse("Ctrl+Alt+Shift+7").unwrap();
@@ -576,6 +630,16 @@ mod tests {
             shortcut_hint(None, "Ctrl+F4", "Like song (Ctrl+Shift+L)"),
             None
         );
+    }
+    #[test]
+    fn an_open_card_can_authorize_fallback_only_until_it_is_dismissed() {
+        let card = Feedback::capture(false, 3, 101);
+        assert!(card.current(false, 3, 101));
+        assert!(!card.current(true, 3, 101));
+        assert!(!card.current(false, 4, 101));
+        assert!(!card.current(false, 3, 102));
+        assert!(!card.may_open(3, 101));
+        assert!(!Feedback::default().current(false, 0, 0));
     }
     #[test]
     fn late_favorite_errors_never_reopen_dismissed_or_replaced_windows() {

@@ -126,7 +126,7 @@ impl Ui {
             let y = 81 + i as i32 * 48;
             let row = b.row(y);
             let ink = if enabled { t.ink } else { t.muted };
-            let text_area = b.w - width - 60;
+            let text_area = if enabled { b.w - width - 60 } else { b.w - 60 };
             if indent > 0 {
                 p.s.mark(R(row.0 + 1, row.1 + 8, 20, 20), mark, ink);
             }
@@ -138,25 +138,27 @@ impl Ui {
                 550,
                 ink,
             );
-            let choices = [
-                (crate::tr!(cfg_full), Action::Density(widget, Density::Full)),
-                (
-                    crate::tr!(cfg_compact),
-                    Action::Density(widget, Density::Compact),
-                ),
-                (crate::tr!(cfg_mini), Action::Density(widget, Density::Mini)),
-            ];
-            let two = [choices[0], choices[2]];
-            let list: &[_] = if matches!(widget, Widget::Player | Widget::Battery) {
-                &choices
-            } else {
-                &two
-            };
-            p.choices(
-                R(row.0 + b.w - width - 56, row.1 + 1, width, 34),
-                list,
-                Some(Action::Density(widget, c.widget_size(widget))),
-            );
+            if enabled {
+                let choices = [
+                    (crate::tr!(cfg_full), Action::Density(widget, Density::Full)),
+                    (
+                        crate::tr!(cfg_compact),
+                        Action::Density(widget, Density::Compact),
+                    ),
+                    (crate::tr!(cfg_mini), Action::Density(widget, Density::Mini)),
+                ];
+                let two = [choices[0], choices[2]];
+                let list: &[_] = if matches!(widget, Widget::Player | Widget::Battery) {
+                    &choices
+                } else {
+                    &two
+                };
+                p.choices(
+                    R(row.0 + b.w - width - 56, row.1 + 1, width, 34),
+                    list,
+                    Some(Action::Density(widget, c.widget_size(widget))),
+                );
+            }
             p.switch(b.end(y, 42), action, enabled);
         }
         p.rule(b.x, b.y + 423, b.w);
@@ -243,9 +245,12 @@ impl Ui {
         let target = R(r.0 - 6, r.1, b.w - 43, r.3);
         let t = p.t;
         let action = Action::Detail(Detail::Bluetooth);
-        p.target(target, action);
-        if p.hover == Some(action) {
-            p.s.fill(target, 18, t.surface);
+        if c.bluetooth {
+            p.target(target, action);
+            if p.hover == Some(action) {
+                p.s.fill(target, 18, t.surface);
+            }
+            p.s.mark(R(b.x + b.w - 77, r.1 + 10, 16, 16), Mark::Right, t.dim);
         }
         p.s.mark(R(b.x + 3, r.1 + 8, 20, 20), Mark::Bluetooth, t.ink);
         if c.bluetooth && !self.accessories.is_empty() {
@@ -265,7 +270,6 @@ impl Ui {
             500,
             t.ink,
         );
-        p.s.mark(R(b.x + b.w - 77, r.1 + 10, 16, 16), Mark::Right, t.dim);
         p.switch(b.end(243, 42), Action::Bluetooth, c.bluetooth);
     }
 
@@ -280,6 +284,11 @@ impl Ui {
 
     pub(super) fn bluetooth_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
+        if !self.cfg.battery {
+            p.s.center(b.row(82), crate::tr!(cfg_show_battery), 14, 550, t.muted);
+            self.display_link(p, b, 126);
+            return;
+        }
         p.check(
             b,
             80,
@@ -288,10 +297,8 @@ impl Ui {
             self.cfg.bluetooth,
         );
         p.rule(b.x, b.y + 128, b.w);
-        if !self.cfg.bluetooth || !self.cfg.battery || self.accessories.is_empty() {
-            let text = if !self.cfg.battery {
-                crate::tr!(cfg_show_battery)
-            } else if !self.cfg.bluetooth {
+        if !self.cfg.bluetooth || self.accessories.is_empty() {
+            let text = if !self.cfg.bluetooth {
                 crate::tr!(cfg_bt_off)
             } else if self.probing {
                 crate::tr!(cfg_reading)
@@ -305,9 +312,6 @@ impl Ui {
             );
             let font = indicators::caption_size(p.s, text, b.w, 14, 550);
             p.s.center(b.row(264), text, font, 550, t.muted);
-            if !self.cfg.battery {
-                self.display_link(p, b, 314);
-            }
             return;
         }
         for (i, d) in self

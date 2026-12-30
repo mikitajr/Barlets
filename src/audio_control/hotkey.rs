@@ -100,10 +100,6 @@ impl Host {
             self.fly.repaint();
             return;
         }
-        if self.ui.recording_shortcut {
-            self.message(barlets::tr!(audio_key_reserved));
-            return;
-        }
         if self.ui.mic_busy() || !self.ui.mic_pending.begin(MicPending::Shortcut) {
             return;
         }

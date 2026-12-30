@@ -1,4 +1,15 @@
 use super::*;
+use crate::storage::PlayerButtons;
+
+fn transports(buttons: PlayerButtons) -> impl Iterator<Item = Transport> {
+    [
+        buttons.previous.then_some(Transport::Previous),
+        buttons.play.then_some(Transport::Toggle),
+        buttons.next.then_some(Transport::Next),
+    ]
+    .into_iter()
+    .flatten()
+}
 
 pub(super) struct PlayerGeometry {
     pub width: i32,
@@ -8,8 +19,7 @@ pub(super) struct PlayerGeometry {
     art: R,
     size: i32,
     cell: i32,
-    count: i32,
-    star: bool,
+    buttons: PlayerButtons,
     compact: bool,
 }
 impl Ui {
@@ -38,31 +48,25 @@ impl Ui {
     }
     pub(super) fn player_geometry(&self) -> PlayerGeometry {
         let mode = self.cfg.density[Widget::Player as usize];
-        if mode == Density::Mini {
-            return PlayerGeometry {
-                width: 66,
-                text_x: 0,
-                text_w: 0,
-                controls: 39,
-                art: Self::cover_rect(mode),
-                size: 0,
-                cell: 25,
-                count: 1,
-                star: false,
-                compact: true,
-            };
-        }
+        let mut buttons = self.cfg.player_buttons();
+        buttons.favorite = buttons.favorite && self.spotify_track();
+        let count = transports(buttons).count() as i32 + i32::from(buttons.favorite);
+        let fit = self.cfg.fit_title;
         let compact = mode == Density::Compact;
-        let size = if compact { 13 } else { 14 };
-        let text_x = if compact { 40 } else { 46 };
+        let (text_x, size, cell) = match mode {
+            Density::Full => (46, 14, if fit { 22 } else { 28 }),
+            Density::Compact => (40, 13, 22),
+            Density::Mini => (0, 0, 25),
+        };
         let limit = i32::from(self.cfg.title_limit.clamp(72, 256));
         let max = if compact {
             (limit * 3 / 4).max(64)
         } else {
             limit
         };
-        let fit = self.cfg.fit_title;
-        let text_w = if fit {
+        let text_w = if mode == Density::Mini {
+            0
+        } else if fit {
             let visible = if compact {
                 crate::canvas::label_width(self.title(), size, 600)
             } else {
@@ -77,18 +81,22 @@ impl Ui {
         } else {
             max
         };
-        // The extra space is outside the text box, so it never consumes the artist's width.
-        let breathing = if fit { (text_w + 9) / 10 } else { 0 };
-        let gap = if fit {
-            i32::from(self.cfg.control_gap.min(32))
+        let text_end = text_x + text_w;
+        let controls = if count == 0 {
+            // Keep the entire strip clickable, including the cover-only square.
+            (text_end + 2).max(40)
+        } else if mode == Density::Mini {
+            39
+        } else if fit {
+            text_end + (text_w + 9) / 10 + i32::from(self.cfg.control_gap.min(32))
         } else {
-            4
+            text_end + 4
         };
-        let controls = text_x + text_w + breathing + gap;
-        let cell = if compact || fit { 22 } else { 28 };
-        let count = if self.cfg.simple_controls { 1 } else { 3 };
-        let star = self.spotify_track() && !self.cfg.simple_controls;
-        let width = controls + cell * (count + i32::from(star)) + 2;
+        let width = if count == 0 {
+            controls
+        } else {
+            controls + cell * count + 2
+        };
         PlayerGeometry {
             width,
             art: Self::cover_rect(mode),
@@ -97,8 +105,7 @@ impl Ui {
             size,
             controls,
             cell,
-            count,
-            star,
+            buttons,
             compact,
         }
     }
@@ -153,20 +160,13 @@ impl Ui {
                 );
             }
         }
-        let controls = if g.count == 1 {
-            &[Transport::Toggle][..]
-        } else {
-            &[Transport::Previous, Transport::Toggle, Transport::Next][..]
-        };
-        for (i, &action) in controls.iter().enumerate() {
-            p.transport(
-                track,
-                R(g.controls + g.cell * i as i32, 4, g.cell, 32),
-                action,
-            );
+        let mut x = g.controls;
+        for action in transports(g.buttons) {
+            p.transport(track, R(x, 4, g.cell, 32), action);
+            x += g.cell;
         }
-        if g.star {
-            self.star(p, R(g.controls + g.cell * g.count, 4, g.cell, 32));
+        if g.buttons.favorite {
+            self.star(p, R(x, 4, g.cell, 32));
         }
     }
 }
@@ -177,6 +177,85 @@ mod tests {
     use crate::canvas::px;
 
     const PLAYER: Option<Page> = Some(Page::Strip(Widget::Player));
+
+    #[test]
+    fn player_defaults_keep_the_original_widths() {
+        let mut ui = Ui::demo(0);
+        for (mode, width) in [
+            (Density::Full, 308),
+            (Density::Compact, 242),
+            (Density::Mini, 66),
+        ] {
+            ui.cfg.density[Widget::Player as usize] = mode;
+            assert_eq!(ui.size(PLAYER), (width, 40));
+        }
+    }
+
+    #[test]
+    fn every_player_button_set_packs_visible_actions_after_the_media_target() {
+        let mut ui = Ui::demo(0);
+        ui.cfg.motion = false;
+        ui.cfg.control_gap = 13;
+        ui.track.title = "Long title ".repeat(6);
+        // The title fills its 144 or 108 DIP slot. No active buttons means
+        // no gap or breathing room, and a square cover-only Mini.
+        for (mode, fit, start, cell, alone) in [
+            (Density::Full, false, 194, 28, 192),
+            (Density::Full, true, 218, 22, 192),
+            (Density::Compact, false, 152, 22, 150),
+            (Density::Compact, true, 172, 22, 150),
+            (Density::Mini, true, 39, 25, 40),
+        ] {
+            ui.cfg.density[Widget::Player as usize] = mode;
+            ui.cfg.fit_title = fit;
+            for source in [Kind::Spotify, Kind::Browser] {
+                ui.track.source = Some(source);
+                for mask in 0..16 {
+                    let [previous, play, next, favorite] = [1, 2, 4, 8].map(|bit| mask & bit != 0);
+                    *ui.cfg.player_buttons_mut() = PlayerButtons {
+                        previous,
+                        play,
+                        next,
+                        favorite,
+                    };
+                    let expected = [
+                        previous.then_some(Action::Control(Transport::Previous)),
+                        play.then_some(Action::Control(Transport::Toggle)),
+                        next.then_some(Action::Control(Transport::Next)),
+                        (favorite && source == Kind::Spotify).then_some(Action::Star),
+                    ];
+                    let actions = expected.into_iter().flatten();
+                    let count = actions.clone().count() as i32;
+                    let open = if count == 0 { alone } else { start };
+                    let width = if count == 0 {
+                        alone
+                    } else {
+                        start + count * cell + 2
+                    };
+                    assert_eq!(
+                        ui.size(PLAYER),
+                        (width, 40),
+                        "{mode:?} {fit} {source:?} {mask}"
+                    );
+                    for dpi in [96, 120, 144, 192] {
+                        let mut surface = Surface::new(width, 40, dpi).unwrap();
+                        let hits = ui.draw(&mut surface, PLAYER, 0, None);
+                        assert_eq!(
+                            surface.size(),
+                            (px(width, dpi) as usize, px(40, dpi) as usize)
+                        );
+                        assert_eq!(hits.0.len(), count as usize + 1);
+                        assert_eq!(hits.0[0], (R(0, 0, open, 40), Action::Open(Page::Media)));
+                        for (i, action) in actions.clone().enumerate() {
+                            let rect = R(start + i as i32 * cell, 4, cell, 32);
+                            assert_eq!(hits.0[i + 1], (rect, action));
+                            assert!(rect.scaled(dpi).right <= px(width, dpi));
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn player_type_is_centered_by_visible_ink() {

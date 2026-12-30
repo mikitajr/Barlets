@@ -231,15 +231,11 @@ mod tests {
             (Page::Limits, Limits, main, Action::Refresh(usize::MAX)),
             (Page::Limits, Limits, main, Action::Refresh(0)),
             (Page::Battery, Devices, main, Action::ReadDevices),
-            (Page::Media, Player, main, Action::CheckLiked),
-            (Page::Spotify, Player, main, Action::CheckLiked),
         ] {
             let mut ui = Ui::demo(now);
             ui.demo = false;
             ui.section = section;
             ui.detail = detail;
-            ui.cfg.spotify_shortcut = false;
-            ui.cfg.spotify_library = false;
             for (width, dpi, light) in [(404, 96, true), (706, 144, false)] {
                 ui.max_width = width;
                 ui.cfg.light = light;

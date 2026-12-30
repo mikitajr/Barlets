@@ -12,7 +12,23 @@ Barlets looks for known local installations when you open the picker. It also pi
 
 The recognition list covers Spotify, Yandex Music, Apple Music, YouTube Music desktop clients, SoundCloud, VK Music, Deezer, TIDAL, Amazon Music, AIMP, VLC, foobar2000, Media Player, Screenbox, MusicBee and Winamp. Detection and transport controls depend on the app version and the session it publishes. A detected installation alone cannot supply artwork, a timeline or controls.
 
-Barlets sends controls to the session that supplied the track. The 0.1.4 preview skips stopped sessions and sessions marked as video. When artwork is missing, a recognized source supplies its icon. Use the copy button or `Ctrl+C` in the open player to copy the artist and track name. [Spotify favorites](../spotify/README.md) are specific to the desktop client.
+Barlets sends controls to the session that supplied the track. The 0.1.4 preview skips stopped sessions and sessions marked as video. When artwork is missing, a recognized source supplies its icon. Use the copy button or `Ctrl+C` in the open player to copy the artist and track name.
+
+## Player buttons
+
+Use the icons in **Player** to choose previous, play or pause, next and favorites. Full and compact layouts share one selection. Mini has a separate selection and starts with play or pause only. The favorite button is available for the Spotify desktop app.
+
+<p align="center"><img src="images/player-buttons.png" alt="Player settings with individual transport buttons, dynamic width and visual effects" width="706"></p>
+
+## Spotify favorites
+
+Sign in to the Spotify desktop app and start a song. Click the star to save it to **Liked Songs**. A filled star means Barlets verified the song is saved. Click the filled star to remove it. There is no separate Barlets login, API key or background helper.
+
+Barlets checks the active Windows media session and matches the title and artist in Spotify’s playback bar. It uses [Windows UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-client-controlpatterninterfaces) to operate the matching control. On some versions the playlist menu briefly opens so Barlets can read the **Liked Songs** checkbox. If Spotify omits the standard toggle state, Barlets can read the same checkbox through [ARIA properties](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids) or Microsoft Active Accessibility. Conflicting readings, a playlist icon or a notification alone cannot confirm a save.
+
+If the button exposes no usable action, Barlets can use a shortcut explicitly reported by Spotify before any change has been attempted. It never guesses a default. If a change cannot be verified, the next click only checks the song. You can also check it directly in Spotify.
+
+The desktop integration recognizes English and Russian player controls. Other languages, some client builds and minimized windows can hide the required controls. The web player does not expose this integration.
 
 ## Music sites
 

@@ -536,14 +536,23 @@ fn bluetooth_switches_share_the_same_battery_card_setting() {
     // No real Bluetooth radio access in --smoke.
     let off = Panel::prepared(fly, Page::Battery, |ui| ui.cfg.bluetooth = false);
     off.click(Action::Open(Page::Settings));
-    Panel::settings(fly, Section::Devices, Detail::Main).click(Action::Detail(Detail::Bluetooth));
-    let bluetooth = Panel::prepared(fly, Page::Settings, |ui| {
+    let devices_off = Panel::prepared(fly, Page::Settings, |ui| {
         ui.section = Section::Devices;
-        ui.detail = Detail::Bluetooth;
         ui.cfg.bluetooth = false;
     });
+    assert!(
+        !devices_off
+            .hits
+            .0
+            .iter()
+            .any(|e| e.1 == Action::Detail(Detail::Bluetooth))
+    );
+    devices_off.click(Action::Bluetooth);
+    devices.click(Action::Detail(Detail::Bluetooth));
+    let bluetooth = Panel::settings(fly, Section::Devices, Detail::Bluetooth);
     bluetooth.click(Action::Bluetooth);
     key(fly, VK_ESCAPE);
+    devices_off.click(Action::Bluetooth);
     devices.click(Action::Open(Page::Battery));
     Panel::page(fly, Page::Battery).click(Action::Close);
     wait(|| !visible(fly));
@@ -929,7 +938,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     let app = settings.tab(Section::App);
     app.click(Action::UpdateChecks);
     app.click(Action::UpdateChecks);
-    app.click(Action::Automatic(true));
+    app.click(Action::Automatic);
     app.click(Action::CheckNow);
 
     let alerts = app.tab(Section::Alerts);
@@ -1017,16 +1026,14 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     wait(|| width(battery) == initial);
 
     let music = reordered.tab(Section::Player);
-    // The local editor must cancel on Escape without closing or invoking Spotify.
-    music.click(Action::Spotify);
-    let spotify = Panel::page(fly, Page::Spotify);
-    spotify.click(Action::LocalKeys(true));
-    let keys = Panel::prepared(fly, Page::Spotify, |ui| ui.cfg.spotify_shortcut = true);
-    keys.click(Action::RecordShortcut);
-    key(fly, VK_ESCAPE);
-    sleep(Duration::from_millis(100));
+    // Hiding the taskbar button must not invoke a transport or edit a library.
+    let before = width(player);
+    let star = Action::MediaButton(barlets::storage::MediaButton::Favorite);
+    music.click(star);
+    wait(|| width(player) < before);
+    music.click(star);
+    wait(|| width(player) == before);
     assert!(visible(fly));
-    keys.click(Action::Open(Page::Settings));
 
     let ai = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Limits);
     let original = width(strip);

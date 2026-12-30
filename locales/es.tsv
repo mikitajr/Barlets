@@ -3,45 +3,17 @@ app_result_failed	No se guardó el resultado
 app_site_denied	El sitio rechazó la orden
 app_canceled	Cambió la canción o la ventana
 app_mic_key_taken	El micrófono ya usa ese atajo
-app_detected	Atajo recibido de Spotify
-app_not_detected	Sin atajo. Haz clic para definirlo.
-app_connected	Spotify conectado
-app_local_removed	Acceso local eliminado
-app_login_canceled	Inicio de sesión cancelado
-app_check_client	Revisa el Client ID y la URI de redirección
-app_connect_error	No se pudo cambiar la conexión
-app_reconnect	Vuelve a conectar Spotify
-app_saved	En «Tus me gusta»
-app_link_spotify	Conecta Spotify en Ajustes
-app_mismatch	Spotify reproduce otra canción
-app_rate_limit	Demasiadas solicitudes. Prueba más tarde.
-app_like_failed	No se pudo guardar la canción
-app_refreshed	Datos al día
-app_refresh_failed	Error al actualizar los datos
 app_demo_offline	Sin solicitudes en esta vista previa
 app_app_managed	Datos de la aplicación
-app_busy_spotify	Spotify ya usa ese atajo para «Me gusta»
 app_key_busy	Atajo en uso. Elige otro.
-app_key_default	Atajo predeterminado de Spotify
 app_no_paste	No se puede pegar en esta vista previa
-app_key_saved	Atajo guardado
-app_paste_key	Pega un atajo como Alt + Shift + B
-app_no_detect	Detección desactivada en la vista previa
-app_no_control	Controles inactivos en la vista previa
-app_no_dashboard	No se pudo abrir el panel
-app_uri_copied	URI de redirección copiada
-app_uri_failed	No se pudo copiar la URI
-app_copy_client	Copia el Client ID del panel de Spotify
 app_demo_library	La vista previa no cambia tu biblioteca
-app_compare	Comprobando la canción en Spotify…
 app_session_error	Sesión de Spotify no disponible
 app_copied	Copiado al portapapeles
 app_copy_error	No se copiaron los datos de la canción
 app_port_copied	Puerto copiado
 app_port_failed	No se pudo copiar el puerto
 app_no_store	No se pudo abrir la tienda de extensiones
-app_rescanned	Lista actualizada
-app_hint	Usa Ctrl o Alt y una letra o un número
 app_cooldown	Vuelve a intentarlo en 30 segundos
 app_finish_action	Termina la acción actual en Barlets
 app_update_state	No se guardó el estado de la actualización
@@ -53,7 +25,6 @@ app_no_sessions	Sin acceso a las sesiones multimedia
 app_media_unavailable	Cambió la fuente o el control no está disponible
 audio_mixer_offline	Mezclador no disponible
 audio_volume_failed	No se pudo ajustar el volumen
-audio_key_reserved	Este atajo controla el micrófono
 audio_mic_failed	No se pudo cambiar el estado del micrófono
 audio_outputs_failed	No se cargaron las salidas de audio
 audio_switch_unavailable	No se puede cambiar de salida
@@ -183,22 +154,18 @@ cfg_top_right	Arriba der.
 cfg_bottom_left	Abajo izq.
 cfg_bottom_right	Abajo der.
 cfg_update_notification	Actualización de Barlets
-cfg_checks_disabled	La búsqueda automática está desactivada.
+cfg_color_threshold	Umbral de color
 cfg_dynamic	Ancho dinámico del reproductor
 cfg_max_width	Ancho máx.
 cfg_width	Ancho
 cfg_gap	Separación
-cfg_simple	Solo reproducir y pausar
+cfg_media_buttons	Botones
 cfg_off	No
 cfg_wave	Onda
 cfg_rhythm	Ritmo
 cfg_flow	Flujo
 cfg_backdrop	Efecto
 cfg_cover	Colores de la portada
-cfg_liked	«Me gusta» de Spotify
-cfg_add_only	Solo guardar
-cfg_sign_in	Configurar acceso
-cfg_app_button	Botón del reproductor
 cfg_clear	Restaurar
 cfg_reset_name	Restaurar nombre
 cfg_position	Posición
@@ -250,39 +217,8 @@ cfg_traffic	Tráfico
 cfg_test_size	Tamaño del test
 cfg_mb_12	Hasta 12 MB
 cfg_mb_40	Hasta 40 MB
-cfg_selected	Elegido
-cfg_choose	Elegir
-cfg_keys	Atajo
 cfg_record	Pulsa el atajo o Esc para cancelar
-cfg_detect	Detectar
 cfg_paste	Pegar
-cfg_searching	Buscando el atajo de Spotify…
-cfg_waiting_spotify	Espera…
-cfg_unlike	Otro clic quita la canción de «Tus me gusta»
-cfg_local	App de Spotify
-cfg_matching	Comprobando título y artista
-cfg_send_key	Enviar atajo
-cfg_remove	Quitar de «Tus me gusta»
-cfg_add	Añadir a «Tus me gusta»
-cfg_local_method	Elige arriba un método local
-cfg_modifiers	Ctrl o Alt y una letra o un número
-cfg_play_spotify	Reproduce una canción en Spotify
-cfg_spotify_missing	El acceso requiere barlets-spotify.exe
-cfg_signed_in	Sesión iniciada
-cfg_logout	Salir en este PC
-cfg_web_save	Guarda canciones con Spotify Web API.
-cfg_redirect	Define la URI de redirección en el panel.
-cfg_dashboard	Panel de Spotify
-cfg_copy_uri	Copiar URI
-cfg_keep_liked	Tus canciones guardadas no cambiarán.
-cfg_login	Iniciar sesión con Spotify
-cfg_paste_login	Pegar Client ID e iniciar sesión
-cfg_finish_login	Completa el acceso en el navegador…
-cfg_demo_disabled	Controles inactivos en la vista previa
-cfg_web_only	Guardar con Spotify Web API
-cfg_default_keys	Atajo predeterminado de Spotify. Revísalo.
-cfg_activate	El atajo pone Spotify en primer plano
-cfg_no_sign_in	No hace falta iniciar sesión en Barlets
 cfg_color	Color
 cfg_indicator_colors	Color de indicadores
 cfg_lock	Bloquear posición
@@ -412,7 +348,6 @@ music_is_paused	En pausa
 music_copy_track	Copiar título y artista  Ctrl+C
 music_demo	Controles inactivos en la demostración
 music_checking	Comprobando «Tus me gusta»…
-music_shortcut	El atajo añade o quita esta canción
 music_source_choice	Elegir fuentes
 quota_title	Límites de IA
 quota_reset_at	Renovación
@@ -479,6 +414,7 @@ screen_notifications	Notificaciones
 screen_cursor	Cursor
 screen_no_taskbar	La pantalla {display} no tiene barra de tareas.
 screen_fallback	Por ahora, los widgets están en la pantalla 1.
+screen_no_room	No hay espacio en la barra de tareas.
 setup_removing	Desinstalando Barlets
 setup_removing_detail	Quitando indicadores y accesos directos.
 setup_installing	Instalando Barlets
@@ -595,9 +531,8 @@ spotify_saved	En «Tus me gusta»
 spotify_absent	Fuera de «Tus me gusta»
 spotify_added	Añadida a «Tus me gusta»
 spotify_removed	Quitada de «Tus me gusta»
-spotify_unconfirmed	Spotify no confirmó el cambio
 spotify_open_player	Abre Spotify en este PC
-spotify_button_unavailable	Botón no disponible. Prueba el atajo
+spotify_button_unavailable	Control de Spotify no disponible
 spotify_canceled	Acción cancelada
 system_language	Del sistema
 system_choose	Idioma
@@ -607,7 +542,7 @@ system_indicators	Indicadores
 system_favorites	En «Tus me gusta»
 system_absent	Fuera de «Tus me gusta»
 system_unknown	Estado no disponible
-system_unconfirmed	Sin confirmar
+system_unconfirmed	Sin confirmar. Vuelve a pulsar para comprobar
 dl_title	Descargas
 dl_save	Descargar
 dl_url	Pega un enlace

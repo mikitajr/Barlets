@@ -34,6 +34,10 @@ enum Axis {
     Horizontal,
     Vertical,
 }
+fn snap_placement(part: Widget, shift: bool) -> bool {
+    // Letting go of Shift frees the mixer without switching back to volume.
+    shift == (part == Widget::Mixer)
+}
 impl VolumeDrag {
     fn new(from: POINT, dpi: u32, threshold: i32) -> Self {
         Self {
@@ -168,7 +172,8 @@ impl Host {
         if drag.last.is_none() && (raw - drag.start).abs() < drag.threshold {
             return;
         }
-        let magnet = self.mode.smoke || unsafe { GetKeyState(VK_SHIFT as i32) >= 0 };
+        let magnet = self.mode.smoke
+            || snap_placement(part, unsafe { GetAsyncKeyState(VK_SHIFT as i32) < 0 });
         let hit = drag.lane.project(raw, magnet);
         let first = drag.last.is_none();
         if drag.last == Some(hit) {
@@ -249,6 +254,33 @@ mod tests {
     use super::*;
     fn at(x: i32, y: i32) -> POINT {
         POINT { x, y }
+    }
+
+    #[test]
+    fn placement_snaps_to_neighbours_with_the_modifier_that_started_mixer_placement() {
+        use barlets::layout::{ALL, Anchor, Anchors, Rail};
+        for part in ALL {
+            let neighbour = if part == Widget::Player {
+                Widget::Battery
+            } else {
+                Widget::Player
+            };
+            let rail = Rail::new(700, 96, 4, vec![]);
+            let mut slots = [None; ALL.len()];
+            slots[part as usize] = Some(404);
+            slots[neighbour as usize] = Some(100);
+            let lane = rail.lane(part, [36; ALL.len()], slots).unwrap();
+            let shift = part == Widget::Mixer;
+            let near = lane.project(145, snap_placement(part, shift));
+            assert_eq!(near.x, 140, "{part:?}");
+            assert_eq!(
+                lane.finish(Anchors::default(), near).0[part as usize],
+                Anchor::After(neighbour)
+            );
+            let free = lane.project(145, snap_placement(part, !shift));
+            assert_eq!(free.x, 145, "{part:?}");
+            assert!(!free.snapped);
+        }
     }
 
     #[test]

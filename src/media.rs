@@ -24,8 +24,8 @@ pub enum Transport {
     Next,
     Seek(i64, i64),
 }
-/// The optional save adapter receives only these fields over a pipe, never the cover or session.
-#[derive(serde::Serialize)]
+/// The local accessibility worker compares these fields with the active player.
+#[derive(Clone)]
 pub struct Selection {
     title: String,
     artist: String,

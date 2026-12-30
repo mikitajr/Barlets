@@ -344,8 +344,7 @@ impl Host {
                 view.record.complete(result);
                 self.updater.retry_at = now();
                 if trigger == Trigger::Automatic
-                    && !(view.managed() && self.ui.cfg.auto_install)
-                    && self.ui.cfg.notify_release()
+                    && self.ui.cfg.notify_release(*view)
                     && view.record.should_notify()
                     && self.ui.notice.is_none()
                     && self.page.is_none()

@@ -399,6 +399,8 @@ impl Window {
         }
         if let Some(s) = self.canvas.as_mut() {
             self.hits = ui.draw(s, page, now, self.focus);
+            // Conditional controls can disappear between a press and a redraw.
+            self.focus = self.focus.filter(|action| self.hits.contains(*action));
             if let Some(turn) = self.turn.as_mut()
                 && page == Some(Page::Settings)
                 && turn.0.target(s)

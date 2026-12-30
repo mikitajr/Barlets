@@ -62,6 +62,15 @@ pub enum Weight {
     Regular,
     Bold,
 }
+impl Weight {
+    pub(crate) fn icon_stroke(self) -> f32 {
+        match self {
+            Self::Fine => 0.86,
+            Self::Regular => 1.,
+            Self::Bold => 1.24,
+        }
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Space {

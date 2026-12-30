@@ -3,45 +3,17 @@ app_result_failed	无法保存本次结果
 app_site_denied	网站拒绝了此操作
 app_canceled	歌曲或窗口已切换，操作已取消
 app_mic_key_taken	此快捷键已用于控制麦克风
-app_detected	已获取 Spotify 快捷键
-app_not_detected	未找到快捷键，点击即可设置
-app_connected	已连接 Spotify
-app_local_removed	已撤销本机授权
-app_login_canceled	已取消登录
-app_check_client	请检查 Client ID 和重定向 URI
-app_connect_error	无法更改连接
-app_reconnect	重新连接 Spotify
-app_saved	已点赞
-app_link_spotify	请在设置中连接 Spotify
-app_mismatch	Spotify 正在播放另一首歌
-app_rate_limit	请求过于频繁，请稍后重试
-app_like_failed	无法为这首歌点赞
-app_refreshed	数据已刷新
-app_refresh_failed	刷新失败
 app_demo_offline	预览模式下不发送请求
 app_app_managed	数据由应用提供
-app_busy_spotify	此快捷键已用于 Spotify 点赞
 app_key_busy	快捷键已被占用，请换一个
-app_key_default	Spotify 默认快捷键
 app_no_paste	预览模式下无法粘贴
-app_key_saved	快捷键已保存
-app_paste_key	请粘贴快捷键，如 Alt + Shift + B
-app_no_detect	预览模式下无法查找快捷键
-app_no_control	预览模式下无法操作
-app_no_dashboard	无法打开控制台
-app_uri_copied	已复制重定向 URI
-app_uri_failed	无法复制 URI
-app_copy_client	请从 Spotify 控制台复制 Client ID
 app_demo_library	预览不会更改你的音乐库
-app_compare	正在核对 Spotify 曲目…
 app_session_error	Spotify 会话不可用
 app_copied	已复制到剪贴板
 app_copy_error	无法复制曲目信息
 app_port_copied	端口已复制
 app_port_failed	无法复制端口
 app_no_store	无法打开扩展商店
-app_rescanned	列表已刷新
-app_hint	请用 Ctrl 或 Alt 搭配字母或数字
 app_cooldown	请在 30 秒后重试
 app_finish_action	请先完成 Barlets 中的当前操作
 app_update_state	无法保存更新状态
@@ -53,7 +25,6 @@ app_no_sessions	无法访问媒体会话
 app_media_unavailable	来源已切换或当前操作不可用
 audio_mixer_offline	混音器不可用
 audio_volume_failed	无法调节音量
-audio_key_reserved	此快捷键用于控制麦克风
 audio_mic_failed	无法切换麦克风状态
 audio_outputs_failed	无法加载音频输出设备
 audio_switch_unavailable	无法切换音频输出
@@ -183,22 +154,18 @@ cfg_top_right	右上
 cfg_bottom_left	左下
 cfg_bottom_right	右下
 cfg_update_notification	Barlets 更新
-cfg_checks_disabled	已关闭自动检查更新。
+cfg_color_threshold	变色阈值
 cfg_dynamic	自动调整播放器宽度
 cfg_max_width	最大宽度
 cfg_width	宽度
 cfg_gap	文字与按钮间距
-cfg_simple	仅显示播放和暂停
+cfg_media_buttons	按钮
 cfg_off	关
 cfg_wave	波浪
 cfg_rhythm	节拍
 cfg_flow	流动
 cfg_backdrop	特效
 cfg_cover	使用封面配色
-cfg_liked	Spotify 点赞
-cfg_add_only	仅点赞
-cfg_sign_in	设置登录
-cfg_app_button	播放器按钮
 cfg_clear	重置
 cfg_reset_name	重置名称
 cfg_position	位置
@@ -250,39 +217,8 @@ cfg_traffic	实时
 cfg_test_size	测速流量上限
 cfg_mb_12	最多 12 MB
 cfg_mb_40	最多 40 MB
-cfg_selected	已选
-cfg_choose	选择
-cfg_keys	快捷键
 cfg_record	请按下快捷键，按 Esc 取消
-cfg_detect	检测
 cfg_paste	粘贴
-cfg_searching	正在查找 Spotify 快捷键…
-cfg_waiting_spotify	请稍候…
-cfg_unlike	再次点击即可取消点赞
-cfg_local	通过 Spotify 应用
-cfg_matching	核对曲名和艺人
-cfg_send_key	发送快捷键
-cfg_remove	取消点赞
-cfg_add	点赞
-cfg_local_method	请在上方选择本地操作方式
-cfg_modifiers	Ctrl 或 Alt 搭配字母或数字
-cfg_play_spotify	请在 Spotify 中播放歌曲
-cfg_spotify_missing	登录需要 barlets-spotify.exe
-cfg_signed_in	已登录
-cfg_logout	在本机退出登录
-cfg_web_save	通过 Spotify Web API 保存曲目。
-cfg_redirect	请在控制台设置重定向 URI。
-cfg_dashboard	控制台
-cfg_copy_uri	复制 URI
-cfg_keep_liked	已点赞的歌曲将保持不变。
-cfg_login	使用 Spotify 登录
-cfg_paste_login	粘贴 Client ID 并登录
-cfg_finish_login	请在浏览器中完成登录…
-cfg_demo_disabled	预览模式下无法操作
-cfg_web_only	通过 Spotify Web API 保存
-cfg_default_keys	当前为 Spotify 默认快捷键，请核对。
-cfg_activate	快捷键会将 Spotify 切换到前台
-cfg_no_sign_in	无需登录 Barlets
 cfg_color	颜色
 cfg_indicator_colors	指示器颜色
 cfg_lock	锁定布局
@@ -412,7 +348,6 @@ music_is_paused	已暂停
 music_copy_track	复制曲名和艺人  Ctrl+C
 music_demo	演示模式下无法操作
 music_checking	正在检查点赞状态…
-music_shortcut	使用快捷键点赞或取消点赞
 music_source_choice	选择来源
 quota_title	AI 额度
 quota_reset_at	重置时间
@@ -479,6 +414,7 @@ screen_notifications	通知
 screen_cursor	光标
 screen_no_taskbar	显示器 {display} 没有任务栏。
 screen_fallback	小组件暂时显示在屏幕 1 上。
+screen_no_room	任务栏空间不足。
 setup_removing	正在卸载 Barlets
 setup_removing_detail	正在移除任务栏指示器和快捷方式。
 setup_installing	正在安装 Barlets
@@ -595,9 +531,8 @@ spotify_saved	已点赞
 spotify_absent	未点赞
 spotify_added	已为这首歌点赞
 spotify_removed	已取消点赞
-spotify_unconfirmed	Spotify 未确认更改
 spotify_open_player	请在此电脑上打开 Spotify
-spotify_button_unavailable	按钮不可用，请尝试快捷键
+spotify_button_unavailable	无法使用 Spotify 控件
 spotify_canceled	操作已取消
 system_language	跟随系统
 system_choose	语言
@@ -607,7 +542,7 @@ system_indicators	指示器
 system_favorites	已点赞
 system_absent	未点赞
 system_unknown	状态不可用
-system_unconfirmed	无法确认
+system_unconfirmed	尚未确认。再次点击可查看状态
 dl_title	下载
 dl_save	下载
 dl_url	粘贴链接

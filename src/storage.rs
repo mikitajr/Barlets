@@ -1,5 +1,7 @@
+mod buttons;
 use crate::layout::Widget;
 use crate::model::{Accent, Appearance, BatteryStyle, Density, Effect, Filter, Priority};
+pub use buttons::{ButtonSets, MediaButton, PlayerButtons};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -26,11 +28,8 @@ pub struct Settings {
     pub effect: Effect,
     pub artwork_colors: bool,
     pub accent: Accent,
-    pub simple_controls: bool,
-    pub spotify_library: bool,
-    pub spotify_key: String,
     #[serde(default, deserialize_with = "soft_setting")]
-    pub spotify_shortcut: bool,
+    pub buttons: ButtonSets,
     pub light: bool,
     #[serde(default, deserialize_with = "soft_setting")]
     pub follow_windows: bool,
@@ -171,11 +170,19 @@ impl Settings {
             self.light = light_apps
         }
     }
-    pub fn notify_release(&self) -> bool {
-        self.release_notice && self.check_updates
+    pub fn can_install_automatically(&self, updates: crate::updates::Dashboard) -> bool {
+        self.check_updates && updates.managed() && updates.configurable()
     }
-    pub fn chord(&self) -> crate::shortcut::Chord {
-        crate::shortcut::Chord::parse(&self.spotify_key).unwrap_or(crate::shortcut::Chord::DEFAULT)
+    pub fn toggle_update_checks(&mut self) {
+        self.check_updates = !self.check_updates;
+        // A later opt-in to checks alone must not silently opt in to installation.
+        self.auto_install &= self.check_updates;
+    }
+    pub fn release_notice_available(&self, updates: crate::updates::Dashboard) -> bool {
+        self.check_updates && updates.helper && !(updates.managed() && self.auto_install)
+    }
+    pub fn notify_release(&self, updates: crate::updates::Dashboard) -> bool {
+        self.release_notice && self.release_notice_available(updates)
     }
     pub fn bluetooth_visible(&self, key: u64) -> bool {
         !self.hidden_bluetooth.contains(&key)
@@ -220,10 +227,7 @@ impl Default for Settings {
             effect: Effect::Light,
             artwork_colors: true,
             accent: Accent::White,
-            simple_controls: false,
-            spotify_library: false,
-            spotify_key: String::new(),
-            spotify_shortcut: false,
+            buttons: Default::default(),
             light: false,
             follow_windows: false,
             battery: true,
@@ -405,17 +409,17 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     }
     let legacy = value.get("enabled_devices").is_none() && value.get("battery_style").is_none();
     let legacy_limits = value.get("limit_design").is_none();
-    // Preserve a previously chosen combination. Unconfigured desktop clients
-    // use their native Liked Songs button, independent of keyboard layout.
-    let keep_key = value.get("spotify_shortcut").is_none();
+    // The old single switch applied to Full and Compact. Mini always had play only.
+    let play_only = value.get("buttons").is_none()
+        && value.get("simple_controls").and_then(|v| v.as_bool()) == Some(true);
     let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
     // Mini used to be a ring around the logo. Once a design has been saved,
     // size and preset are independent, including Mini with an explicit number.
     if legacy_limits && cfg.density[crate::layout::Widget::Limits as usize] == Density::Mini {
         cfg.adjust_limit(None, crate::charge::Change::Style(BatteryStyle::Contour));
     }
-    if keep_key && crate::shortcut::Chord::parse(&cfg.spotify_key).is_some() {
-        cfg.spotify_shortcut = true;
+    if play_only {
+        cfg.buttons.regular = PlayerButtons::PLAY_ONLY;
     }
     // In v1 Ring was the only default. Preserve all explicit styles after this migration.
     cfg.auto_install &= cfg.check_updates;
@@ -435,10 +439,6 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     cfg.hidden_bluetooth.truncate(128);
     if !matches!(cfg.notice_secs, 5 | 8 | 15) {
         cfg.notice_secs = 8;
-    }
-    // Never let an injected Spotify shortcut trigger the global mic control.
-    if cfg.mic_key.matches(cfg.chord()) {
-        cfg.mic_key = Default::default();
     }
     if !matches!(cfg.audio_step, 1 | 2 | 5 | 10) {
         cfg.audio_step = 2;
@@ -482,6 +482,28 @@ pub fn wide(s: &str) -> Vec<u16> {
 mod tests {
     use super::*;
     #[test]
+    fn obsolete_spotify_login_and_simple_controls_are_migrated_out_of_preferences() {
+        let saved = decode_settings(serde_json::json!({
+            "spotify_library":true, "spotify_shortcut":false, "spotify_key":"Ctrl+Shift+K",
+            "simple_controls":true, "media":false, "speed":true
+        }));
+        let json = serde_json::to_value(&saved).unwrap();
+        for field in [
+            "spotify_library",
+            "spotify_shortcut",
+            "simple_controls",
+            "spotify_key",
+        ] {
+            assert!(
+                json.get(field).is_none(),
+                "unexpected legacy option {field}"
+            );
+        }
+        assert!(!saved.media && saved.speed);
+        assert_eq!(json["buttons"]["regular"]["play"], true);
+        assert_eq!(json["buttons"]["regular"]["favorite"], false);
+    }
+    #[test]
     fn microphone_hotkey_needs_an_explicit_supported_choice() {
         use crate::shortcut::{Chord, MicKey};
         for value in [
@@ -496,11 +518,6 @@ mod tests {
         assert!(cfg.mic_key.matches(Chord::parse("alt + Ctrl + M").unwrap()));
         assert!(!cfg.mic_key.matches(Chord::DEFAULT));
         assert_eq!(decode_settings(serde_json::to_value(&cfg).unwrap()), cfg);
-        let conflict = decode_settings(
-            serde_json::json!({"mic_key":"ctrl_shift_m","spotify_key":"Ctrl+Shift+M","spotify_shortcut":true}),
-        );
-        assert_eq!(conflict.mic_key, MicKey::Off);
-        assert!(conflict.spotify_shortcut);
     }
     #[test]
     fn microphone_hotkey_roundtrips_custom_keys_and_preserves_old_settings() {
@@ -522,19 +539,15 @@ mod tests {
     }
 
     #[test]
-    fn microphone_hotkey_never_shadows_a_saved_or_default_spotify_command() {
+    fn retired_spotify_keys_do_not_reset_the_microphone_key() {
         use crate::shortcut::MicKey;
-        for value in [
-            serde_json::json!({"mic_key":"Ctrl + Alt + K","spotify_key":"alt+ctrl+k"}),
-            serde_json::json!({"mic_key":"Alt + Shift + B"}),
-        ] {
-            assert_eq!(decode_settings(value).mic_key, MicKey::Off);
+        for key in ["Alt + Shift + B", "Ctrl + Alt + K"] {
+            let cfg = decode_settings(
+                serde_json::json!({"mic_key":key,"spotify_key":key,"spotify_shortcut":true}),
+            );
+            assert_ne!(cfg.mic_key, MicKey::Off);
+            assert_eq!(decode_settings(serde_json::to_value(&cfg).unwrap()), cfg);
         }
-        let cfg = decode_settings(serde_json::json!({
-            "mic_key":"Ctrl + Alt + K", "spotify_key":"Ctrl+Shift+K"
-        }));
-        assert_ne!(cfg.mic_key, MicKey::Off);
-        assert!(!cfg.mic_key.matches(cfg.chord()));
     }
 
     #[test]
@@ -1071,21 +1084,19 @@ mod tests {
         assert!(!cfg.ai && !cfg.media);
     }
     #[test]
-    fn shortcut_is_default_even_in_preference_files_from_the_old_setup_screen() {
-        let old = decode_settings(serde_json::json!({"spotify_quick":false,"media":false}));
-        assert!(!old.media && !old.spotify_library);
-        assert_eq!(old.chord().label(), "Alt + Shift + B");
-        let custom = decode_settings(serde_json::json!({"spotify_key":"ctrl+alt+и","speed":true}));
-        assert!(custom.speed && custom.spotify_shortcut);
-        let explicit = decode_settings(
-            serde_json::json!({"spotify_key":"ctrl+alt+и","spotify_shortcut":false}),
+    fn existing_button_choices_outrank_the_retired_simple_switch() {
+        let cfg = decode_settings(
+            serde_json::json!({"simple_controls":true,"buttons":{"regular":{"previous":false,"play":false,"next":true,"favorite":false}}}),
         );
-        assert!(!explicit.spotify_shortcut);
-        assert!(!Settings::default().spotify_shortcut);
-        assert_eq!(custom.chord().label(), "Ctrl + Alt + B");
-        let bad = decode_settings(serde_json::json!({"spotify_key":"ctrl+v","speed":true}));
-        assert!(bad.speed);
-        assert_eq!(bad.chord().label(), "Alt + Shift + B");
+        assert_eq!(
+            cfg.buttons.regular,
+            PlayerButtons {
+                next: true,
+                play: false,
+                ..PlayerButtons::PLAY_ONLY
+            }
+        );
+        assert_eq!(cfg.buttons.mini, PlayerButtons::PLAY_ONLY);
     }
     #[test]
     fn window_theme_remembers_explicit_choices_and_reacts_only_in_system_mode() {

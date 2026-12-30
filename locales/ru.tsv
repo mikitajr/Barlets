@@ -3,45 +3,17 @@ app_result_failed	Не удалось сохранить результат
 app_site_denied	Сайт отклонил команду
 app_canceled	Команда отменена. Сменился трек или окно
 app_mic_key_taken	Сочетание занято микрофоном
-app_detected	Сочетание получено от Spotify
-app_not_detected	Не найдено. Нажмите на сочетание и задайте своё
-app_connected	Spotify подключён
-app_local_removed	Локальный доступ удалён
-app_login_canceled	Вход отменён
-app_check_client	Проверьте Client ID и Redirect URI
-app_connect_error	Не удалось изменить подключение
-app_reconnect	Подключите Spotify повторно
-app_saved	В избранном Spotify
-app_link_spotify	Подключите Spotify в настройках
-app_mismatch	В Spotify сейчас другой трек
-app_rate_limit	Слишком много запросов. Попробуйте позже
-app_like_failed	Не удалось добавить в избранное
-app_refreshed	Данные обновлены
-app_refresh_failed	Не удалось обновить
 app_demo_offline	В примере нет запросов
 app_app_managed	Данные передаёт клиент
-app_busy_spotify	Сочетание занято избранным Spotify
 app_key_busy	Сочетание уже занято. Выберите другое.
-app_key_default	Стандартное сочетание Spotify
 app_no_paste	Вставка в примере отключена
-app_key_saved	Сочетание сохранено
-app_paste_key	Вставьте сочетание вроде Alt + Shift + B
-app_no_detect	Поиск в примере отключён
-app_no_control	Команды в примере отключены
-app_no_dashboard	Не удалось открыть кабинет
-app_uri_copied	Redirect URI скопирован
-app_uri_failed	Не удалось скопировать URI
-app_copy_client	Скопируйте Client ID из кабинета Spotify
 app_demo_library	В примере библиотека не меняется
-app_compare	Сверяем трек со Spotify…
 app_session_error	Сессия Spotify недоступна
 app_copied	Скопировано в буфер обмена
 app_copy_error	Не удалось скопировать трек
 app_port_copied	Порт скопирован
 app_port_failed	Не удалось скопировать порт
 app_no_store	Не удалось открыть магазин расширений
-app_rescanned	Список обновлён
-app_hint	Используйте Ctrl или Alt и букву или цифру
 app_cooldown	Повторить проверку можно через 30 секунд
 app_finish_action	Завершите текущее действие в Barlets
 app_update_state	Не удалось сохранить состояние обновления
@@ -53,7 +25,6 @@ app_no_sessions	Нет доступа к медиасессиям
 app_media_unavailable	Источник сменился или команда недоступна
 audio_mixer_offline	Микшер недоступен
 audio_volume_failed	Не удалось изменить громкость
-audio_key_reserved	Сочетание занято микрофоном
 audio_mic_failed	Не удалось переключить микрофон
 audio_outputs_failed	Не удалось открыть список выходов
 audio_switch_unavailable	Смена выхода недоступна
@@ -183,22 +154,18 @@ cfg_top_right	Справа вверху
 cfg_bottom_left	Слева внизу
 cfg_bottom_right	Справа внизу
 cfg_update_notification	Обновление Barlets
-cfg_checks_disabled	Автопроверка обновлений выключена.
+cfg_color_threshold	Порог цвета
 cfg_dynamic	Динамическая длина компонента
 cfg_max_width	Макс. ширина
 cfg_width	Ширина
 cfg_gap	До кнопок
-cfg_simple	Только воспроизведение и пауза
+cfg_media_buttons	Кнопки
 cfg_off	Выкл
 cfg_wave	Волна
 cfg_rhythm	Ритм
 cfg_flow	Поток
 cfg_backdrop	Фон
 cfg_cover	Цвета обложки
-cfg_liked	Избранное Spotify
-cfg_add_only	Только добавлять
-cfg_sign_in	Настроить вход
-cfg_app_button	Кнопка плеера
 cfg_clear	Сброс
 cfg_reset_name	Сбросить имя
 cfg_position	Позиция
@@ -250,39 +217,8 @@ cfg_traffic	Трафик
 cfg_test_size	Объём теста
 cfg_mb_12	До 12 МБ
 cfg_mb_40	До 40 МБ
-cfg_selected	Выбрано
-cfg_choose	Выбрать
-cfg_keys	Клавиши
 cfg_record	Нажмите сочетание или Esc для отмены
-cfg_detect	Найти
 cfg_paste	Вставить
-cfg_searching	Ищу команду в Spotify…
-cfg_waiting_spotify	Подождите…
-cfg_unlike	Повторный клик уберёт трек из избранного
-cfg_local	Через приложение Spotify
-cfg_matching	Сверяем название трека и исполнителя
-cfg_send_key	Отправить сочетание
-cfg_remove	Убрать из избранного
-cfg_add	Добавить в избранное
-cfg_local_method	Выберите локальный способ выше
-cfg_modifiers	Ctrl или Alt и буква или цифра
-cfg_play_spotify	Включите трек в Spotify
-cfg_spotify_missing	Для входа нужен barlets-spotify.exe
-cfg_signed_in	Вход выполнен
-cfg_logout	Выйти на этом ПК
-cfg_web_save	Сохраняет трек через Spotify Web API.
-cfg_redirect	Укажите Redirect URI в кабинете.
-cfg_dashboard	Кабинет Spotify
-cfg_copy_uri	Копировать URI
-cfg_keep_liked	Уже сохранённый трек останется в списке.
-cfg_login	Войти через Spotify
-cfg_paste_login	Вставить Client ID и войти
-cfg_finish_login	Завершите вход в браузере…
-cfg_demo_disabled	Команды в примере отключены
-cfg_web_only	Добавление через Spotify Web API
-cfg_default_keys	Стандарт Spotify. Проверьте свои клавиши
-cfg_activate	Сочетание активирует окно Spotify
-cfg_no_sign_in	Вход в Barlets не требуется
 cfg_color	Цвет
 cfg_indicator_colors	Цвет индикаторов
 cfg_lock	Закрепить расположение
@@ -412,7 +348,6 @@ music_is_paused	На паузе
 music_copy_track	Копировать название и исполнителя  Ctrl+C
 music_demo	Управление в примере отключено
 music_checking	Проверяем избранное…
-music_shortcut	Клавиши меняют статус в избранном
 music_source_choice	Выбор источников
 quota_title	Лимиты AI
 quota_reset_at	Сброс
@@ -479,6 +414,7 @@ screen_notifications	Уведомления
 screen_cursor	Курсор
 screen_no_taskbar	На экране {display} нет панели задач.
 screen_fallback	Виджеты пока на экране 1.
+screen_no_room	На панели задач не хватает места.
 setup_removing	Удаляем Barlets
 setup_removing_detail	Освобождаем панель задач и удаляем ярлыки.
 setup_installing	Устанавливаем Barlets
@@ -595,9 +531,8 @@ spotify_saved	В избранном Spotify
 spotify_absent	Нет в избранном Spotify
 spotify_added	Добавлено в избранное Spotify
 spotify_removed	Убрано из избранного Spotify
-spotify_unconfirmed	Spotify не подтвердил изменение
 spotify_open_player	Откройте плеер Spotify на этом ПК
-spotify_button_unavailable	Кнопка недоступна. Попробуйте клавиши
+spotify_button_unavailable	Управление Spotify недоступно
 spotify_canceled	Команда отменена
 system_language	Как в системе
 system_choose	Язык
@@ -607,7 +542,7 @@ system_indicators	Индикаторы
 system_favorites	В избранном Spotify
 system_absent	Нет в избранном
 system_unknown	Статус недоступен
-system_unconfirmed	Не удалось подтвердить
+system_unconfirmed	Нет подтверждения. Нажмите ещё раз для проверки
 dl_title	Загрузки
 dl_save	Скачать
 dl_url	Вставьте ссылку

@@ -244,6 +244,81 @@ mod tests {
         };
         install(t, d, &bundle("0.1.0"), Request::Interactive(opt)).unwrap()
     }
+    #[test]
+    fn busy_legacy_helper_prevents_partial_uninstall() {
+        use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+        let t = Temp::new();
+        let tree = &t.0;
+        let mut d = Desktop::default();
+        let old = install(
+            tree,
+            &mut d,
+            &bundle("0.1.3"),
+            Request::Interactive(Options::default()),
+        )
+        .unwrap();
+        let legacy = tree.dir(old.active).join("barlets-spotify.exe");
+        std::fs::write(&legacy, b"old helper").unwrap();
+        let lock = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&legacy)
+            .unwrap();
+        assert_eq!(uninstall(tree, &mut d, old.active), Err(Error::Busy));
+        assert_eq!(tree.read().unwrap(), Some(old));
+        assert_eq!(d.registered, Some(old));
+        assert_eq!(d.active, Some(old.active));
+        assert!(tree.program(old.active).exists());
+        drop(lock);
+        uninstall(tree, &mut d, old.active).unwrap();
+        assert!(!tree.base.exists());
+    }
+    #[test]
+    fn legacy_layout_upgrade_rollback_repair_and_prune_without_shipping_spotify() {
+        for portable in [false, true] {
+            let t = Temp::new();
+            let tree = &t.0;
+            let mut d = Desktop::default();
+            let old = install(
+                tree,
+                &mut d,
+                &bundle("0.1.3"),
+                Request::Interactive(Options::default()),
+            )
+            .unwrap();
+            if portable {
+                std::fs::write(tree.base.join(".barlets"), barlets::updates::PORTABLE_OWNER)
+                    .unwrap();
+            }
+            let legacy = tree.dir(old.active).join("barlets-spotify.exe");
+            std::fs::write(&legacy, b"legacy helper").unwrap();
+            d.failed = Version::parse("0.1.4");
+            assert_eq!(update(tree, &mut d, "0.1.4", old), Err(Error::RolledBack));
+            assert!(legacy.exists());
+            assert_eq!(tree.read().unwrap().unwrap().active, old.active);
+            d.failed = None;
+            let new = install(
+                tree,
+                &mut d,
+                &bundle("0.1.4"),
+                Request::Interactive(old.options),
+            )
+            .unwrap();
+            assert!(!tree.dir(new.active).join("barlets-spotify.exe").exists());
+            assert!(legacy.exists());
+            let repaired = install(
+                tree,
+                &mut d,
+                &bundle("0.1.4"),
+                Request::Interactive(new.options),
+            )
+            .unwrap();
+            assert!(!tree.dir(old.active).exists());
+            assert_eq!(repaired.previous, Some(new.active));
+            uninstall(tree, &mut d, repaired.active).unwrap();
+            assert!(!tree.base.exists());
+        }
+    }
     fn update(t: &Tree, d: &mut Desktop, new: &str, old: State) -> Result<State> {
         install(t, d, &bundle(new), Request::Update(old.active.version))
     }

@@ -3,45 +3,17 @@ app_result_failed	결과를 저장하지 못했습니다
 app_site_denied	사이트에서 명령을 거부했습니다
 app_canceled	곡이나 창이 바뀌어 취소했습니다
 app_mic_key_taken	마이크에서 사용 중인 단축키입니다
-app_detected	Spotify에서 단축키를 가져왔습니다
-app_not_detected	단축키를 찾지 못했습니다. 눌러서 설정하세요.
-app_connected	Spotify 연결됨
-app_local_removed	로컬 접근 권한 삭제됨
-app_login_canceled	로그인 취소됨
-app_check_client	Client ID와 Redirect URI를 확인하세요
-app_connect_error	연결을 변경하지 못했습니다
-app_reconnect	Spotify에 다시 연결하세요
-app_saved	좋아요 표시됨
-app_link_spotify	설정에서 Spotify를 연결하세요
-app_mismatch	Spotify에서 다른 곡을 재생 중입니다
-app_rate_limit	요청이 너무 많습니다. 잠시 후 다시 시도하세요.
-app_like_failed	곡을 저장하지 못했습니다
-app_refreshed	새로 고침 완료
-app_refresh_failed	새로 고침 실패
 app_demo_offline	미리 보기에서는 요청을 보내지 않습니다
 app_app_managed	앱에서 제공
-app_busy_spotify	Spotify 좋아요 단축키로 사용 중입니다
 app_key_busy	이미 사용 중입니다. 다른 단축키를 선택하세요.
-app_key_default	Spotify 기본 단축키
 app_no_paste	미리 보기에서는 붙여넣을 수 없습니다
-app_key_saved	단축키 저장됨
-app_paste_key	Alt + Shift + B 같은 단축키를 붙여넣으세요
-app_no_detect	미리 보기에서는 단축키를 찾을 수 없습니다
-app_no_control	미리 보기에서는 조작할 수 없습니다
-app_no_dashboard	대시보드를 열지 못했습니다
-app_uri_copied	Redirect URI 복사됨
-app_uri_failed	URI를 복사하지 못했습니다
-app_copy_client	Spotify 대시보드에서 Client ID를 복사하세요
 app_demo_library	미리 보기에서는 보관함이 바뀌지 않습니다
-app_compare	Spotify 곡 확인 중…
 app_session_error	Spotify 세션 사용 불가
 app_copied	클립보드에 복사됨
 app_copy_error	곡 정보를 복사하지 못했습니다
 app_port_copied	포트 복사됨
 app_port_failed	포트를 복사하지 못했습니다
 app_no_store	확장 프로그램 스토어를 열지 못했습니다
-app_rescanned	목록 새로 고침 완료
-app_hint	Ctrl 또는 Alt와 함께 문자나 숫자를 누르세요
 app_cooldown	30초 후 다시 시도하세요
 app_finish_action	Barlets에서 진행 중인 작업을 마치세요
 app_update_state	업데이트 상태를 저장하지 못했습니다
@@ -53,7 +25,6 @@ app_no_sessions	미디어 세션에 접근할 수 없습니다
 app_media_unavailable	소스가 바뀌었거나 조작할 수 없습니다
 audio_mixer_offline	믹서 사용 불가
 audio_volume_failed	볼륨을 변경하지 못했습니다
-audio_key_reserved	마이크 제어용 단축키입니다
 audio_mic_failed	마이크 상태를 변경하지 못했습니다
 audio_outputs_failed	오디오 출력을 불러오지 못했습니다
 audio_switch_unavailable	오디오 출력을 전환할 수 없습니다
@@ -183,22 +154,18 @@ cfg_top_right	오른쪽 위
 cfg_bottom_left	왼쪽 아래
 cfg_bottom_right	오른쪽 아래
 cfg_update_notification	Barlets 업데이트
-cfg_checks_disabled	자동 업데이트 확인이 꺼져 있습니다.
+cfg_color_threshold	색상 기준
 cfg_dynamic	플레이어 너비 자동 조절
 cfg_max_width	최대 너비
 cfg_width	너비
 cfg_gap	버튼 앞 간격
-cfg_simple	재생 및 일시 정지만
+cfg_media_buttons	버튼
 cfg_off	끔
 cfg_wave	물결
 cfg_rhythm	리듬
 cfg_flow	흐름
 cfg_backdrop	배경
 cfg_cover	앨범 표지 색상 사용
-cfg_liked	Spotify 좋아요
-cfg_add_only	저장만 하기
-cfg_sign_in	로그인 설정
-cfg_app_button	플레이어 버튼
 cfg_clear	초기화
 cfg_reset_name	이름 초기화
 cfg_position	위치
@@ -250,39 +217,8 @@ cfg_traffic	트래픽
 cfg_test_size	측정 데이터량
 cfg_mb_12	최대 12 MB
 cfg_mb_40	최대 40 MB
-cfg_selected	선택됨
-cfg_choose	선택
-cfg_keys	단축키
 cfg_record	단축키 입력, Esc로 취소
-cfg_detect	찾기
 cfg_paste	붙여넣기
-cfg_searching	Spotify 단축키 찾는 중…
-cfg_waiting_spotify	잠시만요…
-cfg_unlike	다시 클릭하면 좋아요가 취소됩니다
-cfg_local	Spotify 앱
-cfg_matching	곡 제목과 아티스트 확인 중
-cfg_send_key	단축키 전송
-cfg_remove	좋아요 취소
-cfg_add	좋아요 표시
-cfg_local_method	위에서 로컬 방식을 선택하세요
-cfg_modifiers	Ctrl 또는 Alt와 문자나 숫자 조합
-cfg_play_spotify	Spotify에서 곡을 재생하세요
-cfg_spotify_missing	로그인에 barlets-spotify.exe 필요
-cfg_signed_in	로그인됨
-cfg_logout	이 PC에서 로그아웃
-cfg_web_save	Spotify Web API로 곡을 저장합니다.
-cfg_redirect	대시보드에서 Redirect URI를 설정하세요.
-cfg_dashboard	대시보드
-cfg_copy_uri	URI 복사
-cfg_keep_liked	이미 저장한 곡은 그대로 유지됩니다.
-cfg_login	Spotify로 로그인
-cfg_paste_login	Client ID 붙여넣고 로그인
-cfg_finish_login	브라우저에서 로그인을 마치세요…
-cfg_demo_disabled	미리 보기에서는 조작할 수 없습니다
-cfg_web_only	Spotify Web API로 저장
-cfg_default_keys	Spotify 기본값입니다. 단축키를 확인하세요.
-cfg_activate	단축키를 누르면 Spotify 창이 앞으로 나옵니다
-cfg_no_sign_in	Barlets 로그인 불필요
 cfg_color	색상
 cfg_indicator_colors	표시기 색상
 cfg_lock	배치 잠금
@@ -412,7 +348,6 @@ music_is_paused	일시 정지
 music_copy_track	제목과 아티스트 복사  Ctrl+C
 music_demo	데모에서는 조작할 수 없습니다
 music_checking	좋아요 표시한 곡 확인 중…
-music_shortcut	단축키로 이 곡에 좋아요를 표시하거나 취소합니다
 music_source_choice	소스 선택
 quota_title	AI 한도
 quota_reset_at	초기화 시각
@@ -479,6 +414,7 @@ screen_notifications	알림
 screen_cursor	커서
 screen_no_taskbar	{display}번 화면에 작업 표시줄이 없습니다.
 screen_fallback	위젯은 임시로 1번 화면에 표시됩니다.
+screen_no_room	작업 표시줄에 공간이 부족합니다.
 setup_removing	Barlets 제거 중
 setup_removing_detail	작업 표시줄의 표시기와 바로 가기를 제거합니다.
 setup_installing	Barlets 설치 중
@@ -595,9 +531,8 @@ spotify_saved	좋아요 표시됨
 spotify_absent	좋아요 표시 안 됨
 spotify_added	좋아요 표시한 곡에 추가됨
 spotify_removed	좋아요 표시한 곡에서 삭제됨
-spotify_unconfirmed	Spotify에서 변경을 확인하지 못했습니다
 spotify_open_player	이 PC에서 Spotify를 여세요
-spotify_button_unavailable	버튼을 쓸 수 없습니다. 단축키를 사용하세요
+spotify_button_unavailable	Spotify를 제어할 수 없습니다
 spotify_canceled	작업 취소됨
 system_language	시스템 기본값
 system_choose	언어
@@ -607,7 +542,7 @@ system_indicators	표시기
 system_favorites	좋아요 표시됨
 system_absent	좋아요 표시 안 됨
 system_unknown	상태 확인 불가
-system_unconfirmed	확인 실패
+system_unconfirmed	확인되지 않았습니다. 다시 눌러 상태 확인
 dl_title	다운로드
 dl_save	다운로드
 dl_url	링크 붙여넣기

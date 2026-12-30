@@ -92,7 +92,6 @@ mod tests {
                         Page::Downloads,
                         Page::Media,
                         Page::Speed,
-                        Page::Spotify,
                         Page::Notice,
                     ] {
                         let size = ui.size(Some(page));

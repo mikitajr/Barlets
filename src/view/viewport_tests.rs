@@ -65,6 +65,133 @@ fn translated_control_widths() {
     assert_eq!(count, 0);
 }
 
+#[test]
+#[ignore = "off-screen checks for the Spotify favorite state in every supported language"]
+fn spotify_confirmation_text_fits_the_player() {
+    let previous = i18n::language();
+    let mut violations = Vec::new();
+    let mut draws = 0;
+    for language in Language::ALL {
+        if language == Language::System {
+            continue;
+        }
+        i18n::set_language(language);
+        let mut ui = Ui::demo(NOW);
+        ui.demo = false;
+        ui.favorite = Favorite::Unconfirmed;
+        assert!(ui.spotify_track());
+        for dpi in [96, 120, 144, 192] {
+            let page = Some(Page::Media);
+            let (w, h) = ui.size(page);
+            let mut s = Surface::new(w, h, dpi).unwrap();
+            s.overflow = Some(Vec::new());
+            for waiting in [false, true] {
+                ui.saving = waiting;
+                let hits = ui.draw(&mut s, page, NOW, None);
+                assert_eq!(hits.0.iter().any(|(_, a)| *a == Action::Star), !waiting);
+                draws += 1;
+                for (_, label, _) in s.overflow.as_mut().unwrap().drain(..) {
+                    violations.push(format!("{language:?} at {dpi} {label}"));
+                }
+            }
+        }
+    }
+    i18n::set_language(previous);
+    assert!(violations.is_empty(), "{violations:?}");
+    eprintln!("{draws} player layouts, including confirmation and waiting.");
+}
+
+/// Exercise controls that disappear or move when their parent switch changes.
+/// Include multi-display cards on both sides of the three-to-four column break.
+#[test]
+#[ignore = "DirectWrite width audit for conditional controls, monitor pages and player buttons"]
+fn conditional_control_widths() {
+    use crate::screens::Display;
+    let previous = i18n::language();
+    let mut violations = std::collections::BTreeSet::new();
+    let mut draws = 0;
+    for language in Language::ALL {
+        if language == Language::System {
+            continue;
+        }
+        i18n::set_language(language);
+        for (limit, dpi) in [(404, 96), (624, 120), (706, 144)] {
+            let mut ui = Ui::demo(NOW);
+            ui.max_width = limit;
+            let mut check = |ui: &Ui, page: Page, branch: &str| {
+                let (w, h) = ui.size(Some(page));
+                let mut s = Surface::new(w, h, dpi).unwrap();
+                s.overflow = Some(Vec::new());
+                let hits = ui.draw(&mut s, Some(page), NOW, None);
+                draws += 1;
+                for (rect, label, actual) in s.overflow.take().unwrap() {
+                    violations.insert(format!(
+                        "{branch} {:?}/{:?} {language:?} at {limit}, {:?} {actual}/{} {label}",
+                        ui.section,
+                        ui.detail,
+                        (rect.0, rect.1),
+                        rect.2
+                    ));
+                }
+                for &(R(x, y, w, h), a) in &hits.0 {
+                    assert_eq!(
+                        hits.hit(x + w / 2, y + h / 2),
+                        Some(a),
+                        "{language:?} {branch} {limit} {a:?}"
+                    );
+                }
+            };
+            ui.cfg.battery = false;
+            ui.cfg.media = false;
+            ui.cfg.speed = false;
+            ui.cfg.mixer = false;
+            ui.cfg.microphone = false;
+            ui.cfg.downloads = false;
+            ui.cfg.ai = false;
+            ui.cfg.check_updates = false;
+            for section in Section::ALL {
+                ui.section = section;
+                check(&ui, Page::Settings, "disabled");
+            }
+            ui.cfg.battery = true;
+            ui.cfg.low_notice = false;
+            ui.section = Section::Alerts;
+            check(&ui, Page::Settings, "threshold");
+            ui.section = Section::Display;
+            ui.detail = Detail::Screens;
+            for total in [1usize, 3, 4, 5] {
+                ui.displays = (0..total)
+                    .map(|i| Display {
+                        id: 100 + i as u64,
+                        x: if i < 2 { -(i as i32) * 3840 } else { 3840 },
+                        y: if i == 3 { -4320 } else { 0 },
+                        width: if i == 0 { 5120 } else { 7680 },
+                        height: 4320,
+                        dpi,
+                        taskbar: i != 2,
+                    })
+                    .collect();
+                for index in 0..ui.screen_pages() {
+                    ui.screen_page = index;
+                    check(&ui, Page::Settings, "monitors");
+                }
+            }
+            ui.detail = Detail::Main;
+            ui.section = Section::Player;
+            ui.cfg.media = true;
+            for mode in [Density::Mini, Density::Full] {
+                ui.cfg.set_widget_size(Widget::Player, mode);
+                check(&ui, Page::Settings, "player buttons");
+            }
+        }
+    }
+    i18n::set_language(previous);
+    let count = violations.len();
+    let report = violations.into_iter().collect::<Vec<_>>().join("\n");
+    eprintln!("{draws} conditional layouts. {count} lines wider than their slots.\n{report}");
+    assert_eq!(count, 0);
+}
+
 /// Check actual DirectWrite ink, including fractional scale and localized dates.
 fn history_alignment(ui: &Ui, dpi: u32) -> (f64, f64) {
     use crate::updates::Release;
@@ -220,6 +347,9 @@ fn desktop(ui: &mut Ui, width: i32, height: i32, dpi: u32) -> Surface {
 #[test]
 fn settings_controls_are_reachable_across_scaled_desktops() {
     let mut ui = Ui::demo(NOW);
+    ui.cfg.speed = true;
+    ui.cfg.microphone = true;
+    ui.cfg.mixer = true;
     for &(width, height, dpi) in &[
         (1366, 768, 144),
         (1920, 1080, 120),

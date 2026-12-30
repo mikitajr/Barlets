@@ -5,7 +5,7 @@ use super::*;
 #[cfg(test)]
 use crate::charge::{Label, Space};
 use crate::{
-    charge::{Border, Icon, Look, Scope, Weight},
+    charge::{Border, Icon, Look, Scope},
     devices::DeviceState,
 };
 
@@ -372,11 +372,7 @@ impl Paint<'_> {
         };
         let icon = if live { t.ink } else { t.dim };
         let charging = d.sample.battery.is_some_and(|b| b.charging);
-        let factor = match look.weight {
-            Weight::Fine => 0.86,
-            Weight::Regular => 1.,
-            Weight::Bold => 1.24,
-        };
+        let factor = look.weight.icon_stroke();
         let tile = Gauge::device(look).tile(r);
         let lower = self.indicator_track(r, &tile, look, pct, color);
         self.s
@@ -412,7 +408,10 @@ impl Paint<'_> {
 #[cfg(test)]
 mod customization_tests {
     use super::*;
-    use crate::{charge::Change, model::Accent};
+    use crate::{
+        charge::{Change, Weight},
+        model::Accent,
+    };
     const SIZES: [Density; 3] = [Density::Full, Density::Compact, Density::Mini];
     const SPACES: [Space; 3] = [Space::Tight, Space::Normal, Space::Airy];
 

@@ -3,45 +3,17 @@ app_result_failed	Risultato non salvato
 app_site_denied	Il sito ha rifiutato il comando
 app_canceled	È cambiato il brano o la finestra
 app_mic_key_taken	Scorciatoia in uso per il microfono
-app_detected	Scorciatoia ricevuta da Spotify
-app_not_detected	Scorciatoia assente. Fai clic per impostarla.
-app_connected	Spotify connesso
-app_local_removed	Accesso locale rimosso
-app_login_canceled	Accesso annullato
-app_check_client	Verifica Client ID e Redirect URI
-app_connect_error	Impossibile modificare la connessione
-app_reconnect	Riconnetti Spotify
-app_saved	Nei preferiti
-app_link_spotify	Collega Spotify nelle impostazioni
-app_mismatch	Spotify riproduce un altro brano
-app_rate_limit	Troppe richieste. Riprova più tardi.
-app_like_failed	Impossibile salvare il brano
-app_refreshed	Dati aggiornati
-app_refresh_failed	Aggiornamento dati non riuscito
 app_demo_offline	Richieste disattivate in anteprima
 app_app_managed	Dati forniti dall’app
-app_busy_spotify	Scorciatoia dei preferiti Spotify già in uso
 app_key_busy	Scorciatoia in uso. Scegline un’altra.
-app_key_default	Scorciatoia predefinita di Spotify
 app_no_paste	Non puoi incollare in anteprima
-app_key_saved	Scorciatoia salvata
-app_paste_key	Incolla una scorciatoia come Alt + Shift + B
-app_no_detect	Rilevamento disattivato in anteprima
-app_no_control	Comandi disattivati in anteprima
-app_no_dashboard	Impossibile aprire la dashboard
-app_uri_copied	Redirect URI copiato
-app_uri_failed	Impossibile copiare l’URI
-app_copy_client	Copia il Client ID dalla dashboard di Spotify
 app_demo_library	L’anteprima non modifica la tua libreria
-app_compare	Verifica del brano su Spotify…
 app_session_error	Sessione Spotify non disponibile
 app_copied	Copiato negli Appunti
 app_copy_error	Dati del brano non copiati
 app_port_copied	Porta copiata
 app_port_failed	Impossibile copiare la porta
 app_no_store	Impossibile aprire lo store delle estensioni
-app_rescanned	Elenco aggiornato
-app_hint	Usa Ctrl o Alt con una lettera o una cifra
 app_cooldown	Riprova tra 30 secondi
 app_finish_action	Termina l’azione in corso in Barlets
 app_update_state	Stato dell’aggiornamento non salvato
@@ -53,7 +25,6 @@ app_no_sessions	Sessioni multimediali inaccessibili
 app_media_unavailable	Sorgente cambiata o comando non disponibile
 audio_mixer_offline	Mixer non disponibile
 audio_volume_failed	Impossibile regolare il volume
-audio_key_reserved	La scorciatoia controlla il microfono
 audio_mic_failed	Comando del microfono non riuscito
 audio_outputs_failed	Impossibile caricare le uscite audio
 audio_switch_unavailable	Cambio uscita non disponibile
@@ -183,22 +154,18 @@ cfg_top_right	In alto a dx
 cfg_bottom_left	In basso a sx
 cfg_bottom_right	In basso a dx
 cfg_update_notification	Aggiornamento Barlets
-cfg_checks_disabled	Ricerca automatica disattivata.
+cfg_color_threshold	Soglia colore
 cfg_dynamic	Larghezza dinamica
 cfg_max_width	Larghezza max
 cfg_width	Larghezza
 cfg_gap	Spazio tasti
-cfg_simple	Solo riproduzione e pausa
+cfg_media_buttons	Pulsanti
 cfg_off	Off
 cfg_wave	Onda
 cfg_rhythm	Ritmo
 cfg_flow	Flusso
 cfg_backdrop	Effetto
 cfg_cover	Colori copertina
-cfg_liked	Preferiti Spotify
-cfg_add_only	Solo aggiunta
-cfg_sign_in	Configura accesso
-cfg_app_button	Tasto lettore
 cfg_clear	Ripristina
 cfg_reset_name	Ripristina nome
 cfg_position	Posizione
@@ -250,39 +217,8 @@ cfg_traffic	Traffico
 cfg_test_size	Dati per test
 cfg_mb_12	Fino a 12 MB
 cfg_mb_40	Fino a 40 MB
-cfg_selected	In uso
-cfg_choose	Scegli
-cfg_keys	Tasti
 cfg_record	Premi i tasti o Esc per annullare
-cfg_detect	Rileva
 cfg_paste	Incolla
-cfg_searching	Ricerca scorciatoia di Spotify…
-cfg_waiting_spotify	Attendi…
-cfg_unlike	Un altro clic toglie il brano dai preferiti
-cfg_local	App Spotify
-cfg_matching	Confronto di titolo e artista
-cfg_send_key	Invia scorciatoia
-cfg_remove	Togli dai preferiti
-cfg_add	Aggiungi ai preferiti
-cfg_local_method	Scegli un metodo locale qui sopra
-cfg_modifiers	Ctrl o Alt con una lettera o una cifra
-cfg_play_spotify	Riproduci un brano su Spotify
-cfg_spotify_missing	Per accedere serve barlets-spotify.exe
-cfg_signed_in	Accesso effettuato
-cfg_logout	Esci da questo PC
-cfg_web_save	Salva i brani tramite Spotify Web API.
-cfg_redirect	Imposta il Redirect URI nella dashboard.
-cfg_dashboard	Dashboard
-cfg_copy_uri	Copia URI
-cfg_keep_liked	I brani già salvati restano nei preferiti.
-cfg_login	Accedi con Spotify
-cfg_paste_login	Incolla il Client ID e accedi
-cfg_finish_login	Completa l’accesso nel browser…
-cfg_demo_disabled	Comandi disattivati in anteprima
-cfg_web_only	Salva tramite Spotify Web API
-cfg_default_keys	Tasti standard di Spotify. Verifica i tuoi.
-cfg_activate	La scorciatoia porta Spotify in primo piano
-cfg_no_sign_in	Non serve accedere a Barlets
 cfg_color	Colore
 cfg_indicator_colors	Colore indicatori
 cfg_lock	Blocca posizione
@@ -412,7 +348,6 @@ music_is_paused	In pausa
 music_copy_track	Copia titolo e artista  Ctrl+C
 music_demo	Comandi disattivati nella demo
 music_checking	Verifica dei preferiti…
-music_shortcut	La scorciatoia aggiunge o rimuove il brano
 music_source_choice	Scegli le sorgenti
 quota_title	Limiti IA
 quota_reset_at	Rinnovo
@@ -479,6 +414,7 @@ screen_notifications	Notifiche
 screen_cursor	Cursore
 screen_no_taskbar	Nessuna barra sullo schermo {display}.
 screen_fallback	Per ora i widget sono sullo schermo 1.
+screen_no_room	Spazio insufficiente sulla barra delle attività.
 setup_removing	Disinstallazione di Barlets
 setup_removing_detail	Rimozione di indicatori e collegamenti.
 setup_installing	Installazione di Barlets
@@ -595,9 +531,8 @@ spotify_saved	Nei preferiti
 spotify_absent	Non nei preferiti
 spotify_added	Aggiunto ai preferiti
 spotify_removed	Rimosso dai preferiti
-spotify_unconfirmed	Spotify non ha confermato la modifica
 spotify_open_player	Apri Spotify su questo PC
-spotify_button_unavailable	Pulsante non disponibile. Prova i tasti
+spotify_button_unavailable	Comando Spotify non disponibile
 spotify_canceled	Azione annullata
 system_language	Di sistema
 system_choose	Lingua
@@ -607,7 +542,7 @@ system_indicators	Indicatori
 system_favorites	Nei preferiti
 system_absent	Non nei preferiti
 system_unknown	Stato non disponibile
-system_unconfirmed	Conferma non riuscita
+system_unconfirmed	Non confermato. Fai di nuovo clic per verificare
 dl_title	Download
 dl_save	Scarica
 dl_url	Incolla un link

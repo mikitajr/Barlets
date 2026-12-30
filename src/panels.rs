@@ -99,7 +99,7 @@ impl Host {
         };
         // Allocate other taskbars first. Fall back only if no selected
         // destination could actually create and fit a copy of the widget.
-        let mut placed = [false; barlets::layout::N];
+        let mut placement = barlets::screens::StripPlacement::default();
         for idx in (0..self.desktop.bars.len()).rev() {
             let Some(bar) = self.desktop.bars[idx].as_ref() else {
                 for slot in &mut self.slots[idx] {
@@ -107,26 +107,24 @@ impl Host {
                 }
                 continue;
             };
-            let cfg = &self.ui.cfg;
             let all = dips.map(|width| barlets::canvas::px(width, bar.dpi));
-            let mut widths = cfg.screens.filter_on(idx, &self.ui.displays, all);
-            if idx == 0 {
-                for (i, &on_other) in placed.iter().enumerate() {
-                    if !on_other {
-                        widths[i] = all[i]
-                    }
-                }
-            }
-            let slots = bar
-                .rail(barlets::layout::GAP)
-                .arrange(widths, cfg.positions_on(idx, &self.ui.displays));
+            let slots = placement.arrange(
+                &self.ui.cfg,
+                &self.ui.displays,
+                idx,
+                bar.rail(barlets::layout::GAP),
+                all,
+            );
             for (i, width) in dips.into_iter().enumerate() {
-                self.slots[idx][i].dock(bar, slots[i], (width, 40));
-                if idx != 0 && widths[i] > 0 {
-                    placed[i] |= self.slots[idx][i].visible();
+                let slot = &mut self.slots[idx][i];
+                slot.dock(bar, slots[i], (width, 40));
+                if slots[i].is_some() {
+                    placement.docked(idx, i, || slot.visible());
                 }
             }
         }
+        self.ui.screen_fallback = placement.fallback;
+        self.ui.screen_no_room = placement.no_room;
         if self.page.is_some() {
             self.place_card(false)
         }
@@ -141,7 +139,7 @@ impl Host {
     }
     pub(super) fn place_card(&mut self, activate: bool) {
         let anchor = match self.page {
-            Some(Page::Media | Page::Spotify) => Some(Widget::Player),
+            Some(Page::Media) => Some(Widget::Player),
             Some(Page::Battery) => Some(Widget::Battery),
             Some(Page::Speed) => Some(Widget::Speed),
             Some(Page::Downloads) => Some(Widget::Downloads),

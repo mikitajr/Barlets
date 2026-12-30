@@ -188,11 +188,18 @@ impl Paint<'_> {
             self.s.fill(plate, plate.2 / 3, self.t.bg);
         }
         if let Some(i) = provider {
-            self.s.brand(tile.icon, CLIENTS[i].0, light);
+            self.s
+                .weighted_brand(tile.icon, CLIENTS[i].0, light, look.weight);
         } else {
             // No installed percentage provider. The settings example must not
             // suggest a specific account or client has been discovered.
-            self.s.mark(tile.icon, Mark::Limits, self.t.ink);
+            self.s.styled_mark(
+                tile.icon,
+                Mark::Limits,
+                self.t.ink,
+                look.weight.icon_stroke(),
+                None,
+            );
         }
         if tile.value.is_some() {
             let caption;

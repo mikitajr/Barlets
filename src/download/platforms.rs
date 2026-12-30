@@ -524,6 +524,20 @@ fn tracks(site: Site, item: &Value) -> Option<Tracks> {
     })
 }
 pub(super) fn select(url: &str, control: &Control) -> Result<Selection, Error> {
+    select_with(url, control, |tool, link| {
+        external::query(
+            tool,
+            link,
+            control.proxy.as_ref().map(|p| p.as_str()),
+            &control.cancel,
+        )
+    })
+}
+fn select_with(
+    url: &str,
+    control: &Control,
+    mut query: impl FnMut(Tool, &str) -> Result<Vec<u8>, Error>,
+) -> Result<Selection, Error> {
     let route = route(url).ok_or(Error::NoLink)?;
     let alternate = match (route.site, route.tool) {
         (X | Instagram, Tool::Gallery) => Some(Tool::Video),
@@ -533,12 +547,7 @@ pub(super) fn select(url: &str, control: &Control) -> Result<Selection, Error> {
     let mut missing = true;
     for tool in [Some(route.tool), alternate].into_iter().flatten() {
         control.check()?;
-        let data = match external::query(
-            tool,
-            &route.url,
-            control.proxy.as_ref().map(|p| p.as_str()),
-            &control.cancel,
-        ) {
+        let data = match query(tool, &route.url) {
             Ok(data) => data,
             Err(Error::EngineMissing) => continue,
             Err(Error::NoLink) => {
@@ -548,6 +557,12 @@ pub(super) fn select(url: &str, control: &Control) -> Result<Selection, Error> {
             Err(error) => return Err(error),
         };
         let parsed: Value = serde_json::from_slice(&data).map_err(|_| Error::NoLink)?;
+        // An empty dump offers no media. Never retry a rejected record with
+        // another extractor, even if it is the only item in a gallery.
+        if parsed.as_array().is_some_and(Vec::is_empty) {
+            missing = false;
+            continue;
+        }
         let result = match tool {
             Tool::Video if !parsed["requested_formats"].is_null() => {
                 tracks(route.site, &parsed).map(Selection::Pair)
@@ -568,6 +583,84 @@ pub(super) fn select(url: &str, control: &Control) -> Result<Selection, Error> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn empty_dump_tries_the_other_tool_once_on_the_same_public_post() {
+        for (link, tools, data) in [
+            (
+                "https://www.instagram.com/p/ABC/",
+                [Tool::Gallery, Tool::Video],
+                json!({"url":"https://s.cdninstagram.com/v.mp4","protocol":"https"}),
+            ),
+            (
+                "https://x.com/name/status/42",
+                [Tool::Video, Tool::Gallery],
+                json!([[3,"https://pbs.twimg.com/photo.jpg",{"tweet_id":42}]]),
+            ),
+        ] {
+            let mut calls = Vec::new();
+            let result = select_with(link, &Control::default(), |tool, url| {
+                assert_eq!(url, link);
+                calls.push(tool);
+                if tool == tools[0] {
+                    Ok(b"[ ]\n".to_vec())
+                } else {
+                    Ok(serde_json::to_vec(&data).unwrap())
+                }
+            });
+            assert_eq!(calls, tools);
+            assert!(matches!(result, Ok(Selection::Files(page)) if page.items.len() == 1));
+        }
+    }
+
+    #[test]
+    fn empty_dump_respects_missing_tools_single_routes_and_cancellation() {
+        let link = "https://www.instagram.com/p/ABC/";
+        let control = Control::default();
+        let result = select_with(link, &control, |tool, _| match tool {
+            Tool::Gallery => Ok(b"[]".to_vec()),
+            Tool::Video => Err(Error::EngineMissing),
+        });
+        assert!(matches!(result, Err(Error::NoLink)));
+        let result = select_with("https://vimeo.com/42", &control, |tool, _| {
+            assert_eq!(tool, Tool::Video);
+            Ok(b"[]".to_vec())
+        });
+        assert!(matches!(result, Err(Error::NoLink)));
+        let result = select_with(link, &control, |tool, _| {
+            assert_eq!(tool, Tool::Gallery);
+            control.stop();
+            Ok(b"[]".to_vec())
+        });
+        assert!(matches!(result, Err(Error::Cancelled)));
+    }
+
+    #[test]
+    fn rejected_metadata_and_transfer_errors_do_not_try_another_tool() {
+        for response in [
+            Ok(b"[".to_vec()),
+            Ok(b"{}".to_vec()),
+            Ok(br#"[[2,{"private":true}]]"#.to_vec()),
+            Ok(br#"[[2,{"needs_auth":true}]]"#.to_vec()),
+            Ok(br#"[[2,{"has_drm":true}]]"#.to_vec()),
+            Ok(br#"[[3,"https://example.org/photo.jpg",{}]]"#.to_vec()),
+            Err(Error::Blocked),
+            Err(Error::Timeout),
+            Err(Error::Cancelled),
+        ] {
+            let expected = response.as_ref().err().copied().unwrap_or(Error::NoLink);
+            let result = select_with(
+                "https://x.com/name/status/42/photo/1",
+                &Control::default(),
+                |tool, _| {
+                    assert_eq!(tool, Tool::Gallery);
+                    response.clone()
+                },
+            );
+            assert_eq!(result.err(), Some(expected));
+        }
+    }
+
     #[test]
     #[ignore = "Internet access: only the open Blender CC BY test clip metadata, no file stored"]
     fn check_public_video_metadata() {

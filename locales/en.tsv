@@ -3,45 +3,17 @@ app_result_failed	Couldn’t save this result
 app_site_denied	The site declined the command
 app_canceled	The song or window changed
 app_mic_key_taken	Microphone uses this shortcut
-app_detected	Shortcut received from Spotify
-app_not_detected	No shortcut found. Click to set one.
-app_connected	Spotify connected
-app_local_removed	Local access removed
-app_login_canceled	Sign-in canceled
-app_check_client	Check the Client ID and redirect URI
-app_connect_error	Couldn’t change the connection
-app_reconnect	Reconnect Spotify
-app_saved	In Liked Songs
-app_link_spotify	Connect Spotify in settings
-app_mismatch	Spotify is playing another track
-app_rate_limit	Too many requests. Try again later.
-app_like_failed	Couldn’t save this track
-app_refreshed	Up to date
-app_refresh_failed	Refresh failed
 app_demo_offline	Requests are disabled in this preview
 app_app_managed	Provided by the app
-app_busy_spotify	Spotify Likes uses this shortcut
 app_key_busy	Shortcut in use. Choose another.
-app_key_default	Default Spotify shortcut
 app_no_paste	Paste is disabled in this preview
-app_key_saved	Shortcut saved
-app_paste_key	Paste a shortcut like Alt + Shift + B
-app_no_detect	Detection is disabled in this preview
-app_no_control	Controls are disabled in this preview
-app_no_dashboard	Couldn’t open the dashboard
-app_uri_copied	Redirect URI copied
-app_uri_failed	Couldn’t copy the URI
-app_copy_client	Copy the Client ID from Spotify’s dashboard
 app_demo_library	This preview leaves your library unchanged
-app_compare	Checking the track in Spotify…
 app_session_error	Spotify session unavailable
 app_copied	Copied to clipboard
 app_copy_error	Couldn’t copy track info
 app_port_copied	Port copied
 app_port_failed	Couldn’t copy the port
 app_no_store	Couldn’t open the extension store
-app_rescanned	List refreshed
-app_hint	Use Ctrl or Alt and a letter or digit
 app_cooldown	Try again in 30 seconds
 app_finish_action	Finish the current action in Barlets
 app_update_state	Couldn’t save update status
@@ -53,7 +25,6 @@ app_no_sessions	Can’t access media sessions
 app_media_unavailable	Source changed or control unavailable
 audio_mixer_offline	Mixer unavailable
 audio_volume_failed	Couldn’t change volume
-audio_key_reserved	This shortcut controls the microphone
 audio_mic_failed	Couldn’t toggle the microphone
 audio_outputs_failed	Couldn’t load audio outputs
 audio_switch_unavailable	Can’t switch audio outputs
@@ -183,22 +154,18 @@ cfg_top_right	Top right
 cfg_bottom_left	Bottom left
 cfg_bottom_right	Bottom right
 cfg_update_notification	Barlets update
-cfg_checks_disabled	Automatic update checks are off.
+cfg_color_threshold	Color threshold
 cfg_dynamic	Dynamic player width
 cfg_max_width	Max width
 cfg_width	Width
 cfg_gap	Button gap
-cfg_simple	Play and pause only
+cfg_media_buttons	Buttons
 cfg_off	Off
 cfg_wave	Wave
 cfg_rhythm	Beat
 cfg_flow	Flow
 cfg_backdrop	Effect
 cfg_cover	Use cover colors
-cfg_liked	Spotify Likes
-cfg_add_only	Save only
-cfg_sign_in	Set up sign-in
-cfg_app_button	Player button
 cfg_clear	Reset
 cfg_reset_name	Reset name
 cfg_position	Position
@@ -250,39 +217,8 @@ cfg_traffic	Traffic
 cfg_test_size	Test size
 cfg_mb_12	Up to 12 MB
 cfg_mb_40	Up to 40 MB
-cfg_selected	Selected
-cfg_choose	Select
-cfg_keys	Shortcut
 cfg_record	Press a shortcut or Esc to cancel
-cfg_detect	Detect
 cfg_paste	Paste
-cfg_searching	Looking for a Spotify shortcut…
-cfg_waiting_spotify	Please wait…
-cfg_unlike	Click again to remove the song from Likes
-cfg_local	Spotify app
-cfg_matching	Matching track title and artist
-cfg_send_key	Send shortcut
-cfg_remove	Remove from Likes
-cfg_add	Add to Likes
-cfg_local_method	Choose a local method above
-cfg_modifiers	Ctrl or Alt and a letter or digit
-cfg_play_spotify	Play a song in Spotify
-cfg_spotify_missing	Sign-in requires barlets-spotify.exe
-cfg_signed_in	Signed in
-cfg_logout	Sign out here
-cfg_web_save	Saves tracks via the Spotify Web API.
-cfg_redirect	Set the redirect URI in the dashboard.
-cfg_dashboard	Dashboard
-cfg_copy_uri	Copy URI
-cfg_keep_liked	Existing likes won’t change.
-cfg_login	Sign in with Spotify
-cfg_paste_login	Paste Client ID and sign in
-cfg_finish_login	Complete sign-in in your browser…
-cfg_demo_disabled	Controls are disabled in this preview
-cfg_web_only	Save through the Spotify Web API
-cfg_default_keys	Spotify default. Check your shortcut.
-cfg_activate	The shortcut brings Spotify to the front
-cfg_no_sign_in	No Barlets sign-in needed
 cfg_color	Color
 cfg_indicator_colors	Indicator color
 cfg_lock	Lock layout
@@ -412,7 +348,6 @@ music_is_paused	Paused
 music_copy_track	Copy title and artist  Ctrl+C
 music_demo	Controls are disabled in the demo
 music_checking	Checking Liked Songs…
-music_shortcut	Shortcut adds or removes this song
 music_source_choice	Choose sources
 quota_title	AI limits
 quota_reset_at	Resets at
@@ -479,6 +414,7 @@ screen_notifications	Notifications
 screen_cursor	Cursor
 screen_no_taskbar	Display {display} has no taskbar.
 screen_fallback	Widgets are on display 1 for now.
+screen_no_room	Not enough space on the taskbar.
 setup_removing	Uninstalling Barlets
 setup_removing_detail	Removing taskbar indicators and shortcuts.
 setup_installing	Installing Barlets
@@ -595,9 +531,8 @@ spotify_saved	In Liked Songs
 spotify_absent	Not in Liked Songs
 spotify_added	Added to Liked Songs
 spotify_removed	Removed from Liked Songs
-spotify_unconfirmed	Spotify couldn’t confirm the change
 spotify_open_player	Open Spotify on this PC
-spotify_button_unavailable	Button unavailable. Try the shortcut
+spotify_button_unavailable	Spotify control unavailable
 spotify_canceled	Action canceled
 system_language	System default
 system_choose	Language
@@ -607,7 +542,7 @@ system_indicators	Indicators
 system_favorites	In Liked Songs
 system_absent	Not in Liked Songs
 system_unknown	Status unavailable
-system_unconfirmed	Couldn’t confirm
+system_unconfirmed	Unconfirmed. Click again to check the status
 dl_title	Downloads
 dl_save	Download
 dl_url	Paste a link

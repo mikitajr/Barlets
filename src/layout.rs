@@ -254,16 +254,39 @@ impl Rail {
         }
     }
     pub fn arrange(&self, width: Widths, anchors: Anchors) -> Slots {
+        self.fit(width, anchors, &self.zones, [None; N])
+    }
+
+    /// Reserve intentional positions first. Temporary copies use the remaining
+    /// spans, but a drag still references the original edges and actual neighbours.
+    pub(crate) fn accommodate(
+        &self,
+        requested: Widths,
+        mut temporary: Widths,
+        anchors: Anchors,
+    ) -> Slots {
+        let fixed = self.arrange(requested, anchors);
+        let mut available = self.zones.clone();
+        for (i, &slot) in fixed.iter().enumerate() {
+            if let Some(x) = slot {
+                reserve(&mut available, x - self.gap, x + requested[i] + self.gap);
+                temporary[i] = requested[i];
+            }
+        }
+        self.fit(temporary, anchors, &available, fixed)
+    }
+
+    fn fit(&self, width: Widths, anchors: Anchors, available: &[Span], fixed: Slots) -> Slots {
         // A widget wider than every gap cannot affect the choice of order.
         // A normal layout fits on the first pass, the fallback tries at most
         // 7 × 6 × 5 × 4 orders, reusing the same scratch space.
-        let widest = self.zones.iter().map(|s| s.1 - s.0).max().unwrap_or(0);
-        let mut chosen = [None; N];
+        let widest = available.iter().map(|s| s.1 - s.0).max().unwrap_or(0);
+        let mut chosen = fixed;
         let mut best = (u8::MAX, i64::MAX);
         let mut order = [0usize; N];
         let mut len = 0;
         for (i, &w) in width.iter().enumerate() {
-            if w > 0 && w <= widest {
+            if w > 0 && w <= widest && fixed[i].is_none() {
                 order[len] = i;
                 len += 1;
             }
@@ -271,11 +294,11 @@ impl Rail {
         if len == 0 {
             return chosen;
         }
-        let mut zones = Vec::with_capacity(self.zones.len() + N);
+        let mut zones = Vec::with_capacity(available.len() + len);
         loop {
             zones.clear();
-            zones.extend_from_slice(&self.zones);
-            let mut candidate = [None; N];
+            zones.extend_from_slice(available);
+            let mut candidate = fixed;
             let mut penalty = 0u8;
             for &i in &order[..len] {
                 let w = width[i];
@@ -287,11 +310,10 @@ impl Rail {
                     penalty += [14, 13, 12, 10, 11, 12, 9][i];
                 }
             }
-            let distance = candidate
+            let distance = order[..len]
                 .iter()
-                .enumerate()
-                .filter_map(|(i, &x)| {
-                    x.map(|p| {
+                .filter_map(|&i| {
+                    candidate[i].map(|p| {
                         i64::from((p - self.preferred(i, anchors, width, candidate, 0)).abs())
                     })
                 })

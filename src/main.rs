@@ -220,7 +220,7 @@ struct Host {
     attempts: [i64; 2],
     scans: refresh_control::Scans,
     transfer: download_control::Transfer,
-    shortcut: Option<(u64, HWND, std::time::Instant, barlets::shortcut::Chord)>,
+    shortcut: Option<spotify::Pending>,
     delivery: Option<spotify::Dispatch>,
     last_shortcut: Option<std::time::Instant>,
     liked: spotify::local::Gate,
@@ -250,12 +250,10 @@ impl Host {
         } else {
             Ui {
                 cfg: initial_cfg,
-                connected: spotify::connected(),
-                can_bind: spotify::built_in().is_some(),
+
                 devices: storage::devices(now()),
                 speed: storage::speed(now()),
-                has_spotify: std::env::current_exe()
-                    .is_ok_and(|p| p.with_file_name("barlets-spotify.exe").is_file()),
+
                 ..Ui::default()
             }
         };
@@ -468,7 +466,6 @@ impl Host {
         self.hide_notice();
         self.ui.device_draft = None;
         self.ui.detail = Detail::Main;
-        self.ui.recording_shortcut = false;
         self.ui.recording_mic = false;
         self.cancel_scrub();
         self.down = None;
@@ -509,8 +506,7 @@ impl Host {
             self.reload();
         }
         self.place_card(true);
-        if matches!(page, Page::Media | Page::Spotify) && self.ui.favorite != Favorite::Unconfirmed
-        {
+        if page == Page::Media && self.ui.favorite != Favorite::Unconfirmed {
             self.read_liked();
         }
         self.schedule();
@@ -557,7 +553,6 @@ impl Host {
         self.hide_notice();
         self.ui.device_draft = None;
         self.ui.detail = Detail::Main;
-        self.ui.recording_shortcut = false;
         self.ui.recording_mic = false;
         self.cancel_scrub();
         unsafe {
@@ -601,8 +596,6 @@ impl Host {
             && !self.ui.mic_busy()
             && !self.ui.defer_install
             && !self.ui.saving
-            && !self.ui.authorizing
-            && !self.ui.recording_shortcut
             && !self.ui.recording_mic
             && self.ui.device_draft.is_none()
             && self.ui.download_panel.proxy.is_none()
@@ -820,13 +813,7 @@ impl Host {
                     if self.ui.track.revision != t.revision
                         && matches!(
                             self.down,
-                            Some((
-                                _,
-                                Action::Star
-                                    | Action::LikeHere
-                                    | Action::Control(_)
-                                    | Action::CopyTrack(_)
-                            ))
+                            Some((_, Action::Star | Action::Control(_) | Action::CopyTrack(_)))
                         )
                     {
                         self.down = None;
@@ -836,14 +823,17 @@ impl Host {
                     }
                     self.ui.timeline = value;
                     self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
-                    if t.revision != self.ui.track.revision
+                    let new_track = t.revision != self.ui.track.revision
                         || t.source != self.ui.track.source
                         || t.title != self.ui.track.title
-                        || t.artist != self.ui.track.artist
-                    {
+                        || t.artist != self.ui.track.artist;
+                    if new_track {
                         self.invalidate_favorite();
                     }
                     self.ui.track = t;
+                    if new_track && self.page == Some(Page::Media) {
+                        self.read_liked();
+                    }
                     changed = true;
                 }
                 Update::Outputs(epoch, ticket, list, result) => {
@@ -901,89 +891,7 @@ impl Host {
                 Update::Shortcut(key, revision, confirmed)
                     if self.media.as_ref().is_some_and(|m| m.binding == key) =>
                 {
-                    if let Some((id, previous, start, shortcut)) = self.shortcut.take() {
-                        self.ui.saving = false;
-                        if !confirmed
-                            || revision != id
-                            || self.ui.track.revision != revision
-                            || !self.ui.spotify_track()
-                            || start.elapsed().as_millis() > 2000
-                            || unsafe { GetForegroundWindow() } != previous
-                        {
-                            self.message(barlets::tr!(app_canceled));
-                        } else if !self.mode.isolated() {
-                            if self.ui.cfg.spotify_shortcut {
-                                self.begin_shortcut(revision, shortcut, previous);
-                            } else if !self.ui.cfg.spotify_library {
-                                self.local_favorite(spotify::local::Task::Set(
-                                    self.ui.favorite != Favorite::Saved,
-                                ));
-                            }
-                        }
-                        changed = true;
-                    }
-                }
-                Update::DetectedShortcut(epoch, key) => {
-                    self.ui.detecting_shortcut = false;
-                    if epoch == self.popup_epoch && self.page == Some(Page::Spotify) {
-                        if let Some(chord) = key {
-                            if self.ui.cfg.mic_key.matches(chord) {
-                                self.ui.spotify_notice = barlets::tr!(app_mic_key_taken).into();
-                            } else {
-                                self.ui.cfg.spotify_key = chord.label();
-                                self.ui.spotify_notice = barlets::tr!(app_detected).into();
-                                self.save();
-                            }
-                        } else {
-                            self.ui.spotify_notice = barlets::tr!(app_not_detected).into();
-                        }
-                    }
-                    changed = true;
-                }
-                Update::SpotifyAccount(login, code) => {
-                    self.ui.authorizing = false;
-                    self.ui.connected = spotify::connected();
-                    if code == Some(0) {
-                        self.ui.cfg.spotify_library = login && self.ui.connected;
-                        self.save();
-                    }
-                    self.invalidate_favorite();
-                    self.ui.spotify_notice = match (code, login) {
-                        (Some(0), true) if self.ui.connected => barlets::tr!(app_connected),
-                        (Some(0), false) => barlets::tr!(app_local_removed),
-                        (Some(7), _) => barlets::tr!(app_login_canceled),
-                        (Some(2), _) => barlets::tr!(app_check_client),
-                        _ => barlets::tr!(app_connect_error),
-                    }
-                    .into();
-                    changed = true;
-                }
-                Update::Favorite(selection, result) => {
-                    self.ui.saving = false;
-                    if matches!(result, Some(2) | Some(3)) {
-                        self.ui.connected = false;
-                        self.ui.spotify_notice = barlets::tr!(app_reconnect).into();
-                        if self.page == Some(Page::Media) {
-                            self.open(Page::Spotify);
-                        }
-                    }
-                    if selection.matches(&self.ui.track) {
-                        self.ui.favorite = if result == Some(0) {
-                            Favorite::Saved
-                        } else {
-                            Favorite::Unknown
-                        };
-                        if self.page == Some(Page::Media) {
-                            self.message(match result {
-                                Some(0) => barlets::tr!(app_saved),
-                                Some(2) => barlets::tr!(app_link_spotify),
-                                Some(3) => barlets::tr!(app_reconnect),
-                                Some(4) => barlets::tr!(app_mismatch),
-                                Some(6) => barlets::tr!(app_rate_limit),
-                                _ => barlets::tr!(app_like_failed),
-                            })
-                        }
-                    }
+                    self.confirm_favorite(revision, confirmed);
                     changed = true;
                 }
                 Update::Discovered(clients, commands) => {
@@ -1015,10 +923,35 @@ impl Host {
             self.arrange();
         }
     }
+    fn select_section(&mut self, section: Section) {
+        self.hide_notice();
+        if self.page != Some(Page::Settings) {
+            return;
+        }
+        self.ui.device_draft = None;
+        self.leave_download_options();
+        self.ui.section = section;
+        if section == Section::Downloads {
+            self.discover_tools();
+        }
+        if section == Section::Player && !self.mode.isolated() {
+            self.discover_music();
+        }
+        self.ui.detail = Detail::Main;
+        self.ui.scroll = 0;
+        self.ui.speed_page = 0;
+        self.ui.status.clear();
+        self.fly.focus = Some(Action::Tab(section));
+        self.sync_audio();
+        self.schedule();
+        self.fly.repaint();
+    }
+
     fn action(&mut self, a: Action) {
         if self.ui.refreshes.busy(a) {
             return;
         }
+
         self.cancel_gap();
         if self.ui.language_menu && !matches!(a, Action::Language(_) | Action::LanguageMenu) {
             self.ui.language_menu = false;
@@ -1039,35 +972,12 @@ impl Host {
         if !matches!(a, Action::RecordMic | Action::MicKey(_)) {
             self.ui.recording_mic = false;
         }
-        if a != Action::RecordShortcut {
-            self.ui.recording_shortcut = false;
-        }
         let old = self.ui.cfg.clone();
         let cfg = &mut self.ui.cfg;
         match a {
-            Action::Tab(section) | Action::GoTo(section) => {
-                self.hide_notice();
-                if self.page != Some(Page::Settings) {
-                    return;
-                }
-                self.ui.device_draft = None;
-                self.leave_download_options();
-                self.ui.section = section;
-                if section == Section::Downloads {
-                    self.discover_tools();
-                }
-                if section == Section::Player && !self.mode.isolated() {
-                    self.discover_music();
-                }
-                self.ui.detail = Detail::Main;
-                self.ui.scroll = 0;
-                self.ui.speed_page = 0;
-                self.ui.status.clear();
-                self.fly.focus = Some(a);
-                self.sync_audio();
-                self.schedule();
-                self.fly.repaint();
-                return;
+            Action::Tab(section) | Action::GoTo(section) => return self.select_section(section),
+            Action::WidgetSettings(widget) => {
+                return self.select_section(Section::from_widget(widget));
             }
             Action::Open(p) => {
                 if p == Page::Settings
@@ -1113,10 +1023,7 @@ impl Host {
                 {
                     return;
                 }
-                if choice.matches(self.ui.cfg.chord()) {
-                    self.message(barlets::tr!(app_busy_spotify));
-                    return;
-                }
+
                 if !self.set_mic_key(choice) {
                     self.end_slide();
                     self.message(barlets::tr!(app_key_busy));
@@ -1233,194 +1140,9 @@ impl Host {
                     m.control(self.ui.track.revision, action)
                 }
             }
-            Action::Spotify => {
-                self.open(Page::Spotify);
+            Action::Star => {
+                self.request_favorite();
                 return;
-            }
-            Action::UseLibrary(library) => {
-                if self.page != Some(Page::Spotify)
-                    || self.ui.saving
-                    || self.ui.authorizing
-                    || (library && !(self.ui.connected && self.ui.has_spotify))
-                {
-                    return;
-                }
-                cfg.spotify_library = library;
-                self.invalidate_favorite();
-            }
-            Action::LocalKeys(keys) => {
-                if self.page != Some(Page::Spotify)
-                    || self.ui.saving
-                    || self.ui.authorizing
-                    || self.ui.detecting_shortcut
-                {
-                    return;
-                }
-                cfg.spotify_library = false;
-                cfg.spotify_shortcut = keys;
-                self.invalidate_favorite();
-                self.read_liked();
-            }
-            Action::CheckLiked => {
-                if matches!(self.page, Some(Page::Media | Page::Spotify)) {
-                    self.ui.status.clear();
-                    if self.ui.checking_liked {
-                        return;
-                    }
-                    self.ui.refreshes.start(a);
-                    self.refresh_liked(spotify::local::Task::Inspect);
-                    if !self.ui.checking_liked {
-                        self.ui.refreshes.finish(a, false);
-                        self.fly.repaint();
-                    }
-                }
-                return;
-            }
-            Action::RecordShortcut if self.page == Some(Page::Spotify) => {
-                self.ui.recording_shortcut = !self.ui.recording_shortcut;
-                self.ui.status.clear();
-                self.fly.repaint();
-                return;
-            }
-            Action::ResetShortcut if self.page == Some(Page::Spotify) => {
-                cfg.spotify_key.clear();
-                self.ui.spotify_notice = barlets::tr!(app_key_default).into();
-                self.ui.status.clear();
-            }
-            Action::PasteShortcut if self.page == Some(Page::Spotify) => {
-                if self.mode.isolated() {
-                    self.message(barlets::tr!(app_no_paste));
-                    return;
-                }
-                if let Some(v) = spotify::paste_chord(self.fly.raw) {
-                    if cfg.mic_key.matches(v) {
-                        self.message(barlets::tr!(app_mic_key_taken));
-                        return;
-                    }
-                    cfg.spotify_key = v.label();
-                    self.ui.spotify_notice = barlets::tr!(app_key_saved).into();
-                    self.ui.status.clear();
-                } else {
-                    self.message(barlets::tr!(app_paste_key));
-                    return;
-                }
-            }
-            Action::DetectShortcut if self.page == Some(Page::Spotify) => {
-                if self.mode.isolated() {
-                    self.message(barlets::tr!(app_no_detect));
-                    return;
-                }
-                if !self.ui.detecting_shortcut {
-                    self.ui.detecting_shortcut = true;
-                    self.ui.status.clear();
-                    self.ui.spotify_notice.clear();
-                    self.tx.detect_spotify_key(self.popup_epoch);
-                    self.fly.repaint();
-                }
-                return;
-            }
-            Action::RecordShortcut
-            | Action::PasteShortcut
-            | Action::DetectShortcut
-            | Action::ResetShortcut => return,
-
-            Action::SpotifyLogin
-            | Action::SpotifyDisconnect
-            | Action::SpotifyDashboard
-            | Action::SpotifyCallback => {
-                if self.mode.isolated() {
-                    self.message(barlets::tr!(app_no_control));
-                    return;
-                }
-                if self.page != Some(Page::Spotify) || !self.ui.has_spotify {
-                    return;
-                }
-                match a {
-                    Action::SpotifyDashboard => {
-                        if !spotify::dashboard(self.fly.raw) {
-                            self.message(barlets::tr!(app_no_dashboard))
-                        }
-                    }
-                    Action::SpotifyCallback => {
-                        self.message(if spotify::copy_callback(self.fly.raw) {
-                            barlets::tr!(app_uri_copied)
-                        } else {
-                            barlets::tr!(app_uri_failed)
-                        })
-                    }
-                    _ if !self.ui.saving && !self.ui.authorizing => {
-                        let id = if a == Action::SpotifyLogin {
-                            let Some(id) = spotify::client_id(self.fly.raw) else {
-                                self.message(barlets::tr!(app_copy_client));
-                                return;
-                            };
-                            Some(id)
-                        } else {
-                            None
-                        };
-                        self.ui.authorizing = true;
-                        self.ui.status.clear();
-                        self.ui.spotify_notice.clear();
-                        self.tx.account(id);
-                    }
-                    _ => {}
-                }
-            }
-            Action::Star | Action::LikeHere => {
-                if !self.ui.spotify_track()
-                    || (self.ui.favorite == Favorite::Saved
-                        && self.ui.cfg.spotify_library
-                        && a == Action::Star)
-                    || self.ui.saving
-                    || self.ui.authorizing
-                {
-                    return;
-                }
-                if self.ui.cfg.spotify_library
-                    && (!self.ui.connected || !self.ui.has_spotify)
-                    && a == Action::Star
-                {
-                    self.open(Page::Spotify);
-                    return;
-                }
-                if self.mode.isolated() {
-                    self.message(barlets::tr!(app_demo_library))
-                } else if self.ui.cfg.spotify_library && a == Action::Star {
-                    if self.page != Some(Page::Media) {
-                        self.open(Page::Media);
-                    }
-                    if let Some(request) = self.ui.track.selection() {
-                        self.ui.saving = true;
-                        self.message(barlets::tr!(app_compare));
-                        self.tx.favorite(request);
-                    }
-                } else if (a == Action::Star || self.page == Some(Page::Spotify))
-                    && let Some(media) = self.media.as_ref()
-                {
-                    let id = self.ui.track.revision;
-                    if self
-                        .last_shortcut
-                        .is_some_and(|s| s.elapsed().as_millis() < 750)
-                    {
-                        return;
-                    }
-                    if self.ui.cfg.spotify_shortcut || media.check_spotify(id) {
-                        self.liked.advance();
-                        self.ui.checking_liked = false;
-                        self.shortcut = Some((
-                            id,
-                            unsafe { GetForegroundWindow() },
-                            std::time::Instant::now(),
-                            self.ui.cfg.chord(),
-                        ));
-                        self.ui.saving = true;
-                        if self.ui.cfg.spotify_shortcut {
-                            self.local_favorite(spotify::local::Task::BeforeKey);
-                        }
-                    } else {
-                        self.message(barlets::tr!(app_session_error));
-                    }
-                }
             }
             Action::AllSources => cfg.toggle_all_sources(),
             Action::Source(v) => {
@@ -1598,7 +1320,6 @@ impl Host {
                 cfg.language = language;
                 barlets::i18n::set_language(language);
                 self.ui.status.clear();
-                self.ui.spotify_notice.clear();
                 self.fly.focus = Some(Action::LanguageMenu);
                 self.fly.repaint();
             }
@@ -1655,20 +1376,23 @@ impl Host {
                 self.release_action(a);
                 return;
             }
-            Action::Automatic(on) => {
-                if self.ui.program.managed() {
-                    cfg.auto_install = on;
-                    cfg.check_updates |= on;
+            Action::Automatic => {
+                if !cfg.can_install_automatically(self.ui.program) {
+                    return;
                 }
+                cfg.auto_install = !cfg.auto_install;
             }
             Action::UpdateChecks => {
-                cfg.check_updates = !cfg.check_updates;
-                if !cfg.check_updates {
-                    cfg.auto_install = false;
+                if !self.ui.program.configurable() {
+                    return;
                 }
+                cfg.toggle_update_checks();
             }
-            Action::LowNotice => cfg.low_notice = !cfg.low_notice,
-            Action::ReleaseNotice => cfg.release_notice = !cfg.release_notice,
+            Action::LowNotice if cfg.battery => cfg.low_notice = !cfg.low_notice,
+            Action::ReleaseNotice if cfg.release_notice_available(self.ui.program) => {
+                cfg.release_notice = !cfg.release_notice;
+            }
+            Action::LowNotice | Action::ReleaseNotice => return,
             Action::NoticeDuration(seconds) => cfg.notice_secs = seconds,
             Action::NoticeCorner(corner) => cfg.corner = corner,
             Action::TestNotice => {
@@ -1713,7 +1437,12 @@ impl Host {
             Action::FitTitle => cfg.fit_title = !cfg.fit_title,
             Action::ControlGap(v) => cfg.control_gap = v,
             Action::TitleLimit(v) => cfg.title_limit = v,
-            Action::Simple => cfg.simple_controls = !cfg.simple_controls,
+            Action::MediaButton(button) => {
+                if !cfg.media {
+                    return;
+                }
+                cfg.player_buttons_mut().toggle(button);
+            }
             Action::Artwork => cfg.artwork_colors = !cfg.artwork_colors,
             Action::Accent(v) => cfg.accent = v,
             Action::Density(widget, v) => cfg.set_widget_size(widget, v),
@@ -1768,8 +1497,8 @@ impl Host {
             if old.microphone != self.ui.cfg.microphone {
                 self.sync_audio();
             }
-            if old.notify_release()
-                && !self.ui.cfg.notify_release()
+            if old.notify_release(self.ui.program)
+                && !self.ui.cfg.notify_release(self.ui.program)
                 && matches!(self.ui.notice, Some(barlets::notice::Notice::Update { .. }))
             {
                 self.hide_notice();
@@ -1942,25 +1671,7 @@ impl Host {
             } else {
                 self.message(barlets::tr!(cfg_key_hint));
             }
-            return;
         }
-        if key == VK_ESCAPE {
-            self.ui.recording_shortcut = false;
-            self.ui.status.clear();
-        } else if let Some(chord) = spotify::record(key) {
-            if self.ui.cfg.mic_key.matches(chord) {
-                self.message(barlets::tr!(app_mic_key_taken));
-                return;
-            }
-            self.ui.cfg.spotify_key = chord.label();
-            self.ui.recording_shortcut = false;
-            self.ui.status.clear();
-            self.ui.spotify_notice = barlets::tr!(app_key_saved).into();
-            self.save();
-        } else {
-            self.message(barlets::tr!(app_hint))
-        }
-        self.fly.repaint();
     }
     fn keyboard(&mut self, key: u32) {
         if self.gap_keys(key as u16) {
@@ -2053,7 +1764,7 @@ impl Host {
                 )
             }
             VK_RETURN | VK_SPACE => {
-                if let Some(action) = self.fly.focus {
+                if let Some(action) = self.fly.focus.filter(|a| self.fly.hits.contains(*a)) {
                     self.action(action)
                 }
             }
@@ -2327,10 +2038,9 @@ impl Host {
             WM_KEYDOWN if card && w == VK_ESCAPE as usize && l & (1 << 30) != 0 => return Some(0),
             WM_KEYDOWN | WM_SYSKEYDOWN
                 if card
-                    && ((self.page == Some(Page::Spotify) && self.ui.recording_shortcut)
-                        || (self.page == Some(Page::Settings)
-                            && self.ui.section == Section::Sound
-                            && self.ui.recording_mic)) =>
+                    && self.page == Some(Page::Settings)
+                    && self.ui.section == Section::Sound
+                    && self.ui.recording_mic =>
             {
                 if l & (1 << 30) == 0 {
                     self.record_key(w as u16);
@@ -2394,9 +2104,7 @@ impl Host {
                                 || (!self.mode.isolated() && !self.ui.program.installed))
                             && self.ui.program.activity == barlets::updates::Activity::Idle
                             && self.ui.device_draft.is_none()
-                            && !self.ui.recording_shortcut
                             && !self.ui.recording_mic
-                            && !self.ui.authorizing
                             && !self.ui.mic_busy()
                             && !self.ui.saving
                             && self.delivery.is_none()

@@ -54,8 +54,9 @@ fn embed() {
     use sha2::{Digest, Sha256};
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("target/payload");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let mut list = String::from("static PARTS:[&[u8];7]=[\n");
-    let mut hashes = String::from("static HASHES:[[u8;32];7]=[\n");
+    let count = content::CONTENT.len();
+    let mut list = format!("static PARTS:[&[u8];{count}]=[\n");
+    let mut hashes = format!("static HASHES:[[u8;32];{count}]=[\n");
     let mut lengths = Vec::new();
     for name in content::CONTENT {
         let file = root.join(name);
@@ -81,7 +82,7 @@ fn embed() {
     }
     fs::write(
         out.join("payload.rs"),
-        format!("{list}];\n{hashes}];\nstatic LENGTHS:[usize;7]={lengths:?};\n"),
+        format!("{list}];\n{hashes}];\nstatic LENGTHS:[usize;{count}]={lengths:?};\n"),
     )
     .unwrap();
 }

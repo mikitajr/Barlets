@@ -11,7 +11,8 @@
 Periodic checks are enabled by default and run every 30 minutes. Manual checks work with scheduling disabled. A check starts a short-lived worker.
 
 - **Manual install** shows the available version and an Update button. Checking alone leaves the running version in place.
-- **Automatic install** is opt-in. Enabling it also enables scheduled checks. An update found by either kind of check downloads, verifies, installs and restarts Barlets. Pending edits, a speed test or a command in progress can defer the restart. Disabling checks turns off automatic installation.
+- **Install automatically** appears when **Check automatically** is on in an installed or fully extracted portable copy. Turning checks off also clears the installation switch. Turning checks back on leaves installation manual until you opt in again.
+- With both switches on, a release found by a scheduled or manual check downloads, verifies, installs and restarts Barlets. Pending edits, a speed test or a command in progress can defer the restart. A separate release notification is available when you choose manual installation.
 
 ### Update history
 
@@ -52,7 +53,7 @@ Local packages go to `dist/local`. They require no publisher key. The bundle tes
 
 ### Release check for maintainers
 
-Set matching versions in all three manifests and lockfiles. Add the version to the [release catalog](../src/updates/notes.rs), provide the [localized highlights](../src/view/settings/releases.rs) and record the publication date in UTC when preparing the stable tag. Leave the date empty for a preview. On the publisher machine, use the existing signing identity. Replacing it breaks trust for installed clients.
+Set matching versions in the application and delivery manifests and lockfiles. Add the version to the [release catalog](../src/updates/notes.rs), provide the [localized highlights](../src/view/settings/releases.rs) and record the publication date in UTC when preparing the stable tag. Leave the date empty for a preview. On the publisher machine, use the existing signing identity. Replacing it breaks trust for installed clients.
 
 ```powershell
 pwsh -File ./tools/package.ps1 -SignManifest

@@ -1,7 +1,7 @@
 //! Unconfigured widgets follow the current Windows primary. Explicit selections
 //! use stable local hashes, never window handles, connector names or raw IDs.
 use crate::{
-    layout::{Anchors, N, Widget, Widths},
+    layout::{ALL, Anchors, N, Rail, Slots, Widget, Widths},
     storage::Settings,
 };
 use serde::{Deserialize, Serialize};
@@ -87,6 +87,65 @@ impl Display {
 fn display_id(displays: &[Display], index: usize) -> Option<u64> {
     let d = displays.get(index)?;
     (d.connected() && d.id != 0).then_some(d.id)
+}
+
+/// One pass over available taskbars, with the primary processed last.
+#[derive(Default)]
+pub struct StripPlacement {
+    placed: [bool; N],
+    pub fallback: [bool; N],
+    pub no_room: [bool; N],
+}
+impl StripPlacement {
+    pub fn arrange(
+        &mut self,
+        cfg: &Settings,
+        displays: &[Display],
+        index: usize,
+        rail: Rail,
+        all: Widths,
+    ) -> Slots {
+        if !displays
+            .get(index)
+            .is_some_and(|d| d.connected() && d.taskbar)
+        {
+            return [None; N];
+        }
+        let mut requested = [0; N];
+        let mut temporary = [0; N];
+        for (i, widget) in ALL.into_iter().enumerate() {
+            if all[i] <= 0 {
+                continue;
+            }
+            if cfg.screens.selected(widget, index, displays) {
+                requested[i] = all[i];
+            } else if index == 0 && !self.placed[i] {
+                temporary[i] = all[i];
+            }
+        }
+        let anchors = cfg.positions_on(index, displays);
+        let slots = if temporary == [0; N] {
+            rail.arrange(requested, anchors)
+        } else {
+            rail.accommodate(requested, temporary, anchors)
+        };
+        for (i, slot) in slots.iter().enumerate() {
+            if !self.placed[i] && (requested[i] > 0 || temporary[i] > 0) {
+                self.no_room[i] = slot.is_none();
+                self.fallback[i] = temporary[i] > 0 && slot.is_some();
+            }
+        }
+        slots
+    }
+
+    /// Confirm each allocated slot. Ordinary primary slots need no Win32 query.
+    pub fn docked(&mut self, index: usize, i: usize, visible: impl FnOnce() -> bool) {
+        if index != 0 {
+            self.placed[i] |= visible();
+        } else if self.fallback[i] {
+            self.fallback[i] = visible();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,7 +452,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{ALL, Preset};
+    use crate::layout::Preset;
 
     fn monitor(id: u64) -> Display {
         Display {
@@ -403,6 +462,143 @@ mod tests {
             taskbar: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn primary_widgets_keep_their_slots_when_a_secondary_copy_must_move() {
+        let mut cfg = Settings::default();
+        let pair = [monitor(1), monitor(2)];
+        cfg.route_on(Widget::Player, Route::Secondary, &pair);
+        let widths = [66, 0, 0, 0, 0, 34, 0];
+        let player = Widget::Player as usize;
+        let mic = Widget::Microphone as usize;
+        let primary = |w| Rail::new(w, 96, 4, vec![]);
+        for displays in [
+            &pair[..],
+            &pair[..1],
+            &[
+                pair[0],
+                Display {
+                    taskbar: false,
+                    ..pair[1]
+                },
+            ][..],
+        ] {
+            for width in [100, 111, 112, 256] {
+                let mut pass = StripPlacement::default();
+                if displays.get(1).is_some_and(|d| d.taskbar) {
+                    let secondary = pass.arrange(&cfg, displays, 1, primary(64), widths);
+                    assert_eq!(secondary, [None; N]);
+                }
+                let expected = primary(width).arrange([0, 0, 0, 0, 0, 34, 0], Anchors::default());
+                let slots = pass.arrange(&cfg, displays, 0, primary(width), widths);
+                assert_eq!(slots[mic], expected[mic], "width {width}");
+                assert_eq!(slots[player].is_some(), width >= 112);
+                for (i, x) in slots.iter().enumerate() {
+                    if x.is_some() {
+                        pass.docked(0, i, || true);
+                    }
+                }
+                assert_eq!(
+                    pass.fallback,
+                    ALL.map(|w| w == Widget::Player && width >= 112)
+                );
+                assert_eq!(
+                    pass.no_room,
+                    ALL.map(|w| w == Widget::Player && width < 112)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_temporary_player_does_not_move_linked_primary_controls() {
+        let displays = [monitor(1), monitor(2)];
+        let mut cfg = Settings::default();
+        cfg.route_on(Widget::Player, Route::Secondary, &displays);
+        let mut pass = StripPlacement::default();
+        let rail = Rail::new(768, 144, 6, vec![crate::layout::Span(310, 550)]);
+        let primary = [0, 0, 0, 108, 0, 0, 54];
+        let expected = rail.arrange(primary, Anchors::default());
+        let mut forced = primary;
+        forced[0] = 120;
+        let slots = pass.arrange(&cfg, &displays, 0, rail, forced);
+        assert_eq!(slots[1..], expected[1..]);
+        let x = slots[0].unwrap();
+        assert!(x >= slots[6].unwrap() + 54 + 9 && (x + 120 <= 304 || x >= 556));
+    }
+
+    #[test]
+    fn a_temporary_mixer_can_snap_to_primary_neighbours_or_keep_a_free_drop() {
+        use crate::layout::Anchor;
+        let displays = [monitor(1), monitor(2)];
+        let mut cfg = Settings::default();
+        cfg.route_on(Widget::Mixer, Route::Secondary, &displays);
+        let widths = [66, 80, 0, 0, 36, 0, 0];
+        let rail = || Rail::new(700, 96, 4, vec![]);
+        let mut anchors = Anchors::default();
+        anchors.0[Widget::Limits as usize] = Anchor::Left(220);
+        cfg.place_on(0, &displays, anchors);
+        let slots = StripPlacement::default().arrange(&cfg, &displays, 0, rail(), widths);
+        let lane = rail().lane(Widget::Mixer, widths, slots).unwrap();
+        for snap in [true, false] {
+            let drop = lane.project(313, snap);
+            assert_eq!(drop.x, if snap { 308 } else { 313 });
+            cfg.place_on(0, &displays, lane.finish(anchors, drop));
+            let next = StripPlacement::default().arrange(&cfg, &displays, 0, rail(), widths);
+            assert_eq!(next[Widget::Mixer as usize], Some(drop.x));
+            assert_eq!(next[..2], slots[..2]);
+        }
+    }
+
+    #[test]
+    fn placement_notices_require_real_widths_and_visible_fallbacks() {
+        let mut cfg = Settings::default();
+        let displays = [monitor(1), monitor(2), monitor(3)];
+        cfg.route_on(Widget::Player, Route::Secondary, &displays);
+        cfg.toggle_screen(Widget::Player, 2, &displays);
+        cfg.route_on(Widget::Battery, Route::Secondary, &displays);
+        let player = Widget::Player as usize;
+        let widths = [66, 0, 0, 0, 0, 0, 0];
+        let run = |sizes: [Option<i32>; 3], visible: [bool; 3]| {
+            let mut pass = StripPlacement::default();
+            let mut slots = [false; 3];
+            for index in (0..3).rev() {
+                let Some(size) = sizes[index] else { continue };
+                let rail = Rail::new(size, 96, 4, vec![]);
+                let arr = pass.arrange(&cfg, &displays, index, rail, widths);
+                slots[index] = arr[player].is_some();
+                if slots[index] {
+                    pass.docked(index, player, || visible[index]);
+                }
+            }
+            assert!(!pass.fallback[1..].contains(&true));
+            assert!(!pass.no_room[1..].contains(&true));
+            (slots, pass.fallback[player], pass.no_room[player])
+        };
+        let wide = Some(160);
+        let small = Some(58);
+        assert_eq!(
+            run([wide, wide, small], [true; 3]),
+            ([false, true, false], false, false)
+        );
+        assert_eq!(
+            run([wide, small, wide], [true; 3]),
+            ([false, false, true], false, false)
+        );
+        assert_eq!(
+            run([wide, wide, None], [true, false, true]),
+            ([true, true, false], true, false)
+        );
+        assert_eq!(
+            run([wide, None, None], [false; 3]),
+            ([true, false, false], false, false)
+        );
+        assert_eq!(
+            run([small, small, None], [true; 3]),
+            ([false; 3], false, true)
+        );
+        assert_eq!(run([None; 3], [true; 3]), ([false; 3], false, false));
     }
 
     #[test]
@@ -448,7 +644,8 @@ mod tests {
                 } else {
                     bars & selected
                 };
-                for i in 0..COUNT {
+                let mut pass = StripPlacement::default();
+                for i in (0..COUNT).rev() {
                     let mut widths = [0; N];
                     widths[w as usize] = 76;
                     let expected = if copies & (1 << i) != 0 {
@@ -457,7 +654,21 @@ mod tests {
                         [0; N]
                     };
                     assert_eq!(cfg.screens.filter_on(i, &displays, widths), expected);
+                    let rail = Rail::new(768, 96, 4, vec![]);
+                    let slots = pass.arrange(&cfg, &displays, i, rail, widths);
+                    assert_eq!(slots.map(|x| x.is_some()), expected.map(|w| w > 0));
+                    if slots[w as usize].is_some() {
+                        pass.docked(i, w as usize, || {
+                            assert!(i != 0 || selected & 1 == 0, "ordinary primary probe");
+                            true
+                        });
+                    }
                 }
+                assert_eq!(
+                    pass.fallback[w as usize],
+                    copies & 1 != 0 && selected & 1 == 0
+                );
+                assert_eq!(pass.no_room, [false; N]);
             }
         }
     }

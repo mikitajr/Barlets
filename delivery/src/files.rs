@@ -23,6 +23,15 @@ const TRIAL: &str = "trial.json";
 const MARKER: &str = ".barlets";
 use barlets::updates::{INSTALLED_OWNER as OWNER, PORTABLE_OWNER};
 const STATE_LIMIT: u64 = 8192;
+const LEGACY_SPOTIFY: &str = "barlets-spotify.exe";
+
+// Old slots keep their full payload for rollback. Recognize their retired
+// helper only for cleanup, never as a required part of a new bundle.
+fn owned_names(slot: Slot) -> impl Iterator<Item = &'static str> {
+    CONTENT
+        .into_iter()
+        .chain((slot.version <= Version::parse("0.1.3").unwrap()).then_some(LEGACY_SPOTIFY))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -352,7 +361,7 @@ impl Tree {
             return Ok(());
         }
         // Never iterate unknown files or recursively delete at any depth.
-        for name in CONTENT {
+        for name in owned_names(slot) {
             remove(&dir.join(name))?;
         }
         let _ = fs::remove_dir(&dir);
@@ -376,7 +385,7 @@ impl Tree {
         for slot in [Some(state.active), state.previous].into_iter().flatten() {
             let dir = self.dir(slot);
             if plain(&dir, true)? {
-                for name in CONTENT {
+                for name in owned_names(slot) {
                     available(&dir.join(name))?;
                 }
             }
@@ -418,10 +427,31 @@ pub(crate) mod tests {
         Bundle {
             version: Version::parse(v).unwrap(),
             extract: |_, bytes, output| Ok(output.write_all(bytes)?),
-            parts: [
-                b"launch", b"main", b"feed", b"speed", b"spotify", b"update", b"notices",
-            ],
+            parts: [b"launch", b"main", b"feed", b"speed", b"update", b"notices"],
         }
+    }
+    #[test]
+    fn legacy_cleanup_preserves_unknown_files_and_newer_slots() {
+        let temp = Temp::new();
+        let tree = &temp.0;
+        let _guard = tree.lock(true).unwrap();
+        for version in ["0.1.3", "0.1.4"] {
+            let slot = tree.stage(&bundle(version)).unwrap();
+            let legacy = tree.dir(slot).join(LEGACY_SPOTIFY);
+            let unknown = tree.dir(slot).join("personal.txt");
+            fs::write(&legacy, b"old helper or user file").unwrap();
+            fs::write(&unknown, b"personal").unwrap();
+            tree.delete(slot).unwrap();
+            assert_eq!(fs::read(&unknown).unwrap(), b"personal");
+            assert_eq!(legacy.exists(), version == "0.1.4");
+            if legacy.exists() {
+                fs::remove_file(legacy).unwrap();
+            }
+            fs::remove_file(unknown).unwrap();
+            tree.delete(slot).unwrap();
+            assert!(!tree.dir(slot).exists());
+        }
+        tree.clear().unwrap();
     }
     #[test]
     fn portable_archive_owner_is_recognized_but_unrelated_markers_are_rejected() {

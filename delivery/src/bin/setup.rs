@@ -105,12 +105,16 @@ mod tests {
         };
         let _guard = root.lock(true).unwrap();
         let slot = root.stage(bundle).unwrap();
-        for (i, name) in barlets_delivery::files::CONTENT.into_iter().enumerate() {
+        for name in barlets_delivery::files::CONTENT {
             let bytes = std::fs::read(root.dir(slot).join(name)).unwrap();
-            if i < 6 {
-                assert!(bytes.starts_with(b"MZ"));
-            } else {
-                assert!(std::str::from_utf8(&bytes).unwrap().contains("Onest"));
+            match name {
+                "THIRD-PARTY-NOTICES.txt" => {
+                    assert!(std::str::from_utf8(&bytes).unwrap().contains("Onest"));
+                }
+                executable if executable.ends_with(".exe") => {
+                    assert!(bytes.starts_with(b"MZ"), "invalid executable: {name}");
+                }
+                other => panic!("unexpected package component: {other}"),
             }
         }
         root.delete(slot).unwrap();

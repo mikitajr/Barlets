@@ -3,6 +3,7 @@ pub type Color = u32;
 pub struct R(pub i32, pub i32, pub i32, pub i32);
 use crate::storage::wide;
 mod ambient;
+mod brands;
 mod effect;
 mod gauge;
 mod labels;
@@ -170,63 +171,7 @@ impl Surface {
     fn buf(&mut self) -> &mut [u32] {
         unsafe { std::slice::from_raw_parts_mut(self.bits, self.w * self.h) }
     }
-    pub fn brand(&mut self, r: R, id: &str, light: bool) {
-        const DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/marks.bgra"));
-        const SIZES: [usize; 7] = [16, 20, 24, 28, 32, 40, 48];
-        let Some(index) = crate::providers::CATALOG.iter().position(|v| v.0 == id) else {
-            return;
-        };
-        let rect = r.scaled(self.dpi);
-        let side = (rect.right - rect.left).max(1) as usize;
-        let n = *SIZES
-            .iter()
-            .min_by_key(|&&s| (s.abs_diff(side), s < side))
-            .unwrap();
-        const OFFSETS: [[usize; 2]; crate::providers::CATALOG.len()] =
-            include!(concat!(env!("OUT_DIR"), "/marks_index.rs"));
-        let offset = OFFSETS[index][usize::from(light)]
-            + SIZES
-                .iter()
-                .take_while(|&&s| s < n)
-                .map(|s| s * s)
-                .sum::<usize>();
-        let glyph = &DATA[offset * 4..(offset + n * n) * 4];
-        if side == n
-            && rect.bottom - rect.top == n as i32
-            && rect.left >= 0
-            && rect.top >= 0
-            && rect.right <= self.w as i32
-            && rect.bottom <= self.h as i32
-        {
-            // The prefiltered atlas already contains premultiplied BGRA.
-            // Avoid constructing a resampling pipeline for a one-to-one blit.
-            let stride = self.w;
-            let at = rect.top as usize * stride + rect.left as usize;
-            let pixels = self.buf();
-            for (row, src) in glyph.chunks_exact(n * 4).enumerate() {
-                let start = at + row * stride;
-                for (pixel, bytes) in pixels[start..start + n].iter_mut().zip(src.chunks_exact(4)) {
-                    let alpha = bytes[3] as u32;
-                    if alpha == 0 {
-                        continue;
-                    }
-                    let source = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                    if alpha == 255 {
-                        *pixel = source;
-                    } else {
-                        let mut out = source;
-                        for shift in [0, 8, 16, 24] {
-                            let d = (*pixel >> shift) & 255;
-                            out += ((d * (255 - alpha) + 127) / 255) << shift;
-                        }
-                        *pixel = out;
-                    }
-                }
-            }
-        } else {
-            self.premultiplied(r, n as u32, glyph);
-        }
-    }
+
     /// Both WIC and the SVG atlas use premultiplied BGRA, matching the top-down DIB.
     pub(crate) fn premultiplied(&mut self, r: R, side: u32, bgra: &[u8]) {
         use tiny_skia::{FilterQuality, PixmapPaint, PixmapRef};
@@ -726,6 +671,7 @@ impl Drop for Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn coverage_remains_premultiplied_for_transparent_text_and_corners() {
         let mut s = Surface::new(100, 40, 96).unwrap();
