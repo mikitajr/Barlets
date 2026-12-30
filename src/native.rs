@@ -63,9 +63,9 @@ impl Window {
                     },
                 name.as_ptr(),
                 wide(if notice {
-                    "Уведомление Barlets"
+                    barlets::tr!(app_notice)
                 } else if popup {
-                    "Подробности Barlets"
+                    barlets::tr!(app_details)
                 } else {
                     "Barlets"
                 })
@@ -223,6 +223,24 @@ impl Window {
         }
         let r = self.rect();
         pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
+    }
+    pub(super) fn point_link(&self, ui: &mut Ui, pos: isize, extend: bool) {
+        if let Some(canvas) = &self.canvas {
+            ui.download_click(canvas, dip(pos as i16 as i32, self.dpi), extend)
+        }
+    }
+    pub(super) fn point_proxy(&self, ui: &mut Ui, pos: isize, extend: bool) {
+        if let Some(canvas) = &self.canvas
+            && let Some(line) = ui.download_panel.proxy.as_mut()
+            && let Some((r, _)) = self.hits.0.iter().find(|(_, action)| {
+                *action == Action::Download(barlets::view::DownloadAction::EditProxy)
+            })
+        {
+            let width = |v: &str| canvas.text_width(v, 13, 500);
+            let visible = line.viewport(r.2 - 17, width);
+            let x = dip(pos as i16 as i32, self.dpi) - r.0 - 13;
+            line.point(line.closest(x, visible, width), extend);
+        }
     }
     pub fn hit(&self, pos: isize) -> Option<Action> {
         self.hits.hit(
@@ -423,6 +441,7 @@ impl Window {
     }
 }
 mod desktop;
+pub(crate) mod identify;
 pub use desktop::{Desktop, Taskbar};
 pub fn light_taskbar() -> bool {
     light_setting("SystemUsesLightTheme")

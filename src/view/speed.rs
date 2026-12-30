@@ -1,19 +1,39 @@
 use super::*;
+use crate::i18n::{decimal, number};
 use crate::speed::{Failure, Phase, Reading};
 use chrono::{DateTime, Local};
 
 pub(super) fn rate(v: f64) -> String {
-    if v >= 100. {
-        format!("{v:.0}")
+    if v > 0. && v < 0.005 {
+        return decimal("<0.01");
+    }
+    let precision = if v >= 100. {
+        0
     } else if v >= 1. {
-        format!("{v:.1}")
+        1
     } else {
-        format!("{v:.2}")
+        2
+    };
+    number(v, precision)
+}
+fn duration(ms: f64) -> String {
+    if ms >= 1000. {
+        crate::tr!(speed_seconds, value = number(ms / 1000., 1))
+    } else {
+        crate::tr!(
+            speed_milliseconds,
+            value = number(ms, usize::from(ms < 100.))
+        )
     }
 }
-fn time(reading: Reading) -> String {
-    DateTime::from_timestamp(reading.finished, 0)
-        .map(|t| t.with_timezone(&Local).format("%d.%m   %H:%M").to_string())
+fn time(finished: i64, wide: bool) -> String {
+    DateTime::from_timestamp(finished, 0)
+        .map(|t| {
+            let local = t.with_timezone(&Local);
+            let date = local.format(crate::tr!(speed_date));
+            let gap = if wide { "   " } else { "  " };
+            format!("{date}{gap}{}", local.format("%H:%M"))
+        })
         .unwrap_or_default()
 }
 pub(super) fn meter(p: &mut Paint, r: R, ink: Color) {
@@ -31,15 +51,12 @@ pub(super) fn meter(p: &mut Paint, r: R, ink: Color) {
 }
 fn compact(v: f64) -> String {
     if v >= 999_500. {
-        "1T".into()
+        crate::tr!(speed_compact_t).into()
     } else if v >= 9999.5 {
-        if v >= 99_950. {
-            format!("{:.0}G", v / 1000.)
-        } else {
-            format!("{:.1}G", v / 1000.)
-        }
-    } else if v < 0.005 {
-        "<0.01".into()
+        crate::tr!(
+            speed_compact_g,
+            value = number(v / 1000., usize::from(v < 99_950.))
+        )
     } else {
         rate(v)
     }
@@ -131,39 +148,90 @@ fn mini_trace(p: &mut Paint, r: R, item: &Reading, colors: [Color; 2]) {
 }
 fn phase_name(phase: Phase) -> &'static str {
     match phase {
-        Phase::Latency => "Подключение",
-        Phase::Download => "Загрузка",
-        Phase::Upload => "Отдача",
+        Phase::Latency => crate::tr!(speed_connecting),
+        Phase::Download => crate::tr!(speed_download),
+        Phase::Upload => crate::tr!(speed_upload),
     }
+}
+// Decimal bytes are intentionally labelled: the button test uses megabits.
+// Keep a fixed width on the taskbar even as the scale and digit count change.
+const FLOW_CELL: i32 = 82;
+fn per_second(bytes: u64) -> (String, &'static str) {
+    let mut value = bytes as f64;
+    let mut n = 0;
+    while value >= 999.5 && n < 4 {
+        n += 1;
+        value /= 1000.;
+    }
+    let label = if value >= 999.5 {
+        ">999".into()
+    } else if n > 0 && value < 9.95 {
+        number(value, 1)
+    } else {
+        format!("{value:.0}")
+    };
+    let unit = match n {
+        0 => crate::tr!(speed_bps),
+        1 => crate::tr!(speed_kbps),
+        2 => crate::tr!(speed_mbps),
+        3 => crate::tr!(speed_gbps),
+        _ => crate::tr!(speed_tbps),
+    };
+    (label, unit)
 }
 impl Ui {
     fn speed_pair(&self) -> Option<[(String, i32); 2]> {
+        if self.speed.running.is_some() || self.cfg.live_traffic || !self.cfg.show_rates {
+            return None;
+        }
         let r = self.speed.history.first()?.report;
-        self.cfg.show_rates.then(|| {
-            [r.down_mbps, r.up_mbps].map(|v| {
-                let label = compact(v);
-                let width = (crate::canvas::label_width(&label, 13, 600) + 4).clamp(22, 51);
-                (label, width)
-            })
-        })
+        let [down, up] = [r.down_mbps, r.up_mbps].map(compact);
+        let [a, b] = crate::canvas::label_widths([(&down, 13, 600), (&up, 13, 600)]);
+        Some([(down, (a + 4).clamp(22, 51)), (up, (b + 4).clamp(22, 51))])
     }
-    pub(super) fn speed_width(&self) -> i32 {
+    fn speed_span(&self, pair: Option<&[(String, i32); 2]>) -> i32 {
         if self.speed.running.is_some() {
             80
-        } else if let Some([(_, a), (_, b)]) = self.speed_pair() {
+        } else if self.cfg.live_traffic {
+            FLOW_CELL * 2
+        } else if let Some([(_, a), (_, b)]) = pair {
             a + b + 42
         } else {
             36
         }
     }
+    pub(super) fn speed_width(&self) -> i32 {
+        self.speed_span(self.speed_pair().as_ref())
+    }
     pub(super) fn speed_strip(&self, p: &mut Paint) {
         let t = p.t;
-        let width = self.speed_width();
+        let pair = self.speed_pair();
+        let width = self.speed_span(pair.as_ref());
         p.bare(R(0, 0, width, 40), Action::Open(Page::Speed));
         if let Some((_, pct)) = self.speed.running {
             meter(p, R(7, 9, 22, 22), t.accent);
             p.s.center(R(33, 8, 47, 24), &format!("{pct}%"), 13, 600, t.accent);
-        } else if let Some(pair) = self.speed_pair() {
+        } else if self.cfg.live_traffic {
+            let traffic = self.traffic.map(|r| [r.down, r.up]);
+            for i in 0..2 {
+                let x = FLOW_CELL * i as i32;
+                arrow(p, x + 2, 20, i == 1, tones(self.light_bar)[i]);
+                if let Some(values) = traffic {
+                    let (text, unit) = per_second(values[i]);
+                    let tw = p.s.text_width(&text, 13, 650).clamp(8, 33);
+                    p.s.left(R(x + 18, 8, tw + 3, 24), &text, 13, 650, t.ink);
+                    p.s.left(
+                        R(x + 21 + tw, 9, FLOW_CELL - 22 - tw, 23),
+                        unit,
+                        11,
+                        550,
+                        t.muted,
+                    );
+                } else {
+                    p.s.left(R(x + 23, 8, 48, 24), "—", 13, 600, t.dim);
+                }
+            }
+        } else if let Some(pair) = pair {
             let mut x = 3;
             for (i, (value, w)) in pair.into_iter().enumerate() {
                 arrow(p, x, 20, i == 1, tones(self.light_bar)[i]);
@@ -220,7 +288,7 @@ impl Ui {
         let end = x + width;
         p.s.left(
             R(x, y, 124, 32),
-            "История",
+            crate::tr!(speed_history),
             if prefs { 17 } else { 14 },
             650,
             t.ink,
@@ -228,7 +296,7 @@ impl Ui {
         if range.is_empty() {
             p.s.center(
                 R(x, y + 64, width, 36),
-                "Здесь появятся завершённые замеры",
+                crate::tr!(speed_empty_history),
                 13,
                 500,
                 t.muted,
@@ -237,11 +305,11 @@ impl Ui {
         }
         let base = self.history_limits(page).0;
         if pages > 1 {
-            let count = format!(
-                "{}–{} из {}",
-                range.start + 1 - base,
-                range.end - base,
-                total - base
+            let count = crate::tr!(
+                speed_range,
+                first = range.start + 1 - base,
+                last = range.end - base,
+                total = total - base
             );
             p.s.right(R(end - 180, y, 108, 32), &count, 12, 550, t.dim);
             for (i, (target, icon)) in [
@@ -263,31 +331,53 @@ impl Ui {
         let wide = width >= 380;
         let stamp = if wide { 99 } else { 76 };
         let chart = if wide { (width / 5).min(92) } else { 51 };
-        let col = (width - stamp - chart) / 3;
+        let show_ping = width >= 440;
+        let jitter_col = if show_ping { 3 } else { 2 };
+        let col = (width - stamp - chart) / (jitter_col + 1);
         let headers = y + 32;
         let numeric = |i: i32, y: i32, h: i32| R(x + stamp + i * col, y, col - 3, h);
         let head = if wide { 12 } else { 11 };
-        p.s.left(R(x, headers, stamp, 23), "Время", head, 540, t.dim);
-        for (i, (label, ink)) in [("↓ Мбит/с", down), ("↑ Мбит/с", up), ("Джиттер", t.dim)]
-            .into_iter()
-            .enumerate()
-        {
-            p.s.right(numeric(i as i32, headers, 23), label, head, 580, ink);
+        p.s.left(
+            R(x, headers, stamp, 23),
+            crate::tr!(speed_time),
+            head,
+            540,
+            t.dim,
+        );
+        p.s.right(
+            numeric(0, headers, 23),
+            crate::tr!(speed_down_header),
+            head,
+            580,
+            down,
+        );
+        p.s.right(
+            numeric(1, headers, 23),
+            crate::tr!(speed_up_header),
+            head,
+            580,
+            up,
+        );
+        if show_ping {
+            p.s.right(
+                numeric(2, headers, 23),
+                crate::tr!(speed_ping),
+                head,
+                580,
+                t.dim,
+            );
         }
+        p.s.right(
+            numeric(jitter_col, headers, 23),
+            crate::tr!(speed_jitter),
+            head,
+            580,
+            t.dim,
+        );
         let height = if prefs { 37 } else { 32 };
         for (i, reading) in self.speed.history[range].iter().enumerate() {
             let row = y + 55 + i as i32 * height;
-            let stamp_text = DateTime::from_timestamp(reading.finished, 0)
-                .map(|v| {
-                    v.with_timezone(&Local)
-                        .format(if wide {
-                            "%d.%m   %H:%M"
-                        } else {
-                            "%d.%m  %H:%M"
-                        })
-                        .to_string()
-                })
-                .unwrap_or_default();
+            let stamp_text = time(reading.finished, wide);
             p.s.fill(R(x, row, width, 1), 0, blend(t.bg, t.ink, 0.065));
             p.s.left(
                 R(x, row, stamp, height),
@@ -298,24 +388,34 @@ impl Ui {
             );
             let report = reading.report;
             for (j, val) in [report.down_mbps, report.up_mbps].into_iter().enumerate() {
+                // The header specifies Mbps. Keep this unit even for fast links.
+                let label = rate(val);
                 p.s.right(
                     numeric(j as i32, row, height),
-                    &compact(val),
-                    if wide { 14 } else { 13 },
+                    &label,
+                    if label.len() > 6 {
+                        12
+                    } else if wide {
+                        14
+                    } else {
+                        13
+                    },
                     650,
                     t.ink,
                 );
             }
-            let jitter = if report.jitter_ms >= 1000. {
-                format!("{:.1} с", report.jitter_ms / 1000.)
-            } else if report.jitter_ms >= 100. {
-                format!("{:.0} мс", report.jitter_ms)
-            } else {
-                format!("{:.1} мс", report.jitter_ms)
-            };
+            if show_ping {
+                p.s.right(
+                    numeric(2, row, height),
+                    &duration(report.latency_ms),
+                    13,
+                    550,
+                    t.muted,
+                );
+            }
             p.s.right(
-                numeric(2, row, height),
-                &jitter,
+                numeric(jitter_col, row, height),
+                &duration(report.jitter_ms),
                 if wide { 13 } else { 11 },
                 550,
                 t.muted,
@@ -336,18 +436,46 @@ impl Ui {
         let current = s.history.first().copied();
         let rates = s.visible_rates();
         let [down, up] = tones(self.cfg.light);
-        p.header("Скорость сети");
+        p.header(crate::tr!(speed_title));
         if s.error.is_some() && (s.live.latency.is_some() || rates.iter().any(Option::is_some)) {
-            p.s.right(R(186, 9, 87, 32), "Частично", 12, 600, t.warning);
+            p.s.right(
+                R(186, 9, 87, 32),
+                crate::tr!(speed_partial),
+                12,
+                600,
+                t.warning,
+            );
         }
         p.rule(18, 50, W - 36);
         let panel = R(14, 60, 328, 145);
         p.s.fill(panel, 18, t.surface);
-        for (i, (caption, ink)) in [("Загрузка", down), ("Отдача", up)].into_iter().enumerate()
+        let previous = s
+            .history
+            .get(1)
+            .map(|r| [r.report.down_mbps, r.report.up_mbps]);
+        for (i, (caption, ink)) in [
+            (crate::tr!(speed_download), down),
+            (crate::tr!(speed_upload), up),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let x = 28 + 161 * i as i32;
             arrow(p, x, 82, i == 1, ink);
-            p.s.left(R(x + 20, 70, 120, 23), caption, 13, 600, t.muted);
+            p.s.left(R(x + 20, 70, 76, 23), caption, 13, 600, t.muted);
+            if !fresh && let (Some(value), Some(prior)) = (rates[i], previous) {
+                let change = ((value / prior[i] - 1.) * 100.).round();
+                if change != 0. {
+                    let label = if change > 999. {
+                        ">999%".to_owned()
+                    } else if change <= -100. {
+                        "<−99%".to_owned()
+                    } else {
+                        format!("{change:+.0}%")
+                    };
+                    p.s.right(R(x + 93, 70, 45, 23), &label, 11, 600, ink);
+                }
+            }
             let label = rates[i].map(rate).unwrap_or_else(|| "—".into());
             let sz = if label.len() > 5 {
                 21
@@ -359,7 +487,13 @@ impl Ui {
             let dx = (p.s.text_width(&label, sz, 700) + 6).min(98);
             p.s.left(R(x, 91, 100, 34), &label, sz, 700, t.ink);
             if rates[i].is_some() {
-                p.s.left(R(x + dx, 99, 51, 25), "Мбит/с", 11, 550, t.dim)
+                p.s.left(
+                    R(x + dx, 99, 51, 25),
+                    crate::tr!(speed_megabits),
+                    11,
+                    550,
+                    t.dim,
+                )
             }
         }
         let chart = R(31, 134, 294, 31);
@@ -387,9 +521,16 @@ impl Ui {
             .copied()
             .fold(0., f64::max);
         if peak > 0. {
-            let extent = trace.iter().map(|r| r.len()).max().unwrap_or(1);
-            for (values, tone) in trace.into_iter().zip([down, up]) {
-                series(p, chart, values, peak, tone, extent);
+            for (i, (values, tone)) in trace.into_iter().zip([down, up]).enumerate() {
+                // During a test the active curve grows into the remaining space.
+                // Completed curves occupy the whole width, just like history.
+                let active = busy && s.live.phase == [Phase::Download, Phase::Upload][i];
+                let extent = if active {
+                    s.live.phase.plan(self.cfg.extended).len()
+                } else {
+                    values.len()
+                };
+                series(p, chart, values, peak, tone, extent.max(values.len()));
             }
         } else if !fresh && current.is_some() {
             // Old releases kept final rates only. Show bars for those reports.
@@ -412,13 +553,13 @@ impl Ui {
             }
         } else {
             let label = if s.live.retrying {
-                "Новое соединение…"
+                crate::tr!(speed_reconnecting)
             } else if busy {
-                "Ожидание данных…"
+                crate::tr!(speed_waiting)
             } else if s.error.is_some() {
-                "Нет новых данных"
+                crate::tr!(speed_no_data)
             } else {
-                "Нет замеров"
+                crate::tr!(speed_no_tests)
             };
             p.s.fill(R(92, chart.1 - 1, 172, chart.3 + 3), 5, t.surface);
             p.s.center(R(92, chart.1, 172, chart.3), label, 12, 500, t.dim)
@@ -429,16 +570,14 @@ impl Ui {
             current.map(|r| (r.report.latency_ms, r.report.jitter_ms))
         };
         for (i, (label, value)) in [
-            ("Пинг", latency.map(|p| p.0)),
-            ("Джиттер", latency.map(|p| p.1)),
+            (crate::tr!(speed_ping), latency.map(|p| p.0)),
+            (crate::tr!(speed_jitter), latency.map(|p| p.1)),
         ]
         .into_iter()
         .enumerate()
         {
             let x = 28 + i as i32 * 161;
-            let number = value
-                .map(|ms| format!("{ms:.1} мс"))
-                .unwrap_or_else(|| "—".into());
+            let number = value.map(duration).unwrap_or_else(|| "—".into());
             p.s.left(R(x, 174, 67, 24), label, 12, 500, t.dim);
             p.s.right(R(x + 62, 174, 76, 24), &number, 12, 600, t.ink);
         }
@@ -446,28 +585,28 @@ impl Ui {
         let action = R(15, 255, 326, 38);
         if let Some((stage, pct)) = s.running {
             let seconds = s.live.started.map_or(0, |t| t.elapsed().as_secs());
-            let name = if s.live.retrying {
-                "Повтор подключения"
+            let name = if s.live.retrying && s.live.transferred == 0 {
+                crate::tr!(speed_retry_connection)
             } else if pct > 0 && stage == Phase::Latency {
-                "Пинг"
+                crate::tr!(speed_ping)
             } else {
                 phase_name(stage)
             };
-            let step = if s.live.transferred > 0 && s.live.payload > 0 {
-                format!("  {:.1} МБ", s.live.transferred as f64 / 1e6)
+            let n = s.live.transferred;
+            let step = if n == 0 {
+                name.to_owned()
             } else {
-                String::new()
+                let amount = match n {
+                    ..1_000 => crate::tr!(speed_bytes, value = n),
+                    1_000..1_000_000 => crate::tr!(speed_kilobytes, value = n / 1_000),
+                    _ => crate::tr!(speed_megabytes, value = number(f64::from(n) / 1e6, 1)),
+                };
+                format!("{name}  {amount}")
             };
-            p.s.left(
-                R(19, 209, 215, 27),
-                &format!("{name}{step}"),
-                13,
-                600,
-                t.ink,
-            );
+            p.s.left(R(19, 209, 215, 27), &step, 13, 600, t.ink);
             p.s.right(
                 R(236, 209, 101, 27),
-                &format!("{seconds} с   {pct}%"),
+                &crate::tr!(speed_progress, seconds = seconds, pct = pct),
                 13,
                 600,
                 t.muted,
@@ -481,44 +620,42 @@ impl Ui {
                 );
             }
             p.button(action, Action::StopSpeed, t.raised, 19);
-            p.s.center(action, "Отменить замер", 14, 600, t.ink);
+            p.s.center(action, crate::tr!(speed_cancel), 14, 600, t.ink);
         } else {
             if let Some(error) = s.error {
                 let label = match error {
                     Failure::TimedOut => match phase {
-                        Phase::Latency => "Нет ответа при подключении",
-                        Phase::Download => "Время загрузки истекло",
-                        Phase::Upload => "Время отдачи истекло",
-                    }
-                    .to_owned(),
-                    Failure::Connection => format!(
-                        "{} прервалась",
-                        if phase == Phase::Latency {
-                            "Связь"
-                        } else {
-                            phase_name(phase)
-                        }
-                    ),
-                    Failure::Cancelled => "Замер отменён".into(),
-                    Failure::Limit => "Сервис ограничил запросы".into(),
-                    Failure::Unavailable => "Не удалось начать замер".into(),
-                    Failure::Invalid => "Получен неполный ответ".into(),
+                        Phase::Latency => crate::tr!(speed_connect_timeout),
+                        Phase::Download => crate::tr!(speed_download_timeout),
+                        Phase::Upload => crate::tr!(speed_upload_timeout),
+                    },
+                    Failure::Connection => match phase {
+                        Phase::Latency => crate::tr!(speed_lost_connection),
+                        Phase::Download => crate::tr!(speed_lost_download),
+                        Phase::Upload => crate::tr!(speed_lost_upload),
+                    },
+                    Failure::Cancelled => crate::tr!(speed_cancelled),
+                    Failure::Limit => crate::tr!(speed_limited),
+                    Failure::Unavailable => crate::tr!(speed_unavailable),
+                    Failure::Invalid => crate::tr!(speed_invalid),
                 };
                 let warning = if error == Failure::Cancelled {
                     t.muted
                 } else {
                     t.warning
                 };
-                p.s.left(R(19, 212, 318, 31), &label, 13, 550, warning);
+                p.s.left(R(19, 212, 318, 31), label, 13, 550, warning);
             } else {
                 let label = if current.is_none() {
-                    "Новый замер"
+                    crate::tr!(speed_new_test)
                 } else if s.live.retries > 0 {
-                    "Готово после повтора"
+                    crate::tr!(speed_after_retry)
                 } else {
-                    "Последний замер"
+                    crate::tr!(speed_last_test)
                 };
-                let stamp = current.map(time).unwrap_or_default();
+                let stamp = current
+                    .map(|reading| time(reading.finished, true))
+                    .unwrap_or_default();
                 p.s.left(R(19, 212, 172, 31), label, 13, 550, t.muted);
                 p.s.right(R(191, 212, 146, 31), &stamp, 12, 550, t.dim);
             }
@@ -526,9 +663,9 @@ impl Ui {
             p.s.center(
                 action,
                 if s.error.is_some() {
-                    "Повторить замер"
+                    crate::tr!(speed_retry)
                 } else {
-                    "Начать замер"
+                    crate::tr!(speed_run)
                 },
                 14,
                 650,
@@ -542,9 +679,9 @@ impl Ui {
         p.s.right(
             R(128, 301, 207, 30),
             if self.cfg.extended {
-                "Расширенный до 40 МБ"
+                crate::tr!(speed_extended)
             } else {
-                "Быстрый до 12 МБ"
+                crate::tr!(speed_quick)
             },
             12,
             500,
@@ -553,6 +690,129 @@ impl Ui {
         if !self.history_range(Page::Speed).is_empty() {
             p.rule(18, 336, W - 36);
             self.history_table(p, Page::Speed, R(18, 340, W - 36, 0));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const NOW: i64 = 1798538400;
+
+    fn card(ui: &Ui) -> Surface {
+        let mut s = Surface::new(W, ui.speed_height(), 96).unwrap();
+        ui.draw(&mut s, Some(Page::Speed), NOW, None);
+        s
+    }
+
+    #[test]
+    fn throughput_units_roll_over_without_jumps_or_false_zeros() {
+        for (n, s, u) in [
+            (0, "0", "Б/с"),
+            (999, "999", "Б/с"),
+            (1000, "1,0", "КБ/с"),
+            (9970, "10", "КБ/с"),
+            (999_499, "999", "КБ/с"),
+            (999_500, "1,0", "МБ/с"),
+            (1_500_000, "1,5", "МБ/с"),
+            (u64::MAX, ">999", "ТБ/с"),
+        ] {
+            assert_eq!(per_second(n), (s.to_owned(), u));
+        }
+    }
+    #[test]
+    fn short_transfers_show_byte_progress_before_the_first_tenth_of_a_megabyte() {
+        use crate::speed::Event;
+        let mut ui = Ui::demo(NOW);
+        ui.speed.begin();
+        ui.speed
+            .apply(Event::Started(Phase::Download, 100_000), NOW);
+        ui.speed.apply(Event::Bytes(Phase::Download, 8_000), NOW);
+        let a = card(&ui);
+        ui.speed.apply(Event::Bytes(Phase::Download, 32_000), NOW);
+        let b = card(&ui);
+        let status = W as usize * 209..W as usize * 236;
+        assert!(a.pixels()[status.clone()] != b.pixels()[status]);
+    }
+
+    #[test]
+    fn full_settings_history_shows_latency_for_previous_runs() {
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Network;
+        let render = |ui: &Ui| {
+            let (w, h) = ui.size(Some(Page::Settings));
+            let mut s = Surface::new(w, h, 96).unwrap();
+            ui.draw(&mut s, Some(Page::Settings), NOW, None);
+            s
+        };
+        let before = render(&ui);
+        ui.speed.history[1].report.latency_ms = 87.6;
+        let after = render(&ui);
+        assert!(before.pixels() != after.pixels());
+    }
+
+    #[test]
+    fn a_positive_low_rate_does_not_read_as_zero() {
+        assert_eq!(rate(0.001), "<0,01");
+    }
+
+    #[test]
+    fn rates_and_latency_use_the_same_decimal_separator_as_live_traffic() {
+        assert_eq!(rate(12.5), "12,5");
+        assert_eq!(rate(0.25), "0,25");
+        assert_eq!(compact(12_500.), "12,5Г");
+        assert_eq!(duration(12.5), "12,5 мс");
+        assert_eq!(duration(1_500.), "1,5 с");
+    }
+
+    #[test]
+    fn existing_history_and_live_rates_follow_the_selected_language() {
+        use crate::i18n::{Language, set_language};
+        use chrono::TimeZone;
+
+        let finished = Local
+            .with_ymd_and_hms(2026, 11, 24, 13, 35, 0)
+            .unwrap()
+            .timestamp();
+        assert_eq!(time(finished, false), "24.11  13:35");
+        set_language(Language::En);
+        assert_eq!(time(finished, false), "11/24  13:35");
+        assert_eq!(time(finished, true), "11/24   13:35");
+        assert_eq!(rate(0.001), "<0.01");
+        assert_eq!(compact(12_500.), "12.5G");
+        assert_eq!(duration(12.5), "12.5 ms");
+        assert_eq!(per_second(1_500_000), ("1.5".into(), "MB/s"));
+        assert_eq!(crate::tr!(speed_megabits), "Mbps");
+        set_language(Language::Ru);
+        assert_eq!(time(finished, true), "24.11   13:35");
+    }
+
+    #[test]
+    fn only_a_completed_run_compares_with_the_previous_success() {
+        let mut ui = Ui::demo(NOW);
+        for running in [false, true] {
+            if running {
+                ui.speed.begin();
+            }
+            let before = card(&ui);
+            ui.speed.history[1].report.down_mbps *= 0.75;
+            let after = card(&ui);
+            let top = W as usize * 205;
+            assert_eq!(before.pixels()[..top] != after.pixels()[..top], !running);
+        }
+    }
+
+    #[test]
+    fn both_completed_traces_reach_the_end_even_with_unequal_sample_counts() {
+        let mut ui = Ui::demo(NOW);
+        ui.speed.history[0].trace =
+            crate::speed::Trace::from_samples([&[35., 54., 90., 100.], &[5., 25.]]);
+        let s = card(&ui);
+        for ink in tones(ui.cfg.light) {
+            assert!((129..=169).any(|y| {
+                let i = y * W as usize + 325;
+                s.pixels()[i] & 0x00ff_ffff == ink
+            }));
         }
     }
 }

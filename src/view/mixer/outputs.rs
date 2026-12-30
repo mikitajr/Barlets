@@ -5,6 +5,7 @@ use super::*;
 const START: i32 = 94;
 const STEP: i32 = 56;
 const END: i32 = 68;
+
 #[derive(Default)]
 pub struct OutputMenu {
     pub data: Outputs,
@@ -13,6 +14,24 @@ pub struct OutputMenu {
     pub page: usize,
 }
 impl OutputMenu {
+    pub fn request(&self, id: Id, height: i32) -> Option<crate::mixer::OutputRequest> {
+        if self.pending.is_some() || self.loading {
+            return None;
+        }
+        let capacity = self.capacity(height);
+        let page = self.page.min(self.pages(height) - 1);
+        if !self
+            .data
+            .entries
+            .iter()
+            .skip(page * capacity)
+            .take(capacity)
+            .any(|entry| entry.id == id)
+        {
+            return None;
+        }
+        self.data.request(id)
+    }
     pub fn example() -> Self {
         Self {
             data: Outputs::example(),
@@ -50,14 +69,20 @@ impl OutputMenu {
         let t = p.t;
         let h = self.height(max);
         p.head_icon(R(10, 9, 32, 32), Action::Outputs(false), Mark::Back, 20);
-        p.s.left(R(48, 9, 239, 32), "Вывод звука", 19, 700, t.ink);
+        p.s.left(
+            R(48, 9, 239, 32),
+            crate::tr!(audio_output_title),
+            19,
+            700,
+            t.ink,
+        );
         p.head_icon(R(W - 40, 9, 32, 32), Action::Close, Mark::Close, 17);
         p.rule(18, 50, W - 36);
         let pages = self.pages(max);
         let page = self.page.min(pages - 1);
         p.s.left(
             R(20, 54, 208, 34),
-            "Основной выход Windows",
+            crate::tr!(audio_windows_output),
             13,
             550,
             t.muted,
@@ -92,9 +117,9 @@ impl OutputMenu {
             p.s.center(
                 R(18, START, W - 36, STEP - 6),
                 if self.loading {
-                    "Ищем устройства…"
+                    crate::tr!(audio_searching)
                 } else {
-                    "Нет доступных выходов"
+                    crate::tr!(audio_no_outputs)
                 },
                 14,
                 500,
@@ -140,15 +165,17 @@ impl OutputMenu {
                 mark,
                 if active { t.contrast } else { t.muted },
             );
-            let has_duplicate = self
-                .data
-                .entries
-                .iter()
-                .any(|e| e.id != d.id && e.name == d.name);
+            let has_duplicate = !d.name.is_empty()
+                && self
+                    .data
+                    .entries
+                    .iter()
+                    .any(|e| e.id != d.id && e.name == d.name);
+            let number = page * capacity + i + 1;
             let name = if has_duplicate {
-                format!("{}  {}", page * capacity + i + 1, d.name)
+                std::borrow::Cow::Owned(format!("{number}  {}", d.name))
             } else {
-                d.name.clone()
+                d.display_name(number)
             };
             // Separate a driver name from its label when provided by Windows.
             let (top, detail) = name
@@ -177,9 +204,9 @@ impl OutputMenu {
         let note = if !status.is_empty() {
             status
         } else if self.pending.is_some() {
-            "Проверяем выбор…"
+            crate::tr!(audio_checking_output)
         } else {
-            "Микрофон остаётся прежним"
+            crate::tr!(audio_mic_unchanged)
         };
         p.s.center(
             R(12, h - END - 3, W - 24, 24),
@@ -191,7 +218,7 @@ impl OutputMenu {
         p.link(
             R(17, h - 46, W - 34, 34),
             Action::SoundSettings,
-            "Параметры звука Windows",
+            crate::tr!(audio_sound_settings),
             Mark::Open,
         );
     }
@@ -214,5 +241,24 @@ fn output_mark(name: &str) -> Mark {
         Mark::Bluetooth
     } else {
         Mark::Speaker
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hotplug_cannot_activate_a_keyboard_target_on_another_page() {
+        let mut menu = OutputMenu::example();
+        let target = menu.data.entries[1].id;
+        let height = 220;
+        menu.page = 1;
+        assert!(menu.request(target, height).is_some());
+        menu.data.entries.swap(1, 2);
+        assert!(menu.request(target, height).is_none());
+        menu.page = 2;
+        assert!(menu.request(target, height).is_some());
+        menu.pending = Some(target);
+        assert!(menu.request(target, height).is_none());
     }
 }

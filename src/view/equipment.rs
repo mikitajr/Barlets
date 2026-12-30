@@ -4,25 +4,35 @@ use crate::{
     charge::{Border, Icon, Label, Look, Scope, Space, Weight},
     devices::DeviceState,
 };
-pub(super) const STYLES: [(BatteryStyle, &str); 12] = [
-    (BatteryStyle::Contour, "Контур"),
-    (BatteryStyle::Frame, "Рамка"),
-    (BatteryStyle::Arc, "Дуга"),
-    (BatteryStyle::Fill, "Заливка"),
-    (BatteryStyle::Under, "Линия"),
-    (BatteryStyle::Cells, "Деления"),
-    (BatteryStyle::Dots, "Точки"),
-    (BatteryStyle::Side, "Сбоку"),
-    (BatteryStyle::Number, "Число"),
-    (BatteryStyle::Stack, "Снизу"),
-    (BatteryStyle::Bar, "Шкала"),
-    (BatteryStyle::Ring, "Кольцо"),
+pub(super) const STYLES: [BatteryStyle; 12] = [
+    BatteryStyle::Contour,
+    BatteryStyle::Frame,
+    BatteryStyle::Arc,
+    BatteryStyle::Fill,
+    BatteryStyle::Under,
+    BatteryStyle::Cells,
+    BatteryStyle::Dots,
+    BatteryStyle::Side,
+    BatteryStyle::Number,
+    BatteryStyle::Stack,
+    BatteryStyle::Bar,
+    BatteryStyle::Ring,
 ];
 pub(super) fn style_title(style: BatteryStyle) -> &'static str {
-    STYLES
-        .iter()
-        .find(|pair| pair.0 == style)
-        .map_or("", |pair| pair.1)
+    match style {
+        BatteryStyle::Contour => crate::tr!(charge_contour),
+        BatteryStyle::Frame => crate::tr!(charge_frame),
+        BatteryStyle::Arc => crate::tr!(charge_arc),
+        BatteryStyle::Fill => crate::tr!(charge_fill),
+        BatteryStyle::Under => crate::tr!(charge_under),
+        BatteryStyle::Cells => crate::tr!(charge_cells),
+        BatteryStyle::Dots => crate::tr!(charge_dots),
+        BatteryStyle::Side => crate::tr!(charge_side),
+        BatteryStyle::Number => crate::tr!(charge_number),
+        BatteryStyle::Stack => crate::tr!(charge_stack),
+        BatteryStyle::Bar => crate::tr!(charge_bar),
+        BatteryStyle::Ring => crate::tr!(charge_ring),
+    }
 }
 pub(super) fn level(d: DeviceState) -> (String, Option<u8>, bool) {
     match d.display() {
@@ -59,63 +69,64 @@ fn usb_label_describes_the_connection_even_with_an_old_wireless_reading() {
 fn state_label(d: DeviceState, now: i64) -> String {
     let s = d.sample;
     if s.connection == Connection::Usb {
-        return "Подключено по кабелю".into();
+        return crate::tr!(charge_wired).into();
     }
     if let Some(b) = s.battery {
         let power = if b.charging {
-            "Заряжается"
+            crate::tr!(charge_charging)
         } else {
-            "Подключено"
+            crate::tr!(charge_connected)
         };
         if let Some(mv) = s.mv {
-            return format!("{power}  {mv} мВ (оценка)");
+            return crate::tr!(charge_estimated, power = power, mv = mv);
         }
         return power.to_string();
     }
     let status = match s.connection {
         Connection::Usb => "USB",
-        Connection::Wireless => "По радио",
-        Connection::Absent => "Не найдено",
-        Connection::NoLink => "Нет связи",
-        Connection::Unavailable => "Нет ответа",
+        Connection::Wireless => crate::tr!(charge_wireless),
+        Connection::Absent => crate::tr!(charge_absent),
+        Connection::NoLink => crate::tr!(charge_no_link),
+        Connection::Unavailable => crate::tr!(charge_unavailable),
     };
     if let Some(last) = d.last {
         let min = now.saturating_sub(last.seen).max(0) / 60;
         let age = match min {
-            0 => "меньше минуты".into(),
-            1..=59 => format!("{min} мин"),
-            60..=1439 => format!("{} ч", min / 60),
-            _ => format!("{} дн.", min / 1440),
+            0 => crate::tr!(charge_recent).into(),
+            1..=59 => crate::tr!(charge_minutes, count = min),
+            60..=1439 => crate::tr!(charge_hours, count = min / 60),
+            _ => crate::tr!(charge_days, count = min / 1440),
         };
-        format!("{status}, данные {age} назад")
+        crate::tr!(charge_last, status = status, age = age)
     } else if s.connection == Connection::NoLink {
-        "Нет связи с приёмником".into()
+        crate::tr!(charge_no_receiver).into()
     } else {
         status.into()
     }
 }
-// The same logical geometry drives paint, hit testing and the optional sheen.
-// The left-hand symbol and the percentage each have a reserved area. Moving
-// a label never stretches the battery rail over its text.
+// The same geometry drives paint, hit testing and the optional sheen. Keep
+// the symbol, gap and text slot fixed when adjusting space between devices.
+fn inline_parts(look: Look) -> (i32, i32, i32) {
+    let i = look.size as usize;
+    let (diameter, gap) = if look.style == BatteryStyle::Ring {
+        ([26, 24, 22][i], 3)
+    } else {
+        ([18, 16, 14][i], 1)
+    };
+    // Reserve room for «≈100%» even with the bold face and tight spacing.
+    (diameter, gap, [37, 33, 33][i])
+}
 pub(super) fn unit(look: Look) -> i32 {
     let i = look.size as usize;
-    let (base, tight) = match look.label() {
-        Label::Right
-            if matches!(look.style, BatteryStyle::Number | BatteryStyle::Bar)
-                && look.border() == Border::Off =>
-        {
-            ([74, 62, 46][i], [68, 58, 42][i])
+    use BatteryStyle::*;
+    let (base, tight) = match look.style {
+        Number | Bar | Ring => {
+            let (symbol, gap, value) = inline_parts(look);
+            let width = symbol + gap + value;
+            (width + 6, width + 2)
         }
-        Label::Right => ([84, 74, 68][i], [80, 70, 64][i]),
-        Label::Below => ([54, 48, 44][i], [50, 44, 42][i]),
-        _ if look.style == BatteryStyle::Ring && look.size == Density::Mini => (32, 30),
-        _ if matches!(
-            look.style,
-            BatteryStyle::Under | BatteryStyle::Cells | BatteryStyle::Dots
-        ) && look.border() == Border::Off =>
-        {
-            ([42, 34, 28][i], [32, 28, 24][i])
-        }
+        Stack => ([54, 48, 44][i], [50, 44, 42][i]),
+        Under | Cells | Dots => ([42, 34, 28][i], [32, 28, 24][i]),
         _ => ([42, 34, 28][i], [36, 30, 26][i]),
     };
     match look.space {
@@ -164,38 +175,40 @@ impl Tile {
         let edge = look.border() != Border::Off;
         let below = look.label() == Label::Below;
         let right = look.label() == Label::Right;
-        let plain_number = matches!(look.style, Number | Bar) && !edge;
-        let hidden = plain_number && look.size == Density::Mini && right;
         let line = matches!(look.style, Under | Cells | Dots | Bar);
-        let full_line = look.style == Bar && right;
-        let region = if !right {
-            w
-        } else if hidden {
-            0
-        } else if plain_number {
-            [23, 19, 0][i]
-        } else {
-            [36, 30, 26][i]
-        };
-        let cx = x + region / 2;
-        let height = if below { 23 } else { 40 };
         let track_h = match look.weight {
             Weight::Fine => [3, 2, 2][i],
             Weight::Regular => [4, 3, 3][i],
             Weight::Bold => [5, 4, 4][i],
         };
-        let track_h = if below { track_h.min(3) } else { track_h };
-        let lower = if line { if below { 4 } else { 7 } } else { 0 };
-        let cy = y + (height - lower) / 2 + if below { 1 } else { 0 };
-        let limit = (height - lower - 2)
-            .min(region - if side { 7 } else { 2 })
-            .max(0);
-        let diameter = if look.style == Ring {
-            [26, 24, 26][i]
+        if right {
+            let (diameter, gap, width) = inline_parts(look);
+            let pad = (w - diameter - gap - width) / 2;
+            let cy = y + if line { 16 } else { 20 };
+            let rim = centered(x + pad + diameter / 2, cy, diameter);
+            let icon = if edge {
+                rim.inset(4 + i32::from(look.weight == Weight::Bold))
+            } else {
+                rim
+            };
+            let start = rim.0 + diameter + gap;
+            return Self {
+                icon,
+                rim,
+                rail: line.then_some(R(x + pad, y + 30, w - 2 * pad, track_h)),
+                value: Some((R(start, cy - 11, width, 22), [13, 12, 11][i])),
+            };
+        }
+        let cx = x + w / 2;
+        let cy = y + if below {
+            12
+        } else if line {
+            16
         } else {
-            [32, 28, 24][i]
+            20
         };
-        let diameter = diameter.min(limit);
+        let limit = w - if side { 7 } else { 2 };
+        let diameter = [32, 28, 24][i].min(limit).min(if below { 20 } else { 38 });
         let mx = cx - if side { 3 } else { 0 };
         let rim = centered(mx, cy, diameter);
         let mut size = if edge || fill {
@@ -203,45 +216,23 @@ impl Tile {
                 - (diameter / 3).clamp(6, 12)
                 - i32::from(edge && look.weight == Weight::Bold))
             .clamp(10, 21)
-        } else if (right && plain_number) || below {
+        } else if below {
             [18, 16, 14][i]
         } else {
             [21, 18, 16][i]
         };
         size = size.min(limit);
         let rail = if line {
-            let width = if full_line {
-                w - 10
-            } else {
-                [28, 24, 20][i].min(region - 4)
-            };
-            let at = if below { y + 20 } else { y + 30 };
-            Some(R(
-                if full_line { x + 5 } else { cx - width / 2 },
-                at,
-                width,
-                track_h,
-            ))
+            let width = [28, 24, 20][i].min(w - 4);
+            Some(R(cx - width / 2, y + 30, width, track_h))
         } else if side {
-            let length = [24, 20, 18][i].min(height - 5);
+            let length = [24, 20, 18][i];
             let thickness = track_h.min(4);
-            Some(R(
-                x + region - 2 - thickness,
-                cy - length / 2,
-                thickness,
-                length,
-            ))
+            Some(R(x + w - 2 - thickness, cy - length / 2, thickness, length))
         } else {
             None
         };
-        let value = if below {
-            Some((R(x, y + 23, w, 16), [12, 11, 10][i]))
-        } else if right {
-            let at = if full_line { y + 16 } else { y + 20 };
-            Some((R(x + region, at - 11, w - region, 22), [13, 11, 11][i]))
-        } else {
-            None
-        };
+        let value = below.then_some((R(x, y + 23, w, 16), [12, 11, 10][i]));
         Self {
             icon: centered(mx, cy, size),
             rim,
@@ -264,11 +255,26 @@ pub(super) fn charge_color(t: Theme, d: DeviceState, low: u8, light: bool) -> Co
         None => t.dim,
     }
 }
+fn caption_size(s: &Surface, text: &str, width: i32, mut size: i32, weight: i32) -> i32 {
+    // Two digits and '%' fit every slot. Longer values can include ≈ or ~.
+    // Measure those with the actual face and reserve a pixel for DPI rounding.
+    if text.len() >= 4 {
+        while size > 9 && s.text_width(text, size, weight) >= width {
+            size -= 1;
+        }
+    }
+    size
+}
 impl Ui {
     fn extra(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
         self.accessories
             .iter()
-            .filter(|a| self.cfg.battery && self.cfg.bluetooth && a.percent <= 100)
+            .filter(|a| {
+                self.cfg.battery
+                    && self.cfg.bluetooth
+                    && a.percent <= 100
+                    && self.cfg.bluetooth_visible(a.key)
+            })
             .take(8)
             .map(|a| {
                 let mut sample = Sample::status(Connection::Wireless);
@@ -317,7 +323,7 @@ impl Ui {
             Some((area, device, d, look))
         })
     }
-    pub(super) fn battery_width(&self) -> i32 {
+    pub fn battery_width(&self) -> i32 {
         self.battery_tiles().map(|(r, ..)| r.2).sum()
     }
     pub(super) fn charge(&self, p: &mut Paint, x: i32) {
@@ -338,8 +344,9 @@ impl Ui {
         }
     }
     pub(super) fn device_card(&self, p: &mut Paint) {
-        let t = p.t;
-        p.header("Устройства");
+        let mut t = p.t;
+        t.accent = self.cfg.accent.rgb(self.cfg.light);
+        p.header(crate::tr!(charge_devices));
         if self.probing {
             p.s.mark(R(W - 97, 16, 18, 18), Mark::Clock, t.dim)
         } else if self.cfg.battery {
@@ -388,17 +395,17 @@ impl Ui {
             p.s.left(R(54, y + 8, 218, 23), name, 14, 650, ink);
             p.s.right(
                 R(273, y + 8, 65, 23),
-                if on { &value } else { "Выкл" },
+                if on { &value } else { crate::tr!(charge_off) },
                 15,
                 700,
                 if on && fresh { t.ink } else { t.dim },
             );
             let status = if device.is_none() {
-                "Bluetooth (данные Windows)".to_string()
+                crate::tr!(charge_windows).to_string()
             } else if on {
                 state_label(d, p.now)
             } else {
-                "Опрос отключён".into()
+                crate::tr!(charge_disabled).into()
             };
             p.s.left(R(54, y + 30, 284, 20), &status, 12, 500, t.dim);
             if let Some(v) = pct.filter(|_| on) {
@@ -410,42 +417,42 @@ impl Ui {
                 );
             }
         }
-        p.quick_styles(R(14, 286, 328, 38), self.cfg.style);
+        let gallery = R(14, 286, W - 28, 38);
+        p.button(
+            gallery,
+            Action::Detail(Detail::Battery(Scope::Common)),
+            t.surface,
+            19,
+        );
+        p.s.left(
+            R(28, gallery.1, 154, 38),
+            crate::tr!(charge_gallery),
+            13,
+            600,
+            t.ink,
+        );
+        p.s.right(
+            R(184, gallery.1, W - 234, 38),
+            style_title(self.cfg.style),
+            13,
+            500,
+            t.muted,
+        );
+        p.s.mark(R(W - 42, gallery.1 + 11, 16, 16), Mark::Right, t.muted);
         if self.cfg.bluetooth && self.cfg.battery {
             let n = self.extra().count();
             let text = if self.probing {
-                "Получаем данные Bluetooth…".to_owned()
+                crate::tr!(charge_reading).to_owned()
             } else if n == 0 {
-                "Нет данных о заряде Bluetooth".into()
+                crate::tr!(charge_no_data).into()
             } else {
-                format!("Устройства Bluetooth с зарядом ({n})")
+                crate::tr!(charge_items, count = n)
             };
             p.s.center(R(15, 334, 326, 29), &text, 12, 500, t.dim);
         }
     }
 }
 impl Paint<'_> {
-    pub(super) fn quick_styles(&mut self, r: R, current: BatteryStyle) {
-        use BatteryStyle::*;
-        let fourth = if matches!(current, Under | Contour | Cells) {
-            Number
-        } else {
-            current
-        };
-        let all = if r.2 <= 356 { 74 } else { 103 };
-        let choices = [Under, Contour, Cells, fourth].map(|s| (style_title(s), Action::Style(s)));
-        self.choices(
-            R(r.0, r.1, r.2 - all - 7, r.3),
-            &choices,
-            Some(Action::Style(current)),
-        );
-        self.link(
-            R(r.0 + r.2 - all, r.1, all, r.3),
-            Action::Detail(Detail::Battery(Scope::Common)),
-            "Все 12",
-            Mark::Right,
-        );
-    }
     pub(super) fn meter(&mut self, r: R, pct: u8, ink: Color, cells: bool) {
         let R(x, y, w, h) = r;
         let n = if cells { 5 } else { 1 };
@@ -498,14 +505,9 @@ impl Paint<'_> {
         };
         let fill = look.style == BatteryStyle::Fill;
         let mut lower = None;
-        let mut pen = icon;
         if let Some(v) = pct {
             if fill {
-                let box_area = if edge.is_some() {
-                    tile.rim.inset(if tile.rim.2 < 22 { 3 } else { 4 })
-                } else {
-                    tile.rim
-                };
+                let box_area = tile.rim;
                 let at = box_area.1 as f32 + box_area.3 as f32 * (1. - f32::from(v) / 100.);
                 self.s
                     .tank(box_area, box_area.2 / 3, track, Some((at, color)));
@@ -513,11 +515,6 @@ impl Paint<'_> {
                     ((color >> 16) & 255) * 299 + ((color >> 8) & 255) * 587 + (color & 255) * 114;
                 let inverse = if luma > 142_000 { 0x101013 } else { 0xffffff };
                 lower = Some((at, inverse));
-            } else if tile.rail.is_none() && tile.value.is_none() && edge.is_none() {
-                // Both label and border hidden: the icon itself becomes a level gauge.
-                pen = blend(t.bg, t.ink, 0.32);
-                let at = tile.icon.1 as f32 + tile.icon.3 as f32 * (1. - f32::from(v) / 100.);
-                lower = Some((at, color));
             }
             if let Some(profile) = edge {
                 self.s.perimeter(tile.rim, stroke, profile, v, track, color);
@@ -554,11 +551,7 @@ impl Paint<'_> {
             // An unknown reading is never drawn as an empty battery.
             self.s.fill(R(x + w / 2 - 4, y + 32, 8, 2), 1, t.dim);
         }
-        let mut glyph = tile.icon;
-        if fill && edge.is_some() && glyph.2 > 12 {
-            glyph = glyph.inset(1);
-        }
-        self.s.styled_mark(glyph, sym, pen, factor, lower);
+        self.s.styled_mark(tile.icon, sym, icon, factor, lower);
         if let Some((area, size)) = tile.value {
             let ink = if live
                 && (charging || color == t.warning || (edge.is_none() && tile.rail.is_none()))
@@ -568,12 +561,12 @@ impl Paint<'_> {
                 icon
             };
             let caption = level(d).0;
-            let size = if caption.len() > 4 && self.s.text_width(&caption, size, weight) > area.2 {
-                size - 1
+            let size = caption_size(self.s, &caption, area.2, size, weight);
+            if look.label() == Label::Right {
+                self.s.left(area, &caption, size, weight, ink);
             } else {
-                size
-            };
-            self.s.center(area, &caption, size, weight, ink);
+                self.s.center(area, &caption, size, weight, ink);
+            }
         }
         if charging && tile.value.is_none() {
             let mx = x + w - 6;
@@ -594,51 +587,164 @@ impl Paint<'_> {
 #[cfg(test)]
 mod customization_tests {
     use super::*;
+    use crate::{charge::Change, model::Accent};
+    const SIZES: [Density; 3] = [Density::Full, Density::Compact, Density::Mini];
+    const SPACES: [Space; 3] = [Space::Tight, Space::Normal, Space::Airy];
+
     #[test]
     fn charge_labels_fit_every_style_and_do_not_overlap_the_rail() {
-        let mut combinations = 0;
-        for (style, _) in STYLES {
-            for size in [Density::Full, Density::Compact, Density::Mini] {
-                for border in [Border::Off, Border::Circle, Border::Arc, Border::Frame] {
-                    for label in [Label::Off, Label::Right, Label::Below] {
-                        for space in [Space::Tight, Space::Normal, Space::Airy] {
-                            for weight in [Weight::Fine, Weight::Regular, Weight::Bold] {
-                                let look = Look {
-                                    style,
-                                    size,
-                                    border,
-                                    label,
-                                    space,
-                                    weight,
-                                    ..Look::default()
-                                };
-                                let w = unit(look);
-                                let tile = Tile::new(R(10, 20, w, 40), look);
-                                let inside = |R(x, y, width, height)| {
-                                    x >= 10 && y >= 20 && x + width <= w + 10 && y + height <= 60
-                                };
-                                assert!(inside(tile.icon) && inside(tile.rim), "{look:?}");
-                                assert_eq!(tile.value.is_some(), label != Label::Off);
-                                if let Some(rail) = tile.rail {
-                                    assert!(inside(rail), "{look:?} {rail:?}");
-                                }
-                                if let Some((r, _)) = tile.value {
-                                    assert!(inside(r));
-                                    assert!(r.2 >= 38, "{look:?} {r:?}");
-                                    if let Some(rail) = tile.rail {
-                                        let clear = rail.0 + rail.2 <= r.0
-                                            || rail.1 + rail.3 <= r.1
-                                            || r.1 + r.3 <= rail.1;
-                                        assert!(clear, "{look:?} {rail:?} {r:?}");
-                                    }
-                                }
-                                combinations += 1;
+        for style in STYLES {
+            for size in SIZES {
+                for space in SPACES {
+                    for weight in [Weight::Fine, Weight::Regular, Weight::Bold] {
+                        let look = Look {
+                            style,
+                            size,
+                            space,
+                            weight,
+                            ..Look::default()
+                        };
+                        let w = unit(look);
+                        let tile = Tile::new(R(10, 20, w, 40), look);
+                        let inside = |R(x, y, width, height)| {
+                            width > 0
+                                && height > 0
+                                && x >= 10
+                                && y >= 20
+                                && x + width <= w + 10
+                                && y + height <= 60
+                        };
+                        assert!(inside(tile.icon) && inside(tile.rim), "{look:?}");
+                        assert_eq!(tile.value.is_some(), look.label() != Label::Off);
+                        if let Some(rail) = tile.rail {
+                            assert!(inside(rail), "{look:?} {rail:?}");
+                        }
+                        if let Some((r, _)) = tile.value {
+                            assert!(inside(r));
+                            if let Some(rail) = tile.rail {
+                                assert!(r.1 + r.3 <= rail.1, "{look:?} {rail:?} {r:?}");
+                            }
+                            if look.label() == Label::Right {
+                                let gap = r.0 - tile.rim.0 - tile.rim.2;
+                                assert_eq!(gap, if style == BatteryStyle::Ring { 3 } else { 1 });
+                            } else {
+                                assert!(tile.icon.1 + tile.icon.3 <= r.1);
                             }
                         }
                     }
                 }
             }
         }
-        assert_eq!(combinations, 3888);
+    }
+
+    #[test]
+    fn even_estimated_full_charge_fits_in_tight_slots() {
+        for dpi in [96, 120, 144, 168, 192] {
+            let surface = Surface::new(80, 40, dpi).unwrap();
+            for size in SIZES {
+                for style in [
+                    BatteryStyle::Number,
+                    BatteryStyle::Bar,
+                    BatteryStyle::Ring,
+                    BatteryStyle::Stack,
+                ] {
+                    let look = Look {
+                        style,
+                        size,
+                        space: Space::Tight,
+                        ..Look::default()
+                    };
+                    let tile = Tile::new(R(0, 0, unit(look), 40), look);
+                    let (r, pt) = tile.value.unwrap();
+                    for text in ["0%", "88%", "100%", "~100%", "≈100%"] {
+                        for weight in [500, 600, 730] {
+                            let font = caption_size(&surface, text, r.2, pt, weight);
+                            assert!(
+                                font >= 10 && surface.text_width(text, font, weight) < r.2,
+                                "{look:?} {text} {font} {weight} at {dpi} dpi in {r:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn number_ink_stays_next_to_the_device_across_scales_and_spacing() {
+        let mut ui = Ui::demo(0);
+        ui.cfg.bluetooth = false;
+        ui.cfg.enabled_devices = [true, false, false];
+        ui.cfg.style = BatteryStyle::Number;
+        ui.reduced = true;
+        let page = Some(Page::Strip(Widget::Battery));
+        for dpi in [96, 120, 144, 192] {
+            for size in SIZES {
+                ui.cfg.adjust(Scope::Common, Change::Size(size));
+                for space in SPACES {
+                    ui.cfg.adjust(Scope::Common, Change::Space(space));
+                    let look = ui.cfg.look(Scope::Common);
+                    let (w, h) = ui.size(page);
+                    let mut surface = Surface::new(w, h, dpi).unwrap();
+                    let split = Tile::new(R(0, 0, w, h), look)
+                        .value
+                        .unwrap()
+                        .0
+                        .scaled(dpi)
+                        .left as usize;
+                    for (percent, mv) in [(7, None), (83, None), (100, None), (100, Some(4000))] {
+                        let sample = &mut ui.devices.0[0].sample;
+                        sample.connection = Connection::Wireless;
+                        sample.battery = Some(Battery {
+                            percent,
+                            charging: false,
+                        });
+                        sample.mv = mv;
+                        ui.draw(&mut surface, page, 0, None);
+                        let (stride, _) = surface.size();
+                        let painted = |&x: &usize| {
+                            surface
+                                .pixels()
+                                .chunks_exact(stride)
+                                .any(|row| row[x] >> 24 > 48)
+                        };
+                        let edge = (0..split).rev().find(painted).expect("visible device");
+                        let first = (split..stride).find(painted).expect("visible percentage");
+                        assert!(
+                            first - edge - 1 <= crate::canvas::px(6, dpi) as usize,
+                            "{look:?}, {dpi} dpi, {percent}% {mv:?}, gap {}",
+                            first - edge - 1
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_live_preset_uses_the_selected_accent() {
+        let mut ui = Ui::demo(0);
+        ui.reduced = true;
+        ui.cfg.enabled_devices = [true, false, false];
+        ui.cfg.bluetooth = false;
+        ui.devices.0[0].sample.battery = Some(Battery {
+            percent: 68,
+            charging: false,
+        });
+        let page = Some(Page::Strip(Widget::Battery));
+        for light in [false, true] {
+            ui.light_bar = light;
+            for style in STYLES {
+                ui.cfg.style = style;
+                let (w, h) = ui.size(page);
+                let mut surface = Surface::new(w, h, 96).unwrap();
+                ui.cfg.accent = Accent::Blue;
+                ui.draw(&mut surface, page, 0, None);
+                let blue = surface.pixels().to_vec();
+                ui.cfg.accent = Accent::Rose;
+                ui.draw(&mut surface, page, 0, None);
+                assert_ne!(blue.as_slice(), surface.pixels(), "{style:?} {light}");
+            }
+        }
     }
 }

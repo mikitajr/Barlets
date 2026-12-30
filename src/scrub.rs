@@ -7,6 +7,48 @@ use barlets::{
 };
 pub(super) const T_PLAYHEAD: usize = 10;
 
+pub(super) fn same_target(
+    ui: &Ui,
+    track: &barlets::media::Track,
+    next: Option<barlets::media::Timeline>,
+) -> bool {
+    let old = &ui.track;
+    track.seekable
+        && old.revision == track.revision
+        && old.source.is_some()
+        && old.source == track.source
+        && old.title == track.title
+        && old.artist == track.artist
+        && matches!((ui.timeline,next),(Some(a),Some(b)) if a.total_ms==b.total_ms && a.seek.is_some() && a.seek==b.seek)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn new_art_and_progress_keep_capture_but_a_different_seek_range_does_not() {
+        let ui = Ui::demo(1000);
+        let mut next = ui.track.clone();
+        next.cover = None;
+        next.playing = false;
+        let mut line = ui.timeline.unwrap();
+        line.at_ms += 500;
+        assert!(same_target(&ui, &next, Some(line)));
+        assert!(!same_target(&ui, &next, None));
+        for change in 0..4 {
+            let mut t = next.clone();
+            let mut v = line;
+            match change {
+                0 => t.revision += 1,
+                1 => v.total_ms += 1000,
+                2 => v.seek = None,
+                _ => t.seekable = false,
+            }
+            assert!(!same_target(&ui, &t, Some(v)));
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Scrub {
     revision: u64,

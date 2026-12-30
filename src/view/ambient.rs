@@ -2,7 +2,7 @@ use super::*;
 
 impl Ui {
     pub(super) fn decorate(&self, s: &mut Surface, part: Widget, t: Theme, now: i64) {
-        if self.cfg.eco || self.reduced || self.moving.is_some() {
+        if self.reduced || self.moving.is_some() {
             return;
         }
         let bright = if self.light_bar { 0x142440 } else { 0xffffff };

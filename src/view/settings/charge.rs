@@ -2,25 +2,35 @@
 //! the sample. The strip changes on explicit selection and never reads samples.
 use super::*;
 use crate::{
-    charge::{Border, Change, Icon, Label, Look, Scope, Space, Weight},
+    charge::{Change, Icon, Look, Scope, Space, Weight},
     devices::DeviceState,
 };
 
-const SCOPES: [(Scope, &str, Option<Mark>); 5] = [
-    (Scope::Common, "Общий", None),
-    (Scope::Device(Peripheral::Mouse), "Мышь", Some(Mark::Mouse)),
-    (
-        Scope::Device(Peripheral::Keyboard),
-        "Клавиатура",
-        Some(Mark::Keyboard),
-    ),
-    (
-        Scope::Device(Peripheral::Headset),
-        "Наушники",
-        Some(Mark::Headphones),
-    ),
-    (Scope::Bluetooth, "Bluetooth", Some(Mark::Bluetooth)),
-];
+fn scopes() -> [(Scope, &'static str, Option<Mark>); 5] {
+    [
+        (Scope::Common, crate::tr!(charge_common), None),
+        (
+            Scope::Device(Peripheral::Mouse),
+            crate::tr!(charge_mouse),
+            Some(Mark::Mouse),
+        ),
+        (
+            Scope::Device(Peripheral::Keyboard),
+            crate::tr!(charge_keyboard),
+            Some(Mark::Keyboard),
+        ),
+        (
+            Scope::Device(Peripheral::Headset),
+            crate::tr!(charge_headset),
+            Some(Mark::Headphones),
+        ),
+        (
+            Scope::Bluetooth,
+            crate::tr!(charge_bluetooth),
+            Some(Mark::Bluetooth),
+        ),
+    ]
+}
 fn example(percent: u8) -> DeviceState {
     let mut sample = Sample::status(Connection::Wireless);
     sample.battery = Some(Battery {
@@ -43,15 +53,13 @@ impl Ui {
         let look = self.cfg.look(scope);
         let mut preview = look;
         if let Some(Action::Tune(change)) = p.hover
-            && change != Change::Reset
-            && !matches!(change, Change::Shine(_))
-            && change != Change::Style(look.style)
+            && !matches!(change, Change::Reset | Change::Shine(_))
         {
             preview.apply(change);
         }
-        let row = b.row(72);
+        let row = b.row(62);
         p.s.fill(row, 18, t.surface);
-        for (i, (target, caption, mark)) in SCOPES.into_iter().enumerate() {
+        for (i, (target, caption, mark)) in scopes().into_iter().enumerate() {
             let l = 3 + (b.w - 6) * i as i32 / 5;
             let right = 3 + (b.w - 6) * (i as i32 + 1) / 5;
             let r = R(b.x + l, row.1 + 3, right - l, 30);
@@ -91,78 +99,55 @@ impl Ui {
                 }
                 p.choices(area, &list[..entries.len()], Some(Action::Tune(selected)));
             };
-        row(
-            294,
-            "Проценты",
-            &[
-                ("Нет", Change::Label(Label::Off)),
-                ("Справа", Change::Label(Label::Right)),
-                ("Снизу", Change::Label(Label::Below)),
-            ],
-            Change::Label(look.label()),
-            p,
-        );
-        row(
-            328,
-            "Обводка",
-            &[
-                ("Нет", Change::Border(Border::Off)),
-                ("Круг", Change::Border(Border::Circle)),
-                ("Рамка", Change::Border(Border::Frame)),
-                ("Дуга", Change::Border(Border::Arc)),
-            ],
-            Change::Border(look.border()),
-            p,
-        );
         p.device = example_device(scope, 0);
         row(
-            362,
-            "Иконка",
+            345,
+            crate::tr!(charge_icon),
             &[Icon::Classic, Icon::Second, Icon::Third, Icon::Fourth]
                 .map(|v| ("", Change::Icon(v))),
             Change::Icon(look.icon),
             p,
         );
         row(
-            396,
-            "Размер",
+            381,
+            crate::tr!(charge_size),
             &[
-                ("Полный", Change::Size(Density::Full)),
-                ("Плотный", Change::Size(Density::Compact)),
-                ("Мини", Change::Size(Density::Mini)),
+                (crate::tr!(charge_full), Change::Size(Density::Full)),
+                (crate::tr!(charge_compact), Change::Size(Density::Compact)),
+                (crate::tr!(charge_mini), Change::Size(Density::Mini)),
             ],
             Change::Size(look.size),
             p,
         );
         row(
-            430,
-            "Толщина",
+            417,
+            crate::tr!(charge_weight),
             &[
-                ("Тонкая", Change::Weight(Weight::Fine)),
-                ("Средняя", Change::Weight(Weight::Regular)),
-                ("Жирная", Change::Weight(Weight::Bold)),
+                (crate::tr!(charge_fine), Change::Weight(Weight::Fine)),
+                (crate::tr!(charge_regular), Change::Weight(Weight::Regular)),
+                (crate::tr!(charge_bold), Change::Weight(Weight::Bold)),
             ],
             Change::Weight(look.weight),
             p,
         );
         row(
-            464,
-            "Интервал",
+            453,
+            crate::tr!(charge_spacing),
             &[
-                ("Узкий", Change::Space(Space::Tight)),
-                ("Норма", Change::Space(Space::Normal)),
-                ("Шире", Change::Space(Space::Airy)),
+                (crate::tr!(charge_tight), Change::Space(Space::Tight)),
+                (crate::tr!(charge_normal), Change::Space(Space::Normal)),
+                (crate::tr!(charge_airy), Change::Space(Space::Airy)),
             ],
             Change::Space(look.space),
             p,
         );
         p.check(
             b,
-            497,
-            if self.cfg.eco || self.reduced {
-                "Блик (на паузе)"
+            490,
+            if self.reduced {
+                crate::tr!(charge_paused)
             } else {
-                "Блик на индикаторе"
+                crate::tr!(charge_shine)
             },
             Action::Tune(Change::Shine(!look.shine)),
             look.shine,
@@ -171,7 +156,7 @@ impl Ui {
 
     fn charge_preview(&self, p: &mut Paint, b: Body, scope: Scope, look: Look) {
         let t = p.t;
-        let r = R(b.x, b.y + 112, b.w, 45);
+        let r = R(b.x, b.y + 104, b.w, 45);
         let light = self.cfg.light;
         p.s.fill(r, 15, t.surface);
         let w = equipment::unit(look);
@@ -179,14 +164,14 @@ impl Ui {
         let start = b.x + b.w - count * w - 10;
         let label = R(b.x + 14, r.1 + 1, start - b.x - 18, 23);
         p.s.left(label, equipment::style_title(look.style), 15, 650, t.ink);
-        let caption = SCOPES
+        let caption = scopes()
             .iter()
             .find(|item| item.0 == scope)
             .map_or("", |item| item.1);
         let note = if scope == Scope::Common || label.2 < 130 {
-            "Пример".to_string()
+            crate::tr!(charge_example).to_string()
         } else {
-            format!("{caption} (пример)")
+            crate::tr!(charge_device_example, device = caption)
         };
         p.s.left(R(label.0, r.1 + 21, label.2, 20), &note, 12, 500, t.dim);
         p.t = theme(light);
@@ -209,43 +194,115 @@ impl Ui {
 
     fn charge_gallery(&self, p: &mut Paint, b: Body, scope: Scope, look: Look) {
         let t = p.t;
-        for (i, (style, _)) in equipment::STYLES.into_iter().enumerate() {
+        for (i, style) in equipment::STYLES.into_iter().enumerate() {
+            let title = equipment::style_title(style);
             let col = i as i32 % 4;
             let row = i as i32 / 4;
             let left = col * (b.w + 6) / 4;
             let right = (col + 1) * (b.w + 6) / 4 - 6;
-            let rect = R(b.x + left, b.y + 161 + row * 43, right - left, 40);
+            let rect = R(b.x + left, b.y + 155 + row * 62, right - left, 58);
             let action = Action::Tune(Change::Style(style));
             p.target(rect, action);
             let selected = look.style == style;
+            let hover = p.hover == Some(action);
             let fill = if selected {
                 t.accent
-            } else if p.hover == Some(action) {
+            } else if hover {
                 t.raised
             } else {
                 t.surface
             };
-            p.s.fill(rect, 20, fill);
-            let ink = if selected { t.contrast } else { t.ink };
-            p.t.bg = fill;
-            p.t.ink = ink;
-            p.t.accent = ink;
-            let sample = Look {
-                style,
-                size: Density::Compact,
-                space: if rect.2 < 75 {
-                    Space::Tight
-                } else {
-                    Space::Normal
-                },
-                border: Border::Preset,
-                label: Label::Preset,
-                ..look
+            p.s.fill(rect, 13, fill);
+            let ink = if selected {
+                t.contrast
+            } else if hover {
+                t.ink
+            } else {
+                t.muted
             };
+            p.s.center(
+                R(rect.0 + 2, rect.1 + 38, rect.2 - 4, 17),
+                title,
+                12,
+                if selected { 700 } else { 500 },
+                ink,
+            );
+            // Keep the same density, weight and glyph as the live strip. The
+            // selected card inverts its surface, so it needs the opposite palette.
+            let light = self.cfg.light != selected;
+            p.t = theme(light);
+            p.t.bg = fill;
+            let accent = self.cfg.accent.rgb(light);
+            p.t.accent = accent;
+            let mut sample = Look { style, ..look };
+            if equipment::unit(sample) > rect.2 - 4 {
+                sample.space = Space::Tight;
+            }
             let w = equipment::unit(sample);
-            let r = R(rect.0 + (rect.2 - w) / 2, rect.1, w, 40);
-            p.device_tile(r, example_device(scope, 0), example(68), sample, ink);
+            let mut r = R(rect.0 + (rect.2 - w) / 2, rect.1, w, 40);
+            let state = example(68);
+            // Center the visible example. Only the live strip needs the
+            // trailing space reserved for a longer reading on the next poll.
+            if matches!(style, BatteryStyle::Number | BatteryStyle::Ring)
+                && let Some((slot, size)) = equipment::Tile::new(r, sample).value
+            {
+                let width = p.s.text_width(&equipment::level(state).0, size, 600);
+                r.0 += (slot.2 - width).max(0) / 2;
+            }
+            p.device_tile(r, example_device(scope, 0), state, sample, accent);
         }
         p.t = t;
+    }
+}
+
+#[test]
+fn selected_accent_reaches_the_preview_and_all_gallery_cards() {
+    let mut ui = Ui::demo(0);
+    let scope = Scope::Device(Peripheral::Keyboard);
+    ui.cfg.adjust(scope, Change::Style(BatteryStyle::Ring));
+    ui.cfg.adjust(scope, Change::Weight(Weight::Bold));
+    ui.cfg.adjust(scope, Change::Space(Space::Airy));
+    for (width, light) in [(310, true), (460, false)] {
+        let mut render = |accent| {
+            ui.cfg.light = light;
+            ui.cfg.accent = accent;
+            let mut surface = Surface::new(width, 536, 96).unwrap();
+            let mut paint = Paint {
+                s: &mut surface,
+                t: window_theme(light),
+                hits: Hits::default(),
+                slide: None,
+                hover: None,
+                device: None,
+                now: 0,
+            };
+            ui.charge_options(
+                &mut paint,
+                Body {
+                    x: 0,
+                    y: 0,
+                    w: width,
+                },
+                scope,
+            );
+            paint.s.finish();
+            let hits = paint.hits;
+            (surface, hits)
+        };
+        let (blue, hits) = render(Accent::Blue);
+        let (rose, _) = render(Accent::Rose);
+        let changed = |R(x, y, w, h)| {
+            (y..y + h).any(|row| {
+                let start = (row * width + x) as usize;
+                let range = start..start + w as usize;
+                blue.pixels()[range.clone()] != rose.pixels()[range]
+            })
+        };
+        assert!(changed(R(0, 104, width, 45)));
+        for style in equipment::STYLES {
+            let action = Action::Tune(Change::Style(style));
+            let card = hits.0.iter().find(|item| item.1 == action).unwrap().0;
+            assert!(changed(card), "{style:?}, width {width}");
+        }
     }
 }

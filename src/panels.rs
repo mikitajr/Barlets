@@ -1,10 +1,69 @@
-//! Two sets of slots share the same data workers, popup and animation clock.
+//! All taskbars share the same data workers, popup and animation clock.
 use super::*;
-use barlets::{layout::ALL, screens::Route};
 
 impl Host {
-    pub(super) fn widget_at(&self, screen: Screen, item: Widget) -> &Window {
-        &self.slots[screen as usize][item as usize]
+    fn refresh_displays(&mut self) {
+        let desktop = native::Desktop::inspect();
+        let count = desktop.displays.len();
+        if self.ui.displays != desktop.displays || self.slots.len() != count {
+            // A press on an old monitor number must never change a different one.
+            self.labels.clear();
+            if self.ui.detail == Detail::Screens {
+                self.down = None;
+                self.fly.focus = None;
+                self.end_slide();
+            }
+            self.origin = self
+                .ui
+                .displays
+                .get(self.origin)
+                .and_then(|d| {
+                    desktop
+                        .displays
+                        .iter()
+                        .position(|v| d.id != 0 && v.id == d.id)
+                })
+                .unwrap_or_default();
+            self.ui.displays.clone_from(&desktop.displays);
+            self.ui.screen_page = self.ui.screen_page.min(self.ui.screen_pages() - 1);
+            if self.ui.cfg.bind_displays(&self.ui.displays) {
+                self.save();
+            }
+            for row in self.slots.iter_mut().skip(count) {
+                for slot in row {
+                    slot.destroy();
+                }
+            }
+            self.slots.truncate(count);
+            while self.slots.len() < count {
+                let suffix = match self.slots.len() {
+                    0 => String::new(),
+                    1 => ".Second".into(),
+                    i => format!(".Display{}", i + 1),
+                };
+                self.slots.push(
+                    [
+                        "Player",
+                        "Metrics",
+                        "Battery",
+                        "Speed",
+                        "Mixer",
+                        "Microphone",
+                        "Downloads",
+                    ]
+                    .map(|role| {
+                        Window::slot(
+                            format!("{}{suffix}.{role}", self.mode.class),
+                            Some(procedure),
+                        )
+                    }),
+                );
+            }
+        }
+        self.desktop = desktop;
+    }
+    pub(super) fn widget_at(&self, screen: usize, item: Widget) -> &Window {
+        &self.slots[screen][item as usize]
     }
     pub(super) fn any_visible(&self, item: Widget) -> bool {
         self.slots.iter().any(|row| row[item as usize].visible())
@@ -15,44 +74,57 @@ impl Host {
         }
     }
     pub(super) fn layout(&mut self) {
+        self.place_strips(true)
+    }
+    pub(super) fn arrange(&mut self) {
+        self.place_strips(false)
+    }
+    fn place_strips(&mut self, inspect: bool) {
         if self.drag.is_some() {
             unsafe {
                 SetTimer(self.control.raw, T_POSITION, 150, None);
             }
             return;
         }
-        self.desktop = native::Desktop::inspect();
-        self.ui.displays = self.desktop.displays;
-        let tray_only = self.ui.cfg.tray_only && self.tray.is_some();
-        if !tray_only {
+        // Shell hooks invalidate the work areas. Internal visual changes may
+        // use the current rails without synchronously querying Explorer.
+        if inspect {
+            self.refresh_displays();
             self.ui.light_bar = native::light_taskbar();
         }
-        let has_secondary = self.desktop.bars[1].is_some();
-        // Allocate secondary first. If an assigned slot cannot fit or Windows
-        // rejects a child, temporarily try that one slot on the primary too.
-        for screen in [Screen::Secondary, Screen::Primary] {
-            let idx = screen as usize;
-            let Some(bar) = self.desktop.bars[idx].as_ref().filter(|_| !tray_only) else {
+        let dips = if self.desktop.bars.iter().any(Option::is_some) {
+            self.ui.strip_widths()
+        } else {
+            Default::default()
+        };
+        // Allocate other taskbars first. Fall back only if no selected
+        // destination could actually create and fit a copy of the widget.
+        let mut placed = [false; barlets::layout::N];
+        for idx in (0..self.desktop.bars.len()).rev() {
+            let Some(bar) = self.desktop.bars[idx].as_ref() else {
                 for slot in &mut self.slots[idx] {
                     slot.hide();
                 }
                 continue;
             };
             let cfg = &self.ui.cfg;
-            let all = self.ui.widths(bar.dpi);
-            let mut widths = cfg.screens.filter(screen, has_secondary, all);
-            if screen == Screen::Primary && has_secondary {
-                for w in ALL {
-                    if cfg.screens.route(w) == Route::Secondary
-                        && !self.widget_at(Screen::Secondary, w).visible()
-                    {
-                        widths[w as usize] = all[w as usize]
+            let all = dips.map(|width| barlets::canvas::px(width, bar.dpi));
+            let mut widths = cfg.screens.filter_on(idx, &self.ui.displays, all);
+            if idx == 0 {
+                for (i, &on_other) in placed.iter().enumerate() {
+                    if !on_other {
+                        widths[i] = all[i]
                     }
                 }
             }
-            let slots = bar.rail(cfg.gap).arrange(widths, cfg.positions_for(screen));
-            for (i, item) in ALL.into_iter().enumerate() {
-                self.slots[idx][i].dock(bar, slots[i], self.ui.size(Some(Page::Strip(item))));
+            let slots = bar
+                .rail(barlets::layout::GAP)
+                .arrange(widths, cfg.positions_on(idx, &self.ui.displays));
+            for (i, width) in dips.into_iter().enumerate() {
+                self.slots[idx][i].dock(bar, slots[i], (width, 40));
+                if idx != 0 && widths[i] > 0 {
+                    placed[i] |= self.slots[idx][i].visible();
+                }
             }
         }
         if self.page.is_some() {
@@ -61,7 +133,9 @@ impl Host {
         if self.ui.notice.is_some() {
             self.place_notice()
         }
-        self.exposure_changed();
+        if inspect {
+            self.exposure_changed();
+        }
         self.schedule();
     }
     pub(super) fn place_card(&mut self, activate: bool) {
@@ -69,6 +143,7 @@ impl Host {
             Some(Page::Media | Page::Spotify) => Some(Widget::Player),
             Some(Page::Battery) => Some(Widget::Battery),
             Some(Page::Speed) => Some(Widget::Speed),
+            Some(Page::Downloads) => Some(Widget::Downloads),
             Some(Page::Mixer) => Some(Widget::Mixer),
             Some(Page::Limits) => Some(Widget::Limits),
             _ => self.anchor,
@@ -84,8 +159,9 @@ impl Host {
         let target = if pinned {
             self.fly.rect()
         } else {
-            let display = [self.origin, self.origin.other()]
-                .into_iter()
+            let display = std::iter::once(self.origin)
+                .filter(|&s| s < self.slots.len())
+                .chain((0..self.slots.len()).filter(|&s| s != self.origin))
                 .find(|&s| anchor.is_some_and(|item| self.widget_at(s, item).visible()));
             if let Some(s) = display {
                 self.origin = s;
@@ -94,8 +170,8 @@ impl Host {
                 (Some(s), Some(w)) => self.widget_at(s, w).rect(),
                 _ => native::tray_rect(self.control.raw),
             };
-            let bar = display.unwrap_or(Screen::Primary);
-            if let Some(bar) = &self.desktop.bars[bar as usize] {
+            let bar = display.unwrap_or(0);
+            if let Some(Some(bar)) = self.desktop.bars.get(bar) {
                 r.top = bar.bounds.top;
                 r.bottom = bar.bounds.bottom;
             }

@@ -9,7 +9,8 @@ use windows::Win32::Media::Audio::{
     AUDIO_VOLUME_NOTIFICATION_DATA, AudioSessionDisconnectReason, AudioSessionState,
     AudioSessionStateExpired, DEVICE_STATE, EDataFlow, ERole, IAudioSessionControl,
     IAudioSessionEvents, IAudioSessionEvents_Impl, IAudioSessionNotification,
-    IAudioSessionNotification_Impl, IMMNotificationClient, IMMNotificationClient_Impl,
+    IAudioSessionNotification_Impl, IMMNotificationClient, IMMNotificationClient_Impl, eMultimedia,
+    eRender,
 };
 
 type Wake = Arc<dyn Fn(bool) + Send + Sync>;
@@ -27,10 +28,11 @@ pub(super) struct Sinks {
 }
 
 impl Sinks {
-    pub(super) fn new(wake: Arc<dyn Fn(bool) + Send + Sync>) -> Self {
+    pub(super) fn new(capture_only: bool, wake: Wake) -> Self {
         Self {
             device: DeviceSink {
                 wake: Arc::clone(&wake),
+                capture_only,
             }
             .into(),
             volume: VolumeSink {
@@ -49,6 +51,7 @@ impl Sinks {
 #[windows::core::implement(IMMNotificationClient)]
 struct DeviceSink {
     wake: Wake,
+    capture_only: bool,
 }
 
 impl IMMNotificationClient_Impl for DeviceSink_Impl {
@@ -73,11 +76,15 @@ impl IMMNotificationClient_Impl for DeviceSink_Impl {
 
     fn OnDefaultDeviceChanged(
         &self,
-        _flow: EDataFlow,
-        _role: ERole,
+        flow: EDataFlow,
+        role: ERole,
         _pwstrdefaultdeviceid: &windows_core::PCWSTR,
     ) -> windows_core::Result<()> {
-        (self.wake)(true);
+        // Audio::default_device binds only the multimedia role. A pinned
+        // mic has no render binding until the full mixer is opened.
+        if role == eMultimedia && !(self.capture_only && flow == eRender) {
+            (self.wake)(true);
+        }
         Ok(())
     }
 
@@ -184,5 +191,41 @@ impl IAudioSessionNotification_Impl for CreatedSink_Impl {
     ) -> windows_core::Result<()> {
         (self.wake)(true);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use windows::Win32::Media::Audio::{eCapture, eCommunications, eConsole, eMultimedia, eRender};
+    use windows_core::PCWSTR;
+
+    fn default_change(capture_only: bool, flow: EDataFlow, role: ERole) -> Option<bool> {
+        let (tx, rx) = mpsc::channel();
+        let sinks = Sinks::new(capture_only, Arc::new(move |b| tx.send(b).unwrap()));
+        // Local callback implementation, never registered with an audio device.
+        // A null ID represents removal of the last endpoint for this role.
+        unsafe {
+            sinks
+                .device
+                .OnDefaultDeviceChanged(flow, role, PCWSTR::null())
+                .unwrap();
+        }
+        rx.try_recv().ok()
+    }
+
+    #[test]
+    fn only_observed_default_roles_invalidate_bindings() {
+        assert_eq!(default_change(false, eCapture, eConsole), None);
+        assert_eq!(default_change(false, eRender, eCommunications), None);
+        assert_eq!(default_change(false, eRender, eMultimedia), Some(true));
+        assert_eq!(default_change(false, eCapture, eMultimedia), Some(true));
+    }
+
+    #[test]
+    fn pinned_mic_ignores_playback_default_but_observes_capture_removal() {
+        assert_eq!(default_change(true, eRender, eMultimedia), None);
+        assert_eq!(default_change(true, eCapture, eMultimedia), Some(true));
     }
 }

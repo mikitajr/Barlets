@@ -3,10 +3,47 @@ use crate::mixer::{Channel, Id, Outputs};
 mod outputs;
 pub use outputs::OutputMenu;
 
+/// A pending capture write outlives the panel that requested it. Only a
+/// snapshot taken after confirmation can re-enable a still-visible button.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum MicPending {
+    #[default]
+    Idle,
+    Button,
+    Shortcut,
+    Refreshing,
+}
+impl MicPending {
+    pub fn begin(&mut self, origin: Self) -> bool {
+        if *self != Self::Idle || !matches!(origin, Self::Button | Self::Shortcut) {
+            return false;
+        }
+        *self = origin;
+        true
+    }
+    pub fn completed(&mut self, wait_for_snapshot: bool) -> Option<Self> {
+        if !matches!(self, Self::Button | Self::Shortcut) {
+            return None;
+        }
+        Some(std::mem::replace(
+            self,
+            if wait_for_snapshot {
+                Self::Refreshing
+            } else {
+                Self::Idle
+            },
+        ))
+    }
+    pub fn snapshot_ready(&mut self) {
+        if *self == Self::Refreshing {
+            *self = Self::Idle;
+        }
+    }
+}
+
 fn placeholder(name: &str) -> Mark {
     let app = name.split(" (").next().unwrap_or(name);
     match app {
-        "Системные звуки" => Mark::Bell,
         "Spotify" | "Music" | "Vlc" | "AIMP" => Mark::Music,
         "Discord" | "Teams" | "Telegram" | "Slack" | "Zoom" => Mark::Chat,
         "Steam" | "Steamwebhelper" | "Xbox" => Mark::Game,
@@ -19,9 +56,26 @@ const TOP: i32 = 200;
 const ROW: i32 = 54;
 const FOOTER: i32 = 42;
 impl Ui {
+    pub fn receive_audio(&mut self, snapshot: crate::mixer::Snapshot, ok: bool) {
+        if self.loading_audio
+            && !ok
+            && let Some(menu) = &mut self.outputs
+        {
+            // Opening the picker can race a failed initial COM binding. No
+            // device list will follow once that worker has exited.
+            menu.loading = false;
+        }
+        self.loading_audio = false;
+        self.mic_pending.snapshot_ready();
+        self.audio = snapshot;
+        self.audio_page = self.audio_page.min(self.audio_pages() - 1);
+    }
+    pub fn mic_busy(&self) -> bool {
+        self.mic_pending != MicPending::Idle
+    }
     pub(super) fn microphone_strip(&self, p: &mut Paint) {
         let r = R(0, 0, 34, 40);
-        let (mark, ink) = if self.mic_pending || self.loading_audio {
+        let (mark, ink) = if self.mic_busy() || self.loading_audio {
             (Mark::Clock, p.t.dim)
         } else if let Some(mic) = &self.audio.mic {
             p.bare(r, Action::Mute(mic.id));
@@ -52,6 +106,25 @@ impl Ui {
         } else {
             ((self.max_height - TOP - FOOTER) / ROW).clamp(1, 6) as usize
         }
+    }
+    /// Hit regions can briefly outlive the session list during a refresh.
+    pub fn slider_row(&self, id: Id) -> Option<usize> {
+        if self.outputs.is_some() {
+            return None;
+        }
+        if self.audio.output.as_ref().is_some_and(|c| c.id == id) {
+            return Some(0);
+        }
+        let cap = self.capacity();
+        let page = self.audio_page.min(self.audio_pages() - 1);
+        self.channels()
+            .skip(page * cap)
+            .take(cap)
+            .position(|c| c.id == id)
+            .map(|i| i + 1)
+    }
+    pub fn slider_present(&self, id: Id) -> bool {
+        self.slider_row(id).is_some()
     }
     pub fn audio_pages(&self) -> usize {
         self.channels().count().div_ceil(self.capacity()).max(1)
@@ -107,10 +180,16 @@ impl Ui {
             p.s.mark(speaker.inset(8), code, action_color);
         } else if let Some(icon) = &entry.icon {
             p.s.premultiplied(speaker.inset(6), icon.side, &icon.pixels);
+        } else if entry.label == crate::mixer::Label::SystemSounds {
+            p.s.mark(speaker.inset(8), Mark::Bell, action_color);
+        } else if let Some(player) =
+            crate::music::Player::from_label(entry.name.split(" (").next().unwrap_or(&entry.name))
+        {
+            p.s.player_brand(speaker.inset(6), player, self.cfg.light);
         } else {
             p.s.mark(speaker.inset(8), placeholder(&entry.name), action_color);
         }
-        p.s.left(R(69, y + 3, 210, 23), &entry.name, 14, 600, text);
+        p.s.left(R(69, y + 3, 210, 23), &entry.display_name(), 14, 600, text);
         p.s.right(
             R(281, y + 3, 48, 23),
             &format!("{}%", entry.volume),
@@ -144,11 +223,11 @@ impl Ui {
         }
         let t = p.t;
         let h = self.mixer_height();
-        p.header("Микшер");
+        p.header(crate::tr!(audio_mixer));
         p.link(
             R(182, 9, 94, 32),
             Action::Outputs(true),
-            "Вывод",
+            crate::tr!(audio_output),
             Mark::Right,
         );
         p.rule(18, 50, W - 36);
@@ -159,9 +238,9 @@ impl Ui {
             p.s.center(
                 R(22, 56, 312, 51),
                 if self.loading_audio {
-                    "Ищем устройства…"
+                    crate::tr!(audio_searching)
                 } else {
-                    "Нет устройства вывода"
+                    crate::tr!(audio_no_output)
                 },
                 14,
                 500,
@@ -171,20 +250,45 @@ impl Ui {
         p.rule(69, 112, 256);
         if let Some(mic) = &self.audio.mic {
             let muted = mic.muted;
-            let col = if muted { t.warning } else { t.muted };
+            let busy = self.mic_busy();
+            let col = if busy {
+                t.dim
+            } else if muted {
+                t.warning
+            } else {
+                t.muted
+            };
             let r = R(20, 117, 316, 36);
-            if !self.mic_pending {
+            if !busy {
                 p.bare(r, Action::Mute(mic.id));
             }
             p.s.mark(
                 R(30, 125, 20, 20),
-                if muted { Mark::MicOff } else { Mark::Mic },
+                if busy {
+                    Mark::Clock
+                } else if muted {
+                    Mark::MicOff
+                } else {
+                    Mark::Mic
+                },
                 col,
             );
-            p.s.left(R(69, 117, 190, 36), &mic.name, 13, 500, t.muted);
+            p.s.left(
+                R(69, 117, if busy { 159 } else { 190 }, 36),
+                &mic.display_name(),
+                13,
+                500,
+                t.muted,
+            );
             p.s.right(
-                R(256, 117, 72, 36),
-                if muted { "Выкл" } else { "Вкл" },
+                R(232, 117, 96, 36),
+                if busy {
+                    crate::tr!(audio_checking)
+                } else if muted {
+                    crate::tr!(audio_off)
+                } else {
+                    crate::tr!(audio_on)
+                },
                 13,
                 600,
                 col,
@@ -195,7 +299,7 @@ impl Ui {
                 if self.loading_audio {
                     "…"
                 } else {
-                    "Микрофон недоступен"
+                    crate::tr!(audio_mic_unavailable)
                 },
                 13,
                 500,
@@ -208,9 +312,9 @@ impl Ui {
         p.s.left(
             R(21, 163, 195, 34),
             if self.cfg.active_only {
-                "Активные приложения"
+                crate::tr!(audio_active_apps)
             } else {
-                "Приложения"
+                crate::tr!(audio_apps)
             },
             14,
             600,
@@ -248,11 +352,11 @@ impl Ui {
             p.s.center(
                 R(19, TOP, 318, ROW),
                 if self.loading_audio {
-                    "Ищем приложения…"
+                    crate::tr!(audio_finding_apps)
                 } else if self.cfg.active_only {
-                    "Сейчас нет активных приложений"
+                    crate::tr!(audio_no_active_apps)
                 } else {
-                    "Нет аудиосессий"
+                    crate::tr!(audio_no_sessions)
                 },
                 13,
                 500,
@@ -268,22 +372,22 @@ impl Ui {
             self.channel_row(p, c, TOP + i as i32 * ROW, false);
         }
         let note = match p.hover {
-            Some(Action::Outputs(true)) => "Сменить устройство воспроизведения".to_string(),
+            Some(Action::Outputs(true)) => crate::tr!(audio_change_output).to_string(),
             Some(Action::Mute(id)) if self.audio.mic.as_ref().is_some_and(|m| m.id == id) => {
                 if self.audio.get(id).is_some_and(|m| m.muted) {
-                    "Включить микрофон"
+                    crate::tr!(audio_unmute_mic)
                 } else {
-                    "Выключить микрофон"
+                    crate::tr!(audio_mute_mic)
                 }
                 .to_owned()
             }
             Some(Action::Mute(id)) => if self.audio.get(id).is_some_and(|c| c.muted) {
-                "Вернуть звук"
+                crate::tr!(audio_unmute)
             } else {
-                "Отключить звук"
+                crate::tr!(audio_mute)
             }
             .to_owned(),
-            _ => format!("Громкость меняется колесом на {}%", self.cfg.audio_step),
+            _ => crate::tr!(audio_wheel, step = self.cfg.audio_step),
         };
         p.s.center(
             R(12, h - FOOTER, 332, FOOTER - 2),
@@ -300,5 +404,58 @@ impl Ui {
                 t.warning
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failed_initial_binding_ends_output_loading_and_forced_readback() {
+        let mut ui = Ui::demo(0);
+        ui.loading_audio = true;
+        ui.mic_pending = MicPending::Refreshing;
+        ui.outputs = Some(OutputMenu {
+            loading: true,
+            ..Default::default()
+        });
+        ui.receive_audio(Default::default(), false);
+        assert!(!ui.mic_busy());
+        assert!(!ui.loading_audio);
+        assert!(!ui.outputs.unwrap().loading);
+    }
+    #[test]
+    fn slider_validation_tracks_the_same_page_as_rendering_after_dpi_changes() {
+        let mut ui = Ui::demo(0);
+        ui.cfg.active_only = false;
+        ui.max_height = 300;
+        ui.audio_page = 3;
+        let target = ui.audio.sessions[3].id;
+        assert_eq!(ui.slider_row(target), Some(1));
+        ui.max_height = 960;
+        assert_eq!(ui.slider_row(target), Some(4));
+        ui.cfg.active_only = true;
+        assert_eq!(ui.slider_row(target), None);
+        ui.audio.sessions.remove(3);
+        ui.cfg.active_only = false;
+        assert_eq!(ui.slider_row(target), None);
+    }
+
+    #[test]
+    fn pending_write_survives_scope_changes_and_unrelated_snapshots() {
+        for origin in [MicPending::Button, MicPending::Shortcut] {
+            let mut gate = MicPending::default();
+            assert!(gate.begin(origin));
+            gate.snapshot_ready();
+            assert!(!gate.begin(MicPending::Button));
+            assert!(!gate.begin(MicPending::Shortcut));
+            assert_eq!(gate.completed(true), Some(origin));
+            assert_eq!(gate.completed(true), None);
+            assert!(!gate.begin(MicPending::Shortcut));
+            gate.snapshot_ready();
+            assert!(gate.begin(MicPending::Shortcut));
+            assert_eq!(gate.completed(false), Some(MicPending::Shortcut));
+            assert_eq!(gate, MicPending::Idle);
+        }
     }
 }

@@ -5,6 +5,7 @@ mod notify;
 mod policy;
 mod wasapi;
 pub(crate) use app_icon::Icon;
+use std::borrow::Cow;
 pub use wasapi::Audio;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -14,6 +15,15 @@ pub struct Id(u64);
 pub struct Output {
     pub id: Id,
     pub name: String,
+}
+impl Output {
+    pub(crate) fn display_name(&self, number: usize) -> Cow<'_, str> {
+        if self.name.is_empty() {
+            Cow::Owned(crate::tr!(audio_numbered_output, number = number))
+        } else {
+            Cow::Borrowed(&self.name)
+        }
+    }
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outputs {
@@ -37,9 +47,9 @@ impl Outputs {
         Self {
             current: Some(Id(1)),
             entries: [
-                (1, "Наушники (USB Audio)"),
-                (7, "Динамики (Realtek Audio)"),
-                (8, "Монитор (HDMI)"),
+                (1, "Studio USB Audio"),
+                (7, "Realtek HD Audio"),
+                (8, "Display HDMI"),
             ]
             .map(|(id, name)| Output {
                 id: Id(id),
@@ -62,14 +72,43 @@ impl Outputs {
     }
 }
 
+/// The audio worker never translates a Windows label. Only a missing name
+/// or the system sounds session needs a localized label at paint time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Label {
+    Named,
+    Output,
+    Microphone,
+    App,
+    SystemSounds,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Channel {
     pub id: Id,
     pub name: String,
+    pub(crate) label: Label,
     pub(crate) icon: Option<Icon>,
     pub volume: u8,
     pub muted: bool,
     pub active: bool,
+}
+impl Channel {
+    pub(crate) fn display_name(&self) -> Cow<'_, str> {
+        let fallback = match self.label {
+            Label::Named => return Cow::Borrowed(&self.name),
+            Label::Output => crate::tr!(audio_output_title),
+            Label::Microphone => crate::tr!(audio_microphone),
+            Label::App => crate::tr!(audio_app),
+            Label::SystemSounds => crate::tr!(audio_system_sounds),
+        };
+        // Unnamed sessions retain only their duplicate suffix, e.g. " (2)".
+        if self.name.is_empty() {
+            Cow::Borrowed(fallback)
+        } else {
+            Cow::Owned(format!("{fallback}{}", self.name))
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -96,19 +135,23 @@ impl Snapshot {
         let channel = |id, name: &str, volume, muted, active| Channel {
             id: Id(id),
             name: name.into(),
+            label: Label::Named,
             icon: None,
             volume,
             muted,
             active,
         };
         Self {
-            output: Some(channel(1, "Наушники (USB Audio)", 46, false, true)),
-            mic: Some(channel(2, "Микрофон (USB Audio)", 0, true, true)),
+            output: Some(channel(1, "Studio USB Audio", 46, false, true)),
+            mic: Some(channel(2, "USB Mic", 0, true, true)),
             sessions: vec![
                 channel(3, "Spotify", 74, false, true),
                 channel(4, "Discord", 58, false, true),
                 channel(5, "Chrome", 33, true, true),
-                channel(6, "Системные звуки", 24, false, false),
+                Channel {
+                    label: Label::SystemSounds,
+                    ..channel(6, "", 24, false, false)
+                },
             ],
         }
     }
@@ -153,6 +196,26 @@ fn percentage(v: f32) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn missing_output_uses_a_numbered_label_without_changing_user_metadata() {
+        let mut output = Outputs::example().entries.remove(0);
+        output.name.clear();
+        assert_eq!(output.display_name(9), "Устройство вывода 9");
+        assert!(output.name.is_empty());
+        output.name = "Системные звуки".to_owned();
+        assert_eq!(output.display_name(9), "Системные звуки");
+    }
+    #[test]
+    fn generic_session_labels_keep_duplicate_numbers_and_native_names() {
+        let mut channel = Snapshot::example().sessions.remove(3);
+        assert_eq!(channel.display_name(), "Системные звуки");
+        channel.label = Label::App;
+        channel.name = " (2)".into();
+        assert_eq!(channel.display_name(), "Приложение (2)");
+        channel.label = Label::Named;
+        channel.name = "System sounds".into();
+        assert_eq!(channel.display_name(), "System sounds");
+    }
     #[test]
     fn output_change_targets_a_live_endpoint_in_the_same_binding() {
         let mut list = Outputs::example();

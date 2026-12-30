@@ -1,8 +1,10 @@
+mod build_i18n;
 mod build_icon;
 mod build_version;
 #[path = "src/providers.rs"]
 mod providers;
 fn main() {
+    build_i18n::generate();
     println!("cargo:rerun-if-changed=src/providers.rs");
     generate_marks();
     generate_controls();
@@ -23,11 +25,49 @@ fn main() {
     }
 }
 
-/// Turn stroke-only icon paths into small resolution-independent command
-/// streams. One signed coordinate unit = 1/256 of a logical SVG unit.
+use resvg::usvg;
+use std::fmt::Write as _;
+
+fn icon(file: &str) -> usvg::Tree {
+    let path = if file.contains('/') {
+        format!("assets/{file}.svg")
+    } else {
+        format!("assets/lucide/{file}.svg")
+    };
+    println!("cargo:rerun-if-changed={path}");
+    let xml = std::fs::read_to_string(path)
+        .unwrap()
+        .replace("currentColor", "#000");
+    let tree = usvg::Tree::from_str(&xml, &usvg::Options::default()).unwrap();
+    assert_eq!((tree.size().width(), tree.size().height()), (24., 24.));
+
+    tree
+}
+
+/// Controls and player logos share a resolution-independent command stream.
+/// One signed coordinate unit = 1/256 of a logical SVG unit.
+fn encode_path(item: &usvg::Path, data: &mut Vec<i16>) {
+    use resvg::tiny_skia::PathSegment;
+    assert!(item.abs_transform().is_identity());
+    let q = |x: f32| {
+        assert!((-2.0..=26.).contains(&x));
+        (x * 256.).round() as i16
+    };
+    for op in item.data().segments() {
+        match op {
+            PathSegment::MoveTo(p) => data.extend([0, q(p.x), q(p.y)]),
+            PathSegment::LineTo(p) => data.extend([1, q(p.x), q(p.y)]),
+            PathSegment::QuadTo(a, b) => data.extend([2, q(a.x), q(a.y), q(b.x), q(b.y)]),
+            PathSegment::CubicTo(a, b, c) => {
+                data.extend([3, q(a.x), q(a.y), q(b.x), q(b.y), q(c.x), q(c.y)])
+            }
+            PathSegment::Close => data.push(4),
+        }
+    }
+}
+
 fn generate_controls() {
-    use resvg::{tiny_skia::PathSegment, usvg};
-    use std::{fmt::Write as _, fs, path::PathBuf};
+    use std::{fs, path::PathBuf};
     let icons = [
         ("Mic", "mic"),
         ("MicOff", "mic-off"),
@@ -72,6 +112,7 @@ fn generate_controls() {
         ("Check", "check"),
         ("Grip", "grip-vertical"),
         ("Star", "star"),
+        ("Copy", "ui/copy"),
         ("Bell", "bell"),
         ("Chat", "messages-square"),
         ("Globe", "globe"),
@@ -87,63 +128,18 @@ fn generate_controls() {
         ("Package", "package"),
         ("Forward", "arrow-right"),
         ("Done", "circle-check"),
-        ("PlayerSpotify", "music/spotify"),
-        ("PlayerYandex", "music/yandex"),
-        ("PlayerApple", "music/apple"),
-        ("PlayerYoutube", "music/youtube"),
-        ("PlayerSoundcloud", "music/soundcloud"),
-        ("PlayerAimp", "music/aimp"),
-        ("PlayerVk", "music/vk"),
-        ("PlayerDeezer", "music/deezer"),
-        ("PlayerTidal", "music/tidal"),
-        ("PlayerVlc", "music/vlc"),
-        ("PlayerFoobar", "music/foobar"),
-        ("PlayerMediaPlayer", "music/media-player"),
-        ("PlayerScreenbox", "music/screenbox"),
-        ("PlayerAmazon", "music/amazon"),
-        ("PlayerMusicBee", "music/music-bee"),
-        ("PlayerWinamp", "music/winamp"),
-        ("PlayerBandcamp", "music/bandcamp"),
     ];
     let mut defs = String::from("#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Mark {\n");
     let mut branches = String::from("impl Mark {fn data(self) -> &'static [i16] {match self {\n");
     for (name, file) in icons {
-        let path = if file.contains('/') {
-            format!("assets/{file}.svg")
-        } else {
-            format!("assets/lucide/{file}.svg")
-        };
-        println!("cargo:rerun-if-changed={path}");
-        let xml = fs::read_to_string(path)
-            .unwrap()
-            .replace("currentColor", "#000");
-        let tree = usvg::Tree::from_str(&xml, &usvg::Options::default()).unwrap();
-        assert_eq!((tree.size().width(), tree.size().height()), (24., 24.));
+        let tree = icon(file);
         let mut data = Vec::new();
-        let q = |x: f32| {
-            assert!((-2.0..=26.).contains(&x));
-            (x * 256.).round() as i16
-        };
         for node in tree.root().children() {
             let usvg::Node::Path(item) = node else {
                 panic!("unexpected icon node in {file}")
             };
-            assert!(
-                item.stroke().is_some()
-                    && item.fill().is_none()
-                    && item.abs_transform().is_identity()
-            );
-            for op in item.data().segments() {
-                match op {
-                    PathSegment::MoveTo(p) => data.extend([0, q(p.x), q(p.y)]),
-                    PathSegment::LineTo(p) => data.extend([1, q(p.x), q(p.y)]),
-                    PathSegment::QuadTo(a, b) => data.extend([2, q(a.x), q(a.y), q(b.x), q(b.y)]),
-                    PathSegment::CubicTo(a, b, c) => {
-                        data.extend([3, q(a.x), q(a.y), q(b.x), q(b.y), q(c.x), q(c.y)])
-                    }
-                    PathSegment::Close => data.push(4),
-                }
-            }
+            assert!(item.stroke().is_some() && item.fill().is_none());
+            encode_path(item, &mut data);
         }
         assert!(!data.is_empty());
         writeln!(defs, "{name},").unwrap();
@@ -152,22 +148,122 @@ fn generate_controls() {
     defs.push_str("}\n");
     defs.push_str(&branches);
     defs.push_str("}}}\n");
+    generate_players(&mut defs);
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("controls.rs"), defs).unwrap();
 }
 
+/// Keep each service's paint order, separating brand colors from themed ink.
+/// Only opaque fills, round strokes and two-stop vertical gradients are used.
+fn generate_players(defs: &mut String) {
+    let players = [
+        ("Spotify", "music/spotify"),
+        ("Yandex", "music/yandex"),
+        ("Apple", "music/apple"),
+        ("Youtube", "music/youtube"),
+        ("Soundcloud", "music/soundcloud"),
+        ("Aimp", "music/aimp"),
+        ("Vk", "music/vk"),
+        ("Deezer", "music/deezer"),
+        ("Tidal", "music/tidal"),
+        ("Vlc", "music/vlc"),
+        ("Foobar", "music/foobar"),
+        ("MediaPlayer", "music/media-player"),
+        ("Screenbox", "music/screenbox"),
+        ("Amazon", "music/amazon"),
+        ("MusicBee", "music/music-bee"),
+        ("Winamp", "music/winamp"),
+        ("Bandcamp", "music/bandcamp"),
+    ];
+    defs.push_str("fn player_layers(player: Player) -> &'static [PlayerLayer] { match player {\n");
+    let rgb = |c: usvg::Color| u32::from_be_bytes([0, c.red, c.green, c.blue]);
+    for (name, file) in players {
+        writeln!(defs, "Player::{name} => &[").unwrap();
+        let tree = icon(file);
+        assert!(!tree.root().children().is_empty());
+        for node in tree.root().children() {
+            let usvg::Node::Path(item) = node else {
+                panic!("unexpected logo node in {file}")
+            };
+            let (paint, width) = match (item.fill(), item.stroke()) {
+                (Some(fill), None) => {
+                    assert_eq!(fill.rule(), usvg::FillRule::NonZero);
+                    assert_eq!(fill.opacity().get(), 1.);
+                    (fill.paint(), 0.)
+                }
+                (None, Some(stroke)) => {
+                    assert_eq!(stroke.opacity().get(), 1.);
+                    assert_eq!(stroke.linecap(), usvg::LineCap::Round);
+                    assert_eq!(stroke.linejoin(), usvg::LineJoin::Round);
+                    assert!(stroke.dasharray().is_none());
+                    (stroke.paint(), stroke.width().get())
+                }
+                _ => panic!("expected a single fill or stroke in {file}"),
+            };
+            let ink = match paint {
+                usvg::Paint::Color(_) if item.id() == "ink" => "Theme".to_owned(),
+                usvg::Paint::Color(c) => format!("Solid({})", rgb(*c)),
+                usvg::Paint::LinearGradient(g) => {
+                    assert_eq!((g.x1(), g.y1(), g.x2(), g.y2()), (0., 0., 0., 24.));
+                    assert!(g.transform().is_identity());
+                    let [a, b] = g.stops() else {
+                        panic!("expected two gradient stops in {file}")
+                    };
+                    assert_eq!((a.offset().get(), b.offset().get()), (0., 1.));
+                    assert_eq!((a.opacity().get(), b.opacity().get()), (1., 1.));
+                    format!("Vertical({},{})", rgb(a.color()), rgb(b.color()))
+                }
+                _ => panic!("unsupported logo paint in {file}"),
+            };
+            let mut data = Vec::new();
+            encode_path(item, &mut data);
+            writeln!(defs, "(PlayerInk::{ink},{width:?},&{data:?}),").unwrap();
+        }
+        defs.push_str("],\n");
+    }
+    defs.push_str("}}\n");
+}
+
 /// Rasterize source SVGs once, never parse SVG or link a scene renderer into the resident app.
+/// Theme-aware inks for single-color source marks. Keep pre-colored paths as supplied.
+fn provider_svg(xml: &str, id: &str, light: bool) -> String {
+    let (dark, paper) = match id {
+        "codex" => (["#88E7FB", "#578DFF"], ["#008AC8", "#3153D5"]),
+        "copilot" => (["#D5B6FF", "#9180FA"], ["#9760CC", "#5B42D6"]),
+        "grok" => (["#E4F6FF", "#92B5DD"], ["#466485", "#192D46"]),
+        "cursor" => (["#DDE9FF", "#A49AE4"], ["#565C9B", "#262346"]),
+        "opencode" => (["#C9DCFF", "#97ABCA"], ["#5A7094", "#293655"]),
+        "windsurf" => (["#63EDDF", "#34C0C9"], ["#078A84", "#046079"]),
+        "zed" => (["#80C5FF", "#628FFC"], ["#2279D9", "#314CA6"]),
+        "openrouter" => (["#BFCBFF", "#8695FF"], ["#757CE3", "#394EA6"]),
+        "zai" => (["#B3F5EC", "#72BEF6"], ["#17888D", "#265292"]),
+        _ => return xml.replace("currentColor", if light { "#202020" } else { "#F5F5F5" }),
+    };
+    let [a, b] = if light { paper } else { dark };
+    let grad = format!(
+        r#"<defs><linearGradient id="barlets-ink" x1="20%" y1="0%" x2="75%" y2="100%"><stop stop-color="{a}"/><stop offset="1" stop-color="{b}"/></linearGradient></defs>"#
+    );
+    xml.replacen('>', &format!(">{grad}"), 1)
+        .replace("currentColor", "url(#barlets-ink)")
+}
+
 /// Four samples per axis keep small circular strokes and the multicolor mark smooth.
 fn generate_marks() {
     use resvg::{tiny_skia, usvg};
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut atlas = Vec::new();
-    for (_, _, file) in providers::CATALOG {
+    let mut offsets = [[0usize; 2]; providers::CATALOG.len()];
+    for (index, (id, _, file)) in providers::CATALOG.into_iter().enumerate() {
         let path = format!("assets/providers/{file}.svg");
         println!("cargo:rerun-if-changed={path}");
         let xml = std::fs::read_to_string(path).unwrap().replace("1em", "24");
-        for fg in ["#F5F5F5", "#202020"] {
-            let svg = xml.replace("currentColor", fg);
+        for light in [false, true] {
+            if light && !xml.contains("currentColor") {
+                offsets[index][1] = offsets[index][0];
+                continue;
+            }
+            offsets[index][usize::from(light)] = atlas.len() / 4;
+            let svg = provider_svg(&xml, id, light);
             let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
             for side in [16usize, 20, 24, 28, 32, 40, 48] {
                 let n = side * 4;
@@ -197,4 +293,5 @@ fn generate_marks() {
         }
     }
     std::fs::write(out.join("marks.bgra"), atlas).unwrap();
+    std::fs::write(out.join("marks_index.rs"), format!("{offsets:?}")).unwrap();
 }

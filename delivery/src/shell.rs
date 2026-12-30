@@ -432,7 +432,7 @@ mod lifecycle {
     impl Drop for Isolated {
         fn drop(&mut self) {
             if let Some(path) = &self.running {
-                let _ = desktop::stop_named(CLASS, Some(path), false);
+                let _ = desktop::stop_named(CLASS, Some(path), None);
             }
             let _ = delete_key(&self.reg.run);
             let _ = delete_key(&self.reg.uninstall);
@@ -444,7 +444,7 @@ mod lifecycle {
         }
         fn stop(&mut self, t: &Tree, expected: Option<Slot>) -> Result<bool> {
             let path = expected.map(|slot| t.program(slot));
-            let closed = desktop::stop_named(CLASS, path.as_deref(), false)?;
+            let closed = desktop::stop_named(CLASS, path.as_deref(), None)?;
             self.running = None;
             Ok(closed)
         }

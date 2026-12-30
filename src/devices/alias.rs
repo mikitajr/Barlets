@@ -134,7 +134,7 @@ fn is_newline(ch: char) -> bool {
     matches!(ch, '\n' | '\r' | '\u{0085}' | '\u{2028}' | '\u{2029}')
 }
 
-fn is_ignored(ch: char) -> bool {
+pub(super) fn is_ignored(ch: char) -> bool {
     ch.is_control()
         || matches!(
             ch,

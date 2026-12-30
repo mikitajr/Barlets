@@ -1,6 +1,6 @@
 //! Fetch at most one small icon per local executable while enumerating render sessions.
 //! Never launch an executable or ask the shell to load a file association/thumbnail handler.
-use std::{collections::HashMap, ptr::null_mut, sync::Arc};
+use std::{cell::OnceCell, collections::HashMap, ptr::null_mut, sync::Arc};
 use windows::Win32::{
     Graphics::Imaging::{
         CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
@@ -52,35 +52,57 @@ fn drive(path: &str) -> Option<[u16; 4]> {
     Some([u16::from(*letter), 58, 92, 0])
 }
 
-pub(super) struct Icons {
-    seen: HashMap<String, Option<Icon>>,
-    factory: Option<IWICImagingFactory>,
+pub(super) type IconCache = HashMap<String, Option<Icon>>;
+
+pub(super) struct Icons<'a> {
+    seen: &'a mut IconCache,
+    previous: IconCache,
+    factory: OnceCell<Option<IWICImagingFactory>>,
 }
-impl Icons {
-    pub fn new() -> Self {
-        // Called only during a full rebind on a COM-initialized WASAPI thread.
-        let factory =
-            unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() };
+impl<'a> Icons<'a> {
+    pub fn new(seen: &'a mut IconCache) -> Self {
+        // Transfer only this pass's live executable paths back to the owner.
+        // A removed app, a lost render device or a closed panel frees its cache.
+        let previous = std::mem::take(seen);
         Self {
-            seen: HashMap::new(),
-            factory,
+            seen,
+            previous,
+            factory: OnceCell::new(),
         }
     }
     pub fn get(&mut self, path: &str) -> Option<Icon> {
+        let root = drive(path)?;
+        // DRIVE_FIXED = 3. Exclude network, removable and inaccessible roots.
+        if !self.seen.contains_key(path) && unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
+            return None;
+        }
+        self.lookup(path, |icons| icons.read(path))
+    }
+    fn lookup(&mut self, path: &str, load: impl FnOnce(&Self) -> Option<Icon>) -> Option<Icon> {
         if let Some(icon) = self.seen.get(path) {
             return icon.clone();
         }
-        let root = drive(path)?;
-        // DRIVE_FIXED = 3. Exclude network, removable and inaccessible roots.
-        if self.seen.len() >= 24 || unsafe { GetDriveTypeW(root.as_ptr()) } != 3 {
+        if self.seen.len() >= 24 {
             return None;
         }
-        let icon = self.read(path);
+        // A failed conversion is shared only within one enumeration. Retry
+        // after the next session change without scheduling a timer.
+        if let Some((key, Some(icon))) = self.previous.remove_entry(path) {
+            self.seen.insert(key, Some(icon.clone()));
+            return Some(icon);
+        }
+        let icon = load(self);
         self.seen.insert(path.to_owned(), icon.clone());
         icon
     }
     fn read(&self, path: &str) -> Option<Icon> {
-        let factory = self.factory.as_ref()?;
+        // Called only during a full rebind on a COM-initialized WASAPI thread.
+        let factory = self
+            .factory
+            .get_or_init(|| unsafe {
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()
+            })
+            .as_ref()?;
         let path = crate::storage::wide(path);
         let mut raw = null_mut();
         // Extract at index 0 from this specific process image. Always destroy its HICON,
@@ -116,6 +138,49 @@ impl Icons {
 mod tests {
     use super::*;
     #[test]
+    fn refreshing_sessions_reuses_live_pixels_and_drops_departed_apps() {
+        let current = r"C:\Demo\current.exe";
+        let left = r"C:\Demo\left.exe";
+        let pixels: Arc<[u8]> = [4, 5, 6, 255].into();
+        let icon = Icon {
+            side: 1,
+            pixels: pixels.clone(),
+        };
+        let mut cache = IconCache::default();
+        {
+            let mut first = Icons::new(&mut cache);
+            assert!(first.lookup(current, |_| Some(icon.clone())).is_some());
+            assert!(first.lookup(left, |_| Some(icon.clone())).is_some());
+        }
+        {
+            let mut next = Icons::new(&mut cache);
+            let reused = next.lookup(current, |_| None).expect("still running");
+            assert!(Arc::ptr_eq(&pixels, &reused.pixels));
+        }
+        assert_eq!(cache.len(), 1);
+        assert!(!cache.contains_key(left));
+        drop(Icons::new(&mut cache));
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn unavailable_icons_retry_once_at_the_next_session_refresh() {
+        let path = r"C:\Demo\retry.exe";
+        let mut cache = IconCache::default();
+        let mut first = Icons::new(&mut cache);
+        assert!(first.lookup(path, |_| None).is_none());
+        assert!(first.lookup(path, |_| panic!("duplicate read")).is_none());
+        let mut next = Icons::new(&mut cache);
+        assert!(
+            next.lookup(path, |_| Some(Icon {
+                side: 1,
+                pixels: [0, 0, 0, 255].into()
+            }))
+            .is_some()
+        );
+    }
+
+    #[test]
     fn only_a_plain_absolute_executable_can_supply_an_icon() {
         for name in [
             r"\\server\apps\demo.exe",
@@ -147,7 +212,8 @@ mod tests {
             let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap())
                 .join("explorer.exe");
             let path = exe.to_str().unwrap();
-            let mut atlas = Icons::new();
+            let mut cache = IconCache::default();
+            let mut atlas = Icons::new(&mut cache);
             let one = atlas.get(path).unwrap();
             let two = atlas.get(path).unwrap();
             assert!(std::sync::Arc::ptr_eq(&one.pixels, &two.pixels));

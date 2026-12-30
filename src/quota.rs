@@ -31,6 +31,33 @@ pub fn title(provider: &str) -> &'static str {
         .find(|c| c.0 == provider)
         .map_or("AI", |c| c.1)
 }
+/// Translate the stable labels used by the local bridge and older snapshots.
+/// Unknown labels are model or bucket names supplied by the provider.
+pub fn caption(label: &str) -> &str {
+    match label {
+        "5 часов" => crate::tr!(quota_five_hours),
+        "Сутки" => crate::tr!(quota_day),
+        "Неделя" => crate::tr!(quota_week),
+        "Месяц" => crate::tr!(quota_month),
+        "Лимит" => crate::tr!(quota_total),
+        "Лимит ключа" => crate::tr!(quota_key),
+        "Код за месяц" => crate::tr!(quota_month_code),
+        "Расходы" => crate::tr!(quota_spend),
+        "Сутки (расходы)" => crate::tr!(quota_day_spend),
+        "Неделя (расходы)" => crate::tr!(quota_week_spend),
+        "Месяц (расходы)" => crate::tr!(quota_month_spend),
+        "Баланс API" => crate::tr!(quota_balance),
+        "codex/primary" => crate::tr!(quota_primary),
+        "codex/secondary" => crate::tr!(quota_secondary),
+        "plan" => crate::tr!(quota_plan),
+        "gemini-5h" => crate::tr!(quota_gemini_five),
+        "gemini-weekly" => crate::tr!(quota_gemini_week),
+        "3p-weekly" => crate::tr!(quota_other_week),
+        _ => label,
+    }
+}
+// These strings are persisted and used for sorting and selection. Localize
+// them only when presenting the row, never while importing provider data.
 fn period(row: &Value) -> String {
     let key = row["bucket"].as_str().unwrap_or("");
     let text = match key {
@@ -41,7 +68,12 @@ fn period(row: &Value) -> String {
         "key_total" => "Лимит ключа",
         "monthCode" => "Код за месяц",
         "daily" => "Сутки",
-        "spend_limit" => "Расходы",
+        "spend_limit" => match row["period"].as_str() {
+            Some("daily") => "Сутки (расходы)",
+            Some("weekly") => "Неделя (расходы)",
+            Some("monthly") => "Месяц (расходы)",
+            _ => "Расходы",
+        },
         "" => "Баланс API",
         _ => key,
     };
@@ -61,7 +93,7 @@ fn period(row: &Value) -> String {
     // Older locally imported quota rows used a decorative separator.
     text.replace(['\u{b7}', '\u{2022}'], " ")
 }
-fn timestamp(v: &Value) -> Option<i64> {
+pub(crate) fn timestamp(v: &Value) -> Option<i64> {
     let s = v
         .as_i64()
         .map(|t| if t >= 1_000_000_000_000 { t / 1000 } else { t })
@@ -82,8 +114,8 @@ impl Snapshot {
         }
         let windows = root["windows"]
             .as_array()
-            .filter(|v| (1..=16).contains(&v.len()))
-            .ok_or("Expected 1 to 16 windows")?;
+            .filter(|v| (1..=5).contains(&v.len()))
+            .ok_or("Expected 1 to 5 windows")?;
         let captured = if root["capturedAt"].is_null() {
             now
         } else {
@@ -136,10 +168,7 @@ impl Snapshot {
         })
     }
     pub fn from_json(provider: &str, input: &Value, now: i64) -> Result<Self, &'static str> {
-        let parsed = crate::sources::parse(provider, input)?;
-        if parsed.len() > 64 {
-            return Err("Too many rate limits");
-        }
+        let parsed = crate::sources::parse_at(provider, input, now)?;
         let rows = parsed
             .iter()
             .map(|r| Quota {
@@ -177,29 +206,47 @@ impl Snapshot {
 pub fn countdown(seconds: i64) -> String {
     let minutes = seconds.saturating_add(59) / 60;
     if seconds <= 0 {
-        "Сброс прошёл".into()
+        crate::tr!(quota_reset_passed).into()
     } else if seconds < 60 {
-        "< 1 мин".into()
+        crate::tr!(quota_under_minute).into()
     } else if minutes < 60 {
-        format!("{minutes} мин")
+        crate::tr!(quota_minutes, minutes = minutes)
     } else if minutes < 1440 {
         if minutes % 60 == 0 {
-            format!("{} ч", minutes / 60)
+            crate::tr!(quota_hours, hours = minutes / 60)
         } else {
-            format!("{} ч {} мин", minutes / 60, minutes % 60)
+            crate::tr!(
+                quota_hours_minutes,
+                hours = minutes / 60,
+                minutes = minutes % 60
+            )
         }
     } else if minutes % 1440 < 60 {
-        format!("{} д", minutes / 1440)
+        crate::tr!(quota_days, days = minutes / 1440)
     } else {
-        format!("{} д {} ч", minutes / 1440, minutes / 60 % 24)
+        crate::tr!(
+            quota_days_hours,
+            days = minutes / 1440,
+            hours = minutes / 60 % 24
+        )
     }
 }
 impl Quota {
+    pub fn display_value(&self, now: i64) -> String {
+        let value = self.value(now);
+        if self.amount.is_some() {
+            crate::i18n::decimal(value)
+        } else {
+            value
+        }
+    }
+
     pub fn value(&self, now: i64) -> String {
         if self.reset.is_some_and(|t| t <= now) {
             return "—".into();
         }
         match self.percent {
+            Some(0.0) => "0%".into(),
             Some(v) if v > 0.0 && v < 1.0 => "<1%".into(),
             Some(v) if v > 99.0 && v < 100.0 => ">99%".into(),
             Some(v) => format!("{v:.0}%"),
@@ -212,6 +259,34 @@ impl Quota {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn language_changes_only_the_display_of_a_saved_quota() {
+        use crate::i18n::{Language, set_language};
+        let data = json!({"windows":[{"period":"weekly","remainingPercent":33}]});
+        let snapshot = Snapshot::from_windows("cursor", &data, 1).unwrap();
+        let balance = Snapshot::from_json(
+            "deepseek",
+            &json!({"balance_infos":[{"currency":"USD","total_balance":"0.05"}]}),
+            1,
+        )
+        .unwrap();
+        set_language(Language::En);
+        assert_eq!(caption(&snapshot.rows[0].label), "Weekly");
+        assert_eq!(caption("3p-weekly"), "Claude/GPT  Weekly");
+        assert_eq!(caption("custom.bucket.2"), "custom.bucket.2");
+        assert_eq!(countdown(7380), "2 h 3 min");
+        assert_eq!(countdown(90000), "1 d 1 h");
+        assert_eq!(balance.rows[0].display_value(2), "0.05 USD");
+        assert_eq!(
+            snapshot,
+            Snapshot::from_windows("cursor", &data, 1).unwrap()
+        );
+        set_language(Language::Ru);
+        assert_eq!(caption(&snapshot.rows[0].label), "Неделя");
+        assert_eq!(balance.rows[0].display_value(2), "0,05 USD");
+        assert_eq!(balance.rows[0].value(2), "0.05 USD");
+    }
 
     #[test]
     fn provider_neutral_import_is_bounded_and_only_stores_supported_fields() {
@@ -329,6 +404,87 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.rows[0].value(210), "<1%");
+    }
+    #[test]
+    fn near_endpoints_stay_distinct_from_empty_and_full() {
+        for (used, expected) in [(99.999, "<1%"), (0.001, ">99%"), (100., "0%"), (0., "100%")] {
+            let data = json!({"rate_limits":{"five_hour":{"used_percentage":used}}});
+            let s = Snapshot::from_json("claude", &data, 200).unwrap();
+            assert_eq!(s.rows[0].value(200), expected);
+        }
+        let data = json!({"windows":[{"period":"total","remainingPercent":-0.0}]});
+        assert_eq!(
+            Snapshot::from_windows("cursor", &data, 200).unwrap().rows[0].value(200),
+            "0%"
+        );
+    }
+
+    #[test]
+    fn claude_gateway_can_exceed_spend_cap_and_reports_period_separately() {
+        for (period, label) in [
+            ("daily", "Сутки (расходы)"),
+            ("weekly", "Неделя (расходы)"),
+            ("monthly", "Месяц (расходы)"),
+            ("other", "Расходы"),
+        ] {
+            let data = json!({"rate_limits":{
+                "five_hour":{"used_percentage":101},
+                "spend_limit":{"period":period,"used_percentage":104.5,"resets_at":201,"used_usd":0,"limit_usd":500}
+            }});
+            let s = Snapshot::from_json("claude", &data, 200).unwrap();
+            assert_eq!(s.rows.len(), 1);
+            assert_eq!(s.rows[0].label, label);
+            assert_eq!(s.rows[0].percent, Some(0.));
+            assert_eq!(s.rows[0].value(201), "—");
+            assert!(!serde_json::to_string(&s).unwrap().contains("500"));
+        }
+    }
+
+    #[test]
+    fn antigravity_prefers_absolute_reset_then_uses_reported_countdown() {
+        let data = json!({"quota":{
+            "a":{"remaining_amount":0, "reset_in_seconds":90},
+            "b":{"remaining_fraction":0.001, "reset_in_seconds":0},
+            "c":{"remaining_fraction":0.9, "reset_time":245, "reset_in_seconds":900}
+        }});
+        let s = Snapshot::from_json("antigravity", &data, 200).unwrap();
+        assert_eq!(s.rows[0].reset, Some(290));
+        assert_eq!(s.rows[0].value(289), "0");
+        assert_eq!(s.rows[0].value(290), "—");
+        assert_eq!(s.rows[1].value(200), "—");
+        assert_eq!(s.rows[2].reset, Some(245));
+        assert!(s.latest(290).is_none());
+        for bad in [json!(-1), json!("2"), json!(i64::MAX)] {
+            assert!(
+                Snapshot::from_json(
+                    "antigravity",
+                    &json!({"quota":{"daily":{"remaining_amount":10,"reset_in_seconds":bad}}}),
+                    200
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_explicit_reset_never_becomes_a_timeless_reading() {
+        for bad in [
+            json!("2026-02-31T11:00:00Z"),
+            json!("bad"),
+            json!(-1),
+            json!(i64::MAX),
+        ] {
+            let data = json!({"rate_limits":{
+                "five_hour":{"used_percentage":5,"resets_at":bad},
+                "seven_day":{"used_percentage":45}
+            }});
+            let s = Snapshot::from_json("claude", &data, 200).unwrap();
+            assert_eq!(s.rows.len(), 1);
+            assert_eq!(s.rows[0].label, "Неделя");
+            let bad_count =
+                json!({"buckets":[{"modelId":"gemini-pro","remainingAmount":42,"resetTime":bad}]});
+            assert!(Snapshot::from_json("gemini", &bad_count, 200).is_err());
+        }
     }
     #[test]
     fn ceil_to_next_minute_and_roll_days() {

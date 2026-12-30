@@ -41,6 +41,7 @@ const MAX_BYTES_NORMAL: u64 = 12_000_000;
 const MAX_BYTES_LARGE: u64 = 40_000_000;
 const MAX_DOWN_TRANSFER: u32 = 8_000_000;
 const MAX_UP_TRANSFER: u32 = 4_000_000;
+const MIN_RECOVERY_BYTES: u32 = 32_000;
 const SLOW_SAMPLE_US: u64 = 1_500_000;
 const SLOW_MBPS: f64 = 2.0;
 const MAX_DIR_TIME_NORMAL_US: u64 = 3_000_000;
@@ -55,6 +56,18 @@ const DOWN_LARGE: [u32; 7] = [
 const UP_LARGE: [u32; 7] = [
     250_000, 500_000, 1_000_000, 2_000_000, 4_000_000, 4_000_000, 4_000_000,
 ];
+
+impl Phase {
+    pub(crate) fn plan(self, large: bool) -> &'static [u32] {
+        match (self, large) {
+            (Self::Download, false) => &DOWN_NORMAL,
+            (Self::Upload, false) => &UP_NORMAL,
+            (Self::Download, true) => &DOWN_LARGE,
+            (Self::Upload, true) => &UP_LARGE,
+            (Self::Latency, _) => &[],
+        }
+    }
+}
 
 struct Budget {
     requests: u32,
@@ -91,6 +104,18 @@ pub fn measure(
 pub fn measure_live(
     large: bool,
     mut transfer: impl FnMut(Phase, u32) -> Result<Sample, Failure>,
+    notify: impl FnMut(Event),
+) -> Result<Report, Failure> {
+    measure_streamed(large, |phase, bytes, _| transfer(phase, bytes), notify)
+}
+
+type Transfer<'a> = dyn FnMut(Phase, u32, &mut dyn FnMut(u32)) -> Result<Sample, Failure> + 'a;
+
+/// The transfer reports cumulative bytes for this attempt only. Rates are
+/// computed from a validated, complete response, never from a partial send.
+pub fn measure_streamed(
+    large: bool,
+    mut transfer: impl FnMut(Phase, u32, &mut dyn FnMut(u32)) -> Result<Sample, Failure>,
     mut notify: impl FnMut(Event),
 ) -> Result<Report, Failure> {
     let mut state = Budget {
@@ -107,18 +132,20 @@ pub fn measure_live(
     };
 
     // One uncounted warm-up GET to prime the connection before timing latency.
-    run_request(&mut state, Phase::Latency, 0, &mut transfer, &mut notify)?;
-    emit_progress(&mut notify, &mut state.last_pct, Phase::Latency, 2);
+    run_request(&mut state, Phase::Latency, 0, 2, &mut transfer, &mut notify)?;
 
     let mut lat_us = [0u64; LATENCY_SAMPLES];
     for (i, slot) in lat_us.iter_mut().enumerate() {
-        *slot = run_request(&mut state, Phase::Latency, 0, &mut transfer, &mut notify)?.elapsed_us;
-        emit_progress(
-            &mut notify,
-            &mut state.last_pct,
+        let pct = (4 + i * 2) as u8;
+        *slot = run_request(
+            &mut state,
             Phase::Latency,
-            (4 + i * 2) as u8,
-        );
+            0,
+            pct,
+            &mut transfer,
+            &mut notify,
+        )?
+        .elapsed_us;
     }
     let (latency_ms, jitter_ms, baseline_us) = latency_stats_ms(&lat_us)?;
 
@@ -130,7 +157,7 @@ pub fn measure_live(
     };
     let down_spec = DirSpec {
         phase: Phase::Download,
-        plan: if large { &DOWN_LARGE } else { &DOWN_NORMAL },
+        plan: Phase::Download.plan(large),
         max_transfer: MAX_DOWN_TRANSFER,
         max_dir_us,
         base_pct: 12,
@@ -138,7 +165,7 @@ pub fn measure_live(
     };
     let up_spec = DirSpec {
         phase: Phase::Upload,
-        plan: if large { &UP_LARGE } else { &UP_NORMAL },
+        plan: Phase::Upload.plan(large),
         max_transfer: MAX_UP_TRANSFER,
         max_dir_us,
         base_pct: 55,
@@ -166,11 +193,7 @@ pub fn measure_live(
         jitter_ms,
         bytes: state.total_bytes,
     };
-    if !(report.down_mbps.is_finite()
-        && report.up_mbps.is_finite()
-        && report.latency_ms.is_finite()
-        && report.jitter_ms.is_finite())
-    {
+    if !report.plausible() {
         return Err(Failure::Invalid);
     }
     notify(Event::Progress(Phase::Upload, 100));
@@ -200,23 +223,51 @@ fn run_request(
     state: &mut Budget,
     phase: Phase,
     requested: u32,
-    transfer: &mut impl FnMut(Phase, u32) -> Result<Sample, Failure>,
+    step_end: u8,
+    transfer: &mut Transfer<'_>,
     notify: &mut impl FnMut(Event),
 ) -> Result<Sample, Failure> {
+    let mut target = requested;
+    let start = state.last_pct;
     loop {
-        let bytes = requested.min(state.available(phase) as u32);
-        if state.requests >= MAX_REQUESTS || (requested > 0 && bytes < 100_000) {
+        let bytes = target.min(state.available(phase) as u32);
+        if state.requests >= MAX_REQUESTS || (requested > 0 && bytes < MIN_RECOVERY_BYTES) {
             return Err(Failure::Limit);
         }
         state.requests += 1;
         state.reserved += u64::from(bytes);
-        let sample = match transfer(phase, bytes) {
-            Err(Failure::TimedOut | Failure::Connection)
+        notify(Event::Started(phase, bytes));
+        let mut transferred = 0;
+        let sample = match transfer(phase, bytes, &mut |count| {
+            if count <= transferred || count > bytes {
+                return;
+            }
+            transferred = count;
+            notify(Event::Bytes(phase, count));
+            // Hold the final point for response validation. Reuse the same
+            // interval on retry, ignoring progress below the high-water mark.
+            let span = step_end - start;
+            let fraction = (u64::from(count) * u64::from(span) / u64::from(bytes)) as u8;
+            emit_progress(
+                notify,
+                &mut state.last_pct,
+                phase,
+                start + fraction.min(span - 1),
+            );
+        }) {
+            Err(error @ (Failure::TimedOut | Failure::Connection))
                 if !state.retried[phase as usize]
                     && state.retried.iter().filter(|v| **v).count() < 2
-                    && (requested == 0 || state.available(phase) >= 100_000)
+                    && (requested == 0
+                        || state.available(phase) >= u64::from(MIN_RECOVERY_BYTES))
                     && state.requests < MAX_REQUESTS =>
             {
+                // A slow uplink can fill the local buffer and time out while
+                // waiting for the server to acknowledge it. Probe a smaller
+                // payload on the new connection, charging both attempts.
+                if error == Failure::TimedOut && bytes > 0 {
+                    target = (bytes / 4).max(MIN_RECOVERY_BYTES);
+                }
                 state.retried[phase as usize] = true;
                 notify(Event::Retry(phase));
                 continue;
@@ -227,6 +278,7 @@ fn run_request(
             return Err(Failure::Invalid);
         }
         state.total_bytes += u64::from(bytes);
+        emit_progress(notify, &mut state.last_pct, phase, step_end);
         return Ok(sample);
     }
 }
@@ -285,7 +337,7 @@ fn run_direction(
     state: &mut Budget,
     spec: &DirSpec<'_>,
     baseline_us: f64,
-    transfer: &mut impl FnMut(Phase, u32) -> Result<Sample, Failure>,
+    transfer: &mut Transfer<'_>,
     progress: &mut impl FnMut(Event),
 ) -> Result<f64, Failure> {
     let mut results = Vec::with_capacity(spec.plan.len());
@@ -297,21 +349,35 @@ fn run_direction(
         if state.available(spec.phase) < 100_000 && !results.is_empty() {
             break;
         }
-        let sample = run_request(state, spec.phase, size, transfer, progress)?;
+        let pct = spec.base_pct + (((i + 1) * usize::from(spec.span_pct)) / spec.plan.len()) as u8;
+        let sample = run_request(state, spec.phase, size, pct, transfer, progress)?;
         let mbps = sample_mbps(sample, baseline_us)?;
         results.push((sample.bytes, mbps));
         progress(Event::Rate(spec.phase, mbps));
         dir_elapsed_us = dir_elapsed_us.saturating_add(sample.elapsed_us);
-        let pct = spec.base_pct + (((i + 1) * usize::from(spec.span_pct)) / spec.plan.len()) as u8;
-        emit_progress(progress, &mut state.last_pct, spec.phase, pct);
+        // Estimate the next request from this measured rate. A small sample on
+        // a slow link can fit while the next step alone exceeds the time left.
+        let exceeds_budget = spec.plan.get(i + 1).is_some_and(|&next| {
+            let next_bytes = u64::from(next).min(state.available(spec.phase));
+            baseline_us + next_bytes as f64 * 8. / mbps
+                > spec.max_dir_us.saturating_sub(dir_elapsed_us) as f64
+        });
         if sample.elapsed_us >= SLOW_SAMPLE_US
             || dir_elapsed_us >= spec.max_dir_us
+            || exceeds_budget
             || (results.len() >= 2 && mbps < SLOW_MBPS)
         {
             break;
         }
     }
-    robust_high_mbps(&results)
+    let rate = robust_high_mbps(&results)?;
+    emit_progress(
+        progress,
+        &mut state.last_pct,
+        spec.phase,
+        spec.base_pct + spec.span_pct,
+    );
+    Ok(rate)
 }
 
 /// Only derived rates, traffic count and a local timestamp can cross the helper
@@ -570,6 +636,159 @@ mod tests {
         assert_eq!(State::from_history(state.history, 108).history.len(), 8);
     }
     #[test]
+    fn byte_progress_survives_retry_and_waits_for_a_valid_response() {
+        let last = std::cell::Cell::new(0);
+        let mut pcts = Vec::new();
+        let mut observed = Vec::new();
+        let mut failed = false;
+        let result = measure_streamed(
+            false,
+            |phase, bytes, report| {
+                if phase == Phase::Download {
+                    if !failed {
+                        report(75_000);
+                        observed.push(last.get());
+                        failed = true;
+                        return Err(Failure::TimedOut);
+                    }
+                    if bytes == 32_000 {
+                        report(1_000);
+                        observed.push(last.get());
+                        report(bytes);
+                        observed.push(last.get());
+                        return Err(Failure::Cancelled);
+                    }
+                }
+                Ok(Sample {
+                    bytes,
+                    elapsed_us: 25_000,
+                })
+            },
+            |event| {
+                if let Event::Progress(_, pct) = event {
+                    pcts.push(pct);
+                    last.set(pct);
+                }
+                assert!(!matches!(event, Event::Rate(..)));
+            },
+        );
+        assert_eq!(result, Err(Failure::Cancelled));
+        assert_eq!(observed, [17, 17, 18]);
+        assert_strict_progress(&pcts, false);
+    }
+
+    #[test]
+    fn a_retried_transfer_exposes_its_actual_size_before_measuring() {
+        let mut state = State::default();
+        assert!(state.begin());
+        let mut first = true;
+        let mut attempts = Vec::new();
+        let report = measure_live(
+            false,
+            |phase, bytes| {
+                if phase == Phase::Download && first {
+                    first = false;
+                    return Err(Failure::TimedOut);
+                }
+                Ok(Sample {
+                    bytes,
+                    elapsed_us: sim_us(bytes, 33_000, 100.),
+                })
+            },
+            |event| {
+                state.apply(event, 1);
+                if let Event::Started(Phase::Download, _) = event {
+                    attempts.push((state.live.payload, state.live.retrying));
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(attempts.first(), Some(&(100_000, false)));
+        assert_eq!(attempts.get(1), Some(&(32_000, true)));
+        assert_eq!(state.live.rates[0].len(), 6);
+        assert_eq!(report.bytes, 11_632_000);
+    }
+
+    #[test]
+    fn a_stalled_first_sample_retries_with_a_smaller_probe_on_slow_links() {
+        for large in [false, true] {
+            let mut traffic = 0u64;
+            let mut retries = Vec::new();
+            let report = measure_live(
+                large,
+                |_, bytes| {
+                    traffic += u64::from(bytes);
+                    let elapsed_us = sim_us(bytes, 40_000, 0.1);
+                    if elapsed_us >= 7_000_000 {
+                        return Err(Failure::TimedOut);
+                    }
+                    Ok(Sample { bytes, elapsed_us })
+                },
+                |event| {
+                    if let Event::Retry(phase) = event {
+                        retries.push(phase);
+                    }
+                },
+            )
+            .expect("a smaller probe fits in the request timeout");
+            assert_eq!(retries, [Phase::Download, Phase::Upload]);
+            assert!((report.down_mbps - 0.1).abs() < 0.001);
+            assert!((report.up_mbps - 0.1).abs() < 0.001);
+            assert!(report.bytes < traffic && traffic < 1_000_000);
+        }
+    }
+
+    #[test]
+    fn slow_download_reaches_the_phase_boundary_before_upload() {
+        let last = std::cell::Cell::new(0);
+        let mut requests = Vec::new();
+        let report = measure_live(
+            false,
+            |phase, bytes| {
+                if phase == Phase::Upload && requests.is_empty() {
+                    assert_eq!(last.get(), 55);
+                }
+                if phase == Phase::Upload {
+                    requests.push(bytes);
+                }
+                Ok(Sample {
+                    bytes,
+                    elapsed_us: sim_us(bytes, 40_000, 0.35),
+                })
+            },
+            |event| {
+                if let Event::Progress(_, pct) = event {
+                    last.set(pct);
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(report.bytes, 200_000);
+    }
+
+    #[test]
+    fn slow_sample_prevents_a_predictably_overlong_next_transfer() {
+        let mut requests = Vec::new();
+        let report = measure(
+            false,
+            |phase, bytes| {
+                if phase == Phase::Download {
+                    requests.push(bytes);
+                }
+                Ok(Sample {
+                    bytes,
+                    elapsed_us: sim_us(bytes, 50_000, 0.65),
+                })
+            },
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(requests, [100_000]);
+        assert!((report.down_mbps - 0.65).abs() < 0.001);
+    }
+
+    #[test]
     fn transient_timeouts_recover_at_start_and_during_each_transfer_without_overspending() {
         for large in [false, true] {
             let steps = if large { 20 } else { 17 };
@@ -798,6 +1017,15 @@ mod tests {
     fn invalid_and_cancelled_never_emit_100() {
         type InvalidCase = (Box<dyn Fn(Phase, u32) -> Result<Sample, Failure>>, Failure);
         let cases: Vec<InvalidCase> = vec![
+            (
+                Box::new(|_, bytes| {
+                    Ok(Sample {
+                        elapsed_us: 1,
+                        bytes,
+                    })
+                }),
+                Failure::Invalid,
+            ),
             (
                 Box::new(|_, _| {
                     Ok(Sample {

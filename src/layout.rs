@@ -14,8 +14,10 @@ pub enum Widget {
     Speed,
     Mixer,
     Microphone,
+    Downloads,
 }
-pub const N: usize = 6;
+pub const N: usize = 7;
+pub const GAP: u8 = 4;
 pub const ALL: [Widget; N] = [
     Widget::Player,
     Widget::Limits,
@@ -23,6 +25,7 @@ pub const ALL: [Widget; N] = [
     Widget::Speed,
     Widget::Mixer,
     Widget::Microphone,
+    Widget::Downloads,
 ];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,32 +47,26 @@ impl Anchor {
 pub struct Anchors(#[serde(deserialize_with = "read_anchors")] pub [Anchor; N]);
 fn read_anchors<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Anchor; N], D::Error> {
     let entries = Vec::<Anchor>::deserialize(d)?;
-    let mut result = Anchors::default().0;
-    match entries.len() {
-        3 => {
-            result[..3].copy_from_slice(&entries);
-            if result[..3] == Preset::Edges.anchors().0[..3] {
-                result = Preset::Edges.anchors().0
-            }
-            if result[..3] == Preset::Left.anchors().0[..3] {
-                result = Preset::Left.anchors().0
-            }
-            if result[..3] == Preset::Right.anchors().0[..3] {
-                result = Preset::Right.anchors().0
-            }
-        }
-        5 => {
-            result[..5].copy_from_slice(&entries);
-            for preset in [Preset::Edges, Preset::Left, Preset::Right] {
-                if entries[..] == preset.anchors().0[..5] {
-                    result = preset.anchors().0;
-                    break;
-                }
-            }
-        }
-        N => result.copy_from_slice(&entries),
-        _ => return Err(serde::de::Error::custom("unexpected number of anchors")),
+    let count = entries.len();
+    if !matches!(count, 3 | 5 | 6 | N) {
+        return Err(serde::de::Error::custom("unexpected number of anchors"));
     }
+    // Keep an unmodified preset intact. Custom layouts retain every saved
+    // slot and the same defaults as before for missing controls.
+    for preset in [
+        Preset::Edges,
+        Preset::MusicAndAi,
+        Preset::Left,
+        Preset::Right,
+    ] {
+        let anchors = preset.anchors().0;
+        if entries[..] == anchors[..count] {
+            return Ok(anchors);
+        }
+    }
+    let mut result = Preset::MusicAndAi.anchors().0;
+    result[Widget::Downloads as usize] = Anchor::After(Widget::Speed);
+    result[..count].copy_from_slice(&entries);
     Ok(result)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +88,7 @@ impl Preset {
                 Before(Battery),
                 Before(Speed),
                 Before(Mixer),
+                After(Limits),
             ],
             Self::Edges => [
                 Left(0),
@@ -99,6 +97,7 @@ impl Preset {
                 After(Player),
                 Before(Limits),
                 Before(Mixer),
+                After(Speed),
             ],
             Self::Left => [
                 Left(0),
@@ -107,6 +106,7 @@ impl Preset {
                 After(Battery),
                 After(Speed),
                 After(Mixer),
+                After(Microphone),
             ],
             Self::Right => [
                 Before(Limits),
@@ -115,13 +115,14 @@ impl Preset {
                 Before(Player),
                 Before(Speed),
                 Before(Mixer),
+                Before(Microphone),
             ],
         })
     }
 }
 impl Default for Anchors {
     fn default() -> Self {
-        Preset::MusicAndAi.anchors()
+        Preset::Edges.anchors()
     }
 }
 pub type Slots = [Option<i32>; N];
@@ -133,6 +134,12 @@ pub struct Rail {
     dpi: u32,
 }
 fn advance(values: &mut [usize]) -> bool {
+    // Keep the exhaustive search for up to six widgets. With seven, try
+    // every choice for the first four, then place the rest in stable order.
+    // The suffix starts sorted, so reversing it skips its other permutations.
+    if values.len() > 6 {
+        values[4..].reverse();
+    }
     let Some(i) = values.windows(2).rposition(|pair| pair[0] < pair[1]) else {
         return false;
     };
@@ -224,26 +231,22 @@ impl Rail {
                 _ => unreachable!(),
             };
         };
-        let j = peer as usize;
+        let mut j = peer as usize;
         let before = matches!(anchor, Anchor::Before(_));
-        if width[j] <= 0 {
-            // Continue an edge-aligned chain when a middle widget is disabled.
-            if let Some(other) = anchors.0[j].target()
-                && other != ALL[i]
-                && width[other as usize] > 0
-            {
-                let mut shorter = anchors;
-                shorter.0[i] = if before {
-                    Anchor::Before(other)
-                } else {
-                    Anchor::After(other)
-                };
-                return self.preferred(i, shorter, width, slots, seen);
+        let mut seen = seen | (1 << i);
+        // Several adjacent controls can be off, or routed to another display.
+        // Follow their links to avoid displacing the visible end of the chain.
+        while width[j] <= 0 {
+            let Some(other) = anchors.0[j].target() else {
+                return if before { right - width[i] } else { left };
+            };
+            seen |= 1 << j;
+            j = other as usize;
+            if seen & (1 << j) != 0 {
+                return if before { right - width[i] } else { left };
             }
-            return if before { right - width[i] } else { left };
         }
-        let x =
-            slots[j].unwrap_or_else(|| self.preferred(j, anchors, width, slots, seen | (1 << i)));
+        let x = slots[j].unwrap_or_else(|| self.preferred(j, anchors, width, slots, seen));
         if before {
             x - width[i] - self.gap
         } else {
@@ -251,17 +254,22 @@ impl Rail {
         }
     }
     pub fn arrange(&self, width: Widths, anchors: Anchors) -> Slots {
-        // Consider insertion orders only for visible widgets. A normal layout is a
-        // perfect fit on the first pass. In a crowded rail try at most 6! permutations.
+        // A widget wider than every gap cannot affect the choice of order.
+        // A normal layout fits on the first pass, the fallback tries at most
+        // 7 × 6 × 5 × 4 orders, reusing the same scratch space.
+        let widest = self.zones.iter().map(|s| s.1 - s.0).max().unwrap_or(0);
         let mut chosen = [None; N];
         let mut best = (u8::MAX, i64::MAX);
         let mut order = [0usize; N];
         let mut len = 0;
         for (i, &w) in width.iter().enumerate() {
-            if w > 0 {
+            if w > 0 && w <= widest {
                 order[len] = i;
                 len += 1;
             }
+        }
+        if len == 0 {
+            return chosen;
         }
         let mut zones = Vec::with_capacity(self.zones.len() + N);
         loop {
@@ -271,15 +279,12 @@ impl Rail {
             let mut penalty = 0u8;
             for &i in &order[..len] {
                 let w = width[i];
-                if w <= 0 {
-                    continue;
-                }
                 let goal = self.preferred(i, anchors, width, candidate, 0);
                 if let Some(hit) = project(&zones, goal, w, 0) {
                     candidate[i] = Some(hit.x);
                     reserve(&mut zones, hit.x - self.gap, hit.x + w + self.gap);
                 } else {
-                    penalty += [14, 13, 12, 10, 11, 12][i];
+                    penalty += [14, 13, 12, 10, 11, 12, 9][i];
                 }
             }
             let distance = candidate
@@ -404,7 +409,19 @@ mod tests {
         Rail::new(1920, 96, 4, vec![Span(680, 1190), Span(1584, 1920)])
     }
     #[test]
-    fn six_independent_slots_restore_three_and_five_slot_legacy_json() {
+    fn older_profiles_keep_every_position_and_gain_a_downloads_slot() {
+        for preset in [
+            Preset::Edges,
+            Preset::MusicAndAi,
+            Preset::Left,
+            Preset::Right,
+        ] {
+            let anchors = preset.anchors();
+            for count in [3, 5, 6, 7] {
+                let old = serde_json::to_string(&anchors.0[..count]).unwrap();
+                assert_eq!(serde_json::from_str::<Anchors>(&old).unwrap(), anchors);
+            }
+        }
         let saved =
             r#"[{"left":49},{"before":"battery"},{"right":14},{"left":201},{"before":"limits"}]"#;
         let parsed: Anchors = serde_json::from_str(saved).unwrap();
@@ -418,17 +435,28 @@ mod tests {
                 Before(Limits)
             ]
         );
-        assert_eq!(parsed.0.len(), 6);
+        assert_eq!(parsed.0.len(), 7);
         let old = r#"[{"left":49},{"before":"battery"},{"right":14}]"#;
         let anchors: Anchors = serde_json::from_str(old).unwrap();
         assert_eq!(&anchors.0[..3], &[Left(49), Before(Battery), Right(14)]);
-        assert_eq!(anchors.0.len(), 6);
+        assert_eq!(anchors.0.len(), 7);
+        let custom = [
+            Left(49),
+            Before(Battery),
+            Right(14),
+            Left(201),
+            Before(Limits),
+            Right(66),
+        ];
+        let restored: Anchors = serde_json::from_value(serde_json::json!(custom)).unwrap();
+        assert_eq!(&restored.0[..6], &custom);
+        assert_eq!(restored.0[6], After(Speed));
         assert!(serde_json::from_str::<Anchors>("[]").is_err());
     }
     #[test]
     fn enabling_any_group_never_overlaps_the_shell_or_other_modules() {
         let rail = desktop();
-        let base = [308, 140, 126, 60, 78, 34];
+        let base = [308, 140, 126, 60, 78, 34, 36];
         for preset in [
             Preset::Edges,
             Preset::Left,
@@ -457,11 +485,39 @@ mod tests {
         }
     }
     #[test]
+    fn downloads_follow_speed_or_player_without_moving_the_old_widgets() {
+        let rail = desktop();
+        for speed in [0, 60] {
+            let mut widths = [280, 100, 70, speed, 0, 0, 0];
+            let old = rail.arrange(widths, Anchors::default());
+            widths[6] = 36;
+            let slots = rail.arrange(widths, Anchors::default());
+            assert_eq!(slots[..6], old[..6]);
+            assert_eq!(slots[6], Some(if speed == 0 { 288 } else { 352 }));
+        }
+    }
+    #[test]
+    fn downloads_follow_the_visible_end_of_a_chain_even_when_controls_are_off() {
+        let rail = desktop();
+        let widths = [180, 90, 50, 0, 0, 0, 36];
+        for preset in [Preset::Left, Preset::Right] {
+            let anchors = preset.anchors();
+            let i = Downloads as usize;
+            let slots = rail.arrange(widths, anchors);
+            let old = rail.arrange([180, 90, 50, 0, 0, 0, 0], anchors);
+            assert_eq!(slots[..i], old[..i]);
+            assert_eq!(slots[i], Some(rail.preferred(i, anchors, widths, slots, 0)));
+        }
+        let mut cycle = Preset::Left.anchors();
+        cycle.0[Mixer as usize] = After(Microphone);
+        assert!(rail.arrange(widths, cycle)[Downloads as usize].is_some());
+    }
+    #[test]
     fn left_cluster_follows_the_changing_player_and_keeps_battery_by_tray() {
         let rail = desktop();
-        let layout = Anchors::default();
+        let layout = Preset::MusicAndAi.anchors();
         for player in [0, 70, 199, 279, 307] {
-            let slots = rail.arrange([player, 140, 70, 0, 0, 0], layout);
+            let slots = rail.arrange([player, 140, 70, 0, 0, 0, 0], layout);
             assert_eq!(
                 slots,
                 [
@@ -470,17 +526,21 @@ mod tests {
                     Some(1510),
                     None,
                     None,
+                    None,
                     None
                 ]
             );
         }
-        let edge = rail.arrange([279, 140, 70, 0, 0, 0], Preset::Edges.anchors());
-        assert_eq!(edge, [Some(4), Some(1366), Some(1510), None, None, None]);
+        let edge = rail.arrange([279, 140, 70, 0, 0, 0, 0], Preset::Edges.anchors());
+        assert_eq!(
+            edge,
+            [Some(4), Some(1366), Some(1510), None, None, None, None]
+        );
     }
     #[test]
     fn drag_ai_left_snaps_to_player_persists_and_follows_resizes() {
         let rail = desktop();
-        let sizes = [279, 140, 70, 0, 0, 0];
+        let sizes = [279, 140, 70, 0, 0, 0, 0];
         let saved = Preset::Edges.anchors();
         let positions = rail.arrange(sizes, saved);
         let lane = rail.lane(Limits, sizes, positions).unwrap();
@@ -492,8 +552,8 @@ mod tests {
         assert_eq!(moved.0[1], After(Player));
         let copy: Anchors = serde_json::from_slice(&serde_json::to_vec(&moved).unwrap()).unwrap();
         assert_eq!(
-            rail.arrange([198, 110, 70, 0, 0, 0], copy),
-            [Some(4), Some(206), Some(1510), None, None, None]
+            rail.arrange([198, 110, 70, 0, 0, 0, 0], copy),
+            [Some(4), Some(206), Some(1510), None, None, None, None]
         );
     }
     #[test]
@@ -509,7 +569,7 @@ mod tests {
                 Span(1535, 1582),
             ],
         );
-        let sz = [160, 120, 56, 48, 50, 34];
+        let sz = [160, 120, 56, 48, 50, 34, 36];
         let start = rail.arrange(sz, Anchors::default());
         for item in ALL {
             let lane = rail.lane(item, sz, start).unwrap();
@@ -536,7 +596,7 @@ mod tests {
     #[test]
     fn positions_round_trip_between_displays_and_ignore_cycles() {
         let rail = desktop();
-        let widths = [279, 140, 70, 0, 0, 0];
+        let widths = [279, 140, 70, 0, 0, 0, 0];
         let layout = Anchors::default();
         let lane = rail
             .lane(Limits, widths, rail.arrange(widths, layout))
@@ -544,7 +604,7 @@ mod tests {
         let saved = lane.finish(layout, lane.project(404, true));
         let scaled = Rail::new(2880, 144, 4, vec![Span(1020, 1785), Span(2376, 2880)]);
         assert_eq!(
-            scaled.arrange([419, 210, 105, 0, 0, 0], saved)[1],
+            scaled.arrange([419, 210, 105, 0, 0, 0, 0], saved)[1],
             Some(606)
         );
         let cycle = Anchors([
@@ -554,6 +614,7 @@ mod tests {
             Left(0),
             Right(0),
             Left(10),
+            After(Speed),
         ]);
         let result = rail.arrange(widths, cycle);
         assert!(result[..3].iter().all(Option::is_some));
@@ -563,10 +624,30 @@ mod tests {
         );
     }
     #[test]
+    fn crowded_rails_consider_every_widget_first_with_a_bounded_search() {
+        let mut order = std::array::from_fn::<_, N, _>(|i| i);
+        let mut first = [false; N];
+        let mut tries = 0;
+        loop {
+            first[order[0]] = true;
+            tries += 1;
+            assert!(tries <= 840);
+            if !advance(&mut order) {
+                break;
+            }
+        }
+        assert_eq!(first, [true; N]);
+    }
+    #[test]
     fn no_space_never_covers_native_buttons_and_small_widgets_survive() {
         let rail = Rail::new(800, 96, 4, vec![Span(0, 400), Span(650, 800)]);
-        let result = rail.arrange([255, 140, 70, 0, 0, 0], Anchors::default());
+        let result = rail.arrange([255, 140, 70, 0, 0, 0, 0], Anchors::default());
         assert!(result[0].is_none() && result[1].is_some() && result[2].is_some());
         assert_eq!(rail.arrange([0; N], Anchors::default()), [None; N]);
+        assert_eq!(rail.arrange([250; N], Anchors::default()), [None; N]);
+        let six = Rail::new(244, 96, 4, vec![]);
+        let crowded = six.arrange([36; N], Anchors::default());
+        assert!(crowded[..6].iter().all(Option::is_some));
+        assert_eq!(crowded[6], None);
     }
 }

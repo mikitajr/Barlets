@@ -1,6 +1,8 @@
 //! Blocking sources and explicit imports, never run in a window callback.
 mod browser;
+mod hardware;
 mod mixer;
+mod traffic;
 use barlets::{
     devices::{DeviceBook, History, Sample, poll_devices},
     media::{Selection, Timeline, Track, Transport, Watch},
@@ -18,6 +20,7 @@ use std::{
     thread,
     time::Duration,
 };
+pub use traffic::Traffic;
 use windows_sys::Win32::{
     System::Threading::CREATE_NO_WINDOW,
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
@@ -26,12 +29,20 @@ use windows_sys::Win32::{
 pub const WAKE: u32 = WM_APP + 10;
 pub enum Update {
     Devices(
-        Probes,
+        HardwareBinding,
         [Sample; 3],
         Vec<barlets::devices::bluetooth::Accessory>,
     ),
     Speed(barlets::speed::Event),
+    Download(usize, barlets::download::Event),
+    DownloadService(crate::download_control::Message),
+    DownloadFolder(
+        barlets::view::DownloadAction,
+        Result<Option<std::path::PathBuf>, barlets::download::Error>,
+    ),
+    Traffic(usize, Option<barlets::traffic::Rates>),
     Mixer(usize, u64, barlets::mixer::Snapshot, bool),
+    MicResult(Option<bool>),
     Outputs(
         usize,
         u64,
@@ -43,7 +54,7 @@ pub enum Update {
     Inventory(music::Inventory),
     WebFailure(MediaBinding, u64),
     Progress(MediaBinding, u64, Option<Timeline>),
-    Message(&'static str),
+    Message(barlets::i18n::Key),
     Refreshed(bool),
     Release(crate::updater::Task, barlets::updates::Reply),
     Discovered(Vec<&'static str>, [bool; 2]),
@@ -231,6 +242,7 @@ fn correct_browser_time(before: Option<Timeline>, next: Option<Timeline>, playin
     match (before, next) {
         (Some(a), Some(b)) => {
             a.total_ms != b.total_ms
+                || a.rate_milli != b.rate_milli
                 || a.seek != b.seek
                 || a.elapsed(b.updated_ms, playing).abs_diff(b.at_ms)
                     > if playing { 1250 } else { 0 }
@@ -240,6 +252,7 @@ fn correct_browser_time(before: Option<Timeline>, next: Option<Timeline>, playin
 }
 enum MediaCommand {
     Web,
+    Card(bool),
     Position,
     Changed,
     Filter(MediaBinding),
@@ -250,6 +263,7 @@ enum MediaCommand {
 pub struct Media {
     pub binding: MediaBinding,
     cmd: Sender<MediaCommand>,
+    visible: bool,
 }
 impl Media {
     pub fn start(out: Relay, initial: Policy) -> Self {
@@ -278,7 +292,7 @@ impl Media {
             });
             let mut watch = open(callback.clone());
             if watch.is_none() {
-                out.post(Update::Message("Нет доступа к медиасессиям"));
+                out.post(Update::Message(barlets::i18n::Key::app_no_sessions));
             }
             let moving = Arc::new(AtomicBool::new(false));
             let queue = moving.clone();
@@ -296,6 +310,8 @@ impl Media {
             });
             let mut web: Option<browser::Bridge> = None;
             let mut was_on = false;
+            let mut card = false;
+            let mut resync = false;
             let mut key = binding;
             let mut previous = None;
             let mut devices = None;
@@ -356,26 +372,43 @@ impl Media {
                 let site = song.is_some();
                 let (track, position_web) = song.unwrap_or_else(|| (native.clone(), None));
                 let revision = track.revision;
+                let track_is_present = track.source.is_some();
                 if site && state.failed == Some(revision) {
                     out.post(Update::WebFailure(key, revision));
                 }
-                if announce(&mut previous, key, &track) {
-                    let line = if site {
+                let changed = announce(&mut previous, key, &track);
+                if changed || resync {
+                    resync = false;
+                    // Keep the initial duration for layout, but subscribe to position
+                    // events only while a card is displaying this native session.
+                    let line = if site || track.source.is_none() {
                         if let Some(w) = &mut watch {
                             w.stop_position();
                         }
                         position_web
                     } else {
                         watch.as_mut().and_then(|w| {
-                            w.watch_position(position.clone());
-                            w.timeline()
+                            if card {
+                                w.set_position_watch(true, position.clone())
+                            } else {
+                                w.stop_position();
+                                w.timeline()
+                            }
                         })
                     };
                     old_line = line;
-                    if !out.post(Update::Music(key, track, line)) {
+                    let update = if changed {
+                        Update::Music(key, track, line)
+                    } else {
+                        Update::Progress(key, revision, line)
+                    };
+                    if !out.post(update) {
                         break;
                     }
-                } else if site && correct_browser_time(old_line, position_web, track.playing) {
+                } else if card
+                    && site
+                    && correct_browser_time(old_line, position_web, track.playing)
+                {
                     old_line = position_web;
                     if !out.post(Update::Progress(key, revision, position_web)) {
                         break;
@@ -385,7 +418,9 @@ impl Media {
                     match rx.recv() {
                         Ok(MediaCommand::Position) => {
                             moving.store(false, Ordering::Relaxed);
-                            if !site
+                            if card
+                                && !site
+                                && track_is_present
                                 && !out.post(Update::Progress(
                                     key,
                                     revision,
@@ -400,6 +435,13 @@ impl Media {
                 };
                 match next {
                     Ok(MediaCommand::Position) => unreachable!(),
+                    Ok(MediaCommand::Card(visible)) => {
+                        card = visible;
+                        resync = card;
+                        if !card && let Some(w) = &mut watch {
+                            w.stop_position();
+                        }
+                    }
                     Ok(MediaCommand::Web) => {
                         browser_pending.store(false, Ordering::Relaxed);
                     }
@@ -429,7 +471,7 @@ impl Media {
                                 })
                             };
                         if !sent {
-                            out.post(Update::Message("Источник сменился или команда недоступна"));
+                            out.post(Update::Message(barlets::i18n::Key::app_media_unavailable));
                         } else if !site && matches!(action, Transport::Seek(_, _)) {
                             out.post(Update::Progress(
                                 key,
@@ -449,7 +491,16 @@ impl Media {
                 }
             }
         });
-        Self { cmd, binding }
+        Self {
+            cmd,
+            binding,
+            visible: false,
+        }
+    }
+    pub fn show_timeline(&mut self, visible: bool) {
+        if self.visible != visible && self.cmd.send(MediaCommand::Card(visible)).is_ok() {
+            self.visible = visible;
+        }
     }
     pub fn check_spotify(&self, revision: u64) -> bool {
         self.cmd
@@ -481,10 +532,9 @@ fn poll_mask(enabled: [bool; 3], keyboard_missed_seconds: Option<u32>) -> [bool;
 }
 /// The receiver wakes in short windows. Retry only after an actual failed radio read,
 /// paced by its own response deadline, with a pause between two groups. Never repeat a
-/// cable query, a backoff sample, a successful reading or a request in energy-saving mode.
-fn radio_delay(probed: bool, sample: Sample, retry: u8, eco: bool) -> Option<Duration> {
+/// cable query, a backoff sample or a successful reading.
+fn radio_delay(probed: bool, sample: Sample, retry: u8) -> Option<Duration> {
     if !probed
-        || eco
         || sample.battery.is_some()
         || sample.connection != barlets::devices::Connection::NoLink
         || retry >= 11
@@ -492,6 +542,9 @@ fn radio_delay(probed: bool, sample: Sample, retry: u8, eco: bool) -> Option<Dur
         return None;
     }
     Some(Duration::from_millis(if retry == 5 { 2430 } else { 18 }))
+}
+fn pause_keyboard(sample: Sample) -> bool {
+    sample.battery.is_none() && sample.connection != barlets::devices::Connection::NoLink
 }
 fn should_write(previous: History, current: History) -> bool {
     previous
@@ -517,50 +570,65 @@ impl Probes {
         }
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HardwareBinding {
+    id: usize,
+    probes: Probes,
+}
+impl HardwareBinding {
+    fn new(probes: Probes) -> Self {
+        use std::sync::atomic::AtomicUsize;
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            probes,
+        }
+    }
+}
+
 enum HardwareRequest {
     Refresh,
-    Configure(Probes, bool),
+    Configure(HardwareBinding),
 }
 pub struct Hardware {
     cmd: Sender<HardwareRequest>,
-    enabled: Probes,
-    eco: bool,
+    pub binding: HardwareBinding,
 }
 impl Hardware {
-    pub fn start(
-        out: Relay,
-        initial: Probes,
-        economy: bool,
-        mut book: DeviceBook,
-        store: bool,
-    ) -> Self {
+    pub fn start(out: Relay, initial: Probes, mut book: DeviceBook, store: bool) -> Self {
         use std::time::Instant;
         let (cmd, rx) = mpsc::channel();
+        let binding = HardwareBinding::new(initial);
         thread::spawn(move || {
+            let mut current = binding;
             let mut enabled = initial;
-            let mut eco = economy;
             let mut missed: Option<Instant> = None;
+            let mut allow_burst = true;
             let mut written = book.history();
             'poll: loop {
                 let mask = poll_mask(
                     enabled.hid,
                     missed.map(|at| at.elapsed().as_secs().min(u32::MAX as u64) as u32),
                 );
-                let mut samples = poll_devices(mask);
-                if mask[1] {
-                    missed = samples[1].battery.is_none().then(Instant::now);
-                } else if enabled.hid[1] {
-                    samples[1] = book.0[1].sample;
-                }
+                let burst = allow_burst
+                    || book.0[1].sample.connection != barlets::devices::Connection::NoLink;
+                allow_burst = false;
+                let pending_hid = hardware::Pending::start(mask);
                 let mut accessories = if enabled.bluetooth {
                     barlets::devices::bluetooth::read()
                 } else {
                     Vec::new()
                 };
+                let mut samples = pending_hid.finish();
+                if mask[1] {
+                    missed = pause_keyboard(samples[1]).then(Instant::now);
+                } else if enabled.hid[1] {
+                    samples[1] = book.0[1].sample;
+                }
                 let mut publish = true;
                 let mut retry = 0;
                 let mut pending = loop {
-                    let delay = radio_delay(mask[1], samples[1], retry, eco);
+                    let delay = radio_delay(mask[1] && burst, samples[1], retry);
                     if publish {
                         book.observe(samples, now());
                         let history = book.history();
@@ -573,7 +641,7 @@ impl Hardware {
                         // Publish the mouse and headset before any retries. Clone Bluetooth
                         // names only when the radio is missing and a second result is possible.
                         if !out.post(Update::Devices(
-                            enabled,
+                            current,
                             samples,
                             if delay.is_some() {
                                 accessories.clone()
@@ -584,38 +652,43 @@ impl Hardware {
                             return;
                         }
                     }
-                    match rx.recv_timeout(delay.unwrap_or(Duration::from_secs(if eco {
-                        180
-                    } else {
-                        60
-                    }))) {
+                    match rx.recv_timeout(delay.unwrap_or(Duration::from_secs(60))) {
                         Ok(req) => break req,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         Err(mpsc::RecvTimeoutError::Timeout) if delay.is_none() => continue 'poll,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             // A new connection, configuration or shutdown can interrupt every pause.
-                            let next = poll_devices([false, true, false])[1];
+                            let next = hardware::Pending::start([false, true, false]).finish()[1];
                             publish = next != samples[1];
                             samples[1] = next;
-                            missed = next.battery.is_none().then(Instant::now);
+                            missed = pause_keyboard(next).then(Instant::now);
                             retry += 1;
                         }
                     }
                 };
                 // Coalesce bursts of USB plug and power notifications. Only actual refreshes
                 // clear the failure backoff. A change to the mouse alone must not wake the keyboard.
+                let deadline = Instant::now() + Duration::from_millis(650);
                 loop {
                     match pending {
-                        HardwareRequest::Refresh => missed = None,
-                        HardwareRequest::Configure(next, value) => {
-                            if enabled.hid[1] != next.hid[1] {
-                                missed = None
+                        HardwareRequest::Refresh => {
+                            missed = None;
+                            allow_burst = true;
+                        }
+                        HardwareRequest::Configure(next) => {
+                            if enabled.hid[1] != next.probes.hid[1] {
+                                missed = None;
+                                allow_burst = true;
                             }
-                            enabled = next;
-                            eco = value;
+                            current = next;
+                            enabled = next.probes;
                         }
                     }
-                    match rx.recv_timeout(Duration::from_millis(300)) {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    match rx.recv_timeout(remaining.min(Duration::from_millis(300))) {
                         Ok(v) => pending = v,
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                         Err(mpsc::RecvTimeoutError::Timeout) => break,
@@ -623,18 +696,16 @@ impl Hardware {
                 }
             }
         });
-        Self {
-            cmd,
-            enabled: initial,
-            eco: economy,
-        }
+        Self { cmd, binding }
     }
-    pub fn configure(&mut self, enabled: Probes, eco: bool) {
-        if self.enabled != enabled || self.eco != eco {
-            self.enabled = enabled;
-            self.eco = eco;
-            let _ = self.cmd.send(HardwareRequest::Configure(enabled, eco));
+    pub fn configure(&mut self, enabled: Probes) -> bool {
+        if self.binding.probes == enabled {
+            return false;
         }
+        self.binding = HardwareBinding::new(enabled);
+        self.cmd
+            .send(HardwareRequest::Configure(self.binding))
+            .is_ok()
     }
     pub fn refresh(&self) {
         let _ = self.cmd.send(HardwareRequest::Refresh);
@@ -745,6 +816,28 @@ mod tests {
     use super::*;
     use barlets::devices::LastReading;
     use barlets::model::Filter;
+
+    #[test]
+    fn delayed_hardware_reply_cannot_match_a_restored_selection() {
+        let a = Probes {
+            hid: [true; 3],
+            bluetooth: true,
+        };
+        let b = Probes {
+            bluetooth: false,
+            ..a
+        };
+        let (cmd, _rx) = mpsc::channel();
+        let initial = HardwareBinding::new(a);
+        let mut h = Hardware {
+            cmd,
+            binding: initial,
+        };
+        assert!(!h.configure(a));
+        assert!(h.configure(b));
+        assert!(h.configure(a));
+        assert_ne!(h.binding, initial);
+    }
     #[test]
     fn unavailable_windows_media_does_not_disable_browser_playback() {
         let (out, rx) = Relay::channel(0);
@@ -810,21 +903,56 @@ mod tests {
         assert_ne!(active, other);
     }
     #[test]
+    fn receiver_can_wake_without_a_usb_reconnect() {
+        use barlets::devices::Connection::*;
+        assert!(!pause_keyboard(Sample::status(NoLink)));
+        assert!(pause_keyboard(Sample::status(Usb)));
+        assert!(pause_keyboard(Sample::status(Absent)));
+    }
+    #[test]
+    fn native_position_subscription_follows_the_card_once_per_transition() {
+        let (cmd, rx) = mpsc::channel();
+        let mut media = Media {
+            cmd,
+            binding: MediaBinding::new(Filter::All),
+            visible: false,
+        };
+        for open in [false, true, true, false, false, true] {
+            media.show_timeline(open);
+        }
+        for expected in [true, false, true] {
+            assert!(matches!(rx.try_recv(),Ok(MediaCommand::Card(v)) if v==expected));
+        }
+        assert!(rx.try_recv().is_err());
+    }
+    #[test]
+    fn timeline_rate_changes_correct_the_player_clock_even_if_position_matches() {
+        let line = Timeline {
+            at_ms: 1000,
+            total_ms: 92000,
+            updated_ms: 5300,
+            rate_milli: 1000,
+            seek: None,
+        };
+        let next = Timeline {
+            rate_milli: 1500,
+            ..line
+        };
+        assert!(correct_browser_time(Some(line), Some(next), true));
+        assert!(!correct_browser_time(Some(line), Some(line), true));
+    }
+    #[test]
     fn rainy_backoff_only_retries_an_awake_radio_plan_and_is_bounded() {
         use barlets::devices::Connection::*;
         for connection in [Usb, Absent, Unavailable, Wireless] {
-            assert_eq!(
-                radio_delay(true, Sample::status(connection), 1, false),
-                None
-            );
+            assert_eq!(radio_delay(true, Sample::status(connection), 1), None);
         }
         let no = Sample::status(NoLink);
-        assert!(radio_delay(false, no, 0, false).is_none());
-        assert!(radio_delay(true, no, 0, true).is_none());
-        assert!(radio_delay(true, no, 0, false).is_some());
-        assert!(radio_delay(true, no, 5, false).unwrap() >= Duration::from_secs(2));
-        assert!(radio_delay(true, no, 10, false).is_some());
-        assert!(radio_delay(true, no, 11, false).is_none());
+        assert!(radio_delay(false, no, 0).is_none());
+        assert!(radio_delay(true, no, 0).is_some());
+        assert!(radio_delay(true, no, 5).unwrap() >= Duration::from_secs(2));
+        assert!(radio_delay(true, no, 10).is_some());
+        assert!(radio_delay(true, no, 11).is_none());
     }
     #[test]
     fn missing_keyboard_has_backoff_and_does_not_suspend_other_devices() {

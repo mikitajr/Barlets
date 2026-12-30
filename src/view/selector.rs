@@ -4,6 +4,20 @@ use super::*;
 
 const DURATION: u32 = 178;
 #[derive(Clone, Copy, Debug)]
+pub(super) enum Rail {
+    Segment(R, R),
+    Toggle(R, bool),
+}
+fn knob(r: R, value: bool) -> R {
+    let x = r.0 + r.2 - 36;
+    R(
+        x + if value { 19 } else { 3 },
+        r.1 + (r.3 - 20) / 2 + 3,
+        14,
+        14,
+    )
+}
+#[derive(Clone, Copy, Debug)]
 pub struct Slide {
     frame: R,
     from: (f32, f32),
@@ -37,7 +51,11 @@ fn ends(r: R) -> (f32, f32) {
 impl Hits {
     pub fn slide(&self, action: Action, previous: Option<Slide>) -> Option<Slide> {
         let target = self.0.iter().find(|(_, a)| *a == action)?.0;
-        let &(frame, current) = self.1.iter().find(|(r, _)| r.hit(target.0, target.1))?;
+        let (frame, current, target) = self.1.iter().find_map(|&rail| match rail {
+            Rail::Segment(r, cell) if r.hit(target.0, target.1) => Some((r, cell, target)),
+            Rail::Toggle(r, on) if r == target => Some((r, knob(r, on), knob(r, !on))),
+            _ => None,
+        })?;
         let from = previous
             .filter(|s| s.frame == frame)
             .map_or(ends(current), Slide::thumb);
@@ -111,6 +129,31 @@ fn segments(s: &Surface, r: R, choices: &[(&str, Action)]) -> ([R; 8], i32) {
     (slots, font)
 }
 impl Paint<'_> {
+    pub(super) fn switch(&mut self, r: R, a: Action, value: bool) {
+        self.target(r, a);
+        self.hits.1.push(Rail::Toggle(r, value));
+        let t = self.t;
+        let rail = R(r.0 + r.2 - 36, r.1 + (r.3 - 20) / 2, 36, 20);
+        if self.hover == Some(a) {
+            self.s.fill(rail.inset(-3), 13, blend(t.bg, t.ink, 0.17));
+        }
+        let resting = ends(knob(r, value));
+        // A toggle can change its action payload after the click. Match geometry
+        // and the new state so rejected actions never show a false confirmation.
+        let slide = self
+            .slide
+            .filter(|s| s.frame == r && s.to == resting && self.s.selector_fits(rail));
+        let colors = [
+            (blend(t.raised, t.ink, 0.085), t.bg),
+            (t.accent, t.contrast),
+        ];
+        self.s.toggle(
+            rail,
+            colors,
+            slide.map_or(resting, Slide::thumb),
+            slide.is_some(),
+        );
+    }
     fn choice_glyph(&mut self, slot: R, (text, action): (&str, Action), font: i32, ink: Color) {
         match action {
             Action::Theme(choice) => self.s.theme_glyph(slot, choice, ink),
@@ -128,7 +171,7 @@ impl Paint<'_> {
         let (cells, font) = segments(self.s, r, choices);
         let selected = choices.iter().position(|&(_, a)| Some(a) == active);
         if let Some(i) = selected {
-            self.hits.1.push((r, cells[i]));
+            self.hits.1.push(Rail::Segment(r, cells[i]));
         }
         let layer = r.inset(3);
         let slide = self.slide.filter(|glide| {

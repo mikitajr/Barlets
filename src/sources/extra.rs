@@ -1,7 +1,5 @@
 //! Parsers for user-supplied quota responses. Never contact either service.
-use super::{Json, json, label, percentage, reset, valid};
-
-const MAX_ROWS: usize = 64;
+use super::{Json, MAX_ROWS, json, label, percentage, reset, valid};
 
 fn valid_model(id: &str) -> bool {
     id.starts_with("gemini-")
@@ -55,12 +53,14 @@ pub(super) fn gemini(root: &Json, rows: &mut Vec<Json>) {
         match item.get("remainingFraction") {
             Some(v) if !v.is_null() => {
                 if let Some(left) = valid(v, 1.0) {
-                    rows.push(percentage(&tag, left * 100., when));
+                    rows.extend(percentage(&tag, left * 100., when));
                 }
             }
             _ => {
-                if let Some(n) = item.get("remainingAmount").and_then(count) {
-                    rows.push(json!({"bucket": tag, "remainingCount": n, "reset": reset(when)}));
+                if let Some(n) = item.get("remainingAmount").and_then(count)
+                    && let Some(reset) = reset(when)
+                {
+                    rows.push(json!({"bucket": tag, "remainingCount": n, "reset": reset}));
                 }
             }
         }
@@ -95,7 +95,7 @@ pub(super) fn openrouter(root: &Json, rows: &mut Vec<Json>) {
     };
     let ratio = left / limit;
     if (0.0..=1.0).contains(&ratio) {
-        rows.push(percentage(tag, ratio * 100., &Json::Null));
+        rows.extend(percentage(tag, ratio * 100., &Json::Null));
     }
 }
 
@@ -127,16 +127,22 @@ mod tests {
             &mut rows,
         );
         assert_eq!(rows.len(), 4);
-        assert_eq!(rows[0], percentage("gemini-2.5-flash", 100.0, &Json::Null));
-        assert_eq!(rows[1], percentage("gemini-2.5-lite", 50.0, &Json::Null));
+        assert_eq!(
+            rows[0],
+            percentage("gemini-2.5-flash", 100.0, &Json::Null).unwrap()
+        );
+        assert_eq!(
+            rows[1],
+            percentage("gemini-2.5-lite", 50.0, &Json::Null).unwrap()
+        );
         assert_eq!(
             rows[2],
-            json!({"bucket":"gemini-2.5-pro (вход)","remainingCount":42,"reset":reset(&json!("2026-03-01T04:05:06Z"))})
+            json!({"bucket":"gemini-2.5-pro (вход)","remainingCount":42,"reset":"2026-03-01T04:05:06Z"})
         );
         assert_eq!(rows[2].as_object().unwrap().len(), 3);
         assert_eq!(
             rows[3],
-            json!({"bucket":"gemini-2.5-pro (выход)","remainingCount":0,"reset":reset(&Json::Null)})
+            json!({"bucket":"gemini-2.5-pro (выход)","remainingCount":0,"reset":null})
         );
     }
     #[test]
@@ -162,10 +168,10 @@ mod tests {
         assert_eq!(
             rows,
             vec![
-                percentage("daily", 25., &Json::Null),
-                percentage("weekly", 0.0, &Json::Null),
-                percentage("monthly", 50., &Json::Null),
-                percentage("key_total", 50., &Json::Null)
+                percentage("daily", 25., &Json::Null).unwrap(),
+                percentage("weekly", 0.0, &Json::Null).unwrap(),
+                percentage("monthly", 50., &Json::Null).unwrap(),
+                percentage("key_total", 50., &Json::Null).unwrap()
             ]
         );
     }

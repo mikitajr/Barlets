@@ -6,11 +6,64 @@ pub(super) const VISIBILITY: u32 = WM_APP + 6;
 pub(super) const T_EXPOSURE: usize = 9;
 pub(super) const T_SELECTOR: usize = 12;
 const STATUS: [Widget; 2] = [Widget::Battery, Widget::Limits];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn traffic_visibility_forgets_disconnected_rates_and_repaints_only_exposed_screens() {
+        let mut state = TrafficView::default();
+        let mut changed = |shown: &[bool]| {
+            let mut dirty = vec![];
+            let reset = state.change(shown.len(), |i| shown[i], |i| dirty.push(i));
+            (reset, dirty)
+        };
+        assert_eq!(changed(&[true, false]), (true, vec![0]));
+        assert_eq!(changed(&[true, false]), (false, vec![]));
+        assert_eq!(changed(&[true, true]), (false, vec![1]));
+        assert_eq!(
+            changed(&[true, false, false, true, true]),
+            (false, vec![3, 4])
+        );
+        assert_eq!(changed(&[true]), (false, vec![]));
+        assert_eq!(changed(&[]), (true, vec![]));
+        assert_eq!(changed(&[false, false]), (false, vec![]));
+        assert_eq!(changed(&[true; 12]), (true, (0..12).collect()));
+    }
+}
+/// Share one counter across all taskbars. Reuse storage between topology changes.
+#[derive(Default)]
+pub(super) struct TrafficView {
+    pub(super) shown: Vec<bool>,
+    running: bool,
+}
+impl TrafficView {
+    fn change(
+        &mut self,
+        count: usize,
+        show: impl Fn(usize) -> bool,
+        mut reveal: impl FnMut(usize),
+    ) -> bool {
+        self.shown.resize(count, false);
+        let mut running = false;
+        for (i, was) in self.shown.iter_mut().enumerate() {
+            let visible = show(i);
+            if visible && (!*was || !self.running) {
+                reveal(i)
+            }
+            *was = visible;
+            running |= visible;
+        }
+        let reset = self.running != running;
+        self.running = running;
+        reset
+    }
+}
 pub(super) struct Exposure {
     event: HWINEVENTHOOK,
     hwnd: HWND,
     session: bool,
-    exposed: [bool; 2],
+    exposed: Vec<bool>,
 }
 impl Exposure {
     pub(super) fn attach(hwnd: HWND, desktop: &native::Desktop) -> Self {
@@ -74,7 +127,7 @@ unsafe extern "system" fn changed(
 impl Host {
     pub(super) fn turn_detail(&mut self, detail: Detail) {
         let forward = self.ui.detail.depth() < detail.depth();
-        if self.ui.cfg.eco || !self.system_motion || self.ui.detail.depth() == detail.depth() {
+        if !self.system_motion || self.ui.detail.depth() == detail.depth() {
             return;
         }
         self.end_slide();
@@ -88,7 +141,7 @@ impl Host {
         if self.fly.turning() {
             self.end_slide();
         }
-        if self.page.is_none() || self.ui.cfg.eco || !self.system_motion {
+        if self.page.is_none() || !self.system_motion {
             self.end_slide();
             return;
         }
@@ -134,27 +187,72 @@ impl Host {
             self.motion();
         }
     }
+    pub(super) fn repaint_traffic(&self, shown: &[bool]) {
+        for (row, visible) in self.slots.iter().zip(shown.iter().copied()) {
+            if visible {
+                row[Widget::Speed as usize].repaint();
+            }
+        }
+    }
     pub(super) fn motion(&mut self) {
-        let enabled = !self.ui.cfg.eco && self.system_motion;
-        let music = Screen::ALL.map(|s| {
-            enabled
-                && animate(
-                    self.ui.track.playing,
-                    self.ui.cfg.motion && self.ui.cfg.media,
-                    self.widget_at(s, Widget::Player).visible(),
-                )
-        });
-        let sheen = Screen::ALL
-            .map(|s| enabled && STATUS.iter().any(|&w| self.widget_at(s, w).has_sheen()));
-        if music.contains(&true) || sheen.contains(&true) {
+        let enabled = self.system_motion;
+        let monitoring = self.ui.cfg.speed
+            && self.ui.cfg.live_traffic
+            && self.ui.speed.running.is_none()
+            && !self.mode.demo;
+        let playing = animate(
+            self.ui.track.playing,
+            self.ui.cfg.motion && self.ui.cfg.media,
+            enabled,
+        );
+        let music_on =
+            |row: &[Window; barlets::layout::N]| playing && row[Widget::Player as usize].visible();
+        let sheen_on = |row: &[Window; barlets::layout::N]| {
+            enabled && STATUS.iter().any(|&w| row[w as usize].has_sheen())
+        };
+        let traffic_on = |row: &[Window; barlets::layout::N]| {
+            monitoring && row[Widget::Speed as usize].visible()
+        };
+        if self
+            .slots
+            .iter()
+            .any(|row| music_on(row) || sheen_on(row) || traffic_on(row))
+        {
             self.exposure
                 .get_or_insert_with(|| Exposure::attach(self.control.raw, &self.desktop));
         } else {
-            self.exposure = None
+            self.exposure = None;
         }
-        let exposed = self.exposure.as_ref().map_or([false; 2], |t| t.exposed);
-        let active = |effect: [bool; 2]| (0..2).any(|i| exposed[i] && effect[i]);
-        let period = barlets::model::frame_period(enabled, active(music), active(sheen));
+        let exposed = self
+            .exposure
+            .as_ref()
+            .map_or(&[][..], |t| t.exposed.as_slice());
+        let music = self
+            .slots
+            .iter()
+            .zip(exposed)
+            .any(|(row, &shown)| shown && music_on(row));
+        let sheen = self
+            .slots
+            .iter()
+            .zip(exposed)
+            .any(|(row, &shown)| shown && sheen_on(row));
+        let reset = self.traffic_view.change(
+            exposed.len().min(self.slots.len()),
+            |i| exposed[i] && traffic_on(&self.slots[i]),
+            |i| self.slots[i][Widget::Speed as usize].repaint(),
+        );
+        if reset {
+            self.traffic = None;
+            self.ui.traffic = None;
+            if self.traffic_view.running {
+                self.traffic = worker::Traffic::start(self.tx.clone());
+                if self.traffic.is_none() {
+                    self.traffic_view.running = false;
+                }
+            }
+        }
+        let period = barlets::model::frame_period(enabled, music, sheen);
         if self.period != period {
             // SetTimer with an existing ID changes the period in place.
             unsafe {
@@ -174,12 +272,12 @@ impl Host {
         let Some(tracker) = &self.exposure else {
             return;
         };
-        let exposed = tracker.exposed;
+        let exposed = &tracker.exposed;
         self.ticks = self.ticks.wrapping_add(1);
         if self.period == 32 {
             self.frames += 1;
             self.ui.frame = self.ui.frame.wrapping_add(1);
-            for (row, shown) in self.slots.iter_mut().zip(exposed) {
+            for (row, shown) in self.slots.iter_mut().zip(exposed.iter().copied()) {
                 if shown {
                     row[Widget::Player as usize].animate(&self.ui);
                 }
@@ -189,7 +287,7 @@ impl Host {
             }
         }
         self.ui.ambient_frame = self.ui.ambient_frame.wrapping_add(1);
-        for (row, shown) in self.slots.iter_mut().zip(exposed) {
+        for (row, shown) in self.slots.iter_mut().zip(exposed.iter().copied()) {
             if shown {
                 for w in STATUS {
                     if row[w as usize].shimmer(self.ui.ambient_frame) {

@@ -1,12 +1,12 @@
 //! A persistent navigation rail and one page of settings. Short monitors can scroll
 //! through every row. Negative y coordinates keep focus order independent of the viewport.
 use super::*;
-use crate::{
-    layout::Preset,
-    model::{Accent, QuotaStyle},
-};
+use crate::model::{Accent, QuotaStyle};
 
 mod charge;
+mod display;
+mod downloads;
+mod flags;
 mod music;
 mod screens;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -15,6 +15,8 @@ pub enum Detail {
     Main,
     Screens,
     Battery(crate::charge::Scope),
+    Bluetooth,
+    History,
     Music,
     Sites,
 }
@@ -50,17 +52,19 @@ pub enum Section {
     Limits,
     Sound,
     Network,
+    Downloads,
     Alerts,
     App,
 }
 impl Section {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Player,
         Self::Devices,
         Self::Limits,
         Self::Sound,
         Self::Network,
+        Self::Downloads,
         Self::Alerts,
         Self::App,
     ];
@@ -72,6 +76,7 @@ impl Section {
             Page::Media | Page::Spotify => Self::Player,
             Page::Mixer => Self::Sound,
             Page::Speed => Self::Network,
+            Page::Downloads => Self::Downloads,
             Page::Battery => Self::Devices,
             Page::Settings => Self::General,
             Page::Notice => Self::Alerts,
@@ -84,18 +89,20 @@ impl Section {
             Widget::Limits => Self::Limits,
             Widget::Mixer | Widget::Microphone => Self::Sound,
             Widget::Speed => Self::Network,
+            Widget::Downloads => Self::Downloads,
         }
     }
     fn info(self) -> (&'static str, Mark, Option<Page>) {
         match self {
-            Self::General => ("Панель задач", Mark::Layout, None),
-            Self::Player => ("Плеер", Mark::Music, Some(Page::Media)),
-            Self::Devices => ("Устройства", Mark::Power, Some(Page::Battery)),
-            Self::Limits => ("Лимиты AI", Mark::Limits, Some(Page::Limits)),
-            Self::Sound => ("Звук", Mark::Mix, Some(Page::Mixer)),
-            Self::Network => ("Скорость сети", Mark::Dial, Some(Page::Speed)),
-            Self::Alerts => ("Уведомления", Mark::Bell, None),
-            Self::App => ("Обновления", Mark::Download, None),
+            Self::General => (crate::tr!(cfg_taskbar), Mark::Layout, None),
+            Self::Player => (crate::tr!(cfg_player), Mark::Music, Some(Page::Media)),
+            Self::Devices => (crate::tr!(cfg_devices), Mark::Power, Some(Page::Battery)),
+            Self::Limits => (crate::tr!(cfg_limits), Mark::Limits, Some(Page::Limits)),
+            Self::Sound => (crate::tr!(cfg_audio), Mark::Mix, Some(Page::Mixer)),
+            Self::Network => (crate::tr!(cfg_network), Mark::Dial, Some(Page::Speed)),
+            Self::Downloads => (crate::tr!(dl_title), Mark::Folder, Some(Page::Downloads)),
+            Self::Alerts => (crate::tr!(cfg_alerts), Mark::Bell, None),
+            Self::App => (crate::tr!(cfg_updates), Mark::Download, None),
         }
     }
 }
@@ -106,7 +113,48 @@ struct Body {
     y: i32,
     w: i32,
 }
+#[test]
+fn device_labels_fit_a_narrow_card_in_all_languages() {
+    use crate::i18n::{self, Language};
+    let previous = i18n::language();
+    for dpi in [96, 120, 144, 192] {
+        let surface = Surface::new(340, 48, dpi).unwrap();
+        let body = Body { x: 0, y: 0, w: 310 };
+        for language in Language::ALL {
+            i18n::set_language(language);
+            for (name, value) in [
+                ("HyperX Cloud Core Wireless", "52%"),
+                ("Беспроводная мышь", "≈100%"),
+                ("Rainy75", crate::tr!(cfg_off)),
+            ] {
+                let (label, pt, level) = body.device_fields(&surface, 0, name, value);
+                assert!(label.0 + label.2 + 4 <= level.0 && level.0 + level.2 <= body.w - 77);
+                assert!(
+                    surface.text_width(name, pt, 500) <= label.2,
+                    "{language:?} {dpi} {name} pt={pt} w={}",
+                    label.2
+                );
+                assert!(surface.text_width(value, 13, 600) <= level.2);
+            }
+        }
+    }
+    i18n::set_language(previous);
+}
 impl Body {
+    fn device_fields(self, s: &Surface, y: i32, name: &str, value: &str) -> (R, i32, R) {
+        let narrow = self.w < 380;
+        let x = self.x + if narrow { 29 } else { 33 };
+        let right = self.x + self.w - if narrow { 81 } else { 93 };
+        let width = (s.text_width(value, 13, 600) + 1).clamp(23, 72);
+        let level = R(right - width, y, width, 36);
+        let label = R(x, y, (level.0 - x - 6).max(0), 36);
+        let size = if s.text_width(name, self.text(), 500) > label.2 {
+            12
+        } else {
+            self.text()
+        };
+        (label, size, level)
+    }
     fn row(self, dy: i32) -> R {
         R(self.x, self.y + dy, self.w, 36)
     }
@@ -121,28 +169,6 @@ impl Body {
     }
 }
 impl Paint<'_> {
-    fn switch(&mut self, r: R, a: Action, value: bool) {
-        self.target(r, a);
-        let t = self.t;
-        let x = r.0 + r.2 - 36;
-        let y = r.1 + (r.3 - 20) / 2;
-        let focus = self.hover == Some(a);
-        let base = if value {
-            t.accent
-        } else {
-            blend(t.raised, t.ink, 0.07)
-        };
-        if focus {
-            self.s
-                .fill(R(x - 3, y - 3, 42, 26), 13, blend(t.bg, t.ink, 0.22));
-        }
-        self.s.fill(R(x, y, 36, 20), 10, base);
-        self.s.fill(
-            R(x + if value { 19 } else { 3 }, y + 3, 14, 14),
-            7,
-            if value { t.contrast } else { t.bg },
-        );
-    }
     fn check(&mut self, b: Body, y: i32, label: &str, a: Action, on: bool) {
         self.s.left(
             R(b.x, b.y + y, b.w - 46, 36),
@@ -174,11 +200,14 @@ impl Paint<'_> {
         self.row(
             b,
             y,
-            "Размер",
+            crate::tr!(cfg_size),
             &[
-                ("Полный", Action::Density(w, Density::Full)),
-                ("Плотный", Action::Density(w, Density::Compact)),
-                ("Мини", Action::Density(w, Density::Mini)),
+                (crate::tr!(cfg_full), Action::Density(w, Density::Full)),
+                (
+                    crate::tr!(cfg_compact),
+                    Action::Density(w, Density::Compact),
+                ),
+                (crate::tr!(cfg_mini), Action::Density(w, Density::Mini)),
             ],
             Action::Density(w, active),
         );
@@ -286,7 +315,7 @@ impl Ui {
                 );
             }
         }
-        let y = offset + HEIGHT - 111;
+        let y = offset + HEIGHT - 64;
         use crate::model::Appearance::{Dark, Light, System};
         let theme = self.cfg.appearance();
         if compact {
@@ -320,19 +349,6 @@ impl Ui {
                 Some(Action::Theme(theme)),
             );
         }
-        let exit = R(edge, y + 48, side - edge * 2, 38);
-        p.target(exit, Action::Quit);
-        if p.hover == Some(Action::Quit) {
-            p.s.fill(exit, 19, blend(bg, t.ink, 0.07));
-        }
-        p.s.mark(
-            R(if compact { 22 } else { 26 }, y + 58, 18, 18),
-            Mark::Exit,
-            t.dim,
-        );
-        if !compact {
-            p.s.left(R(57, y + 48, 120, 38), "Выйти из Barlets", 13, 500, t.dim);
-        }
         let close = R(w - pad - 24, offset + 20, 32, 32);
         if self.detail != Detail::Main {
             p.head_icon(
@@ -342,38 +358,42 @@ impl Ui {
                 20,
             );
             let name = match self.detail {
-                Detail::Battery(_) => "Вид заряда",
-                Detail::Screens => "Экраны",
-                Detail::Music => "Источники",
-                Detail::Sites => "В браузере",
+                Detail::Battery(_) => crate::tr!(cfg_indicators),
+                Detail::Bluetooth => "Bluetooth",
+                Detail::Screens => crate::tr!(cfg_displays),
+                Detail::Music => crate::tr!(cfg_sources),
+                Detail::History => crate::tr!(dl_history),
+                Detail::Sites => crate::tr!(cfg_browser),
                 Detail::Main => unreachable!(),
             };
             p.s.left(
-                R(b.x + 34, offset + 16, b.w - 180, 40),
+                R(
+                    b.x + 34,
+                    offset + 16,
+                    b.w - if matches!(self.detail, Detail::Battery(_) | Detail::Screens) {
+                        180
+                    } else {
+                        72
+                    },
+                    40,
+                ),
                 name,
                 if b.w < 360 { 18 } else { 22 },
                 700,
                 t.ink,
             );
-            if self.detail == Detail::Music {
-                p.text_button(
-                    R(close.0 - 112, offset + 20, 104, 32),
-                    Action::SetFilter(Filter::All),
-                    "Выбрать все",
-                );
-            }
             if self.detail == Detail::Screens {
                 p.text_button(
                     R(close.0 - 112, offset + 20, 104, 32),
                     Action::AllPrimary,
-                    "Всё на 1",
+                    crate::tr!(cfg_primary),
                 );
             }
             if let Detail::Battery(scope) = self.detail {
                 let button = if scope == crate::charge::Scope::Common {
-                    "Сбросить"
+                    crate::tr!(cfg_reset)
                 } else {
-                    "Как у всех"
+                    crate::tr!(cfg_inherit)
                 };
                 p.text_button(
                     R(close.0 - 112, offset + 20, 104, 32),
@@ -403,15 +423,15 @@ impl Ui {
                 p.link(
                     R(close.0 - 117, offset + 20, 105, 32),
                     Action::Detail(Detail::Screens),
-                    "Экраны",
+                    crate::tr!(cfg_displays),
                     Mark::Right,
                 );
             }
             if let Some(page) = page {
                 let (caption, ww) = match page {
-                    Page::Mixer => ("Микшер", 99),
-                    Page::Speed => ("Замер", 87),
-                    _ => ("Открыть", 103),
+                    Page::Mixer => (crate::tr!(cfg_mixer), 99),
+                    Page::Speed => (crate::tr!(cfg_test), 87),
+                    _ => (crate::tr!(cfg_open), 103),
                 };
                 if page == Page::Battery && self.cfg.battery {
                     let r = R(close.0 - ww - 52, offset + 20, 32, 32);
@@ -435,7 +455,7 @@ impl Ui {
                 p.link(
                     R(close.0 - 130, offset + 20, 118, 32),
                     Action::CheckNow,
-                    "Проверить",
+                    crate::tr!(cfg_check),
                     Mark::Refresh,
                 );
             }
@@ -443,13 +463,15 @@ impl Ui {
                 p.link(
                     R(close.0 - 114, offset + 20, 102, 32),
                     Action::TestNotice,
-                    "Пример",
+                    crate::tr!(cfg_preview),
                     Mark::Bell,
                 );
             }
         }
         p.head_icon(close, Action::Close, Mark::Close, 19);
-        p.rule(b.x, offset + 68, b.w);
+        if !matches!(self.detail, Detail::Battery(_)) {
+            p.rule(b.x, offset + 68, b.w);
+        }
         match self.section {
             Section::General if self.detail == Detail::Screens => self.screen_options(p, b),
             Section::General => self.layout_options(p, b),
@@ -457,9 +479,12 @@ impl Ui {
             Section::Player if self.detail == Detail::Sites => self.site_help(p, b),
             Section::Player => self.media_options(p, b),
             Section::Limits => self.ai_options(p, b),
+            Section::Devices if self.detail == Detail::Bluetooth => self.bluetooth_options(p, b),
             Section::Devices => self.device_options(p, b),
             Section::Sound => self.mixer_options(p, b),
             Section::Network => self.speed_options(p, b),
+            Section::Downloads if self.detail == Detail::History => self.download_history(p, b),
+            Section::Downloads => self.download_options(p, b),
             Section::Alerts => self.alert_options(p, b),
             Section::App => self.app_options(p, b),
         }
@@ -474,9 +499,9 @@ impl Ui {
         }
         if let Some(Action::Theme(choice)) = p.hover {
             let (label, idx) = match choice {
-                Dark => ("Тёмная тема", 0),
-                Light => ("Светлая тема", 1),
-                System => ("Как в системе", 2),
+                Dark => (crate::tr!(cfg_dark), 0),
+                Light => (crate::tr!(cfg_light), 1),
+                System => (crate::tr!(cfg_system), 2),
             };
             if compact {
                 let bubble = R(side + 4, y - 56 + idx * 32, 116, 29);
@@ -487,7 +512,10 @@ impl Ui {
                 p.s.center(R(12, y - 20, side - 24, 20), label, 12, 550, t.dim);
             }
         }
-        if self.max_scroll() > 0 {
+        if self.section == Section::General && self.detail == Detail::Main && self.language_menu {
+            self.languages(p, b, w, h);
+        }
+        if self.max_scroll() > 0 && !self.language_menu {
             let thumb = ((h - 30) * h / HEIGHT).max(24);
             let y = 15 + (h - 30 - thumb) * -offset / self.max_scroll();
             p.s.fill(R(w - 8, y, 3, thumb), 2, blend(t.bg, t.ink, 0.35));
@@ -505,22 +533,28 @@ impl Ui {
         let can_configure = u.helper && matches!(u.activity, Activity::Idle | Activity::Checking);
         let offer = u.record.offer().filter(|_| can_check);
         let (mark, headline, alert) = match (u.helper, u.activity, u.record.status) {
-            (false, _, _) => (Mark::Package, "Нет модуля обновлений".into(), false),
-            (_, Activity::Checking, _) => (Mark::Refresh, "Проверяем выпуск…".into(), false),
+            (false, _, _) => (Mark::Package, crate::tr!(cfg_helper_missing).into(), false),
+            (_, Activity::Checking, _) => (Mark::Refresh, crate::tr!(cfg_checking).into(), false),
+            (_, Activity::Downloading, _) if self.defer_install => {
+                (Mark::Clock, crate::tr!(cfg_deferred).into(), false)
+            }
             (_, Activity::Downloading, _) => {
-                (Mark::Download, "Загружаем обновление…".into(), false)
+                (Mark::Download, crate::tr!(cfg_downloading).into(), false)
             }
-            (_, Activity::Started, _) => (Mark::Package, "Устанавливаем обновление…".into(), false),
-            (_, _, Check::Waiting) => (Mark::Clock, "Проверок пока не было".into(), false),
+            (_, Activity::Started, _) => (Mark::Package, crate::tr!(cfg_installing).into(), false),
+            (_, _, Check::Waiting) => (Mark::Clock, crate::tr!(cfg_unchecked).into(), false),
             (_, _, Check::Release(v)) if offer.is_some() => {
-                (Mark::Download, format!("Доступна версия {v}"), false)
+                (Mark::Download, crate::tr!(cfg_available, v = v), false)
             }
-            (_, _, Check::Release(_)) => (Mark::Done, "Установлена последняя версия".into(), false),
-            (_, _, Check::RolledBack(_)) => (Mark::Back, "Возвращена рабочая версия".into(), true),
-            (_, _, Check::Offline) => (Mark::Globe, "Нет связи с GitHub".into(), true),
-            (_, _, Check::Unpublished) => (Mark::Package, "Нет доступного выпуска".into(), false),
-            (_, _, Check::Invalid) => (Mark::Shield, "Выпуск не прошёл проверку".into(), true),
-            (_, _, Check::Failed) => (Mark::Refresh, "Не удалось обновить Barlets".into(), true),
+            (_, _, Check::Release(_)) => (Mark::Done, crate::tr!(cfg_current).into(), false),
+            (_, _, Check::Ahead(v)) => (Mark::Done, crate::tr!(cfg_ahead, v = v), false),
+            (_, _, Check::RolledBack(_)) => (Mark::Back, crate::tr!(cfg_rolled_back).into(), true),
+            (_, _, Check::Offline) => (Mark::Globe, crate::tr!(cfg_offline).into(), true),
+            (_, _, Check::Unpublished) => {
+                (Mark::Package, crate::tr!(cfg_unpublished).into(), false)
+            }
+            (_, _, Check::Invalid) => (Mark::Shield, crate::tr!(cfg_invalid).into(), true),
+            (_, _, Check::Failed) => (Mark::Refresh, crate::tr!(cfg_failed).into(), true),
         };
         let row = if slim && offer.is_some() { 129 } else { 100 };
         p.s.fill(R(x, y + 88, w, row), 16, t.surface);
@@ -539,27 +573,29 @@ impl Ui {
             t.ink,
         );
         let stamp = if !u.helper {
-            "Нет файла barlets-update.exe".into()
+            crate::tr!(cfg_no_exe).into()
         } else if self.demo {
-            "Пример данных".into()
+            crate::tr!(cfg_example).into()
         } else if let Some(time) = u
             .record
             .last
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
         {
-            format!(
-                "Проверка  {}",
-                time.with_timezone(&chrono::Local).format("%d.%m   %H:%M")
+            crate::tr!(
+                cfg_last_check,
+                time = time
+                    .with_timezone(&chrono::Local)
+                    .format(crate::tr!(cfg_check_date))
             )
         } else {
-            "Стабильный канал".into()
+            crate::tr!(cfg_stable).into()
         };
         p.s.left(R(x + 61, ty + 28, avail, 20), &stamp, 12, 520, t.dim);
         if offer.is_some() {
             let (action, label) = if u.managed() {
-                (Action::InstallUpdate, "Обновить")
+                (Action::InstallUpdate, crate::tr!(cfg_update))
             } else {
-                (Action::OpenRelease, "К выпуску")
+                (Action::OpenRelease, crate::tr!(cfg_release))
             };
             let r = if slim {
                 R(x + 16, y + 168, w - 32, 34)
@@ -574,7 +610,7 @@ impl Ui {
             p.check(
                 b,
                 base,
-                "Проверять каждые 30 минут",
+                crate::tr!(cfg_check_auto),
                 Action::UpdateChecks,
                 self.cfg.check_updates,
             );
@@ -582,31 +618,40 @@ impl Ui {
                 p.check(
                     b,
                     base + 48,
-                    "Обновлять автоматически",
+                    crate::tr!(cfg_update_auto),
                     Action::Automatic(!self.cfg.auto_install),
                     self.cfg.auto_install,
                 );
-                let hint = if self.cfg.auto_install {
-                    if slim {
-                        "Barlets сам обновится и перезапустится."
-                    } else {
-                        "При выходе версии Barlets обновится и перезапустится."
-                    }
-                } else if self.cfg.check_updates {
-                    "Установку запускает кнопка «Обновить»."
-                } else {
-                    "Проверка и установка вручную."
-                };
-                p.small(b, base + 89, hint);
             } else {
-                p.small(b, base + 44, "Откройте Barlets.exe из полного комплекта.");
+                p.small(b, base + 44, crate::tr!(cfg_open_bundle));
+            }
+        } else if u.helper && u.managed() && u.activity == Activity::Downloading {
+            if self.defer_install {
+                p.small(b, base, crate::tr!(cfg_defer_finish));
+                p.small(
+                    b,
+                    base + 24,
+                    if self.cfg.auto_install {
+                        crate::tr!(cfg_defer_retry)
+                    } else {
+                        crate::tr!(cfg_defer_manual)
+                    },
+                );
+            } else {
+                p.link(
+                    b.row(base),
+                    Action::DeferUpdate,
+                    crate::tr!(cfg_defer),
+                    Mark::Clock,
+                );
+                p.small(b, base + 51, crate::tr!(cfg_restart_after));
             }
         } else if u.helper {
-            p.small(b, base, "Проверим подпись и перезапустим Barlets.");
-            p.small(b, base + 24, "Настройки сохранятся.");
+            p.small(b, base, crate::tr!(cfg_verify_now));
+            p.small(b, base + 24, crate::tr!(cfg_retain_settings));
         } else {
-            p.small(b, base, "Восстановите Barlets из установщика");
-            p.small(b, base + 24, "или распакуйте архив полностью.");
+            p.small(b, base, crate::tr!(cfg_repair));
+            p.small(b, base + 24, crate::tr!(cfg_extract));
         }
         p.rule(x, y + 360, w);
         p.s.left(
@@ -626,18 +671,18 @@ impl Ui {
             b,
             406,
             if u.installed {
-                "Стабильный канал для Windows x64"
+                crate::tr!(cfg_installed_channel)
             } else {
-                "Переносная версия для Windows x64"
+                crate::tr!(cfg_portable_channel)
             },
         );
         p.s.mark(R(x, y + 453, 19, 19), Mark::Shield, t.muted);
         p.s.left(
             R(x + 28, y + 445, w - 28, 35),
             if slim {
-                "Проверка подписи и целостности"
+                crate::tr!(cfg_verify_short)
             } else {
-                "Проверка подписи выпуска и целостности файлов"
+                crate::tr!(cfg_verify_full)
             },
             12,
             520,
@@ -651,27 +696,38 @@ impl Ui {
         p.check(
             b,
             85,
-            "Низкий заряд устройств",
+            crate::tr!(cfg_low_devices),
             Action::LowNotice,
             c.low_notice,
         );
         p.row(
             b,
-            133,
-            "Время показа",
+            130,
+            crate::tr!(cfg_threshold),
             &[
-                ("5 сек", Action::NoticeDuration(5)),
-                ("8 сек", Action::NoticeDuration(8)),
-                ("15 сек", Action::NoticeDuration(15)),
+                ("10%", Action::Low(10)),
+                ("20%", Action::Low(20)),
+                ("30%", Action::Low(30)),
+            ],
+            Action::Low(c.low_level),
+        );
+        p.row(
+            b,
+            175,
+            crate::tr!(cfg_show_time),
+            &[
+                (crate::tr!(cfg_seconds_5), Action::NoticeDuration(5)),
+                (crate::tr!(cfg_seconds_8), Action::NoticeDuration(8)),
+                (crate::tr!(cfg_seconds_15), Action::NoticeDuration(15)),
             ],
             Action::NoticeDuration(c.notice_secs),
         );
-        p.rule(b.x, b.y + 192, b.w);
-        p.s.left(b.row(204), "Угол экрана", 17, 650, t.ink);
+        p.rule(b.x, b.y + 230, b.w);
+        p.s.left(b.row(244), crate::tr!(cfg_corner), 17, 650, t.ink);
         // A live miniature monitor and four text buttons. All have keyboard targets.
         let small = b.w < 386;
         let width = if small { 0 } else { (b.w * 39 / 100).min(188) };
-        let top = b.y + 249;
+        let top = b.y + 287;
         if !small {
             let frame = R(b.x, top, width, 110);
             p.s.fill(frame, 13, blend(t.edge, t.dim, 0.2));
@@ -699,10 +755,10 @@ impl Ui {
         for (i, (corner, label)) in Corner::ALL
             .into_iter()
             .zip([
-                "Слева вверху",
-                "Справа вверху",
-                "Слева внизу",
-                "Справа внизу",
+                crate::tr!(cfg_top_left),
+                crate::tr!(cfg_top_right),
+                crate::tr!(cfg_bottom_left),
+                crate::tr!(cfg_bottom_right),
             ])
             .enumerate()
         {
@@ -736,187 +792,124 @@ impl Ui {
                 if on { t.contrast } else { t.muted },
             );
         }
-        p.rule(b.x, b.y + 393, b.w);
-        p.s.left(
-            R(b.x, b.y + 408, b.w - 132, 35),
-            &format!("Общий порог {}%", c.low_level),
-            b.text(),
-            550,
-            t.ink,
-        );
-        p.link(
-            b.end(408, 128),
-            Action::GoTo(Section::Devices),
-            "Устройства",
-            Mark::Right,
-        );
+        p.rule(b.x, b.y + 430, b.w);
         p.check(
             b,
             451,
-            "Обновление Barlets",
+            crate::tr!(cfg_update_notification),
             Action::ReleaseNotice,
             c.release_notice,
         );
         if !c.check_updates && c.release_notice && self.status.is_empty() {
-            p.small(b, 494, "Автопроверка обновлений выключена.");
-        }
-    }
-    fn layout_options(&self, p: &mut Paint, b: Body) {
-        let c = &self.cfg;
-        let t = p.t;
-        p.s.left(b.row(79), "Расположение", b.text(), 550, t.ink);
-        let presets = [
-            ("AI к плееру", Preset::MusicAndAi),
-            ("По краям", Preset::Edges),
-            ("Слева", Preset::Left),
-            ("Справа", Preset::Right),
-        ];
-        let active = presets
-            .iter()
-            .find(|(_, v)| v.anchors() == c.positions)
-            .map(|(_, v)| Action::Preset(*v));
-        if active.is_none() {
-            p.s.right(b.end(79, 142), "Вручную", 13, 500, t.dim);
-        }
-        p.choices(
-            b.row(119),
-            &presets.map(|(label, v)| (label, Action::Preset(v))),
-            active,
-        );
-        p.row(
-            b,
-            171,
-            "Отступы",
-            &[
-                ("2 px", Action::Gap(2)),
-                ("4 px", Action::Gap(4)),
-                ("8 px", Action::Gap(8)),
-                ("12 px", Action::Gap(12)),
-            ],
-            Action::Gap(c.gap),
-        );
-        p.label(
-            b,
-            223,
-            if b.w < 400 {
-                "Цвет"
-            } else {
-                "Цвет индикаторов"
-            },
-        );
-        let colors = Accent::ALL;
-        let gap = (b.width() / colors.len() as i32).min(42);
-        for (i, color) in colors.iter().enumerate() {
-            let x = b.x + b.w - gap * (colors.len() - i) as i32;
-            let r = R(x, b.y + 223, gap, 36);
-            let ink = color.rgb(c.light);
-            p.target(r, Action::Accent(*color));
-            let x = x + gap / 2;
-            let y = b.y + 241;
-            if p.hover == Some(Action::Accent(*color)) {
-                p.s.fill(R(x - 15, y - 15, 30, 30), 15, t.raised);
-            }
-            p.s.fill(R(x - 11, y - 11, 22, 22), 11, ink);
-            if *color == c.accent {
-                p.s.mark(R(x - 7, y - 7, 14, 14), Mark::Check, t.contrast);
-            }
-        }
-        p.rule(b.x, b.y + 281, b.w);
-        p.check(b, 300, "Закрепить расположение", Action::Lock, c.locked);
-        p.check(b, 350, "Только значок в трее", Action::Tray, c.tray_only);
-        p.check(b, 400, "Энергосбережение", Action::Eco, c.eco);
-        if self.status.is_empty() {
-            let note = if c.eco {
-                "Опрос раз в 3 минуты, без анимаций"
-            } else if c.locked {
-                "Снимите блокировку для перетаскивания"
-            } else if b.w < 400 {
-                "Shift без привязки, Esc для отмены"
-            } else {
-                "Перетаскивайте виджеты на панели. Shift без привязки, Esc для отмены"
-            };
-            p.small(b, 459, note);
+            p.small(b, 494, crate::tr!(cfg_checks_disabled));
         }
     }
     fn media_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
-        p.check(b, 80, "Показывать на панели", Action::Media, c.media);
+        p.check(b, 80, crate::tr!(cfg_pin), Action::Media, c.media);
         self.music_picker(p, b.row(122));
         p.density(b, 165, Widget::Player, c.density[0]);
-        p.check(
-            b,
-            207,
-            if c.density[Widget::Player as usize] == Density::Compact {
-                "Ширина по названию"
-            } else {
-                "Ширина по треку и исполнителю"
-            },
-            Action::FitTitle,
-            c.fit_title,
-        );
-        p.row(
-            b,
-            249,
+        let mut y = 207;
+        if c.density[0] != Density::Mini {
+            p.check(b, y, crate::tr!(cfg_dynamic), Action::FitTitle, c.fit_title);
+            y += 42;
+            p.row(
+                b,
+                y,
+                if c.fit_title {
+                    crate::tr!(cfg_max_width)
+                } else {
+                    crate::tr!(cfg_width)
+                },
+                &[
+                    ("96 px", Action::TitleLimit(96)),
+                    ("144 px", Action::TitleLimit(144)),
+                    ("200 px", Action::TitleLimit(200)),
+                ],
+                Action::TitleLimit(c.title_limit),
+            );
+            y += 42;
             if c.fit_title {
-                "Предел текста"
-            } else {
-                "Ширина"
-            },
-            &[
-                ("96 px", Action::TitleLimit(96)),
-                ("144 px", Action::TitleLimit(144)),
-                ("200 px", Action::TitleLimit(200)),
-            ],
-            Action::TitleLimit(c.title_limit),
+                let t = p.t;
+                let v = self.gap_preview.unwrap_or(c.control_gap).min(32);
+                p.label(b, y, crate::tr!(cfg_gap));
+                let r = b.end(y, b.width());
+                let track = R(r.0, r.1, r.2 - 52, 36);
+                let width = track.2 - 16;
+                let pos = (width * i32::from(v) + 16) / 32;
+                let knob = track.0 + 8 + pos;
+                let action = Action::ControlGap(c.control_gap);
+                p.target(track, action);
+                p.s.fill(R(track.0 + 8, r.1 + 16, width, 4), 2, t.edge);
+                if pos > 0 {
+                    p.s.fill(R(track.0 + 8, r.1 + 16, pos, 4), 2, t.ink);
+                }
+                let active = self.gap_preview.is_some() || p.hover == Some(action);
+                p.s.fill(
+                    R(knob - 8, r.1 + 10, 16, 16),
+                    8,
+                    if active { t.accent } else { t.ink },
+                );
+                if active {
+                    p.s.fill(R(knob - 3, r.1 + 15, 6, 6), 3, t.contrast);
+                }
+                p.s.right(b.end(y, 48), &format!("{v} px"), 13, 600, t.ink);
+                y += 42;
+            }
+            p.check(
+                b,
+                y,
+                crate::tr!(cfg_simple),
+                Action::Simple,
+                c.simple_controls,
+            );
+            y += 42;
+        }
+        let choices = [
+            (crate::tr!(cfg_off), Action::Motion(None)),
+            (crate::tr!(cfg_wave), Action::Motion(Some(Effect::Light))),
+            (crate::tr!(cfg_rhythm), Action::Motion(Some(Effect::Rhythm))),
+            (crate::tr!(cfg_flow), Action::Motion(Some(Effect::Sweep))),
+        ];
+        p.s.left(
+            R(b.x, b.y + y, 64, 36),
+            crate::tr!(cfg_backdrop),
+            b.text(),
+            500,
+            p.t.ink,
         );
-        p.row(
-            b,
-            291,
-            if c.fit_title {
-                "К отступу 10%"
-            } else {
-                "До кнопок"
-            },
-            &[
-                ("0 px", Action::ControlGap(0)),
-                ("4 px", Action::ControlGap(4)),
-                ("8 px", Action::ControlGap(8)),
-                ("16 px", Action::ControlGap(16)),
-            ],
-            Action::ControlGap(c.control_gap),
+        p.choices(
+            b.end(y, b.w - 68),
+            &choices,
+            Some(Action::Motion(c.motion.then_some(c.effect))),
         );
-        p.check(
-            b,
-            333,
-            "Оставить только кнопку паузы",
-            Action::Simple,
-            c.simple_controls,
-        );
-        p.row(
-            b,
-            375,
-            "Анимация",
-            &[
-                ("Выкл", Action::Motion(None)),
-                ("Свет", Action::Motion(Some(Effect::Light))),
-                ("Ритм", Action::Motion(Some(Effect::Rhythm))),
-                ("Блик", Action::Motion(Some(Effect::Sweep))),
-            ],
-            Action::Motion(c.motion.then_some(c.effect)),
-        );
-        p.check(
-            b,
-            417,
-            "Свечение в цвет обложки",
-            Action::Artwork,
-            c.artwork_colors,
-        );
+        y += 42;
+        if c.motion {
+            p.check(
+                b,
+                y,
+                crate::tr!(cfg_cover),
+                Action::Artwork,
+                c.artwork_colors,
+            );
+            y += 42;
+        }
         if !self.spotify_installed() {
             return;
         }
+        let indent = if b.w >= 360 {
+            p.s.player_brand(
+                R(b.x, b.y + y + 8, 20, 20),
+                crate::music::Player::Spotify,
+                c.light,
+            );
+            28
+        } else {
+            0
+        };
         p.s.left(
-            R(b.x, b.y + 460, b.w - 170, 36),
-            "Избранное Spotify",
+            R(b.x + indent, b.y + y, b.w - 170 - indent, 36),
+            crate::tr!(cfg_liked),
             b.text(),
             500,
             p.t.ink,
@@ -924,16 +917,16 @@ impl Ui {
         let label = c.chord().label();
         let mode = if c.spotify_library {
             if self.connected && self.has_spotify {
-                "Только добавлять"
+                crate::tr!(cfg_add_only)
             } else {
-                "Настроить вход"
+                crate::tr!(cfg_sign_in)
             }
         } else if c.spotify_shortcut {
             &label
         } else {
-            "Кнопка плеера"
+            crate::tr!(cfg_app_button)
         };
-        p.link(b.end(460, 166), Action::Spotify, mode, Mark::Right);
+        p.link(b.end(y, 166), Action::Spotify, mode, Mark::Right);
     }
     fn profile_controls(&self, p: &mut Paint, b: Body, draft: &crate::devices::DeviceDraft) {
         let t = p.t;
@@ -994,15 +987,15 @@ impl Ui {
             b.end(306, reset),
             Action::DefaultName,
             if b.w < 360 {
-                "Сброс"
+                crate::tr!(cfg_clear)
             } else {
-                "Сбросить имя"
+                crate::tr!(cfg_reset_name)
             },
         );
         p.row(
             b,
             353,
-            "Позиция",
+            crate::tr!(cfg_position),
             &[
                 ("1", Action::Rank(0)),
                 ("2", Action::Rank(1)),
@@ -1013,10 +1006,14 @@ impl Ui {
         p.row(
             b,
             399,
-            "Низкий заряд",
+            crate::tr!(cfg_low),
             &[
                 (
-                    if b.w >= 360 { "Общий" } else { "Общ." },
+                    if b.w >= 360 {
+                        crate::tr!(cfg_default)
+                    } else {
+                        crate::tr!(cfg_common)
+                    },
                     Action::DeviceLow(None),
                 ),
                 ("10%", Action::DeviceLow(Some(10))),
@@ -1029,7 +1026,7 @@ impl Ui {
         if b.w >= 380 {
             p.s.left(
                 R(b.x, b.y + y, b.w - 208, 36),
-                &format!("Общий порог {}%", self.cfg.low_level),
+                &crate::tr!(cfg_level, level = self.cfg.low_level),
                 12,
                 500,
                 t.dim,
@@ -1039,7 +1036,7 @@ impl Ui {
         p.text_button(
             R(apply.0 - 99, apply.1, 89, 36),
             Action::CancelDevice,
-            "Отмена",
+            crate::tr!(cfg_cancel),
         );
         p.button(
             apply,
@@ -1051,7 +1048,7 @@ impl Ui {
             },
             18,
         );
-        p.s.center(apply, "Готово", 14, 650, t.contrast);
+        p.s.center(apply, crate::tr!(cfg_done), 14, 650, t.contrast);
     }
     fn device_options(&self, p: &mut Paint, b: Body) {
         if let Detail::Battery(scope) = self.detail {
@@ -1060,7 +1057,7 @@ impl Ui {
         }
         let t = p.t;
         let c = &self.cfg;
-        p.check(b, 80, "Показывать на панели", Action::Battery, c.battery);
+        p.check(b, 80, crate::tr!(cfg_pin), Action::Battery, c.battery);
         for (rank, device) in c.profiles.order().into_iter().enumerate() {
             let i = device as usize;
             let row = b.row(123 + rank as i32 * 39);
@@ -1104,22 +1101,14 @@ impl Ui {
                 ),
                 ink,
             );
-            p.s.left(
-                R(b.x + 33, row.1, b.w - 187, 36),
-                c.profiles.label(device),
-                b.text(),
-                500,
-                ink,
-            );
-            p.s.right(
-                R(b.x + b.w - 151, row.1, 58, 36),
-                if enabled { &value } else { "Выкл" },
-                13,
-                600,
-                color,
-            );
+            let label = c.profiles.label(device);
+            let level = if enabled { &value } else { crate::tr!(cfg_off) };
+            let (name_rect, pt, level_rect) = b.device_fields(p.s, row.1, label, level);
+            p.s.left(name_rect, label, pt, 500, ink);
+            p.s.right(level_rect, level, 13, 600, color);
+            let edit_right = if b.w < 380 { 72 } else { 77 };
             p.s.mark(
-                R(b.x + b.w - 77, row.1 + 10, 16, 16),
+                R(b.x + b.w - edit_right, row.1 + 10, 16, 16),
                 if active { Mark::Up } else { Mark::Edit },
                 if active || p.hover == Some(edit) {
                     t.ink
@@ -1133,52 +1122,34 @@ impl Ui {
                 enabled,
             );
         }
-        p.check(
-            b,
-            243,
-            "Устройства Bluetooth",
-            Action::Bluetooth,
-            c.bluetooth,
-        );
+        self.bluetooth_link(p, b);
         p.rule(b.x, b.y + 292, b.w);
         if let Some(draft) = &self.device_draft {
             self.profile_controls(p, b, draft);
             return;
         }
-        p.quick_styles(b.row(305), c.style);
-        p.density(b, 348, Widget::Battery, c.density[2]);
-        p.row(
-            b,
-            391,
-            "Низкий заряд",
-            &[
-                ("10%", Action::Low(10)),
-                ("20%", Action::Low(20)),
-                ("30%", Action::Low(30)),
-            ],
-            Action::Low(c.low_level),
-        );
+        self.gallery_link(p, b);
         p.s.left(
-            R(b.x, b.y + 433, b.w - 124, 36),
-            "Уведомления",
+            R(b.x, b.y + 407, b.w - 124, 36),
+            crate::tr!(cfg_alerts),
             b.text(),
             500,
             t.ink,
         );
         p.link(
-            b.end(433, 120),
+            b.end(407, 120),
             Action::GoTo(Section::Alerts),
             if c.low_notice {
-                "Включены"
+                crate::tr!(cfg_enabled)
             } else {
-                "Выключены"
+                crate::tr!(cfg_disabled)
             },
             Mark::Right,
         );
         p.check(
             b,
-            470,
-            "Показывать устройства без связи",
+            452,
+            crate::tr!(cfg_show_disconnected),
             Action::Offline,
             c.show_offline,
         );
@@ -1187,15 +1158,24 @@ impl Ui {
         use QuotaStyle::*;
         let t = p.t;
         let c = &self.cfg;
-        p.check(b, 80, "Показывать на панели", Action::Ai, c.ai);
+        p.check(b, 80, crate::tr!(cfg_pin), Action::Ai, c.ai);
         p.row(
             b,
             125,
-            "Остаток",
+            crate::tr!(cfg_remaining),
             &[
-                ("5 часов", Action::SelectPriority(Priority::Short)),
-                ("Неделя", Action::SelectPriority(Priority::Weekly)),
-                ("Минимум", Action::SelectPriority(Priority::Lowest)),
+                (
+                    crate::tr!(cfg_five_hours),
+                    Action::SelectPriority(Priority::Short),
+                ),
+                (
+                    crate::tr!(cfg_week),
+                    Action::SelectPriority(Priority::Weekly),
+                ),
+                (
+                    crate::tr!(cfg_minimum),
+                    Action::SelectPriority(Priority::Lowest),
+                ),
             ],
             Action::SelectPriority(c.priority),
         );
@@ -1203,23 +1183,23 @@ impl Ui {
         p.row(
             b,
             215,
-            "Обновление",
+            crate::tr!(cfg_refresh),
             &[
-                ("Вручную", Action::RefreshInterval(0)),
-                ("10 мин", Action::RefreshInterval(10)),
-                ("30 мин", Action::RefreshInterval(30)),
+                (crate::tr!(cfg_manual), Action::RefreshInterval(0)),
+                (crate::tr!(cfg_mins_10), Action::RefreshInterval(10)),
+                (crate::tr!(cfg_mins_30), Action::RefreshInterval(30)),
             ],
             Action::RefreshInterval(c.refresh_mins),
         );
-        p.s.left(b.row(258), "Вид окна лимитов", b.text(), 500, t.ink);
+        p.s.left(b.row(258), crate::tr!(cfg_layout), b.text(), 500, t.ink);
         p.choices(
             b.row(296),
             &[
-                ("Строки", Ink),
-                ("Линии", Slate),
-                ("Деления", Grid),
-                ("Пары", Pairs),
-                ("Числа", Paper),
+                (crate::tr!(cfg_rows), Ink),
+                (crate::tr!(cfg_lines), Slate),
+                (crate::tr!(cfg_cells), Grid),
+                (crate::tr!(cfg_pairs), Pairs),
+                (crate::tr!(cfg_numbers), Paper),
             ]
             .map(|(label, v)| (label, Action::QuotaLayout(v))),
             Some(Action::QuotaLayout(c.quota_style)),
@@ -1230,7 +1210,7 @@ impl Ui {
         let page = self.provider_page % pages;
         p.s.left(
             R(b.x, b.y + 357, b.w - 175, 36),
-            "Источники",
+            crate::tr!(cfg_sources),
             15,
             650,
             t.ink,
@@ -1243,10 +1223,15 @@ impl Ui {
                 &format!("{} / {}  ›", page + 1, pages),
             );
         }
-        p.link(b.end(357, 116), Action::Rescan, "Обновить", Mark::Refresh);
+        p.link(
+            b.end(357, 116),
+            Action::Rescan,
+            crate::tr!(cfg_rescan_list),
+            Mark::Refresh,
+        );
         if providers.is_empty() {
-            p.small(b, 416, "Клиенты пока не обнаружены");
-            p.small(b, 441, "После установки обновите список");
+            p.small(b, 416, crate::tr!(cfg_no_clients));
+            p.small(b, 441, crate::tr!(cfg_rescan));
         }
         for (row, i) in providers.into_iter().skip(page * 3).take(3).enumerate() {
             let (id, name) = CLIENTS[i];
@@ -1261,13 +1246,13 @@ impl Ui {
                 if on { t.ink } else { t.dim },
             );
             let status = match self.snapshot(i) {
-                Some(s) if !s.fresh(p.now) => "Устарело".into(),
+                Some(s) if !s.fresh(p.now) => crate::tr!(cfg_stale).into(),
                 Some(s) => match p.now.saturating_sub(s.captured).max(0) / 60 {
-                    0 => "Сейчас".into(),
-                    n => format!("{n} мин назад"),
+                    0 => crate::tr!(cfg_now).into(),
+                    n => crate::tr!(cfg_minutes_ago, n = n),
                 },
-                None if self.commands.get(i) == Some(&true) => "Ждём ответ".into(),
-                None => "Нет данных".into(),
+                None if self.commands.get(i) == Some(&true) => crate::tr!(cfg_waiting).into(),
+                None => crate::tr!(cfg_no_data).into(),
             };
             p.s.right(R(r.0 + r.2 - 158, r.1, 105, 36), &status, 12, 500, t.dim);
             p.switch(r, Action::ShowProvider(i), on);
@@ -1276,11 +1261,11 @@ impl Ui {
     fn mixer_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         let t = p.t;
-        p.check(b, 85, "Микшер на панели задач", Action::Mixer, c.mixer);
+        p.check(b, 85, crate::tr!(cfg_pin_mixer), Action::Mixer, c.mixer);
         p.row(
             b,
             136,
-            "Шаг колеса",
+            crate::tr!(cfg_wheel),
             &[
                 ("1%", Action::AudioStep(1)),
                 ("2%", Action::AudioStep(2)),
@@ -1292,12 +1277,12 @@ impl Ui {
         p.check(
             b,
             187,
-            "Только активные приложения",
+            crate::tr!(cfg_active_only),
             Action::ActiveOnly,
             c.active_only,
         );
         p.rule(b.x, b.y + 245, b.w);
-        p.s.left(b.row(261), "Микрофон", 18, 650, t.ink);
+        p.s.left(b.row(261), crate::tr!(cfg_mic), 18, 650, t.ink);
         let y = b.y + 310;
         if let Some(mic) = &self.audio.mic {
             let tone = if mic.muted { t.warning } else { t.ink };
@@ -1308,7 +1293,7 @@ impl Ui {
             );
             p.s.left(
                 R(b.x + 41, y, b.w - 169, 24),
-                &mic.name,
+                &mic.display_name(),
                 b.text(),
                 600,
                 t.ink,
@@ -1316,17 +1301,17 @@ impl Ui {
             p.s.left(
                 R(b.x + 41, y + 24, b.w - 169, 21),
                 if mic.muted {
-                    "Звук выключен"
+                    crate::tr!(cfg_muted)
                 } else {
-                    "Звук включён"
+                    crate::tr!(cfg_unmuted)
                 },
                 13,
                 500,
                 tone,
             );
             let r = b.end(315, 116);
-            if self.mic_pending {
-                p.s.center(r, "Проверка…", 13, 500, t.muted);
+            if self.mic_busy() {
+                p.s.center(r, crate::tr!(cfg_checking_mic), 13, 500, t.muted);
             } else {
                 let action = Action::Mute(mic.id);
                 p.button(
@@ -1342,9 +1327,9 @@ impl Ui {
                 p.s.center(
                     r,
                     if mic.muted {
-                        "Включить"
+                        crate::tr!(cfg_unmute)
                     } else {
-                        "Выключить"
+                        crate::tr!(cfg_mute)
                     },
                     13,
                     650,
@@ -1356,9 +1341,9 @@ impl Ui {
             p.s.left(
                 R(b.x + 41, y, b.w - 41, 44),
                 if self.loading_audio {
-                    "Ищем микрофон…"
+                    crate::tr!(cfg_finding_mic)
                 } else {
-                    "Микрофон по умолчанию недоступен"
+                    crate::tr!(cfg_missing_mic)
                 },
                 b.text(),
                 500,
@@ -1368,35 +1353,69 @@ impl Ui {
         p.check(
             b,
             379,
-            "Отдельная кнопка микрофона",
+            crate::tr!(cfg_pin_mic),
             Action::Microphone,
             c.microphone,
         );
-        p.small(b, 428, "Одно нажатие меняет состояние микрофона");
-        p.small(b, 450, "по умолчанию для приложений Windows.");
+        use crate::shortcut::MicKey;
+        let keys = [
+            (crate::tr!(cfg_off), Action::MicKey(MicKey::Off)),
+            ("Ctrl+Alt+M", Action::MicKey(MicKey::CtrlAltM)),
+            ("Ctrl+Shift+M", Action::MicKey(MicKey::CtrlShiftM)),
+        ];
+        let active = Action::MicKey(if self.mic_key_unavailable {
+            MicKey::Off
+        } else {
+            c.mic_key
+        });
+        if b.w < 390 {
+            p.s.left(b.row(419), crate::tr!(cfg_shortcut), 13, 500, t.ink);
+            p.choices(b.row(454), &keys, Some(active));
+        } else {
+            p.row(b, 430, crate::tr!(cfg_shortcut), &keys, active);
+        }
+        if self.mic_key_unavailable && self.status.is_empty() {
+            p.small(b, 497, crate::tr!(cfg_busy_shortcut));
+        }
     }
     fn speed_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
-        p.check(b, 85, "Показывать на панели", Action::Speed, c.speed);
-        p.check(
+        p.check(b, 85, crate::tr!(cfg_pin), Action::Speed, c.speed);
+        use crate::storage::SpeedView::{Icon, Live, Result};
+        p.row(
             b,
             136,
-            "Значения вместо значка",
-            Action::ShowRates,
-            c.show_rates,
+            crate::tr!(cfg_indicator),
+            &[
+                (crate::tr!(cfg_icon), Action::SpeedView(Icon)),
+                (crate::tr!(cfg_test), Action::SpeedView(Result)),
+                (crate::tr!(cfg_traffic), Action::SpeedView(Live)),
+            ],
+            Action::SpeedView(c.speed_view()),
         );
         p.row(
             b,
             187,
-            "Трафик",
+            crate::tr!(cfg_test_size),
             &[
-                ("До 12 МБ", Action::Extended(false)),
-                ("До 40 МБ", Action::Extended(true)),
+                (crate::tr!(cfg_mb_12), Action::Extended(false)),
+                (crate::tr!(cfg_mb_40), Action::Extended(true)),
             ],
             Action::Extended(c.extended),
         );
         p.rule(b.x, b.y + 238, b.w);
         self.history_table(p, Page::Settings, b.row(252));
+        if c.live_traffic && self.status.is_empty() {
+            p.small(
+                b,
+                502,
+                if b.w >= 380 {
+                    crate::tr!(cfg_traffic_long)
+                } else {
+                    crate::tr!(cfg_traffic_short)
+                },
+            );
+        }
     }
     pub(super) fn spotify_options(&self, p: &mut Paint) {
         let t = p.t;
@@ -1407,7 +1426,12 @@ impl Ui {
             Mark::Back,
             18,
         );
-        p.s.left(R(48, 9, 246, 32), "Избранное Spotify", 19, 700, t.ink);
+        p.s.player_brand(
+            R(49, 14, 22, 22),
+            crate::music::Player::Spotify,
+            self.cfg.light,
+        );
+        p.s.left(R(79, 9, 226, 32), crate::tr!(cfg_liked), 19, 700, t.ink);
         p.head_icon(R(W - 40, 9, 32, 32), Action::Close, Mark::Close, 17);
         let busy = self.authorizing || self.saving || self.detecting_shortcut;
         let library = self.cfg.spotify_library;
@@ -1415,9 +1439,9 @@ impl Ui {
             let r = R(237, y, 91, 26);
             if selected {
                 p.s.fill(r, 13, blend(t.surface, primary, 0.12));
-                p.s.center(r, "Выбрано", 12, 600, primary);
+                p.s.center(r, crate::tr!(cfg_selected), 12, 600, primary);
             } else if !busy {
-                p.text_button(r, Action::UseLibrary(!library), "Выбрать");
+                p.text_button(r, Action::UseLibrary(!library), crate::tr!(cfg_choose));
             }
         };
         p.rule(18, 50, W - 36);
@@ -1425,8 +1449,8 @@ impl Ui {
         p.choices(
             R(20, 59, 316, 34),
             &[
-                ("Кнопка плеера", Action::LocalKeys(false)),
-                ("Клавиши", Action::LocalKeys(true)),
+                (crate::tr!(cfg_app_button), Action::LocalKeys(false)),
+                (crate::tr!(cfg_keys), Action::LocalKeys(true)),
             ],
             (!library).then_some(Action::LocalKeys(keys)),
         );
@@ -1448,7 +1472,7 @@ impl Ui {
             p.s.center(
                 key,
                 if self.recording_shortcut {
-                    "Нажмите сочетание или Esc для отмены"
+                    crate::tr!(cfg_record)
                 } else {
                     &label
                 },
@@ -1461,9 +1485,9 @@ impl Ui {
             }
             if !busy {
                 for (x, w, action, label) in [
-                    (28, 92, Action::DetectShortcut, "Найти"),
-                    (126, 102, Action::PasteShortcut, "Вставить"),
-                    (234, 94, Action::ResetShortcut, "Сбросить"),
+                    (28, 92, Action::DetectShortcut, crate::tr!(cfg_detect)),
+                    (126, 102, Action::PasteShortcut, crate::tr!(cfg_paste)),
+                    (234, 94, Action::ResetShortcut, crate::tr!(cfg_reset)),
                 ] {
                     p.text_button(R(x, 132, w, 28), action, label);
                 }
@@ -1471,9 +1495,9 @@ impl Ui {
                 p.s.center(
                     R(28, 132, 300, 28),
                     if self.detecting_shortcut {
-                        "Ищу команду в Spotify…"
+                        crate::tr!(cfg_searching)
                     } else {
-                        "Подождите…"
+                        crate::tr!(cfg_waiting_spotify)
                     },
                     12,
                     500,
@@ -1482,22 +1506,16 @@ impl Ui {
             }
             p.s.left(
                 R(28, 165, 302, 26),
-                "Повторный клик уберёт трек из избранного",
+                crate::tr!(cfg_unlike),
                 13,
                 500,
                 t.warning,
             );
         } else {
-            p.s.left(
-                R(28, 102, 300, 24),
-                "Через приложение Spotify",
-                15,
-                650,
-                t.ink,
-            );
+            p.s.left(R(28, 102, 300, 24), crate::tr!(cfg_local), 15, 650, t.ink);
             p.s.left(
                 R(28, 127, 300, 22),
-                "Сверяем название трека и исполнителя",
+                crate::tr!(cfg_matching),
                 13,
                 500,
                 t.muted,
@@ -1505,7 +1523,7 @@ impl Ui {
             p.s.left(
                 R(28, 154, 198, 32),
                 if self.checking_liked {
-                    "Проверка…"
+                    crate::tr!(cfg_checking_mic)
                 } else {
                     self.favorite.label()
                 },
@@ -1518,57 +1536,73 @@ impl Ui {
                 },
             );
             if self.spotify_track() && !busy && !self.checking_liked && !library {
-                p.text_button(R(229, 155, 99, 30), Action::CheckLiked, "Проверить");
+                p.text_button(
+                    R(229, 155, 99, 30),
+                    Action::CheckLiked,
+                    crate::tr!(cfg_check),
+                );
             }
         }
         let button = R(28, 199, 300, 34);
         if self.spotify_track() && !busy && !self.recording_shortcut && !library {
             let title = if keys {
-                "Отправить сочетание"
+                crate::tr!(cfg_send_key)
             } else if self.favorite == Favorite::Saved {
-                "Убрать из избранного"
+                crate::tr!(cfg_remove)
             } else {
-                "Добавить в избранное"
+                crate::tr!(cfg_add)
             };
             p.button(button, Action::LikeHere, primary, 17);
             p.s.center(button, title, 13, 650, t.contrast);
         } else {
             let tip = if library {
-                "Выберите локальный способ выше"
+                crate::tr!(cfg_local_method)
             } else if self.recording_shortcut {
-                "Ctrl или Alt и буква или цифра"
+                crate::tr!(cfg_modifiers)
             } else if busy {
-                "Проверка…"
+                crate::tr!(cfg_checking_mic)
             } else {
-                "Включите трек в Spotify"
+                crate::tr!(cfg_play_spotify)
             };
             p.s.center(button, tip, 13, 500, t.dim);
         }
         if !self.has_spotify {
             p.s.left(
                 R(16, 253, 326, 24),
-                "Для входа нужен barlets-spotify.exe",
+                crate::tr!(cfg_spotify_missing),
                 13,
                 500,
                 t.dim,
             );
         } else {
             p.rule(18, 249, W - 36);
-            p.s.left(R(28, 268, 202, 26), "Только добавлять", 15, 600, t.ink);
+            p.s.left(
+                R(28, 268, 202, 26),
+                crate::tr!(cfg_add_only),
+                15,
+                600,
+                t.ink,
+            );
             if self.connected {
                 mode(p, 268, library);
-                p.s.left(R(28, 304, 139, 38), "Вход выполнен", 13, 600, primary);
+                p.s.left(
+                    R(28, 304, 139, 38),
+                    crate::tr!(cfg_signed_in),
+                    13,
+                    600,
+                    primary,
+                );
                 if !busy {
                     p.text_button(
                         R(166, 306, 162, 34),
                         Action::SpotifyDisconnect,
-                        "Выйти на этом ПК",
+                        crate::tr!(cfg_logout),
                     );
                 }
             } else {
                 p.s.left(
                     R(28, 295, 301, 21),
-                    "Сохраняет трек через Spotify Web API.",
+                    crate::tr!(cfg_web_save),
                     13,
                     500,
                     t.muted,
@@ -1576,7 +1610,7 @@ impl Ui {
                 if !self.can_bind {
                     p.s.left(
                         R(28, 315, 301, 21),
-                        "Укажите Redirect URI в кабинете.",
+                        crate::tr!(cfg_redirect),
                         13,
                         500,
                         t.muted,
@@ -1584,17 +1618,17 @@ impl Ui {
                     p.text_button(
                         R(28, 344, 142, 31),
                         Action::SpotifyDashboard,
-                        "Кабинет Spotify",
+                        crate::tr!(cfg_dashboard),
                     );
                     p.text_button(
                         R(177, 344, 151, 31),
                         Action::SpotifyCallback,
-                        "Копировать URI",
+                        crate::tr!(cfg_copy_uri),
                     );
                 } else {
                     p.s.left(
                         R(28, 320, 301, 21),
-                        "Уже сохранённый трек останется в списке.",
+                        crate::tr!(cfg_keep_liked),
                         13,
                         500,
                         t.muted,
@@ -1611,16 +1645,16 @@ impl Ui {
                     p.s.center(
                         r,
                         if self.can_bind {
-                            "Войти через Spotify"
+                            crate::tr!(cfg_login)
                         } else {
-                            "Вставить Client ID и войти"
+                            crate::tr!(cfg_paste_login)
                         },
                         13,
                         600,
                         t.accent,
                     );
                 } else if self.authorizing {
-                    p.s.center(r, "Завершите вход в браузере…", 13, 600, t.dim)
+                    p.s.center(r, crate::tr!(cfg_finish_login), 13, 600, t.dim)
                 }
             }
         }
@@ -1629,15 +1663,15 @@ impl Ui {
         } else if !self.spotify_notice.is_empty() {
             self.spotify_notice.as_str()
         } else if self.demo {
-            "Команды в примере отключены"
+            crate::tr!(cfg_demo_disabled)
         } else if library {
-            "Добавление через Spotify Web API"
+            crate::tr!(cfg_web_only)
         } else if keys && self.cfg.spotify_key.is_empty() {
-            "Стандарт Spotify. Проверьте свои клавиши"
+            crate::tr!(cfg_default_keys)
         } else if keys {
-            "Сочетание активирует окно Spotify"
+            crate::tr!(cfg_activate)
         } else {
-            "Вход в Barlets не требуется"
+            crate::tr!(cfg_no_sign_in)
         };
         let y = self.size(Some(Page::Spotify)).1 - 39;
         p.s.left(R(18, y, 324, 26), notice, 12, 500, t.muted);

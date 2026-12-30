@@ -1,85 +1,187 @@
 //! Per-widget placement is independent of whether the source is enabled.
 use super::*;
-use crate::screens::{NoticeScreen, Route, Screen};
+use crate::screens::{NoticeScreen, Route};
+
+fn label_size(s: &Surface, label: &str, width: i32, size: i32, weight: i32) -> i32 {
+    (12..=size)
+        .rev()
+        .find(|&font| s.text_width(label, font, weight) + 2 <= width)
+        .unwrap_or(11)
+}
 
 impl Ui {
+    /// Number shown on an individual monitor by the Identify button.
+    /// The caller presents the bitmap without activating a window.
+    pub fn display_label(
+        number: usize,
+        d: crate::screens::Display,
+        light: bool,
+    ) -> Option<Surface> {
+        let dpi = d.dpi.clamp(96, 768);
+        let text = number.to_string();
+        let size = (144, 114);
+        let mut surface = Surface::new(size.0, size.1, dpi)?;
+        let (bg, line, ink, muted) = if light {
+            (0xfaf9f8, 0xdedddc, 0x15151a, 0x52525d)
+        } else {
+            (0x111115, 0x393940, 0xf6f6f7, 0xb4b4bc)
+        };
+        surface.clear(0);
+        let r = R(0, 0, size.0, size.1);
+        surface.fill(r, 24, line);
+        surface.fill(r.inset(1), 23, bg);
+        let point = (28..=64)
+            .rev()
+            .find(|&pt| surface.text_width(&text, pt, 700) < 132)
+            .unwrap_or(26);
+        surface.center(R(4, 4, 136, 77), &text, point, 700, ink);
+        let resolution = crate::tr!(screen_resolution, width = d.width, height = d.height);
+        surface.center(R(4, 78, 136, 23), &resolution, 14, 500, muted);
+        surface.finish();
+        Some(surface)
+    }
+
+    // Page size depends only on the space for readable labels. The
+    // number of displays comes from Windows, independently of this page.
+    fn screens_per_page(&self) -> usize {
+        if self.settings_size().0 < 624 { 3 } else { 4 }
+    }
+    pub fn screen_pages(&self) -> usize {
+        self.displays.len().div_ceil(self.screens_per_page()).max(1)
+    }
     pub(super) fn screen_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
         let c = &self.cfg;
         let narrow = b.w < 386;
-        let [first, second] = self.displays;
-        for screen in Screen::ALL {
-            let i = screen as usize;
-            let info = self.displays[i];
+        let first = self.displays.first().copied().unwrap_or_default();
+        let multiple = self.displays.len() > 2;
+        let pages = self.screen_pages();
+        let current = self.screen_page.min(pages - 1);
+        let capacity = self.screens_per_page();
+        let start = current * capacity;
+        let count = if multiple {
+            (self.displays.len() - start).min(capacity)
+        } else {
+            2
+        };
+        let columns = if pages > 1 { capacity } else { count };
+        for i in start..start + count {
+            let info = self.displays.get(i).copied().unwrap_or_default();
+            let connected = info.connected();
             let title = if i == 0 {
-                "Основной"
-            } else if !info.connected() {
-                "Второй"
+                crate::tr!(screen_primary)
+            } else if !connected || !first.connected() {
+                crate::tr!(screen_secondary)
             } else {
                 info.side(first)
             };
-            let status = if !info.connected() {
-                "Не подключён".into()
-            } else if !info.taskbar {
-                "Нет панели".into()
-            } else if narrow {
-                format!("{} × {}", info.width, info.height)
-            } else {
-                format!(
-                    "{} × {}   {}%",
-                    info.width,
-                    info.height,
-                    (info.dpi * 100 + 48) / 96
-                )
-            };
-            let width = (b.w - 8) / 2;
-            let r = R(b.x + i as i32 * (width + 8), b.y + 80, width, 62);
-            let action = Action::Screen(screen);
-            let selected = self.selected_screen == screen;
-            let bg = if selected { t.raised } else { t.surface };
-            let bg = if p.hover == Some(action) {
-                blend(bg, t.ink, 0.07)
-            } else {
-                bg
-            };
-            p.s.fill(r, 16, bg);
-            p.target(r, action);
-            let ink = if selected { t.accent } else { t.muted };
+            let col = (i - start) as i32;
+            let unit = |v: i32| (b.w + 8) * v / columns as i32;
+            let width = unit(col + 1) - unit(col) - 8;
+            let r = R(b.x + unit(col), b.y + 80, width, 62);
+            p.s.fill(r, 16, t.surface);
+            let ink = if connected { t.ink } else { t.dim };
+            if multiple {
+                let number = (i + 1).to_string();
+                let title_width = width - 41;
+                let label = crate::tr!(screen_resolution, width = info.width, height = info.height);
+                let top = R(r.0 + 9, r.1 + 9, 23, 22);
+                p.s.fill(top, 7, t.raised);
+                p.s.center(
+                    top,
+                    &number,
+                    label_size(p.s, &number, 22, 13, 700),
+                    700,
+                    ink,
+                );
+                p.s.left(
+                    R(r.0 + 38, r.1 + 8, title_width, 24),
+                    title,
+                    label_size(p.s, title, title_width, 13, 600),
+                    600,
+                    ink,
+                );
+                p.s.center(
+                    R(r.0 + 3, r.1 + 31, width - 6, 23),
+                    &label,
+                    label_size(p.s, &label, width - 6, 12, 500),
+                    500,
+                    if info.taskbar { t.muted } else { t.warning },
+                );
+                continue;
+            }
             let x = r.0 + if narrow { 9 } else { 14 };
             let y = r.1 + 16;
-            let display = R(x, y, 34, 24);
-            p.s.fill(display, 6, ink);
-            if !selected {
-                p.s.fill(display.inset(2), 4, bg)
-            }
-            p.s.center(
-                display,
-                if i == 0 { "1" } else { "2" },
-                13,
-                700,
-                if selected { t.contrast } else { ink },
-            );
-            p.s.fill(R(x + 15, y + 23, 4, 5), 1, ink);
-            p.s.fill(R(x + 9, y + 27, 16, 2), 1, ink);
-            let l = x + if narrow { 42 } else { 48 };
-            let w = r.0 + width - l - 6;
-            p.s.left(R(l, r.1 + 9, w, 23), title, b.text() + 1, 650, t.ink);
+            let display = R(x, y, if narrow { 30 } else { 34 }, 24);
+            let center = x + display.2 / 2;
+            p.s.fill(display, 6, if connected { t.muted } else { t.dim });
+            p.s.fill(display.inset(2), 4, t.surface);
+            p.s.center(display, if i == 0 { "1" } else { "2" }, 13, 700, ink);
+            p.s.fill(R(center - 2, y + 23, 4, 5), 1, ink);
+            p.s.fill(R(center - 8, y + 27, 16, 2), 1, ink);
+            let l = x + display.2 + if narrow { 8 } else { 12 };
+            let w = r.0 + width - l - 8;
+            let status = if connected {
+                let full = crate::tr!(
+                    screen_scaled,
+                    width = info.width,
+                    height = info.height,
+                    scale = (u64::from(info.dpi) * 100 + 48) / 96
+                );
+                if info.dpi > 0 && p.s.text_width(&full, 12, 500) + 2 <= w {
+                    full
+                } else {
+                    crate::tr!(screen_resolution, width = info.width, height = info.height)
+                }
+            } else {
+                crate::tr!(screen_disconnected).to_owned()
+            };
+            let title_font = label_size(p.s, title, w, b.text() + 1, 650);
+            let status_font = label_size(p.s, &status, w, 12, 500);
+            p.s.left(R(l, r.1 + 9, w, 23), title, title_font, 650, ink);
             p.s.left(
                 R(l, r.1 + 31, w, 21),
                 &status,
-                12,
+                status_font,
                 500,
-                if info.taskbar { t.muted } else { t.dim },
+                if connected { t.muted } else { t.dim },
             );
         }
         let rows = [
-            (Widget::Player, "Плеер", Mark::Music, c.media),
-            (Widget::Limits, "Лимиты AI", Mark::Limits, c.ai),
-            (Widget::Battery, "Заряд", Mark::Power, c.battery),
-            (Widget::Speed, "Скорость", Mark::Dial, c.speed),
-            (Widget::Mixer, "Микшер", Mark::Mix, c.mixer),
-            (Widget::Microphone, "Микрофон", Mark::Mic, c.microphone),
+            (
+                Widget::Player,
+                crate::tr!(screen_player),
+                Mark::Music,
+                c.media,
+            ),
+            (
+                Widget::Limits,
+                crate::tr!(screen_limits),
+                Mark::Limits,
+                c.ai,
+            ),
+            (
+                Widget::Battery,
+                crate::tr!(screen_battery),
+                Mark::Power,
+                c.battery,
+            ),
+            (Widget::Speed, crate::tr!(screen_speed), Mark::Dial, c.speed),
+            (Widget::Mixer, crate::tr!(screen_mixer), Mark::Mix, c.mixer),
+            (
+                Widget::Microphone,
+                crate::tr!(screen_microphone),
+                Mark::Mic,
+                c.microphone,
+            ),
+            (
+                Widget::Downloads,
+                crate::tr!(dl_title),
+                Mark::Download,
+                c.downloads,
+            ),
         ];
+        let label_width = b.w - b.width() - 32;
         for (i, (widget, label, mark, enabled)) in rows.into_iter().enumerate() {
             let y = 155 + 37 * i as i32;
             let a = |v| Action::Route(widget, v);
@@ -96,93 +198,347 @@ impl Ui {
                 mark,
                 if enabled { t.muted } else { t.dim },
             );
-            p.s.left(
-                R(b.x + 28, b.y + y, b.w - b.width() - 32, 34),
-                label,
-                b.text(),
-                500,
-                ink,
-            );
-            if !narrow && b.w - b.width() >= 176 && !enabled {
+            let font = label_size(p.s, label, label_width, b.text(), 500);
+            p.s.left(R(b.x + 28, b.y + y, label_width, 34), label, font, 500, ink);
+            let off = crate::tr!(screen_off);
+            if !narrow
+                && !enabled
+                && p.s.text_width(label, font, 500) + p.s.text_width(off, 12, 500) + 18
+                    <= label_width
+            {
                 p.s.right(
                     R(b.x, b.y + y, b.w - b.width() - 12, 34),
-                    "выкл",
+                    off,
                     12,
                     500,
                     t.dim,
                 )
             }
-            p.choices(
-                R(b.x + b.w - b.width(), b.y + y, b.width(), 34),
-                &[
-                    ("1", a(Route::Primary)),
-                    ("2", a(Route::Secondary)),
-                    ("Оба", a(Route::Both)),
-                ],
-                Some(a(c.screens.route(widget))),
-            );
+            let route = &c.screens;
+            if multiple {
+                let col_w = |v: i32| (b.width() + 6) * v / columns as i32;
+                for index in start..start + count {
+                    let col = (index - start) as i32;
+                    let r = R(
+                        b.x + b.w - b.width() + col_w(col),
+                        b.y + y + 2,
+                        col_w(col + 1) - col_w(col) - 6,
+                        30,
+                    );
+                    let on = route.selected(widget, index, &self.displays);
+                    let number = (index + 1).to_string();
+                    let ink = if on { t.contrast } else { t.muted };
+                    p.button(
+                        r,
+                        Action::ToggleScreen(widget, index),
+                        if on { t.accent } else { t.surface },
+                        15,
+                    );
+                    if on && r.2 >= 47 && number.len() <= 2 {
+                        let mid = r.0 + r.2 / 2;
+                        p.s.mark(R(mid - 15, r.1 + 8, 14, 14), Mark::Check, ink);
+                        p.s.center(R(mid, r.1, 18, r.3), &number, 13, 650, ink);
+                    } else {
+                        p.s.center(r, &number, 13, 600, ink);
+                    }
+                }
+            } else {
+                let selected = match (
+                    route.selected(widget, 0, &self.displays),
+                    route.selected(widget, 1, &self.displays),
+                ) {
+                    (true, true) => Some(Route::Both),
+                    (true, false) => Some(Route::Primary),
+                    (false, true) => Some(Route::Secondary),
+                    (false, false) => None,
+                };
+                p.choices(
+                    R(b.x + b.w - b.width(), b.y + y, b.width(), 34),
+                    &[
+                        ("1", a(Route::Primary)),
+                        ("2", a(Route::Secondary)),
+                        (crate::tr!(screen_both), a(Route::Both)),
+                    ],
+                    selected.map(a),
+                );
+            }
         }
         let n = Action::NoticeScreen;
-        p.s.mark(R(b.x + 3, b.y + 388, 18, 18), Mark::Bell, t.muted);
+        p.s.mark(R(b.x + 3, b.y + 425, 18, 18), Mark::Bell, t.muted);
+        let label = crate::tr!(screen_notifications);
+        let label = if narrow || p.s.text_width(label, b.text(), 500) + 2 > label_width {
+            crate::tr!(screen_alerts)
+        } else {
+            label
+        };
+        let font = label_size(p.s, label, label_width, b.text(), 500);
         p.s.left(
-            R(b.x + 28, b.y + 379, b.w - b.width() - 32, 36),
-            if narrow {
-                "Оповещения"
-            } else {
-                "Уведомления"
-            },
-            b.text(),
+            R(b.x + 28, b.y + 416, label_width, 36),
+            label,
+            font,
             500,
             t.ink,
         );
-        p.choices(
-            b.end(379, b.width()),
-            &[
-                ("1", n(NoticeScreen::Primary)),
-                ("2", n(NoticeScreen::Secondary)),
-                ("Курсор", n(NoticeScreen::Cursor)),
-            ],
-            Some(n(c.screens.notice)),
-        );
-        p.rule(b.x, b.y + 426, b.w);
-        let target = self.selected_screen;
-        let caption = if target == Screen::Primary {
-            "Раскладка экрана 1"
+        let destination = c.screens.notice_index(&self.displays);
+        if multiple {
+            // Reserve a separate choice for following the cursor, on every page.
+            let labels: [String; 4] = std::array::from_fn(|i| (start + i + 1).to_string());
+            let mut options = [(crate::tr!(screen_cursor), n(NoticeScreen::Cursor)); 5];
+            for i in 0..count {
+                options[i] = (&labels[i], Action::NoticeDisplay(start + i));
+            }
+            p.choices(
+                b.end(416, b.width()),
+                &options[..=count],
+                Some(destination.map_or(n(NoticeScreen::Cursor), Action::NoticeDisplay)),
+            );
         } else {
-            "Раскладка экрана 2"
-        };
-        p.s.left(R(b.x, b.y + 430, b.w, 28), caption, b.text(), 600, t.ink);
-        let choices = [
-            ("AI к плееру", Preset::MusicAndAi),
-            ("По краям", Preset::Edges),
-            ("Слева", Preset::Left),
-            ("Справа", Preset::Right),
-        ];
-        let active = choices
-            .iter()
-            .find(|(_, preset)| preset.anchors() == c.positions_for(target))
-            .map(|(_, preset)| Action::ScreenPreset(*preset));
-        if active.is_none() {
-            p.s.right(R(b.x, b.y + 430, b.w, 28), "Вручную", 12, 500, t.dim)
-        }
-        p.choices(
-            b.row(459),
-            &choices.map(|(title, preset)| (title, Action::ScreenPreset(preset))),
-            active,
-        );
-        if self.status.is_empty() {
-            let hint = if !second.connected() {
-                "Без второго экрана виджеты появятся на первом."
-            } else if !second.taskbar {
-                "Второй экран без панели. Виджеты пока на первом."
-            } else if c.tray_only {
-                "Включён режим «Только в трее»."
-            } else if narrow {
-                "Выбери экран сверху, чтобы сменить раскладку."
+            let which = if self.displays.get(1).is_some_and(|d| d.connected()) {
+                match destination {
+                    None => NoticeScreen::Cursor,
+                    Some(1) => NoticeScreen::Secondary,
+                    _ => NoticeScreen::Primary,
+                }
             } else {
-                "Выбери экран сверху, чтобы изменить его раскладку."
+                c.screens.notice
             };
-            p.small(b, 502, hint);
+            p.choices(
+                b.end(416, b.width()),
+                &[
+                    ("1", n(NoticeScreen::Primary)),
+                    ("2", n(NoticeScreen::Secondary)),
+                    (crate::tr!(screen_cursor), n(NoticeScreen::Cursor)),
+                ],
+                Some(n(which)),
+            );
+        }
+        let y = b.y + 467;
+        let width = if pages > 1 { b.w - 146 } else { b.w };
+        if pages > 1 {
+            let x = b.x + b.w - 136;
+            if current > 0 {
+                p.head_icon(
+                    R(x, y, 34, 34),
+                    Action::ScreenPage(current - 1),
+                    Mark::Left,
+                    18,
+                );
+            }
+            p.s.center(
+                R(x + 33, y, 70, 34),
+                &format!("{} / {}", current + 1, pages),
+                13,
+                550,
+                t.muted,
+            );
+            if current + 1 < pages {
+                p.head_icon(
+                    R(x + 102, y, 34, 34),
+                    Action::ScreenPage(current + 1),
+                    Mark::Right,
+                    18,
+                );
+            }
+        }
+        let missing = (start..start + count).find(|&idx| {
+            self.displays
+                .get(idx)
+                .is_some_and(|d| d.connected() && !d.taskbar)
+        });
+        let fallback =
+            first.taskbar
+                && rows.iter().any(|&(widget, _, _, enabled)| {
+                    enabled
+                        && !self.displays.iter().enumerate().any(|(i, d)| {
+                            d.taskbar && c.screens.selected(widget, i, &self.displays)
+                        })
+                });
+        let note = if let Some(idx) = missing {
+            Some(crate::tr!(screen_no_taskbar, display = idx + 1))
+        } else if fallback {
+            Some(crate::tr!(screen_fallback).to_owned())
+        } else {
+            None
+        };
+        if first.connected() {
+            let identify = crate::tr!(screen_identify);
+            let button_width = (p.s.text_width(identify, 13, 600) + 38)
+                .clamp(108, 150)
+                .min(width);
+            let button = R(b.x, y, button_width, 36);
+            p.button(button, Action::IdentifyScreens, t.surface, 18);
+            p.s.center(
+                button,
+                identify,
+                label_size(p.s, identify, button_width - 8, 13, 600),
+                600,
+                t.ink,
+            );
+        }
+        if let Some(note) = note
+            && self.status.is_empty()
+        {
+            p.s.left(
+                R(b.x, b.y + 504, b.w, 24),
+                &note,
+                label_size(p.s, &note, b.w, 12, 500),
+                500,
+                t.muted,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identify_is_the_only_footer_control_when_all_screens_fit() {
+        use crate::{canvas::px, screens::Display};
+        let now = 1_798_538_400;
+        let mut ui = Ui::demo(now);
+        ui.detail = Detail::Screens;
+        for (total, scale, light) in [(2, 96, false), (4, 144, true), (3, 192, false)] {
+            ui.cfg.light = light;
+            ui.displays = (0..total)
+                .map(|i| Display {
+                    id: 1 + i as u64,
+                    x: 1920 * i,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                    taskbar: true,
+                    dpi: scale,
+                })
+                .collect();
+            let (w, h) = ui.size(Some(Page::Settings));
+            let mut s = Surface::new(w, h, scale).unwrap();
+            let hits = ui.draw(&mut s, Some(Page::Settings), now, None);
+            let &(r, _) = hits
+                .0
+                .iter()
+                .find(|(_, a)| *a == Action::IdentifyScreens)
+                .unwrap();
+            assert_eq!(
+                hits.hit(r.0 + r.2 / 2, r.1 + r.3 / 2),
+                Some(Action::IdentifyScreens)
+            );
+            let x = px(r.0 + r.2 + 8, scale) as usize;
+            let right = px(w - 26, scale) as usize;
+            let top = px(r.1, scale) as usize;
+            let bottom = px(r.1 + r.3, scale) as usize;
+            let stride = s.size().0;
+            let background = s.pixels()[top * stride + x];
+            assert!(x < right);
+            for row in top..bottom {
+                assert!(
+                    s.pixels()[row * stride + x..row * stride + right]
+                        .iter()
+                        .all(|&pixel| pixel == background),
+                    "unexpected decoration beside Identify for {total} displays"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn all_display_choices_are_reachable_in_wide_and_compact_windows() {
+        use crate::screens::Display;
+        let mut ui = Ui::demo(1_798_538_400);
+        ui.detail = Detail::Screens;
+        for (total, screen_width, scale) in [
+            (3, 404, 120),
+            (4, 706, 96),
+            (5, 706, 192),
+            (9, 404, 144),
+            (19, 706, 120),
+        ] {
+            ui.max_width = screen_width;
+            ui.displays = (0..total)
+                .map(|i| Display {
+                    id: 100 + i as u64,
+                    x: 1920 * i as i32,
+                    y: 0,
+                    width: 1920,
+                    height: 1080,
+                    dpi: scale,
+                    taskbar: i != 2,
+                })
+                .collect();
+            let (w, h) = ui.size(Some(Page::Settings));
+            let mut s = Surface::new(w, h, scale).unwrap();
+            let mut seen = vec![[false; crate::layout::N]; total];
+            let mut notices = vec![false; total];
+            for index in 0..ui.screen_pages() {
+                ui.screen_page = index;
+                let hits = ui.draw(&mut s, Some(Page::Settings), 1_798_538_400, None);
+                let mut forward = false;
+                let mut back = false;
+                for &(r, action) in &hits.0 {
+                    assert_eq!(
+                        hits.hit(r.0 + r.2 / 2, r.1 + r.3 / 2),
+                        Some(action),
+                        "{total} at {index}: {action:?}"
+                    );
+                    assert!(r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= w && r.1 + r.3 <= h);
+                    match action {
+                        Action::ToggleScreen(widget, i) => {
+                            let slot = &mut seen[i][widget as usize];
+                            assert!(!*slot);
+                            *slot = true;
+                        }
+                        Action::NoticeDisplay(i) => {
+                            assert!(!notices[i]);
+                            notices[i] = true;
+                        }
+                        Action::ScreenPage(p) if p == index + 1 => forward = true,
+                        Action::ScreenPage(p) if p + 1 == index => back = true,
+                        Action::ScreenPage(_) => panic!("page skipped"),
+                        _ => {}
+                    }
+                }
+                assert_eq!(forward, index + 1 < ui.screen_pages());
+                assert_eq!(back, index > 0);
+            }
+            assert!(seen.iter().flatten().all(|v| *v));
+            assert!(notices.iter().all(|v| *v));
+        }
+    }
+
+    #[test]
+    fn monitor_cards_are_informational_and_routes_keep_their_hit_targets() {
+        let mut ui = Ui::demo(1_798_538_400);
+        ui.detail = Detail::Screens;
+        for width in [404, 706] {
+            ui.max_width = width;
+            let (w, h) = ui.size(Some(Page::Settings));
+            let mut s = Surface::new(w, h, 144).unwrap();
+            let hits = ui.draw(&mut s, Some(Page::Settings), 1_798_538_400, None);
+            let left = ui.settings_pane().0;
+            assert!(
+                hits.0
+                    .iter()
+                    .all(|(r, _)| r.0 < left || r.1 < 80 || (155..452).contains(&r.1))
+            );
+            if width == 706 {
+                assert_eq!(
+                    hits.hit(550, 174),
+                    Some(Action::Route(Widget::Player, Route::Secondary))
+                );
+                assert_eq!(
+                    hits.hit(640, 248),
+                    Some(Action::Route(Widget::Battery, Route::Both))
+                );
+                assert_eq!(
+                    hits.hit(550, 397),
+                    Some(Action::Route(Widget::Downloads, Route::Secondary))
+                );
+                assert_eq!(
+                    hits.hit(550, 434),
+                    Some(Action::NoticeScreen(NoticeScreen::Secondary))
+                );
+            }
         }
     }
 }

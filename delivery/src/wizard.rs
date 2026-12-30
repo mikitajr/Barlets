@@ -10,6 +10,7 @@ use crate::{
 };
 use barlets::{
     canvas::{dip, px},
+    i18n::{Language, set_language},
     storage::wide,
 };
 use std::{
@@ -319,8 +320,28 @@ unsafe extern "system" fn procedure(window: HWND, msg: u32, w: WPARAM, l: LPARAM
     answer.unwrap_or_else(|| unsafe { DefWindowProcW(window, msg, w, l) })
 }
 
+// Read just the preference, with the same size limit as the main app.
+// Unknown options in an older or newer settings file are immaterial.
+fn saved_language(reader: impl std::io::Read) -> Option<Language> {
+    #[derive(serde::Deserialize)]
+    struct Preference {
+        language: Language,
+    }
+    let bytes = barlets::storage::bounded(reader).ok()?;
+    Some(serde_json::from_slice::<Preference>(&bytes).ok()?.language)
+}
+
 pub fn show(job: Job) -> Result<()> {
+    set_language(Language::System);
     let screen = job.form()?;
+    #[cfg(not(test))]
+    if (screen.current.is_some() || screen.portable_pid.is_some())
+        && let Ok(folder) = barlets::storage::folder()
+        && let Ok(file) = std::fs::File::open(folder.join("settings.json"))
+        && let Some(language) = saved_language(file)
+    {
+        set_language(language);
+    }
     let name = wide(CLASS);
     // All HWNDs and class registrations are released before this thread exits.
     unsafe {
@@ -338,9 +359,9 @@ pub fn show(job: Job) -> Result<()> {
             return Err(Error::Shell);
         }
         let caption = if matches!(job, Job::Remove(_)) {
-            "Удаление Barlets"
+            barlets::tr!(setup_remove_caption)
         } else {
-            "Установка Barlets"
+            barlets::tr!(setup_install_caption)
         };
         let window = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_APPWINDOW,
@@ -406,6 +427,21 @@ pub fn show(job: Job) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn setup_reads_only_a_valid_bounded_language_preference() {
+        assert_eq!(
+            saved_language(br#"{"language":"en","future_option":42}"#.as_slice()),
+            Some(Language::En)
+        );
+        for sample in ["{}", r#"{"language":"unknown"}"#, "unreadable"] {
+            assert_eq!(saved_language(sample.as_bytes()), None);
+        }
+        let oversized = format!(
+            r#"{{"language":"en","padding":"{}"}}"#,
+            " ".repeat(barlets::storage::LIMIT as usize)
+        );
+        assert_eq!(saved_language(oversized.as_bytes()), None);
+    }
     #[test]
     fn short_screens_do_not_hide_either_button() {
         for work in [430, 505, 720, 1080, 1800] {

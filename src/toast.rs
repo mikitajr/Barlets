@@ -27,7 +27,7 @@ impl Host {
         let Some(win) = &mut self.toast.window else {
             return;
         };
-        let animate = self.system_motion && !self.ui.cfg.eco;
+        let animate = self.system_motion;
         win.opacity(if animate { 1 } else { 255 });
         self.ui.notice = Some(notice);
         self.toast.pointer = None;
@@ -35,7 +35,7 @@ impl Host {
         self.toast.down = None;
         self.place_notice();
         self.tick_notice();
-        if self.page.is_none() && !self.mode.isolated() {
+        if self.page.is_none() && self.ui.notice.is_some() && !self.mode.isolated() {
             self.pointer_was_down = native::mouse_down();
             unsafe {
                 SetTimer(self.control.raw, T_OUTSIDE, 50, None);
@@ -50,14 +50,17 @@ impl Host {
             return;
         };
         let size = notice.size();
-        use barlets::screens::NoticeScreen;
-        let point = match self.ui.cfg.screens.notice {
-            NoticeScreen::Cursor => *self.toast.pointer.get_or_insert_with(native::cursor),
-            destination => {
+        let point = match self.ui.cfg.screens.notice_index(&self.ui.displays) {
+            None => *self.toast.pointer.get_or_insert_with(native::cursor),
+            Some(index) => {
                 self.toast.pointer = None;
-                let second =
-                    destination == NoticeScreen::Secondary && self.desktop.displays[1].connected();
-                let (x, y) = self.desktop.displays[usize::from(second)].midpoint();
+                let (x, y) = self
+                    .ui
+                    .displays
+                    .get(index)
+                    .copied()
+                    .unwrap_or_default()
+                    .midpoint();
                 POINT { x, y }
             }
         };
@@ -90,11 +93,15 @@ impl Host {
         let Some(start) = self.toast.started else {
             return;
         };
-        let total = u32::from(self.ui.cfg.notice_secs.clamp(5, 15)) * 1000;
+        let total = match self.ui.notice.as_ref() {
+            Some(Notice::Microphone { muted: Some(_) }) => 1800,
+            Some(Notice::Microphone { muted: None }) => 3500,
+            _ => u32::from(self.ui.cfg.notice_secs.clamp(5, 15)) * 1000,
+        };
         if let Some((alpha, ms)) = fade(
             start.elapsed().as_millis() as u64,
             total,
-            self.system_motion && !self.ui.cfg.eco,
+            self.system_motion,
         ) {
             if let Some(window) = &mut self.toast.window {
                 window.opacity(alpha.max(1));
@@ -110,7 +117,10 @@ impl Host {
         match msg {
             native::RENDER => win.paint(&self.ui, Some(Page::Notice), now()),
             WM_MOUSEACTIVATE => return Some(MA_NOACTIVATE as isize),
-            WM_LBUTTONDOWN => self.toast.down = win.hit(l),
+            WM_LBUTTONDOWN => {
+                self.toast.down = win.hit(l);
+                watch_leave(win.raw);
+            }
             WM_LBUTTONUP => {
                 if let Some(action) = self.toast.down.take()
                     && win.hit(l) == Some(action)
@@ -124,21 +134,14 @@ impl Host {
                 if hit != win.focus {
                     win.focus = hit;
                     win.repaint();
-                    let mut track = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: win.raw,
-                        dwHoverTime: 0,
-                    };
-                    unsafe {
-                        TrackMouseEvent(&mut track);
-                    }
+                    watch_leave(win.raw);
                 }
                 unsafe {
                     SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                 }
             }
-            0x02a3 => {
+            MOUSE_LEAVE | WM_CAPTURECHANGED | WM_CANCELMODE => {
+                self.toast.down = None;
                 win.focus = None;
                 win.repaint();
             }

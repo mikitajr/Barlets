@@ -1,3 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M3 16.4Q10.6 23.2 20.7 16.6 M17 15.6L21.5 15.1L20.8 19.4 M13.4 11V3.5L18.6 5 M13.4 11C13.4 15.2 6.6 15.1 6.9 11.6Q7.2 9 13.4 9.1"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="24">
+      <stop offset="0" stop-color="#153E72"/>
+      <stop offset="1" stop-color="#1C123C"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.4" y="1.4" width="21.2" height="21.2" rx="5.35" fill="url(#shade)"/>
+  <path fill="#25D1F6" d="M11.76 4.22L17.28 5.74V8.34L13.3 7.21V11.21C13.3 14.67 7.16 15.13 7.16 11.89C7.16 10.12 9.3 9.03 11.76 9.42Z"/>
+  <path fill="#25D1F6" d="M4.57 14.94Q10.67 18.18 17.28 15.5Q18.6 15.02 17.7 16.1C14.36 19.87 7.29 19.01 4.19 15.38Q3.84 14.61 4.57 14.94ZM15.69 14.21Q17.52 13 19.93 13.89Q20.12 16.03 18.42 17.66L18.67 14.9Z"/>
 </svg>

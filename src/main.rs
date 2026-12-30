@@ -1,7 +1,9 @@
 #![windows_subsystem = "windows"]
 //! UI thread, window events, visibility and scheduling.
 mod audio_control;
+mod control_gap;
 mod device_edit;
+mod download_control;
 mod drag;
 mod motion;
 mod panels;
@@ -19,10 +21,10 @@ use barlets::{
     layout::Widget,
     model::{Filter, animate},
     quota::CLIENTS,
-    screens::Screen,
+    screens::NoticeScreen,
     shortcut::Favorite,
     storage::{self, wide},
-    view::{Action, Detail, Page, Section, Ui},
+    view::{Action, Detail, DownloadAction, Page, Section, Ui},
 };
 use native::{Tray, Window};
 use std::{
@@ -49,12 +51,41 @@ const T_STOP: usize = 3;
 const T_MESSAGE: usize = 4;
 const T_POSITION: usize = 5;
 const T_SETTLE: usize = 19;
+const T_IDENTIFY: usize = 22;
 const T_SPEED_VIEW: usize = 13;
 const T_DRAG: usize = 6;
 const T_OUTSIDE: usize = 7;
 const T_IMPORT: usize = 8;
+const MOUSE_LEAVE: u32 = 0x02a3;
+fn watch_leave(hwnd: HWND) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    // TrackMouseEvent consumes the request immediately. Windows posts at most
+    // one leave message, even if a click renews an existing hover request.
+    unsafe {
+        TrackMouseEvent(&mut track);
+    }
+}
 fn now() -> i64 {
     chrono::Utc::now().timestamp()
+}
+
+fn with_age_refresh(scheduled: Option<i64>) -> Option<i64> {
+    Some(scheduled.unwrap_or(60).min(60))
+}
+#[cfg(test)]
+mod scheduling_tests {
+    use super::*;
+    #[test]
+    fn a_device_age_tick_preserves_an_earlier_quota_reset() {
+        for (next, expected) in [(None, 60), (Some(2), 2), (Some(60), 60), (Some(120), 60)] {
+            assert_eq!(with_age_refresh(next), Some(expected));
+        }
+    }
 }
 
 struct Mode {
@@ -95,6 +126,8 @@ impl Mode {
             Some(Page::Settings)
         } else if flag("--mixer") || scenario == "mixer" {
             Some(Page::Mixer)
+        } else if flag("--downloads") {
+            Some(Page::Downloads)
         } else if flag("--speed") {
             Some(Page::Speed)
         } else if flag("--media") || scenario == "media" {
@@ -141,13 +174,14 @@ struct Host {
     ui: Ui,
     updater: updater::Controller,
     control: Window,
-    slots: [[Window; barlets::layout::N]; 2],
+    slots: Vec<[Window; barlets::layout::N]>,
     desktop: native::Desktop,
-    origin: Screen,
+    origin: usize,
     drag: Option<drag::Drag>,
     anchor: Option<Widget>,
     fly: Window,
     toast: toast::Toast,
+    labels: Vec<native::identify::Label>,
     page: Option<Page>,
     mode: Mode,
     tx: Relay,
@@ -155,8 +189,11 @@ struct Host {
     media: Option<Media>,
     hardware: Option<Hardware>,
     scrub: Option<scrub::Scrub>,
+    gap: Option<control_gap::Gap>,
     controls: audio_control::Controls,
     speed: Option<worker::SpeedJob>,
+    traffic: Option<worker::Traffic>,
+    traffic_view: motion::TrafficView,
     tray: Option<Tray>,
     created: u32,
     shell_events: ShellEvents,
@@ -164,7 +201,7 @@ struct Host {
 
     popup_epoch: usize,
     pointer_was_down: bool,
-    down: Option<Action>,
+    down: Option<(HWND, Action)>,
     period: u32,
     exposure: Option<motion::Exposure>,
     ticks: u32,
@@ -179,6 +216,7 @@ struct Host {
     low_charge: barlets::devices::LowCharge,
     attempts: [i64; 2],
     report_refresh: bool,
+    transfer: download_control::Transfer,
     shortcut: Option<(u64, HWND, std::time::Instant, barlets::shortcut::Chord)>,
     delivery: Option<spotify::Dispatch>,
     last_shortcut: Option<std::time::Instant>,
@@ -187,6 +225,12 @@ struct Host {
 }
 impl Host {
     fn new(mode: Mode) -> Option<Self> {
+        let initial_cfg = if mode.demo || mode.sample.is_some() {
+            storage::Settings::default()
+        } else {
+            storage::settings()
+        };
+        barlets::i18n::set_language(initial_cfg.language);
         let control = Window::new(&mode.class, Some(procedure), false)?;
         let fly = Window::new(
             &if mode.smoke {
@@ -202,7 +246,7 @@ impl Host {
             Ui::demo(now())
         } else {
             Ui {
-                cfg: storage::settings(),
+                cfg: initial_cfg,
                 connected: spotify::connected(),
                 can_bind: spotify::built_in().is_some(),
                 devices: storage::devices(now()),
@@ -214,16 +258,16 @@ impl Host {
         };
         if let Some(s) = mode.sample.as_deref() {
             ui.cfg = storage::Settings::default();
+            if s == "traffic" {
+                ui.cfg.speed = true;
+                ui.cfg.live_traffic = true;
+            }
             if s == "microphone" {
                 ui.cfg.microphone = true;
             }
             if s == "idle" {
                 ui.cfg.filter = Filter::Spotify;
                 ui.cfg.motion = false;
-                ui.cfg.eco = true;
-            }
-            if s == "static" {
-                ui.cfg.eco = true;
             }
             if matches!(s, "dual" | "contour" | "dual-play") {
                 ui.cfg.style = barlets::model::BatteryStyle::Contour;
@@ -257,9 +301,8 @@ impl Host {
         } else {
             Tray::add(control.raw)
         };
-        if tray.is_none() {
-            ui.cfg.tray_only = false
-        }
+        let system_motion =
+            native::system_motion() && !matches!(mode.sample.as_deref(), Some("idle" | "static"));
         if mode.updates {
             ui.section = Section::App;
         }
@@ -274,27 +317,13 @@ impl Host {
             updater,
             control,
             desktop: native::Desktop::default(),
-            origin: Screen::Primary,
-            slots: Screen::ALL.map(|screen| {
-                let suffix = if screen == Screen::Secondary {
-                    ".Second"
-                } else {
-                    ""
-                };
-                [
-                    "Player",
-                    "Metrics",
-                    "Battery",
-                    "Speed",
-                    "Mixer",
-                    "Microphone",
-                ]
-                .map(|role| Window::slot(format!("{}{suffix}.{role}", mode.class), Some(procedure)))
-            }),
+            origin: 0,
+            slots: Vec::new(),
             drag: None,
             anchor: None,
             fly,
             toast: Default::default(),
+            labels: Vec::new(),
             page: None,
             mode,
             tx,
@@ -302,8 +331,11 @@ impl Host {
             media: None,
             hardware: None,
             scrub: None,
+            gap: None,
             controls: Default::default(),
             speed: None,
+            traffic: None,
+            traffic_view: Default::default(),
             tray,
             created,
             shell_events: ShellEvents::attach(),
@@ -316,7 +348,7 @@ impl Host {
             exposure: None,
             ticks: 0,
             highlights: 0,
-            system_motion: native::system_motion(),
+            system_motion,
             slide_start: std::time::Instant::now(),
 
             frames: 0,
@@ -326,6 +358,7 @@ impl Host {
             low_charge,
             attempts: [0; 2],
             report_refresh: false,
+            transfer: Default::default(),
             shortcut: None,
             delivery: None,
             last_shortcut: None,
@@ -338,6 +371,7 @@ impl Host {
             self.tx.discover();
         }
         self.sync_workers();
+        self.ui.mic_key_unavailable = !self.set_mic_key(self.ui.cfg.mic_key);
         self.sync_audio();
         self.reload();
         self.layout();
@@ -358,7 +392,6 @@ impl Host {
         if !enabled.bluetooth || !self.ui.cfg.battery {
             self.ui.accessories.clear();
         }
-        let eco = self.ui.cfg.eco;
         if self.ui.cfg.battery && (enabled.bluetooth || enabled.hid.into_iter().any(|e| e)) {
             for (state, active) in self.ui.devices.0.iter_mut().zip(enabled.hid) {
                 if !active {
@@ -366,13 +399,12 @@ impl Host {
                 }
             }
             if let Some(h) = &mut self.hardware {
-                h.configure(enabled, eco)
+                self.ui.probing |= h.configure(enabled);
             } else {
                 self.ui.probing = true;
                 self.hardware = Some(Hardware::start(
                     self.tx.clone(),
                     enabled,
-                    eco,
                     self.ui.devices,
                     !self.mode.isolated(),
                 ));
@@ -388,7 +420,9 @@ impl Host {
             if let Some(m) = &mut self.media {
                 m.filter(self.ui.cfg.music())
             } else {
-                self.media = Some(Media::start(self.tx.clone(), self.ui.cfg.music()))
+                let mut media = Media::start(self.tx.clone(), self.ui.cfg.music());
+                media.show_timeline(self.page == Some(Page::Media));
+                self.media = Some(media)
             }
         } else {
             self.media = None;
@@ -413,6 +447,10 @@ impl Host {
         self.ui.group = 0;
     }
     fn open(&mut self, page: Page) {
+        self.cancel_gap();
+        self.ui.language_menu = false;
+        self.labels.clear();
+        self.leave_download_options();
         self.end_slide();
         self.hide_notice();
         self.ui.device_draft = None;
@@ -427,7 +465,20 @@ impl Host {
         self.ui.speed_page = 0;
         self.ui.device_page = 0;
         self.ui.provider_page = 0;
+        self.ui.screen_page = 0;
         self.page = Some(page);
+        if page == Page::Settings && self.ui.section == Section::Downloads {
+            self.discover_tools();
+        }
+        if page == Page::Downloads {
+            self.ui.download_editing = !self.ui.download.stage.active()
+                && self.ui.download.stage != barlets::download::Stage::Done;
+            self.ui.download.unread = false;
+            self.repaint_widget(Widget::Downloads);
+        }
+        if let Some(media) = &mut self.media {
+            media.show_timeline(page == Page::Media);
+        }
         if !self.mode.isolated() && page == Page::Settings && self.ui.section == Section::Player {
             self.tx.discover_players();
         }
@@ -451,7 +502,16 @@ impl Host {
         self.schedule();
     }
     fn outside(&mut self) {
-        if (self.page.is_none() && self.ui.notice.is_none()) || self.drag.is_some() {
+        if self.ui.download.folder_busy {
+            return;
+        }
+        if self.page.is_none() && self.ui.notice.is_none() {
+            unsafe {
+                KillTimer(self.control.raw, T_OUTSIDE);
+            }
+            return;
+        }
+        if self.drag.is_some() {
             return;
         }
         let current = native::mouse_down();
@@ -475,6 +535,10 @@ impl Host {
         self.close();
     }
     fn close(&mut self) {
+        self.cancel_gap();
+        self.ui.language_menu = false;
+        self.labels.clear();
+        self.leave_download_options();
         self.end_slide();
         self.hide_notice();
         self.ui.device_draft = None;
@@ -485,6 +549,9 @@ impl Host {
             KillTimer(self.control.raw, T_OUTSIDE);
         }
         self.page = None;
+        if let Some(media) = &mut self.media {
+            media.show_timeline(false);
+        }
         self.sync_audio();
         if self.shortcut.take().is_some() {
             self.liked.advance();
@@ -507,20 +574,25 @@ impl Host {
     }
     fn ready_to_restart(&self) -> bool {
         !self.mode.isolated()
+            && !self.download_busy()
             && self.drag.is_none()
             && self.down.is_none()
             && self.scrub.is_none()
+            && self.gap.is_none()
             && self.speed.is_none()
             && self.shortcut.is_none()
             && self.delivery.is_none()
+            && !self.ui.mic_busy()
+            && !self.ui.defer_install
             && !self.ui.saving
             && !self.ui.authorizing
             && !self.ui.recording_shortcut
             && self.ui.device_draft.is_none()
+            && self.ui.download_panel.proxy.is_none()
     }
     fn save(&mut self) {
         if !self.mode.isolated() && storage::save("settings", &self.ui.cfg).is_err() {
-            self.message("Не удалось сохранить настройки");
+            self.message(barlets::tr!(app_save_failed));
         }
     }
     fn repaint(&self) {
@@ -568,11 +640,11 @@ impl Host {
             KillTimer(self.control.raw, T_TIME);
             let t = now();
             let mut next = None;
-            if self.ui.cfg.ai
-                && (self.any_visible(Widget::Limits) || self.page == Some(Page::Limits))
-            {
+            let showing_limits = self.page == Some(Page::Limits)
+                || (self.page == Some(Page::Settings) && self.ui.section == Section::Limits);
+            if self.ui.cfg.ai && (self.any_visible(Widget::Limits) || showing_limits) {
                 for s in &self.ui.data {
-                    if self.page == Some(Page::Limits) && s.fresh(t) {
+                    if showing_limits && s.fresh(t) {
                         let age = t.saturating_sub(s.captured).max(0);
                         let minute = 60 - age % 60;
                         next = Some(next.map_or(minute, |old: i64| old.min(minute)));
@@ -584,7 +656,7 @@ impl Host {
                         .chain([s.captured.saturating_add(3601)])
                     {
                         if reset > t {
-                            let mut delta = reset - t;
+                            let mut delta = reset.saturating_sub(t);
                             if self.page == Some(Page::Limits) {
                                 delta = (delta - 1) % 60 + 1;
                             }
@@ -601,7 +673,7 @@ impl Host {
                     .iter()
                     .any(|state| state.sample.battery.is_none() && state.last.is_some())
             {
-                next = Some(60)
+                next = with_age_refresh(next)
             }
             if let Some(seconds) = next {
                 SetTimer(
@@ -617,21 +689,22 @@ impl Host {
         let mut changed = false;
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                Update::Devices(enabled, samples, accessories)
+                Update::Devices(binding, samples, accessories)
                     if self.ui.cfg.battery
-                        && worker::Probes::from_settings(&self.ui.cfg) == enabled =>
+                        && self.hardware.as_ref().is_some_and(|h| h.binding == binding) =>
                 {
                     self.readings += 1;
                     let time = now();
                     if !self.mode.isolated() && self.ui.cfg.low_notice {
                         let before = self.low_charge;
-                        let allowed = self.ui.notice.is_none() && native::notifications_allowed();
-                        if let Some(items) = self.low_charge.observe_at(
+                        if let Some(items) = self.low_charge.observe_visible_at(
                             self.ui.cfg.profiles.thresholds(self.ui.cfg.low_level),
                             &samples,
-                            &accessories,
+                            accessories
+                                .iter()
+                                .filter(|a| self.ui.cfg.bluetooth_visible(a.key)),
                             time,
-                            allowed,
+                            || self.ui.notice.is_none() && native::notifications_allowed(),
                         ) {
                             self.show_notice(barlets::notice::Notice::Battery {
                                 items,
@@ -645,21 +718,37 @@ impl Host {
                             let _ = storage::save("alerts", &self.low_charge);
                         }
                     }
-                    changed |= self.ui.devices.observe(samples, time)
+                    let width = self.ui.battery_width();
+                    let dirty = self.ui.devices.observe(samples, time)
                         || self.ui.probing
                         || self.ui.accessories != accessories;
                     self.ui.accessories = accessories;
                     self.ui.device_page %= self.ui.device_pages();
                     self.ui.probing = false;
+                    if dirty {
+                        if self.ui.battery_width() != width {
+                            changed = true
+                        } else {
+                            self.repaint_widget(Widget::Battery);
+                            if self.page == Some(Page::Battery)
+                                || self.page == Some(Page::Settings)
+                                    && self.ui.section == Section::Devices
+                            {
+                                self.fly.repaint();
+                            }
+                        }
+                    }
                 }
                 Update::Progress(key, revision, value)
-                    if self.media.as_ref().is_some_and(|m| m.binding == key)
+                    if self.page == Some(Page::Media)
+                        && self.ui.track.source.is_some()
+                        && self.media.as_ref().is_some_and(|m| m.binding == key)
                         && self.ui.track.revision == revision =>
                 {
                     let before = self.ui.timeline;
                     self.ui.timeline = value;
                     self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
-                    if self.page == Some(Page::Media) && before != value {
+                    if before != value {
                         if before.map(|t| (t.total_ms, t.seek))
                             != value.map(|t| (t.total_ms, t.seek))
                         {
@@ -691,12 +780,20 @@ impl Host {
                     if self.ui.track.revision != t.revision
                         && matches!(
                             self.down,
-                            Some(Action::Star | Action::LikeHere | Action::Control(_))
+                            Some((
+                                _,
+                                Action::Star
+                                    | Action::LikeHere
+                                    | Action::Control(_)
+                                    | Action::CopyTrack(_)
+                            ))
                         )
                     {
                         self.down = None;
                     }
-                    self.cancel_scrub();
+                    if self.scrub.is_some() && !scrub::same_target(&self.ui, &t, value) {
+                        self.cancel_scrub();
+                    }
                     self.ui.timeline = value;
                     self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
                     if t.revision != self.ui.track.revision
@@ -712,8 +809,17 @@ impl Host {
                 Update::Outputs(epoch, ticket, list, result) => {
                     self.output_update(epoch, ticket, list, result)
                 }
+                Update::MicResult(muted) => self.mic_result(muted),
                 Update::Mixer(epoch, serial, snapshot, ok) => {
                     self.audio_update(epoch, serial, snapshot, ok)
+                }
+                Update::Traffic(id, rates)
+                    if self.traffic.as_ref().is_some_and(|worker| worker.id == id) =>
+                {
+                    if self.ui.traffic != rates {
+                        self.ui.traffic = rates;
+                        self.repaint_traffic(&self.traffic_view.shown);
+                    }
                 }
                 Update::Speed(ev) => {
                     let end = matches!(ev, barlets::speed::Event::Finished(_));
@@ -721,7 +827,7 @@ impl Host {
                         && !self.mode.isolated()
                         && storage::save("speed", &self.ui.speed.history).is_err()
                     {
-                        self.message("Не удалось сохранить результат");
+                        self.message(barlets::tr!(app_result_failed));
                     }
                     if end {
                         self.ui.speed_page = 0;
@@ -744,9 +850,12 @@ impl Host {
                         && self.ui.track.revision == revision
                         && self.page == Some(Page::Media) =>
                 {
-                    self.message("Сайт отклонил команду");
+                    self.message(barlets::tr!(app_site_denied));
                 }
-                Update::Message(m) => self.message(m),
+                Update::Message(m) => self.message(barlets::i18n::text(m)),
+                Update::Download(id, event) => self.transfer_update(id, event),
+                Update::DownloadFolder(how, result) => self.folder_reply(how, result),
+                Update::DownloadService(message) => self.service_update(message),
                 Update::DesktopFavorite(result) => self.apply_liked(result),
                 Update::Shortcut(key, revision, confirmed)
                     if self.media.as_ref().is_some_and(|m| m.binding == key) =>
@@ -760,7 +869,7 @@ impl Host {
                             || start.elapsed().as_millis() > 2000
                             || unsafe { GetForegroundWindow() } != previous
                         {
-                            self.message("Команда отменена. Сменился трек или окно");
+                            self.message(barlets::tr!(app_canceled));
                         } else if !self.mode.isolated() {
                             if self.ui.cfg.spotify_shortcut {
                                 self.begin_shortcut(revision, shortcut, previous);
@@ -777,12 +886,15 @@ impl Host {
                     self.ui.detecting_shortcut = false;
                     if epoch == self.popup_epoch && self.page == Some(Page::Spotify) {
                         if let Some(chord) = key {
-                            self.ui.cfg.spotify_key = chord.label();
-                            self.ui.spotify_notice = "Сочетание получено от Spotify".into();
-                            self.save();
+                            if self.ui.cfg.mic_key.matches(chord) {
+                                self.ui.spotify_notice = barlets::tr!(app_mic_key_taken).into();
+                            } else {
+                                self.ui.cfg.spotify_key = chord.label();
+                                self.ui.spotify_notice = barlets::tr!(app_detected).into();
+                                self.save();
+                            }
                         } else {
-                            self.ui.spotify_notice =
-                                "Не найдено. Нажмите на сочетание и задайте своё".into();
+                            self.ui.spotify_notice = barlets::tr!(app_not_detected).into();
                         }
                     }
                     changed = true;
@@ -796,11 +908,11 @@ impl Host {
                     }
                     self.invalidate_favorite();
                     self.ui.spotify_notice = match (code, login) {
-                        (Some(0), true) if self.ui.connected => "Spotify подключён",
-                        (Some(0), false) => "Локальный доступ удалён",
-                        (Some(7), _) => "Вход отменён",
-                        (Some(2), _) => "Проверьте Client ID и Redirect URI",
-                        _ => "Не удалось изменить подключение",
+                        (Some(0), true) if self.ui.connected => barlets::tr!(app_connected),
+                        (Some(0), false) => barlets::tr!(app_local_removed),
+                        (Some(7), _) => barlets::tr!(app_login_canceled),
+                        (Some(2), _) => barlets::tr!(app_check_client),
+                        _ => barlets::tr!(app_connect_error),
                     }
                     .into();
                     changed = true;
@@ -809,7 +921,7 @@ impl Host {
                     self.ui.saving = false;
                     if matches!(result, Some(2) | Some(3)) {
                         self.ui.connected = false;
-                        self.ui.spotify_notice = "Подключите Spotify повторно".into();
+                        self.ui.spotify_notice = barlets::tr!(app_reconnect).into();
                         if self.page == Some(Page::Media) {
                             self.open(Page::Spotify);
                         }
@@ -822,12 +934,12 @@ impl Host {
                         };
                         if self.page == Some(Page::Media) {
                             self.message(match result {
-                                Some(0) => "В избранном Spotify",
-                                Some(2) => "Подключите Spotify в настройках",
-                                Some(3) => "Подключите Spotify повторно",
-                                Some(4) => "В Spotify сейчас другой трек",
-                                Some(6) => "Слишком много запросов. Попробуйте позже",
-                                _ => "Не удалось добавить в избранное",
+                                Some(0) => barlets::tr!(app_saved),
+                                Some(2) => barlets::tr!(app_link_spotify),
+                                Some(3) => barlets::tr!(app_reconnect),
+                                Some(4) => barlets::tr!(app_mismatch),
+                                Some(6) => barlets::tr!(app_rate_limit),
+                                _ => barlets::tr!(app_like_failed),
                             })
                         }
                     }
@@ -838,15 +950,20 @@ impl Host {
                     self.ui.commands = commands;
                     changed = true;
                 }
-                Update::Release(task, result) => self.release_result(task, result),
+                Update::Release(task, result) => {
+                    if matches!(task, updater::Task::Apply { .. }) {
+                        self.ui.defer_install = false;
+                    }
+                    self.release_result(task, result);
+                }
                 Update::Refreshed(ok) => {
                     self.ui.refreshing = false;
                     self.reload();
                     if self.report_refresh && self.page == Some(Page::Limits) {
                         self.message(if ok {
-                            "Данные обновлены"
+                            barlets::tr!(app_refreshed)
                         } else {
-                            "Не удалось обновить"
+                            barlets::tr!(app_refresh_failed)
                         });
                     }
                     changed = true;
@@ -855,12 +972,12 @@ impl Host {
             }
         }
         if changed {
-            self.layout();
+            self.arrange();
         }
     }
     fn refresh(&mut self, manual: Option<usize>) {
         if self.mode.isolated() {
-            self.message("В примере нет запросов");
+            self.message(barlets::tr!(app_demo_offline));
             return;
         }
         if self.ui.refreshing {
@@ -885,7 +1002,7 @@ impl Host {
         }
         if list.is_empty() {
             if manual.is_some() {
-                self.message("Данные передаёт клиент")
+                self.message(barlets::tr!(app_app_managed))
             }
         } else {
             self.report_refresh = manual.is_some();
@@ -894,6 +1011,22 @@ impl Host {
         }
     }
     fn action(&mut self, a: Action) {
+        self.cancel_gap();
+        if self.ui.language_menu && !matches!(a, Action::Language(_) | Action::LanguageMenu) {
+            self.ui.language_menu = false;
+        }
+        if !self.labels.is_empty() && !matches!(a, Action::ScreenPage(_)) {
+            self.labels.clear();
+        }
+        if self.ui.download_panel.proxy.is_some()
+            && matches!(
+                a,
+                Action::Download(DownloadAction::Install(_)) | Action::Open(Page::Downloads)
+            )
+            && !self.apply_proxy()
+        {
+            return;
+        }
         self.start_slide(a);
         if a != Action::RecordShortcut {
             self.ui.recording_shortcut = false;
@@ -907,7 +1040,11 @@ impl Host {
                     return;
                 }
                 self.ui.device_draft = None;
+                self.leave_download_options();
                 self.ui.section = section;
+                if section == Section::Downloads {
+                    self.discover_tools();
+                }
                 if section == Section::Player && !self.mode.isolated() {
                     self.tx.discover_players();
                 }
@@ -917,6 +1054,7 @@ impl Host {
                 self.ui.status.clear();
                 self.fly.focus = Some(a);
                 self.sync_audio();
+                self.schedule();
                 self.fly.repaint();
                 return;
             }
@@ -933,12 +1071,41 @@ impl Host {
                 self.close();
                 return;
             }
-            Action::Quit => {
-                unsafe { PostQuitMessage(0) }
-                return;
-            }
             Action::Mixer => cfg.mixer = !cfg.mixer,
             Action::Microphone => cfg.microphone = !cfg.microphone,
+            Action::Downloads => cfg.downloads = !cfg.downloads,
+            Action::Download(DownloadAction::Collection(all)) => cfg.download_all = all,
+            Action::Download(DownloadAction::KeepHistory) => {
+                cfg.download_history = !cfg.download_history
+            }
+            Action::Download(DownloadAction::DefaultFolder) => {
+                cfg.download_folder = None;
+                self.ui.download.error = None;
+            }
+            Action::Download(d) => {
+                self.download_action(d);
+                return;
+            }
+            Action::MicKey(choice) => {
+                if self.page != Some(Page::Settings)
+                    || self.ui.section != Section::Sound
+                    || self.ui.mic_busy()
+                {
+                    return;
+                }
+                if choice.matches(self.ui.cfg.chord()) {
+                    self.message(barlets::tr!(app_busy_spotify));
+                    return;
+                }
+                if !self.set_mic_key(choice) {
+                    self.end_slide();
+                    self.message(barlets::tr!(app_key_busy));
+                    return;
+                }
+                self.ui.status.clear();
+                self.ui.mic_key_unavailable = false;
+                self.ui.cfg.mic_key = choice;
+            }
             Action::AudioStep(step) => cfg.audio_step = step,
             Action::ActiveOnly => cfg.active_only = !cfg.active_only,
             Action::Outputs(open) => {
@@ -962,9 +1129,7 @@ impl Host {
                 return;
             }
             Action::AudioPage(index) => {
-                self.ui.audio_page = index.min(self.ui.audio_pages() - 1);
-                self.fly.focus = None;
-                self.fly.repaint();
+                self.audio_page(index);
                 return;
             }
             Action::Level(_) => return,
@@ -974,7 +1139,7 @@ impl Host {
             }
             Action::Speed => cfg.speed = !cfg.speed,
             Action::Extended(v) => cfg.extended = v,
-            Action::ShowRates => cfg.show_rates = !cfg.show_rates,
+            Action::SpeedView(view) => cfg.set_speed_view(view),
             Action::SpeedPage(page) => {
                 if let Some(view) = self.page
                     && (view == Page::Speed
@@ -994,7 +1159,7 @@ impl Host {
                 {
                     self.ui.speed_page = 0;
                     self.speed = Some(worker::SpeedJob::start(self.tx.clone(), cfg.extended));
-                    self.layout();
+                    self.arrange();
                 }
             }
             Action::StopSpeed => {
@@ -1077,7 +1242,7 @@ impl Host {
             Action::CheckLiked => {
                 if matches!(self.page, Some(Page::Media | Page::Spotify)) {
                     self.ui.status.clear();
-                    self.read_liked();
+                    self.refresh_liked(spotify::local::Task::Inspect);
                 }
                 return;
             }
@@ -1089,26 +1254,30 @@ impl Host {
             }
             Action::ResetShortcut if self.page == Some(Page::Spotify) => {
                 cfg.spotify_key.clear();
-                self.ui.spotify_notice = "Стандартное сочетание Spotify".into();
+                self.ui.spotify_notice = barlets::tr!(app_key_default).into();
                 self.ui.status.clear();
             }
             Action::PasteShortcut if self.page == Some(Page::Spotify) => {
                 if self.mode.isolated() {
-                    self.message("Вставка в примере отключена");
+                    self.message(barlets::tr!(app_no_paste));
                     return;
                 }
                 if let Some(v) = spotify::paste_chord(self.fly.raw) {
+                    if cfg.mic_key.matches(v) {
+                        self.message(barlets::tr!(app_mic_key_taken));
+                        return;
+                    }
                     cfg.spotify_key = v.label();
-                    self.ui.spotify_notice = "Сочетание сохранено".into();
+                    self.ui.spotify_notice = barlets::tr!(app_key_saved).into();
                     self.ui.status.clear();
                 } else {
-                    self.message("Вставьте сочетание вроде Alt + Shift + B");
+                    self.message(barlets::tr!(app_paste_key));
                     return;
                 }
             }
             Action::DetectShortcut if self.page == Some(Page::Spotify) => {
                 if self.mode.isolated() {
-                    self.message("Поиск в примере отключён");
+                    self.message(barlets::tr!(app_no_detect));
                     return;
                 }
                 if !self.ui.detecting_shortcut {
@@ -1130,7 +1299,7 @@ impl Host {
             | Action::SpotifyDashboard
             | Action::SpotifyCallback => {
                 if self.mode.isolated() {
-                    self.message("Команды в примере отключены");
+                    self.message(barlets::tr!(app_no_control));
                     return;
                 }
                 if self.page != Some(Page::Spotify) || !self.ui.has_spotify {
@@ -1139,20 +1308,20 @@ impl Host {
                 match a {
                     Action::SpotifyDashboard => {
                         if !spotify::dashboard(self.fly.raw) {
-                            self.message("Не удалось открыть кабинет")
+                            self.message(barlets::tr!(app_no_dashboard))
                         }
                     }
                     Action::SpotifyCallback => {
                         self.message(if spotify::copy_callback(self.fly.raw) {
-                            "Redirect URI скопирован"
+                            barlets::tr!(app_uri_copied)
                         } else {
-                            "Не удалось скопировать URI"
+                            barlets::tr!(app_uri_failed)
                         })
                     }
                     _ if !self.ui.saving && !self.ui.authorizing => {
                         let id = if a == Action::SpotifyLogin {
                             let Some(id) = spotify::client_id(self.fly.raw) else {
-                                self.message("Скопируйте Client ID из кабинета Spotify");
+                                self.message(barlets::tr!(app_copy_client));
                                 return;
                             };
                             Some(id)
@@ -1185,14 +1354,14 @@ impl Host {
                     return;
                 }
                 if self.mode.isolated() {
-                    self.message("В примере библиотека не меняется")
+                    self.message(barlets::tr!(app_demo_library))
                 } else if self.ui.cfg.spotify_library && a == Action::Star {
                     if self.page != Some(Page::Media) {
                         self.open(Page::Media);
                     }
                     if let Some(request) = self.ui.track.selection() {
                         self.ui.saving = true;
-                        self.message("Сверяем трек со Spotify…");
+                        self.message(barlets::tr!(app_compare));
                         self.tx.favorite(request);
                     }
                 } else if (a == Action::Star || self.page == Some(Page::Spotify))
@@ -1219,12 +1388,17 @@ impl Host {
                             self.local_favorite(spotify::local::Task::BeforeKey);
                         }
                     } else {
-                        self.message("Сессия Spotify недоступна");
+                        self.message(barlets::tr!(app_session_error));
                     }
                 }
             }
-            Action::Source(v) => cfg.toggle_source(v),
-            Action::Solo(v) => cfg.solo(v),
+            Action::AllSources => cfg.toggle_all_sources(),
+            Action::Source(v) => {
+                let available = self.ui.music_sources();
+                if available.has(v) {
+                    self.ui.cfg.toggle_available_source(v, available);
+                }
+            }
             Action::WebMusic => {
                 cfg.web_music = !cfg.web_music;
                 if !cfg.web_music {
@@ -1244,6 +1418,20 @@ impl Host {
                 self.fly.repaint();
                 return;
             }
+            Action::CopyTrack(revision) => {
+                if self.page == Some(Page::Media)
+                    && !self.mode.isolated()
+                    && let Some(credit) = self.ui.track_credit(revision)
+                {
+                    let ok = native::clipboard::copy(self.fly.raw, &credit);
+                    self.message(if ok {
+                        barlets::tr!(app_copied)
+                    } else {
+                        barlets::tr!(app_copy_error)
+                    });
+                }
+                return;
+            }
             Action::CopyPort => {
                 if !self.mode.isolated() && self.ui.detail == Detail::Sites {
                     let ok = native::clipboard::copy(
@@ -1251,9 +1439,9 @@ impl Host {
                         &barlets::music::web::PORT.to_string(),
                     );
                     self.message(if ok {
-                        "Порт скопирован"
+                        barlets::tr!(app_port_copied)
                     } else {
-                        "Не удалось скопировать порт"
+                        barlets::tr!(app_port_failed)
                     });
                 }
                 return;
@@ -1271,23 +1459,19 @@ impl Host {
                         )
                     };
                     if result as isize <= 32 {
-                        self.message("Не удалось открыть магазин расширений");
+                        self.message(barlets::tr!(app_no_store));
                     }
                 }
                 return;
             }
-            Action::SetFilter(f) => {
-                if cfg.filter == f && cfg.music_selection.is_none() {
-                    return;
-                }
-                cfg.select_music(f);
-            }
             Action::Detail(detail) => {
+                self.leave_download_options();
                 match detail {
-                    Detail::Battery(_) => self.ui.section = Section::Devices,
+                    Detail::History => self.ui.section = Section::Downloads,
+                    Detail::Battery(_) | Detail::Bluetooth => self.ui.section = Section::Devices,
                     Detail::Screens => {
+                        self.ui.screen_page = 0;
                         self.ui.section = Section::General;
-                        self.ui.selected_screen = self.origin;
                     }
                     Detail::Music | Detail::Sites => {
                         self.ui.section = Section::Player;
@@ -1311,14 +1495,19 @@ impl Host {
                 self.turn_detail(detail);
                 self.ui.detail = detail;
                 self.ui.scroll = 0;
+                if detail == Detail::History {
+                    self.history_request(0, false);
+                } else if detail == Detail::Main && self.ui.section == Section::Downloads {
+                    self.discover_tools();
+                }
                 self.fly.focus = match detail {
                     Detail::Battery(scope) => Some(Action::Tune(barlets::charge::Change::Style(
                         self.ui.cfg.look(scope).style,
                     ))),
                     Detail::Main => Some(Action::Tab(self.ui.section)),
-                    Detail::Music => None,
+                    Detail::Bluetooth | Detail::Music | Detail::History => None,
                     Detail::Sites => None,
-                    Detail::Screens => Some(Action::Screen(self.ui.selected_screen)),
+                    Detail::Screens => None,
                 };
                 self.fly.repaint();
                 return;
@@ -1331,15 +1520,44 @@ impl Host {
                     }
                 }
             }
-            Action::Style(style) => cfg.adjust(
-                barlets::charge::Scope::Common,
-                barlets::charge::Change::Style(style),
-            ),
+            Action::LanguageMenu => {
+                if self.page == Some(Page::Settings)
+                    && self.ui.section == Section::General
+                    && self.ui.detail == Detail::Main
+                {
+                    self.ui.language_menu = !self.ui.language_menu;
+                    self.fly.focus = Some(if self.ui.language_menu {
+                        Action::Language(cfg.language)
+                    } else {
+                        Action::LanguageMenu
+                    });
+                    self.fly.repaint();
+                }
+                return;
+            }
+            Action::Language(language) => {
+                if !self.ui.language_menu {
+                    return;
+                }
+                self.ui.language_menu = false;
+                cfg.language = language;
+                barlets::i18n::set_language(language);
+                self.ui.status.clear();
+                self.ui.spotify_notice.clear();
+                self.fly.focus = Some(Action::LanguageMenu);
+                self.fly.repaint();
+            }
             Action::Theme(choice) => cfg.set_appearance(choice, native::light_apps()),
             Action::Battery => cfg.battery = !cfg.battery,
             Action::Bluetooth => {
                 cfg.bluetooth = !cfg.bluetooth;
                 self.ui.device_page = 0;
+            }
+            Action::BluetoothDevice(key) => {
+                if cfg.bluetooth && self.ui.accessories.iter().any(|a| a.key == key) {
+                    cfg.toggle_bluetooth_device(key);
+                    self.ui.device_page = 0;
+                }
             }
             Action::NextDevices => {
                 self.ui.device_page = (self.ui.device_page + 1) % self.ui.device_pages();
@@ -1367,6 +1585,17 @@ impl Host {
                 *v = !*v;
             }
             Action::Low(level) => cfg.low_level = level,
+            Action::DeferUpdate => {
+                if self.page == Some(Page::Settings)
+                    && self.ui.section == Section::App
+                    && self.ui.program.activity == barlets::updates::Activity::Downloading
+                    && self.ui.program.managed()
+                {
+                    self.ui.defer_install = true;
+                    self.fly.repaint();
+                }
+                return;
+            }
             Action::CheckNow | Action::InstallUpdate | Action::OpenRelease | Action::Releases => {
                 self.release_action(a);
                 return;
@@ -1401,6 +1630,10 @@ impl Host {
                         self.hide_notice()
                     }
                     Some(barlets::notice::Notice::Battery { .. }) => self.open(Page::Battery),
+                    Some(barlets::notice::Notice::Microphone { .. }) => {
+                        self.ui.section = Section::Sound;
+                        self.open(Page::Settings)
+                    }
                     Some(barlets::notice::Notice::Update { .. }) => {
                         self.ui.section = Section::App;
                         self.open(Page::Settings)
@@ -1433,30 +1666,47 @@ impl Host {
             Action::Artwork => cfg.artwork_colors = !cfg.artwork_colors,
             Action::Accent(v) => cfg.accent = v,
             Action::Density(widget, v) => cfg.density[widget as usize] = v,
-            Action::Gap(v) => cfg.gap = v,
-            Action::Preset(v) => cfg.positions = v.anchors(),
-            Action::Route(w, r) => cfg.route(w, r),
-            Action::Screen(s) => {
-                self.ui.selected_screen = s;
+            Action::Route(w, r) => cfg.route_on(w, r, &self.ui.displays),
+            Action::ToggleScreen(w, index) => {
+                if index >= self.ui.displays.len() {
+                    return;
+                }
+                cfg.toggle_screen(w, index, &self.ui.displays);
+            }
+            Action::ScreenPage(page) => {
+                self.ui.screen_page = page.min(self.ui.screen_pages() - 1);
+                self.fly.focus = None;
                 self.fly.repaint();
                 return;
             }
-            Action::ScreenPreset(v) => cfg.place(self.ui.selected_screen, v.anchors()),
-            Action::AllPrimary => {
-                cfg.screens.primary_only();
-                self.ui.selected_screen = Screen::Primary;
-            }
-            Action::NoticeScreen(s) => cfg.screens.notice = s,
-            Action::Lock => cfg.locked = !cfg.locked,
-            Action::Eco => cfg.eco = !cfg.eco,
-            Action::RefreshInterval(v) => cfg.refresh_mins = v,
-            Action::Tray => {
-                if self.tray.is_some() {
-                    cfg.tray_only = !cfg.tray_only
-                } else {
-                    self.message("Значок недоступен в этом режиме");
+            Action::NoticeDisplay(index) => {
+                if index >= self.ui.displays.len() {
+                    return;
                 }
+                cfg.set_notice_on(Some(index), &self.ui.displays);
             }
+            Action::IdentifyScreens if self.ui.detail == Detail::Screens => {
+                self.labels =
+                    native::identify::show(&self.mode.class, &self.ui.displays, cfg.light);
+                if !self.labels.is_empty()
+                    && unsafe { SetTimer(self.control.raw, T_IDENTIFY, 2400, None) } == 0
+                {
+                    self.labels.clear();
+                }
+                return;
+            }
+            Action::IdentifyScreens => return,
+            Action::AllPrimary => cfg.screens.primary_only(),
+            Action::NoticeScreen(s) => {
+                let target = match s {
+                    NoticeScreen::Primary => Some(0),
+                    NoticeScreen::Secondary => Some(1),
+                    NoticeScreen::Cursor => None,
+                };
+                cfg.set_notice_on(target, &self.ui.displays);
+            }
+            Action::Lock => cfg.locked = !cfg.locked,
+            Action::RefreshInterval(v) => cfg.refresh_mins = v,
             Action::Rescan => {
                 if !self.mode.isolated() {
                     self.tx.discover();
@@ -1466,12 +1716,12 @@ impl Host {
                     self.reload();
                 }
                 self.layout();
-                self.message("Список обновлён");
+                self.message(barlets::tr!(app_rescanned));
                 return;
             }
         }
         if old != self.ui.cfg {
-            if old.microphone != self.ui.cfg.microphone || old.tray_only != self.ui.cfg.tray_only {
+            if old.microphone != self.ui.cfg.microphone {
                 self.sync_audio();
             }
             if old.notify_release()
@@ -1494,6 +1744,8 @@ impl Host {
             }
             if old.corner != self.ui.cfg.corner
                 || old.screens.notice != self.ui.cfg.screens.notice
+                || old.screens.notice_index(&self.ui.displays)
+                    != self.ui.cfg.screens.notice_index(&self.ui.displays)
                 || old.notice_secs != self.ui.cfg.notice_secs
                 || old.light != self.ui.cfg.light
             {
@@ -1505,7 +1757,6 @@ impl Host {
                 || old.battery != self.ui.cfg.battery
                 || old.enabled_devices != self.ui.cfg.enabled_devices
                 || old.bluetooth != self.ui.cfg.bluetooth
-                || old.eco != self.ui.cfg.eco
             {
                 self.sync_workers()
             }
@@ -1530,9 +1781,10 @@ impl Host {
             if !old.auto_install && self.ui.cfg.auto_install {
                 self.enable_automatic();
             }
-            self.layout();
+            self.arrange();
+        } else {
+            self.schedule();
         }
-        self.schedule();
         self.repaint();
     }
     fn timer(&mut self, id: usize) {
@@ -1549,6 +1801,7 @@ impl Host {
                 self.fly.repaint();
             }
             toast::T_NOTICE => self.tick_notice(),
+            T_IDENTIFY => self.labels.clear(),
             spotify::T_SHORTCUT => self.advance_shortcut(),
             T_EXPOSURE => self.exposure_changed(),
             updater::T_UPDATE => self.release_tick(),
@@ -1560,7 +1813,12 @@ impl Host {
                 }
             }
             T_TIME => {
-                self.repaint();
+                self.repaint_widget(Widget::Limits);
+                if matches!(self.page, Some(Page::Limits | Page::Battery))
+                    || (self.page == Some(Page::Settings) && self.ui.section == Section::Limits)
+                {
+                    self.fly.repaint();
+                }
                 self.schedule();
             }
             T_PLAYHEAD if self.page == Some(Page::Media) => {
@@ -1628,17 +1886,28 @@ impl Host {
             self.ui.recording_shortcut = false;
             self.ui.status.clear();
         } else if let Some(chord) = spotify::record(key) {
+            if self.ui.cfg.mic_key.matches(chord) {
+                self.message(barlets::tr!(app_mic_key_taken));
+                return;
+            }
             self.ui.cfg.spotify_key = chord.label();
             self.ui.recording_shortcut = false;
             self.ui.status.clear();
-            self.ui.spotify_notice = "Сочетание сохранено".into();
+            self.ui.spotify_notice = barlets::tr!(app_key_saved).into();
             self.save();
         } else {
-            self.message("Используйте Ctrl или Alt и букву или цифру")
+            self.message(barlets::tr!(app_hint))
         }
         self.fly.repaint();
     }
     fn keyboard(&mut self, key: u32) {
+        if self.gap_keys(key as u16) {
+            return;
+        }
+        if self.ui.language_menu && key == VK_ESCAPE as u32 {
+            self.action(Action::LanguageMenu);
+            return;
+        }
         if self.page == Some(Page::Settings)
             && (0x31..0x31 + Section::ALL.len() as u32).contains(&key)
             && unsafe { GetKeyState(VK_CONTROL as i32) } < 0
@@ -1646,10 +1915,22 @@ impl Host {
             self.action(Action::Tab(Section::ALL[(key - 0x31) as usize]));
             return;
         }
+        if self.page == Some(Page::Media)
+            && key == u32::from(b'C')
+            && unsafe { GetKeyState(VK_CONTROL as i32) } < 0
+            && unsafe { GetKeyState(VK_MENU as i32) } >= 0
+            && unsafe { GetKeyState(VK_SHIFT as i32) } >= 0
+        {
+            self.action(Action::CopyTrack(self.ui.track.revision));
+            return;
+        }
         if self.page == Some(Page::Media) && self.seek_keys(key as u16) {
             return;
         }
         match key as u16 {
+            VK_ESCAPE if self.in_download_history() && self.ui.download_panel.confirming => {
+                self.action(Action::Download(DownloadAction::ConfirmClear(false)))
+            }
             VK_ESCAPE if self.page == Some(Page::Settings) && self.ui.detail != Detail::Main => {
                 self.action(Action::Detail(self.ui.detail.parent()))
             }
@@ -1664,6 +1945,30 @@ impl Host {
                 if let Some(Action::Level(id)) = self.fly.focus {
                     self.nudge(id, if key as u16 == VK_LEFT { -1 } else { 1 });
                 }
+            }
+            VK_PRIOR | VK_NEXT | VK_HOME | VK_END
+                if self.page == Some(Page::Settings)
+                    && self.ui.detail == Detail::Screens
+                    && self.ui.screen_pages() > 1
+                    && self.ui.max_scroll() == 0 =>
+            {
+                let page = match key as u16 {
+                    VK_HOME => 0,
+                    VK_END => self.ui.screen_pages() - 1,
+                    VK_PRIOR => self.ui.screen_page.saturating_sub(1),
+                    _ => self.ui.screen_page + 1,
+                };
+                self.action(Action::ScreenPage(page));
+            }
+            VK_PRIOR | VK_NEXT | VK_HOME | VK_END
+                if self.in_download_history() && self.ui.max_scroll() == 0 =>
+            {
+                self.page_downloads(match key as u16 {
+                    VK_HOME => isize::MIN,
+                    VK_END => isize::MAX,
+                    VK_PRIOR => -1,
+                    _ => 1,
+                });
             }
             VK_PRIOR | VK_NEXT | VK_HOME | VK_END if self.browsing_history() => {
                 self.scroll_history(match key as u16 {
@@ -1705,6 +2010,10 @@ impl Host {
                     idx.map_or(0, |i| (i + 1) % n)
                 };
                 self.fly.focus = Some(hits[next].1);
+                if self.page == Some(Page::Downloads) {
+                    self.ui.download_editing =
+                        self.fly.focus == Some(Action::Download(DownloadAction::Field));
+                }
                 let r = hits[next].0;
                 let visible = self.ui.size(self.page).1;
                 if r.1 < 10 {
@@ -1718,6 +2027,10 @@ impl Host {
         }
     }
     fn handle(&mut self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        if msg == WM_HOTKEY && hwnd == self.control.raw {
+            self.mic_key_event(w, l);
+            return Some(0);
+        }
         if self.toast.window.as_ref().is_some_and(|t| t.raw == hwnd) {
             return self.toast_event(msg, w, l);
         }
@@ -1736,23 +2049,22 @@ impl Host {
         }
         if self.changed != 0 && msg == self.changed && self.ui.cfg.ai {
             self.reload();
-            self.layout();
-            self.schedule();
+            self.arrange();
             return Some(0);
         }
-        let found = Screen::ALL.into_iter().find_map(|s| {
+        let found = (0..self.slots.len()).find_map(|s| {
             barlets::layout::ALL
                 .into_iter()
                 .find(|&w| self.widget_at(s, w).raw == hwnd)
                 .map(|w| (s, w))
         });
-        let screen = found.map_or(Screen::Primary, |v| v.0);
+        let screen = found.map_or(0, |v| v.0);
         let part = found.map(|v| v.1);
         if msg == WM_LBUTTONDOWN && part.is_some() && self.origin != screen && self.page.is_some() {
             self.close();
         }
         if msg == native::TRAY || (msg == REQUEST && self.page.is_none()) {
-            self.origin = Screen::Primary;
+            self.origin = 0;
             self.anchor = None;
         }
         if self.drag.is_some() {
@@ -1781,14 +2093,37 @@ impl Host {
                 _ => {}
             }
         }
+        if card && self.ui.language_menu && msg == WM_LBUTTONDOWN && self.fly.hit(l).is_none() {
+            self.down = None;
+            self.action(Action::LanguageMenu);
+            return Some(0);
+        }
+        if card
+            && self.page == Some(Page::Settings)
+            && self.ui.download_panel.proxy.is_some()
+            && matches!(msg, WM_KEYDOWN | WM_CHAR | WM_PASTE | WM_LBUTTONDOWN)
+            && self.proxy_event(msg, w, l)
+        {
+            return Some(0);
+        }
+        if card && self.page == Some(Page::Settings) && self.gap_event(msg, l) {
+            return Some(0);
+        }
         if card && self.page == Some(Page::Media) && self.scrub_event(msg, l) {
             return Some(0);
         }
         if card && self.page == Some(Page::Mixer) && self.slider_event(msg, l) {
             return Some(0);
         }
+        if card
+            && self.page == Some(Page::Downloads)
+            && matches!(msg, WM_KEYDOWN | WM_CHAR | WM_PASTE | WM_LBUTTONDOWN)
+            && self.line_event(msg, w, l)
+        {
+            return Some(0);
+        }
         let win = match part {
-            Some(item) => &mut self.slots[screen as usize][item as usize],
+            Some(item) => &mut self.slots[screen][item as usize],
             None if card => &mut self.fly,
             None => &mut self.control,
         };
@@ -1815,13 +2150,17 @@ impl Host {
             WM_ERASEBKGND => return Some(1),
             WM_MOUSEACTIVATE if !card => return Some(MA_NOACTIVATE as isize),
             WM_LBUTTONDOWN => {
-                self.down = win.hit(l);
+                self.down = win.hit(l).map(|a| (hwnd, a));
+                if self.down.is_some() && !self.mode.smoke {
+                    watch_leave(hwnd);
+                }
                 if let Some(item) = part {
                     self.press(screen, item, l as i16 as i32);
                 }
             }
             WM_LBUTTONUP => {
-                if let Some(a) = self.down.take()
+                if let Some((owner, a)) = self.down.take()
+                    && owner == hwnd
                     && Some(a) == win.hit(l)
                 {
                     if !card
@@ -1852,21 +2191,16 @@ impl Host {
                 if action != win.focus {
                     win.focus = action;
                     win.repaint();
-                    let mut track = TRACKMOUSEEVENT {
-                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                        dwFlags: TME_LEAVE,
-                        hwndTrack: hwnd,
-                        dwHoverTime: 0,
-                    };
-                    unsafe {
-                        TrackMouseEvent(&mut track);
-                    }
+                    watch_leave(hwnd);
                 }
                 if action.is_some() {
                     unsafe {
                         SetCursor(LoadCursorW(
                             null_mut(),
-                            if action == Some(Action::Rename) {
+                            if matches!(
+                                action,
+                                Some(Action::Rename | Action::Download(DownloadAction::Field))
+                            ) {
                                 IDC_IBEAM
                             } else {
                                 IDC_HAND
@@ -1875,9 +2209,29 @@ impl Host {
                     }
                 }
             }
-            0x02a3 => {
-                win.focus = None;
-                win.repaint();
+            MOUSE_LEAVE | WM_CANCELMODE | WM_CAPTURECHANGED => {
+                if self.drag.is_none() && self.down.is_some_and(|(owner, _)| owner == hwnd) {
+                    self.down = None;
+                }
+                if win.focus.take().is_some() {
+                    win.repaint();
+                }
+            }
+            WM_MOUSEWHEEL
+                if card
+                    && self.page == Some(Page::Settings)
+                    && self.ui.detail == Detail::Screens
+                    && self.ui.screen_pages() > 1
+                    && self.ui.max_scroll() == 0 =>
+            {
+                self.action(Action::ScreenPage(
+                    self.ui
+                        .screen_page
+                        .saturating_add_signed(-((w >> 16) as i16 as isize).signum()),
+                ))
+            }
+            WM_MOUSEWHEEL if card && self.in_download_history() && self.ui.max_scroll() == 0 => {
+                self.page_downloads(-((w >> 16) as i16 as isize).signum())
             }
             WM_MOUSEWHEEL if card && self.browsing_history() => {
                 self.scroll_history(-((w >> 16) as i16 as i32).signum())
@@ -1911,6 +2265,7 @@ impl Host {
             DISMISS => {
                 if card
                     && w == self.popup_epoch
+                    && !self.ui.download.folder_busy
                     && self.drag.is_none()
                     && unsafe { GetForegroundWindow() } != self.fly.raw
                 {
@@ -1930,6 +2285,12 @@ impl Host {
                             && self.ui.cfg.auto_install
                             && self.ui.program.activity == barlets::updates::Activity::Downloading,
                     ),
+                    barlets::updates::MANUAL_UPDATE => isize::from(
+                        ready
+                            && self.ready_to_restart()
+                            && self.ui.program.installed
+                            && self.ui.program.activity == barlets::updates::Activity::Downloading,
+                    ),
                     barlets::updates::PORTABLE_UPDATE => isize::from(
                         ready
                             && self.ready_to_restart()
@@ -1944,12 +2305,15 @@ impl Host {
                             && self.ui.device_draft.is_none()
                             && !self.ui.recording_shortcut
                             && !self.ui.authorizing
+                            && !self.ui.mic_busy()
                             && !self.ui.saving
                             && self.delivery.is_none()
                             && self.shortcut.is_none()
                             && self.drag.is_none()
                             && self.down.is_none()
                             && self.scrub.is_none()
+                            && self.gap.is_none()
+                            && !self.download_busy()
                             && self.speed.is_none() =>
                     {
                         barlets::updates::PORTABLE as isize
@@ -1969,6 +2333,11 @@ impl Host {
                     self.ui.cfg.resolve_windows(native::light_apps());
                 }
                 if msg == WM_SETTINGCHANGE {
+                    if hwnd == self.control.raw
+                        && self.ui.cfg.language == barlets::i18n::Language::System
+                    {
+                        barlets::i18n::set_language(self.ui.cfg.language);
+                    }
                     self.system_motion = native::system_motion();
                     if !self.system_motion {
                         self.end_slide();
@@ -1993,28 +2362,30 @@ impl Host {
                 }
             }
             WM_TIMECHANGE | WM_POWERBROADCAST | WM_DEVICECHANGE => {
-                if msg == WM_TIMECHANGE
-                    || (msg == WM_POWERBROADCAST
+                // Broadcast once to the controller. No synchronous shell query
+                // or full repaint for every window and every USB node.
+                if hwnd == self.control.raw {
+                    let resumed = msg == WM_POWERBROADCAST
                         && matches!(
                             w as u32,
                             PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL
-                        ))
-                {
-                    self.release_timer(true);
+                        );
+                    if (resumed || msg == WM_DEVICECHANGE)
+                        && let Some(m) = &self.hardware
+                    {
+                        m.refresh()
+                    }
+                    if msg == WM_TIMECHANGE || resumed {
+                        self.release_timer(true);
+                        self.repaint();
+                        self.schedule();
+                    }
+                    if self.exposure.is_some() && msg != WM_DEVICECHANGE {
+                        unsafe {
+                            SetTimer(self.control.raw, T_EXPOSURE, 140, None);
+                        }
+                    }
                 }
-                self.exposure_changed();
-                if (msg == WM_DEVICECHANGE
-                    || msg == WM_POWERBROADCAST
-                        && matches!(
-                            w as u32,
-                            PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL
-                        ))
-                    && let Some(m) = &self.hardware
-                {
-                    m.refresh();
-                }
-                self.repaint();
-                self.schedule();
                 return Some(1);
             }
             worker::WAKE => self.updates(),
@@ -2041,6 +2412,7 @@ impl Host {
                 3 => Page::Limits,
                 4 => Page::Speed,
                 5 => Page::Mixer,
+                7 => Page::Downloads,
                 _ => Page::Settings,
             }),
             _ => return None,
@@ -2052,11 +2424,34 @@ thread_local! {static HOST:RefCell<Option<Host>>=const{RefCell::new(None)};}
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // Win32 can re-enter while sizing, focusing or hiding a window. Only the outermost call
     // may borrow app state. DefWindowProc handles nested non-client messages.
+    // A render received in a nested COM/Win32 loop still owns the
+    // window's queued bit. Replay once when the outer handler unwinds.
+    thread_local! {
+        static DEFERRED:RefCell<Vec<(HWND,u32)>>=const{RefCell::new(Vec::new())};
+    }
     let response = HOST.with(|cell| {
-        cell.try_borrow_mut()
-            .ok()?
-            .as_mut()?
-            .handle(hwnd, msg, w, l)
+        let Ok(mut state) = cell.try_borrow_mut() else {
+            if matches!(msg, native::RENDER | worker::WAKE) {
+                DEFERRED.with(|q| {
+                    let mut q = q.borrow_mut();
+                    if q.len() < barlets::layout::N * 2 + 4 && !q.contains(&(hwnd, msg)) {
+                        q.push((hwnd, msg));
+                    }
+                });
+                return Some(0);
+            }
+            return None;
+        };
+        let response = state.as_mut()?.handle(hwnd, msg, w, l);
+        drop(state);
+        DEFERRED.with(|q| {
+            for (window, id) in q.borrow_mut().drain(..) {
+                unsafe {
+                    PostMessageW(window, id, 0, 0);
+                }
+            }
+        });
+        response
     });
     response.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, w, l) })
 }
@@ -2158,6 +2553,7 @@ fn main() {
                 Some(Page::Limits) => 3,
                 Some(Page::Speed) => 4,
                 Some(Page::Mixer) => 5,
+                Some(Page::Downloads) => 7,
                 _ => 0,
             };
             PostMessageW(other, REQUEST, id, 0);
@@ -2196,6 +2592,8 @@ fn main() {
             host.media = None;
             host.hardware = None;
             host.speed = None;
+            host.traffic = None;
+            host.transfer.shutdown();
             host.stop_audio();
             for slot in host.slots.iter_mut().flatten() {
                 slot.destroy();

@@ -27,6 +27,14 @@ pub enum Player {
     Bandcamp = 16,
 }
 use Player::*;
+fn same_name(name: &str, expected: &str) -> bool {
+    name.eq_ignore_ascii_case(expected)
+        || (!expected.is_ascii()
+            && name
+                .chars()
+                .flat_map(char::to_lowercase)
+                .eq(expected.chars().flat_map(char::to_lowercase)))
+}
 impl Player {
     const APPS: [Self; 16] = [
         Spotify,
@@ -52,11 +60,11 @@ impl Player {
     pub fn name(self) -> &'static str {
         match self {
             Spotify => "Spotify",
-            Yandex => "Яндекс Музыка",
+            Yandex => "Yandex Music",
             Apple => "Apple Music",
             Youtube => "YouTube Music",
             Soundcloud => "SoundCloud",
-            Vk => "VK Музыка",
+            Vk => "VK Music",
             Deezer => "Deezer",
             Tidal => "TIDAL",
             Aimp => "AIMP",
@@ -69,6 +77,32 @@ impl Player {
             Winamp => "Winamp",
             Bandcamp => "Bandcamp",
         }
+    }
+    /// Display names can change with the UI language. Session labels remain
+    /// stable when a worker outlives the previous language selection.
+    pub fn caption(self) -> &'static str {
+        match self {
+            Yandex => crate::tr!(music_yandex),
+            Vk => crate::tr!(music_vk),
+            _ => self.name(),
+        }
+    }
+
+    /// Resolve a display caption for artwork only. This is never sufficient
+    /// to identify an executable, browser site or media session.
+    pub fn from_label(name: &str) -> Option<Self> {
+        if !name.is_ascii() {
+            if same_name(name, "Яндекс Музыка") {
+                return Some(Yandex);
+            }
+            if same_name(name, "VK Музыка") {
+                return Some(Vk);
+            }
+        }
+        Self::APPS
+            .into_iter()
+            .chain([Bandcamp])
+            .find(|p| same_name(name, p.name()))
     }
     pub fn video_capable(self) -> bool {
         matches!(self, Vlc | MediaPlayer | Screenbox)
@@ -163,6 +197,8 @@ impl Policy {
 }
 impl Settings {
     pub fn music(&self) -> Policy {
+        // Existing profiles may still name a legacy filter. The first edit
+        // replaces it with either an explicit set of players or automatic all.
         Policy {
             chosen: self
                 .music_selection
@@ -170,17 +206,27 @@ impl Settings {
             browser: self.web_music,
         }
     }
-    pub fn toggle_source(&mut self, source: Source) {
-        self.music_selection = Some(Sources(self.music().chosen.0 ^ source.bit()));
+    pub fn all_sources(&self) -> bool {
+        self.filter == Filter::All && self.music_selection.is_none()
+    }
+    /// Editing one row commits the visible selection across all pages. Starting
+    /// from the unrestricted mask would silently include future apps and sites.
+    pub fn toggle_available_source(&mut self, source: Source, available: Sources) {
+        let visible = if self.web_music {
+            available
+        } else {
+            available.apps()
+        };
+        if !visible.has(source) {
+            return;
+        }
+        let selected = self.music().chosen.0 & visible.0;
+        self.music_selection = Some(Sources(selected ^ source.bit()));
         self.filter = Filter::All;
     }
-    pub fn solo(&mut self, source: Source) {
+    pub fn toggle_all_sources(&mut self) {
+        self.music_selection = self.all_sources().then(Sources::default);
         self.filter = Filter::All;
-        self.music_selection = Some(Sources(source.bit()));
-    }
-    pub fn select_music(&mut self, f: Filter) {
-        self.filter = f;
-        self.music_selection = None;
     }
 }
 
@@ -203,6 +249,7 @@ pub fn native(id: &str) -> Option<Player> {
         | "appleinc.applemusicwin_nzyj5cx40ttqa!applemusic" => Apple,
         "youtube music"
         | "youtube-music"
+        | "youtube-music-desktop-app"
         | "ytmdesktop"
         | "ytmdesktop2"
         | "youtube music desktop app"
@@ -246,6 +293,97 @@ pub fn web(name: &str) -> Option<Player> {
 mod tests {
     use super::*;
     #[test]
+    fn changing_language_keeps_the_same_source_and_artwork() {
+        use crate::i18n::{self, Language};
+        let previous = i18n::language();
+        for player in [Yandex, Vk] {
+            let slot = Source::app(player).bit();
+            i18n::set_language(Language::Ru);
+            let ru = player.caption();
+            assert!(!ru.is_ascii());
+            i18n::set_language(Language::En);
+            assert!(player.caption().is_ascii());
+            for label in [ru, player.caption()] {
+                assert_eq!(Player::from_label(label), Some(player));
+            }
+            assert_eq!(Source::app(player).bit(), slot);
+        }
+        i18n::set_language(previous);
+    }
+    #[test]
+    fn a_single_checked_desktop_player_excludes_future_apps_and_sites() {
+        let spotify = Source::app(Spotify);
+        let apple = Source::app(Apple);
+        let mut available = Sources::default();
+        available.include(spotify);
+        available.include(apple);
+        let mut cfg = Settings::default();
+        assert!(cfg.all_sources());
+        cfg.toggle_available_source(apple, available);
+        assert!(!cfg.all_sources());
+        assert!(cfg.music().only(spotify));
+        cfg.web_music = true;
+        for source in [
+            Source::site(Spotify),
+            Source::site(Youtube),
+            Source::app(Aimp),
+        ] {
+            available.include(source);
+            assert!(!cfg.music().allows(source));
+        }
+        cfg.toggle_available_source(spotify, available);
+        assert!(cfg.music_selection.unwrap().is_empty());
+        assert!(!available.iter().any(|s| cfg.music().allows(s)));
+    }
+    #[test]
+    fn all_none_and_manual_selection_obey_the_browser_opt_in() {
+        let mut cfg = Settings::default();
+        let available = Sources::example();
+        cfg.toggle_all_sources();
+        assert!(!cfg.all_sources());
+        assert!(cfg.music_selection.unwrap().is_empty());
+        cfg.toggle_available_source(Source::site(Youtube), available);
+        cfg.toggle_available_source(Source::app(Vlc), available);
+        assert!(cfg.music_selection.unwrap().is_empty());
+        let desktop = Source::app(Spotify);
+        cfg.toggle_available_source(desktop, available);
+        cfg.web_music = true;
+        assert!(cfg.music().only(desktop));
+        cfg.toggle_available_source(Source::site(Youtube), available);
+        assert!(cfg.music().allows(desktop));
+        assert!(cfg.music().allows(Source::site(Youtube)));
+        assert!(!cfg.music().allows(Source::site(Spotify)));
+        cfg.toggle_all_sources();
+        assert!(cfg.all_sources());
+        assert!(available.iter().all(|s| cfg.music().allows(s)));
+        cfg.web_music = false;
+        assert!(!cfg.music().allows(Source::site(Youtube)));
+        assert!(cfg.music().allows(Source::app(Vlc)));
+    }
+    #[test]
+    fn captions_match_exactly_in_both_alphabets() {
+        for player in Player::APPS.into_iter().chain(Player::SITES) {
+            assert_eq!(
+                Player::from_label(&player.name().to_uppercase()),
+                Some(player)
+            );
+            assert_eq!(
+                Player::from_label(&player.name().to_lowercase()),
+                Some(player)
+            );
+        }
+        for other in [
+            "Spotify.exe",
+            " Spotify",
+            "YouTube",
+            "юТуб",
+            "Яндекс Музыка в браузере",
+            "",
+        ] {
+            assert_eq!(Player::from_label(other), None, "{other}");
+        }
+    }
+    #[test]
     fn exact_clients_and_browser_services_do_not_alias_other_players() {
         use Player::*;
         for (id, music) in [
@@ -256,6 +394,7 @@ mod tests {
             ("AppleMusic.exe", Apple),
             ("YouTube Music.exe", Youtube),
             ("ytmdesktop.exe", Youtube),
+            (r"C:\Music\youtube-music-desktop-app.exe", Youtube),
             ("SoundCloud.exe", Soundcloud),
             ("VK Music.exe", Vk),
             ("Deezer.exe", Deezer),
@@ -275,6 +414,8 @@ mod tests {
             "kinopoisk.exe",
             "YouTube",
             "YouTube.exe",
+            "YouTube-desktop-app.exe",
+            "youtube-music-desktop-app-updater.exe",
             "chrome.exe",
             "Brave",
             "Chrome._crx_unverified",
@@ -326,11 +467,11 @@ mod tests {
         assert!(!cfg.music().allows(apple));
         assert!(!cfg.music().allows(browser));
         cfg.web_music = true;
-        cfg.toggle_source(yt);
+        cfg.toggle_available_source(yt, Sources::example());
         assert!(cfg.music().allows(yt));
         assert!(cfg.music().allows(spotify));
         assert!(!cfg.music().allows(browser));
-        cfg.toggle_source(spotify);
+        cfg.toggle_available_source(spotify, Sources::example());
         assert!(!cfg.music().allows(spotify));
         cfg.web_music = false;
         assert!(!cfg.music().allows(yt));
@@ -338,10 +479,11 @@ mod tests {
             serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
         next.web_music = true;
         assert!(next.music().allows(yt));
-        next.solo(apple);
+        next.toggle_available_source(yt, Sources::example());
+        next.toggle_available_source(apple, Sources::example());
         assert!(!next.music().allows(yt));
         assert!(next.music().allows(apple));
-        next.select_music(Filter::All);
+        next.toggle_all_sources();
         assert!(next.music().allows(browser));
         assert!(next.music().allows(apple));
     }

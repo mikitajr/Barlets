@@ -7,7 +7,10 @@ use super::{
 use barlets::{
     notice::Notice,
     storage::{self, wide},
-    updates::{Activity, Check, Dashboard, REPOSITORY, Record, Reply, Scheduler, Trigger, Version},
+    updates::{
+        Activity, Check, Dashboard, MAX_DOWNLOAD, REPOSITORY, Record, Reply, Scheduler, Trigger,
+        Version,
+    },
 };
 use std::{
     io::Read,
@@ -16,6 +19,7 @@ use std::{
     process::{Command, Stdio},
     ptr::null,
     thread,
+    time::Duration,
 };
 use windows_sys::Win32::{
     Foundation::WAIT_OBJECT_0,
@@ -30,6 +34,17 @@ pub(super) const T_UPDATE: usize = 21;
 pub(super) enum Task {
     Check(Trigger),
     Apply { automatic: bool },
+}
+impl Task {
+    fn timeout(self) -> Duration {
+        let check = Duration::from_secs(45);
+        match self {
+            Self::Check(_) => check,
+            // Apply rechecks the manifest, then verifies, runs and cleans up
+            // the installer. Give those steps their own time after download.
+            Self::Apply { .. } => check + MAX_DOWNLOAD + Duration::from_secs(120),
+        }
+    }
 }
 pub(super) struct Controller {
     clock: Scheduler,
@@ -129,11 +144,7 @@ fn run_file(file: PathBuf, task: Task, version: Version) -> Option<Reply> {
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .ok()?;
-    let limit = if matches!(task, Task::Check(_)) {
-        45_000
-    } else {
-        240_000
-    };
+    let limit = task.timeout().as_millis() as u32;
     // The helper emits one bounded JSON reply and never inherits an
     // interactive console. Only this worker waits, with no polling.
     if unsafe { WaitForSingleObject(child.as_raw_handle(), limit) } != WAIT_OBJECT_0 {
@@ -258,7 +269,7 @@ impl Host {
         let clock = &mut self.updater.clock;
         if !clock.begin(trigger, self.ui.cfg.check_updates, now()) {
             if trigger == Trigger::Manual {
-                self.message("Повторить проверку можно через 30 секунд");
+                self.message(barlets::tr!(app_cooldown));
             }
             return;
         }
@@ -279,7 +290,7 @@ impl Host {
     fn install_release(&mut self, automatic: bool) {
         if !self.ready_to_restart() {
             if !automatic {
-                self.message("Завершите текущее действие в Barlets");
+                self.message(barlets::tr!(app_finish_action));
             }
             return;
         }
@@ -299,7 +310,7 @@ impl Host {
             view.record.attempted = None;
             view.record.complete(Check::Failed);
             if !automatic {
-                self.message("Не удалось сохранить состояние обновления");
+                self.message(barlets::tr!(app_update_state));
             }
             return;
         }
@@ -334,20 +345,7 @@ impl Host {
                     view.record.notified = notify;
                 }
             }
-            (Task::Apply { .. }, Reply::Cancelled) => {
-                // The user began a local transaction during the download.
-                view.record.attempted = None;
-                self.updater.retry_at = now() + 15;
-            }
-            (Task::Apply { .. }, Reply::Applied) => {
-                view.activity = Activity::Started;
-            }
-            (Task::Apply { .. }, Reply::State(status)) => {
-                if matches!(status, Check::Offline | Check::Unpublished | Check::Failed) {
-                    view.record.attempted = None;
-                }
-                view.record.complete(status);
-            }
+            (Task::Apply { .. }, reply) => view.finish_apply(reply),
             _ => view.record.complete(Check::Failed),
         }
         let _ = storage::save("updates", &view.record);
@@ -369,7 +367,7 @@ impl Host {
             return;
         }
         if self.mode.isolated() {
-            self.message("В примере нет запросов и установки");
+            self.message(barlets::tr!(app_demo_install));
             return;
         }
         match action {
@@ -398,7 +396,7 @@ impl Host {
                 } as isize
                     <= 32
                 {
-                    self.message("Не удалось открыть GitHub");
+                    self.message(barlets::tr!(app_github_failed));
                 }
             }
             _ => {}
@@ -409,6 +407,16 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn helper_wait_covers_recheck_download_install_and_cleanup() {
+        let check = Task::Check(Trigger::Automatic).timeout();
+        assert_eq!(check, Duration::from_secs(45));
+        for automatic in [false, true] {
+            let apply = Task::Apply { automatic }.timeout();
+            assert!(apply >= check + barlets::updates::MAX_DOWNLOAD + Duration::from_secs(120));
+            assert!(apply.as_secs() < barlets::updates::INTERVAL as u64);
+        }
+    }
     #[test]
     fn an_unmarked_developer_folder_never_enables_silent_updates() {
         let path = std::env::current_exe().unwrap();
@@ -427,7 +435,9 @@ mod tests {
         assert!(
             matches!(
                 outcome,
-                Some(Reply::State(Check::Unpublished | Check::Release(_)))
+                Some(Reply::State(
+                    Check::Unpublished | Check::Release(_) | Check::Ahead(_)
+                ))
             ),
             "{outcome:?}"
         );

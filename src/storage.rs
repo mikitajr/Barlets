@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(default, deserialize_with = "soft_setting")]
     pub positions: crate::layout::Anchors,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub language: crate::i18n::Language,
     #[serde(default, deserialize_with = "soft_setting")]
     pub screens: crate::screens::Screens,
     pub locked: bool,
@@ -19,12 +22,17 @@ pub struct Settings {
     pub spotify_key: String,
     #[serde(default, deserialize_with = "soft_setting")]
     pub spotify_shortcut: bool,
-    pub gap: u8,
     pub light: bool,
     #[serde(default, deserialize_with = "soft_setting")]
     pub follow_windows: bool,
     pub battery: bool,
     pub bluetooth: bool,
+    #[serde(
+        default,
+        deserialize_with = "soft_setting",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub hidden_bluetooth: Vec<u64>,
     // Older programs ignore the new key rather than resetting their whole
     // profile on a style name introduced after their release.
     #[serde(
@@ -47,15 +55,36 @@ pub struct Settings {
     pub auto_install: bool,
     pub corner: crate::notice::Corner,
     pub notice_secs: u8,
-    pub eco: bool,
     pub refresh_mins: u16,
     pub mixer: bool,
     pub microphone: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub mic_key: crate::shortcut::MicKey,
     pub audio_step: u8,
     pub active_only: bool,
     pub speed: bool,
     pub extended: bool,
     pub show_rates: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub live_traffic: bool,
+    #[serde(deserialize_with = "soft_setting")]
+    pub downloads: bool,
+    #[serde(deserialize_with = "soft_setting")]
+    pub download_all: bool,
+    #[serde(
+        default,
+        deserialize_with = "soft_setting",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub download_folder: Option<PathBuf>,
+    #[serde(deserialize_with = "soft_setting")]
+    pub download_history: bool,
+    #[serde(
+        default,
+        deserialize_with = "proxy_setting",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub download_proxy: String,
     pub media: bool,
     pub filter: Filter,
     #[serde(default, deserialize_with = "soft_setting")]
@@ -68,9 +97,28 @@ pub struct Settings {
     pub priority: Priority,
     pub quota_style: crate::model::QuotaStyle,
     pub hidden_providers: Vec<String>,
-    pub tray_only: bool,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SpeedView {
+    Icon,
+    Result,
+    Live,
 }
 impl Settings {
+    pub fn speed_view(&self) -> SpeedView {
+        if self.live_traffic {
+            SpeedView::Live
+        } else if self.show_rates {
+            SpeedView::Result
+        } else {
+            SpeedView::Icon
+        }
+    }
+    pub fn set_speed_view(&mut self, view: SpeedView) {
+        self.live_traffic = view == SpeedView::Live;
+        // A previous build still understands show_rates.
+        self.show_rates = view != SpeedView::Icon;
+    }
     pub fn appearance(&self) -> Appearance {
         if self.follow_windows {
             Appearance::System
@@ -95,6 +143,23 @@ impl Settings {
     pub fn chord(&self) -> crate::shortcut::Chord {
         crate::shortcut::Chord::parse(&self.spotify_key).unwrap_or(crate::shortcut::Chord::DEFAULT)
     }
+    pub fn bluetooth_visible(&self, key: u64) -> bool {
+        !self.hidden_bluetooth.contains(&key)
+    }
+    pub fn toggle_bluetooth_device(&mut self, key: u64) {
+        if key == 0 {
+            return;
+        }
+        if self.bluetooth_visible(key) {
+            // Bound old entries from paired accessories that never return.
+            if self.hidden_bluetooth.len() >= 128 {
+                self.hidden_bluetooth.remove(0);
+            }
+            self.hidden_bluetooth.push(key);
+        } else {
+            self.hidden_bluetooth.retain(|v| *v != key);
+        }
+    }
     pub fn provider_visible(&self, id: &str) -> bool {
         !self.hidden_providers.iter().any(|entry| entry == id)
     }
@@ -110,6 +175,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             positions: Default::default(),
+            language: crate::i18n::Language::System,
             screens: Default::default(),
             locked: false,
             density: [Density::Full; 3],
@@ -123,11 +189,11 @@ impl Default for Settings {
             spotify_library: false,
             spotify_key: String::new(),
             spotify_shortcut: false,
-            gap: 4,
             light: false,
             follow_windows: false,
             battery: true,
-            bluetooth: false,
+            bluetooth: true,
+            hidden_bluetooth: Vec::new(),
             style: BatteryStyle::Under,
             charge: Default::default(),
             enabled_devices: [true; 3],
@@ -140,15 +206,21 @@ impl Default for Settings {
             auto_install: false,
             corner: Default::default(),
             notice_secs: 8,
-            eco: false,
             refresh_mins: 10,
             mixer: false,
             microphone: false,
+            mic_key: Default::default(),
             audio_step: 2,
             active_only: false,
             speed: false,
             extended: false,
             show_rates: true,
+            live_traffic: false,
+            downloads: true,
+            download_all: true,
+            download_folder: None,
+            download_history: true,
+            download_proxy: String::new(),
             media: true,
             filter: Filter::All,
             music_selection: None,
@@ -159,7 +231,6 @@ impl Default for Settings {
             priority: Priority::default(),
             quota_style: Default::default(),
             hidden_providers: Vec::new(),
-            tray_only: false,
         }
     }
 }
@@ -188,8 +259,10 @@ pub fn folder() -> io::Result<PathBuf> {
     Ok(base.join("Barlets"))
 }
 fn file(key: &str) -> io::Result<PathBuf> {
-    if !matches!(key, "settings" | "devices" | "speed" | "updates" | "alerts")
-        && !CLIENTS.iter().any(|c| c.0 == key)
+    if !matches!(
+        key,
+        "settings" | "devices" | "speed" | "updates" | "alerts" | "downloads"
+    ) && !CLIENTS.iter().any(|c| c.0 == key)
     {
         return Err(io::Error::other("Invalid key"));
     }
@@ -223,7 +296,7 @@ pub fn save(key: &str, value: &impl Serialize) -> io::Result<()> {
     }
     result
 }
-fn read<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(key: &str) -> Option<T> {
     serde_json::from_slice(&bounded(fs::File::open(file(key).ok()?).ok()?).ok()?).ok()
 }
 pub fn alerts(now: i64) -> crate::devices::LowCharge {
@@ -245,6 +318,18 @@ pub fn settings() -> Settings {
         return Settings::default();
     };
     decode_settings(value)
+}
+// A broken or manually edited endpoint must not silently switch a transfer
+// to the direct connection or echo invalid credentials into the UI.
+fn proxy_setting<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(match value.as_str() {
+        Some("") => String::new(),
+        raw => raw
+            .and_then(|s| crate::download::proxy::Proxy::parse(s).ok())
+            .map(|p| p.as_str().to_owned())
+            .unwrap_or_else(|| "!".into()),
+    })
 }
 fn soft_setting<'de, D, T>(d: D) -> Result<T, D::Error>
 where
@@ -269,8 +354,26 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     }
     // In v1 Ring was the only default. Preserve all explicit styles after this migration.
     cfg.auto_install &= cfg.check_updates;
+    if !matches!(cfg.low_level, 10 | 20 | 30) {
+        cfg.low_level = 20;
+    }
+    if !matches!(cfg.refresh_mins, 0 | 10 | 30) {
+        cfg.refresh_mins = 10;
+    }
+    if !(72..=256).contains(&cfg.title_limit) {
+        cfg.title_limit = 144;
+    }
+    if cfg.control_gap > 32 {
+        cfg.control_gap = 0;
+    }
+    cfg.hidden_bluetooth.retain(|key| *key != 0);
+    cfg.hidden_bluetooth.truncate(128);
     if !matches!(cfg.notice_secs, 5 | 8 | 15) {
         cfg.notice_secs = 8;
+    }
+    // Never let an injected Spotify shortcut trigger the global mic control.
+    if cfg.mic_key.matches(cfg.chord()) {
+        cfg.mic_key = Default::default();
     }
     if !matches!(cfg.audio_step, 1 | 2 | 5 | 10) {
         cfg.audio_step = 2;
@@ -281,16 +384,28 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     cfg
 }
 pub fn snapshot(provider: &str) -> Option<Snapshot> {
-    read::<Snapshot>(provider).filter(|s| {
-        s.provider == provider
-            && (1..=64).contains(&s.rows.len())
-            && s.rows.iter().all(|q| {
-                q.label.len() <= 200
-                    && q.percent.is_none_or(|n| (0.0..=100.0).contains(&n))
-                    && q.amount.as_ref().is_none_or(|v| v.len() <= 48)
-                    && q.reset.is_none_or(|t| (1..253402300800).contains(&t))
-            })
-    })
+    read::<Snapshot>(provider).filter(|s| valid_snapshot(provider, s))
+}
+fn valid_snapshot(provider: &str, s: &Snapshot) -> bool {
+    let line = |text: &str, limit| {
+        text.len() <= limit
+            && !text.trim().is_empty()
+            && !text
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    };
+    s.provider == provider
+        && (1..253402300800).contains(&s.captured)
+        && (1..=64).contains(&s.rows.len())
+        && s.rows.iter().all(|q| {
+            line(&q.label, 200)
+                && q.reset.is_none_or(|t| (1..253402300800).contains(&t))
+                && match (q.percent, &q.amount) {
+                    (Some(n), None) => (0.0..=100.0).contains(&n),
+                    (None, Some(v)) => line(v, 48),
+                    _ => false,
+                }
+        })
 }
 pub const CLASS: &str = "Barlets.Anchor.v1";
 pub const CHANGE: &str = "Barlets.QuotaChanged.v1";
@@ -302,6 +417,145 @@ pub fn wide(s: &str) -> Vec<u16> {
 mod tests {
     use super::*;
     #[test]
+    fn microphone_hotkey_needs_an_explicit_supported_choice() {
+        use crate::shortcut::{Chord, MicKey};
+        for value in [
+            serde_json::Value::Null,
+            serde_json::json!({"mic_key":true}),
+            serde_json::json!({"mic_key":"Ctrl+X"}),
+        ] {
+            assert_eq!(decode_settings(value).mic_key, MicKey::Off);
+        }
+        let cfg = decode_settings(serde_json::json!({"mic_key":"ctrl_alt_m","microphone":false}));
+        assert_eq!(cfg.mic_key, MicKey::CtrlAltM);
+        assert!(cfg.mic_key.matches(Chord::parse("alt + Ctrl + M").unwrap()));
+        assert!(!cfg.mic_key.matches(Chord::DEFAULT));
+        assert_eq!(decode_settings(serde_json::to_value(&cfg).unwrap()), cfg);
+        let conflict = decode_settings(
+            serde_json::json!({"mic_key":"ctrl_shift_m","spotify_key":"Ctrl+Shift+M","spotify_shortcut":true}),
+        );
+        assert_eq!(conflict.mic_key, MicKey::Off);
+        assert!(conflict.spotify_shortcut);
+    }
+    #[test]
+    fn old_network_settings_never_start_the_local_meter() {
+        for (old, mode) in [(true, SpeedView::Result), (false, SpeedView::Icon)] {
+            let mut cfg = decode_settings(serde_json::json!({"show_rates":old,"speed":true}));
+            assert_eq!(cfg.speed_view(), mode);
+            assert!(!cfg.live_traffic);
+            cfg.set_speed_view(SpeedView::Live);
+            let restored = decode_settings(serde_json::to_value(&cfg).unwrap());
+            assert_eq!(restored.speed_view(), SpeedView::Live);
+            cfg.set_speed_view(mode);
+            assert_eq!(cfg.speed_view(), mode);
+            assert_eq!(cfg.show_rates, old);
+        }
+    }
+    #[test]
+    fn user_settings_do_not_turn_corrupt_wire_values_into_warnings() {
+        let c = decode_settings(
+            serde_json::json!({"low_level": 255,"refresh_mins":1,"control_gap": 255, "ai": false, "title_limit":1}),
+        );
+        assert_eq!(c.low_level, 20);
+        assert_eq!(c.refresh_mins, 10);
+        assert_eq!(c.control_gap, 0);
+        assert_eq!(c.title_limit, 144);
+        assert!(!c.ai);
+        for low_level in [10, 20, 30] {
+            let c = decode_settings(serde_json::json!({"low_level":low_level,"refresh_mins":0}));
+            assert_eq!(c.low_level, low_level);
+            assert_eq!(c.refresh_mins, 0);
+        }
+    }
+    #[test]
+    fn normalized_readings_are_unambiguous_and_single_line() {
+        let good = Snapshot {
+            provider: "codex".into(),
+            captured: 1735000000,
+            rows: vec![crate::quota::Quota {
+                label: "5 часов".into(),
+                percent: Some(0.),
+                amount: None,
+                reset: Some(1735011111),
+            }],
+        };
+        assert!(valid_snapshot("codex", &good));
+        for n in 0..6 {
+            let mut s = good.clone();
+            match n {
+                0 => s.rows[0].amount = Some("111".into()),
+                1 => s.rows[0].percent = None,
+                2 => s.rows[0].label = " ".into(),
+                3 => s.rows[0].label = "label\nhidden".into(),
+                4 => s.captured = -1,
+                _ => {
+                    s.rows[0].percent = None;
+                    s.rows[0].amount = Some("a\0b".into())
+                }
+            }
+            assert!(!valid_snapshot("codex", &s), "case {n}");
+        }
+    }
+    #[test]
+    fn downloads_default_on_for_old_profiles_and_keep_only_folder_preferences() {
+        use crate::{
+            layout::{Anchor, Preset, Widget},
+            screens::{NoticeScreen, Route, Screen},
+        };
+        let mut primary = Preset::Edges.anchors();
+        primary.0[1] = Anchor::Left(227);
+        let secondary = Preset::Right.anchors();
+        let mut cfg = decode_settings(serde_json::json!({
+            "positions": &primary.0[..6], "filter": "spotify", "ai": false,
+            "screens": {
+                "routes": ["secondary", "both", "primary", "secondary", "primary", "both"],
+                "secondary": &secondary.0[..6], "notice": "cursor",
+            }
+        }));
+        assert!(cfg.downloads && cfg.download_all && cfg.download_folder.is_none());
+        assert!(cfg.download_history && cfg.download_proxy.is_empty());
+        assert!(
+            serde_json::to_value(&cfg)
+                .unwrap()
+                .get("download_folder")
+                .is_none()
+        );
+        assert!(!cfg.ai && cfg.filter == Filter::Spotify);
+        assert_eq!(cfg.positions, primary);
+        assert_eq!(cfg.positions_for(Screen::Secondary), secondary);
+        assert_eq!(cfg.screens.route(Widget::Microphone), Route::Both);
+        assert_eq!(cfg.screens.route(Widget::Downloads), Route::Primary);
+        assert_eq!(cfg.screens.notice, NoticeScreen::Cursor);
+        cfg.route(Widget::Downloads, Route::Secondary);
+        cfg.downloads = false;
+        cfg.download_all = false;
+        cfg.download_folder = Some(PathBuf::from(r"D:\Мои загрузки"));
+        let mut saved = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(decode_settings(saved.clone()), cfg);
+        saved["download_folder"] = serde_json::json!(42);
+        cfg.download_folder = None;
+        assert_eq!(decode_settings(saved), cfg);
+    }
+    #[test]
+    fn invalid_proxy_never_reverts_to_direct_or_displays_secrets() {
+        for raw in [
+            serde_json::json!(42),
+            serde_json::json!(null),
+            serde_json::json!("http://user:example@host:80"),
+        ] {
+            let cfg = decode_settings(serde_json::json!({"download_proxy":raw,"media":false}));
+            assert!(!cfg.media);
+            assert!(crate::download::Control::for_proxy(&cfg.download_proxy).is_err());
+            assert!(
+                !serde_json::to_string(&cfg)
+                    .unwrap()
+                    .contains("user:example")
+            );
+        }
+        let cfg = decode_settings(serde_json::json!({"download_proxy":"localhost:1234"}));
+        assert_eq!(cfg.download_proxy, "http://localhost:1234");
+    }
+    #[test]
     fn screen_routing_survives_disconnect_reorder_and_legacy_settings() {
         use crate::{
             layout::{Preset, Widget},
@@ -312,20 +566,23 @@ mod tests {
         );
         let primary = Preset::Edges.anchors();
         cfg.positions = primary;
-        let widths = [184, 102, 60, 54, 24, 0];
+        let widths = [184, 102, 60, 54, 24, 0, 36];
         assert_eq!(cfg.screens.filter(Screen::Primary, true, widths), widths);
-        assert_eq!(cfg.screens.filter(Screen::Secondary, true, widths), [0; 6]);
+        assert_eq!(
+            cfg.screens.filter(Screen::Secondary, true, widths),
+            [0; crate::layout::N]
+        );
         cfg.route(Widget::Player, Route::Secondary);
         cfg.route(Widget::Battery, Route::Both);
         cfg.screens.notice = NoticeScreen::Secondary;
         assert_eq!(cfg.positions_for(Screen::Secondary), primary);
         assert_eq!(
             cfg.screens.filter(Screen::Primary, true, widths),
-            [0, 102, 60, 54, 24, 0]
+            [0, 102, 60, 54, 24, 0, 36]
         );
         assert_eq!(
             cfg.screens.filter(Screen::Secondary, true, widths),
-            [184, 0, 60, 0, 0, 0]
+            [184, 0, 60, 0, 0, 0, 0]
         );
         let second = Preset::Right.anchors();
         cfg.place(Screen::Secondary, second);
@@ -338,13 +595,13 @@ mod tests {
         );
         assert_eq!(
             loaded.screens.filter(Screen::Secondary, false, widths),
-            [0; 6]
+            [0; crate::layout::N]
         );
         loaded.place(Screen::Primary, Preset::Left.anchors());
         assert_eq!(loaded.positions_for(Screen::Secondary), second);
         assert_eq!(
             loaded.screens.filter(Screen::Secondary, true, widths),
-            [184, 0, 60, 0, 0, 0]
+            [184, 0, 60, 0, 0, 0, 0]
         );
         let mut bad = serde_json::to_value(&loaded).unwrap();
         bad["screens"]["routes"] = serde_json::json!(["some_future_destination"]);
@@ -353,6 +610,33 @@ mod tests {
         assert_eq!(safe.positions, loaded.positions);
         assert_eq!(safe.screens.filter(Screen::Primary, true, widths), widths);
     }
+    #[test]
+    fn hidden_bluetooth_follows_the_device_after_restart() {
+        let mut cfg = Settings::default();
+        cfg.toggle_bluetooth_device(68);
+        let mut restored = decode_settings(serde_json::to_value(cfg).unwrap());
+        assert!(!restored.bluetooth_visible(68));
+        assert!(restored.bluetooth_visible(82));
+        restored.toggle_bluetooth_device(68);
+        assert!(restored.bluetooth_visible(68));
+        let bad = decode_settings(serde_json::json!({"hidden_bluetooth":["bad"],"ai":false}));
+        assert!(!bad.ai && bad.hidden_bluetooth.is_empty());
+    }
+    #[test]
+    fn edges_bluetooth_and_only_current_controls_are_the_defaults() {
+        let cfg = decode_settings(serde_json::json!({"gap":12,"tray_only":true,"eco":true}));
+        assert_eq!(cfg.positions, crate::layout::Preset::Edges.anchors());
+        assert!(cfg.bluetooth && cfg.enabled_devices.into_iter().all(|v| v));
+        let current = serde_json::to_value(&cfg).unwrap();
+        for k in ["gap", "eco", "tray_only"] {
+            assert!(current.get(k).is_none());
+        }
+        let custom = crate::layout::Preset::Left.anchors();
+        let cfg = decode_settings(serde_json::json!({"positions":custom, "bluetooth":false}));
+        assert_eq!(cfg.positions, custom);
+        assert!(!cfg.bluetooth);
+    }
+
     #[test]
     fn charge_appearance_is_per_field_and_survives_restart_and_reordering() {
         use crate::charge::{Change, Icon, Scope, Space, Weight};

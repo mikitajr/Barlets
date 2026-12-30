@@ -1,3 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M4.6 4.5Q4.6 1.7 7.4 3.2L20.1 10.5Q22.2 11.9 20.1 13.5L7.4 20.8Q4.6 22.3 4.6 19.5Z M5 15.6L15.1 8.3 M5 9.2L10.2 12.2"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="24">
+      <stop offset="0" stop-color="#FFD224"/>
+      <stop offset="1" stop-color="#FF7900"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#shade)" d="M3.55 4.12C3.55 1.83 5.3 .91 7.25 2.03L21.17 9.99C22.95 11.02 22.95 12.98 21.17 14.01L7.25 21.97C5.3 23.09 3.55 22.17 3.55 19.88Z"/>
+  <path fill="#29252B" d="M5.97 6.57L12.06 10.1L14.56 8.65L17.45 10.3L5.97 16.97V13.64L9.18 11.79L5.97 9.94Z"/>
 </svg>

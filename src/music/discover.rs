@@ -5,7 +5,7 @@ use super::{Player::*, Source, Sources};
 use crate::storage::wide;
 use std::{
     env,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -33,20 +33,65 @@ fn package(name: &str) -> bool {
     };
     result == ERROR_INSUFFICIENT_BUFFER && count > 0
 }
+fn local_path(path: &Path) -> bool {
+    path.is_absolute()
+        && matches!(path.components().next(),
+        Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+}
+fn registered_path<'a>(value: &'a str, file: &str) -> Option<&'a Path> {
+    let value = value.trim();
+    let path = Path::new(if let Some(quoted) = value.strip_prefix('"') {
+        quoted.strip_suffix('"')?
+    } else {
+        value
+    });
+    (local_path(path) && super::same_name(path.file_name()?.to_str()?, file)).then_some(path)
+}
+#[test]
+fn registrations_require_a_local_path_with_the_exact_player_filename() {
+    let file = "Яндекс Музыка.exe";
+    assert!(registered_path(r#" "C:\Music\ЯНДЕКС МУЗЫКА.EXE" "#, file).is_some());
+    for path in [
+        r"Яндекс Музыка.exe",
+        r"C:Яндекс Музыка.exe",
+        r"\\Server\Music\Яндекс Музыка.exe",
+        r"C:\Music\Яндекс Музыка.exe -play",
+        r"C:\Music\Другой Яндекс Музыка.exe",
+        r"C:\Music\Яндекс Музыка.exe.bak",
+    ] {
+        assert!(registered_path(path, file).is_none());
+    }
+}
 fn registered(file: &str) -> bool {
     let key = wide(&format!(
         r"Software\Microsoft\Windows\CurrentVersion\App Paths\{file}"
     ));
-    [HKEY_CURRENT_USER,HKEY_LOCAL_MACHINE].into_iter().any(|root|{
-        let mut path=[0u16;1024];
-        let mut length=std::mem::size_of_val(&path)as u32;
-        // Only read a local path string. A stale record is not an installation.
-        if unsafe{RegGetValueW(root,key.as_ptr(),null(),RRF_RT_REG_SZ,null_mut(),path.as_mut_ptr().cast(),&mut length)}!=0{return false;}
-        let Ok(path)=String::from_utf16(&path[..path.iter().position(|u|*u==0).unwrap_or(path.len())])else{return false;};
-        let p=Path::new(path.trim_matches('"'));
-        matches!(p.components().next(),Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(),std::path::Prefix::Disk(_)))
-        && p.is_absolute() && p.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.eq_ignore_ascii_case(file)) && p.is_file()
-    })
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .any(|root| {
+            let mut path = [0u16; 1024];
+            let mut length = std::mem::size_of_val(&path) as u32;
+            // Only read a local path string. A stale record is not an installation.
+            let status = unsafe {
+                RegGetValueW(
+                    root,
+                    key.as_ptr(),
+                    null(),
+                    RRF_RT_REG_SZ,
+                    null_mut(),
+                    path.as_mut_ptr().cast(),
+                    &mut length,
+                )
+            };
+            if status != 0 {
+                return false;
+            }
+            let end = path.iter().position(|u| *u == 0).unwrap_or(path.len());
+            let Ok(path) = String::from_utf16(&path[..end]) else {
+                return false;
+            };
+            registered_path(&path, file).is_some_and(Path::is_file)
+        })
 }
 
 pub fn detect() -> Inventory {
@@ -59,7 +104,7 @@ pub fn detect() -> Inventory {
     .into_iter()
     .filter_map(env::var_os)
     .map(PathBuf::from)
-    .filter(|dir| dir.is_absolute())
+    .filter(|dir| local_path(dir))
     .collect();
     let exists = |s: &str| roots.iter().any(|dir| dir.join(s).is_file());
     let mut installed = Sources::default();
@@ -84,6 +129,10 @@ pub fn detect() -> Inventory {
         (Youtube, "Programs/YouTube Music/YouTube Music.exe"),
         (Youtube, "Programs/youtube-music/YouTube Music.exe"),
         (Youtube, "Programs/ytmdesktop/YouTube Music Desktop App.exe"),
+        (
+            Youtube,
+            "youtube-music-desktop-app/youtube-music-desktop-app.exe",
+        ),
         (Youtube, "Programs/Pear Desktop/Pear Desktop.exe"),
         (Soundcloud, "Programs/SoundCloud/SoundCloud.exe"),
         (Vk, "Programs/VK Music/VK Music.exe"),

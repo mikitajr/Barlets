@@ -53,6 +53,7 @@ impl Charge {
 pub enum Notice {
     Battery { items: Vec<Charge>, preview: bool },
     Update { version: String },
+    Microphone { muted: Option<bool> },
 }
 impl Notice {
     pub fn sample() -> Self {
@@ -69,6 +70,7 @@ impl Notice {
         match self {
             Self::Battery { items, .. } => (326, 55 + items.len().clamp(1, 4) as i32 * 48),
             Self::Update { .. } => (326, 103),
+            Self::Microphone { .. } => (292, 46),
         }
     }
 }

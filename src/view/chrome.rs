@@ -59,8 +59,11 @@ impl Paint<'_> {
         self.s.fill(R(x, y, w, 1), 0, self.t.edge);
     }
     pub(super) fn header(&mut self, label: &str) {
+        self.header_at(label, 18);
+    }
+    pub(super) fn header_at(&mut self, label: &str, x: i32) {
         self.s
-            .left(R(18, 9, W - 104, 32), label, 19, 700, self.t.ink);
+            .left(R(x, 9, W - 86 - x, 32), label, 19, 700, self.t.ink);
         self.head_icon(
             R(W - 72, 9, 32, 32),
             Action::Open(Page::Settings),

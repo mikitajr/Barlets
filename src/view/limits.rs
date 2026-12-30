@@ -6,8 +6,23 @@ use chrono::{DateTime, Local};
 
 fn local(t: i64) -> String {
     DateTime::from_timestamp(t, 0)
-        .map(|d| d.with_timezone(&Local).format("%d.%m, %H:%M").to_string())
+        .map(|d| {
+            d.with_timezone(&Local)
+                .format(crate::tr!(quota_reset_date))
+                .to_string()
+        })
         .unwrap_or_default()
+}
+
+#[test]
+fn each_catalog_has_a_valid_local_reset_date() {
+    use crate::i18n::{Language, set_language};
+    for language in Language::ALL {
+        set_language(language);
+        let reset = local(1_700_000_000);
+        assert!(reset.contains(':'), "{language:?} {reset}");
+    }
+    set_language(Language::Ru);
 }
 const FOOT: i32 = 8;
 #[derive(Clone, Copy)]

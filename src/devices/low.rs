@@ -46,8 +46,22 @@ impl LowCharge {
         now: i64,
         allowed: bool,
     ) -> Option<Vec<Charge>> {
+        self.observe_visible_at(thresholds, samples, others, now, || allowed)
+    }
+
+    /// Accept an already-filtered view of Bluetooth devices without cloning them.
+    /// Query the shell at most once, and only for a new low-battery episode.
+    pub fn observe_visible_at<'a>(
+        &mut self,
+        thresholds: [u8; 4],
+        samples: &[Sample; 3],
+        others: impl IntoIterator<Item = &'a Accessory>,
+        now: i64,
+        allowed: impl FnOnce() -> bool,
+    ) -> Option<Vec<Charge>> {
+        let allowed = std::cell::LazyCell::new(allowed);
         let mut items = Vec::new();
-        let mut check = |i: usize, pct: u8, approx: bool, charging: bool| {
+        let mut check = |i: usize, pct: u8, approx: bool, can_warn: bool| {
             let threshold = thresholds[i].min(100);
             if pct > 100 {
                 return;
@@ -57,7 +71,7 @@ impl LowCharge {
             {
                 self.held[i] = None;
             }
-            if allowed && self.held[i].is_none() && !charging && pct <= threshold {
+            if self.held[i].is_none() && can_warn && pct <= threshold && *allowed {
                 self.held[i] = Some(Episode { at: now, threshold });
                 items.push(Charge {
                     device: Peripheral::ALL.get(i).copied(),
@@ -67,15 +81,19 @@ impl LowCharge {
             }
         };
         for (i, s) in samples.iter().enumerate() {
-            if s.connection == Connection::Wireless
-                && let Some(b) = s.battery
-            {
-                check(i, b.percent, s.mv.is_some(), b.charging);
+            // A real recovery on USB can rearm a later wireless warning.
+            if let Some(b) = s.validated().battery {
+                check(
+                    i,
+                    b.percent,
+                    s.mv.is_some(),
+                    s.connection == Connection::Wireless && !b.charging,
+                );
             }
         }
         // No stable Bluetooth ID or user-defined accessory name in the notification.
-        if let Some(lowest) = others.iter().map(|d| d.percent).min() {
-            check(3, lowest, false, false);
+        if let Some(lowest) = others.into_iter().map(|d| d.percent).min() {
+            check(3, lowest, false, true);
         }
         (!items.is_empty()).then_some(items)
     }
@@ -149,6 +167,43 @@ mod tests {
     }
 
     #[test]
+    fn notification_permission_is_queried_only_for_new_visible_low_readings() {
+        let mut a = LowCharge::default();
+        let calls = std::cell::Cell::new(0);
+        let mut read = |s, bt: &[Accessory]| {
+            a.observe_visible_at(
+                [20; 4],
+                &[s, Sample::default(), Sample::default()],
+                bt.iter().filter(|d| d.key != 77),
+                1000,
+                || {
+                    calls.set(calls.get() + 1);
+                    true
+                },
+            )
+        };
+        let hidden = Accessory {
+            key: 77,
+            name: "Hidden".into(),
+            percent: 1,
+        };
+        let visible = Accessory {
+            key: 88,
+            name: "Visible".into(),
+            percent: 12,
+        };
+        assert!(read(low(60), std::slice::from_ref(&hidden)).is_none());
+        assert_eq!(calls.get(), 0);
+        let bt = [hidden, visible];
+        let alert = read(low(13), &bt).unwrap();
+        assert_eq!(alert.len(), 2);
+        assert_eq!(alert[1].percent, 12);
+        assert_eq!(calls.get(), 1);
+        assert!(read(low(10), &bt).is_none());
+        assert!(read(low(30), &[]).is_none());
+        assert_eq!(calls.get(), 1);
+    }
+    #[test]
     fn normal_readings_do_not_change_any_persisted_bytes() {
         let mut a = LowCharge::default();
         assert!(
@@ -203,6 +258,44 @@ mod tests {
         assert!(read(low(0)).is_some());
     }
     #[test]
+    fn a_bad_voltage_cannot_trigger_or_consume_a_low_warning() {
+        let mut a = LowCharge::default();
+        let mut read = |mv| {
+            a.observe(
+                [20; 4],
+                &[
+                    Sample::default(),
+                    Sample::default(),
+                    Sample {
+                        mv: Some(mv),
+                        ..low(0)
+                    },
+                ],
+                &[],
+            )
+        };
+        assert!(read(0).is_none());
+        assert!(read(3475).is_some());
+    }
+
+    #[test]
+    fn a_valid_usb_recovery_rearms_the_next_wireless_warning() {
+        let mut a = LowCharge::default();
+        let mut read = |s| a.observe([20; 4], &[Sample::default(), s, Sample::default()], &[]);
+        let cable = |percent| Sample {
+            connection: Connection::Usb,
+            ..low(percent)
+        };
+        assert!(read(low(19)).is_some());
+        assert!(read(Sample::status(Connection::Usb)).is_none());
+        assert!(read(cable(24)).is_none());
+        assert!(read(low(19)).is_none());
+        assert!(read(cable(25)).is_none());
+        assert!(read(cable(15)).is_none());
+        assert!(read(low(15)).is_some());
+    }
+
+    #[test]
     fn low_charge_ignores_usb_and_charging_and_combines_real_wireless_devices() {
         let mut a = LowCharge::default();
         let cable = Sample {
@@ -216,6 +309,7 @@ mod tests {
                 .is_none()
         );
         let bt = Accessory {
+            key: 1,
             name: "Личное имя".into(),
             percent: 13,
         };

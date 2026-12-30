@@ -14,6 +14,11 @@ const PLATFORM: &str = "windows-x86_64";
 const CHANNEL: &str = "stable";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Invalid;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerifyError {
+    Invalid,
+    BelowFloor(Version),
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Envelope {
@@ -72,12 +77,11 @@ impl Release {
             }
         }
     }
-    fn valid(&self, now: u64, floor: Version) -> bool {
+    fn valid(&self, now: u64) -> bool {
         self.schema == 1
             && self.repository == REPOSITORY
             && self.channel == CHANNEL
             && self.platform == PLATFORM
-            && self.version >= floor
             && self.issued > 0
             && self.issued <= now.saturating_add(300)
             && self.expires > now
@@ -128,7 +132,8 @@ pub fn verify(
     key: &VerifyingKey,
     now: u64,
     floor: Version,
-) -> Result<Release, Invalid> {
+) -> Result<Release, VerifyError> {
+    use VerifyError::Invalid;
     if document.len() > MAX_MANIFEST {
         return Err(Invalid);
     }
@@ -137,8 +142,13 @@ pub fn verify(
     let bytes = envelope.payload.as_bytes();
     key.verify_strict(bytes, &signature).map_err(|_| Invalid)?;
     let release: Release = serde_json::from_slice(bytes).map_err(|_| Invalid)?;
-    if !release.valid(now, floor) {
+    if !release.valid(now) {
         return Err(Invalid);
+    }
+    // Only a fully authenticated, unexpired release can identify an older tag.
+    // A below-floor document never yields a usable Release.
+    if release.version < floor {
+        return Err(VerifyError::BelowFloor(release.version));
     }
     Ok(release)
 }
@@ -163,6 +173,43 @@ mod tests {
         let payload = serde_json::to_string(item).unwrap();
         let signature = hex(&k.sign(payload.as_bytes()).to_bytes());
         serde_json::to_vec(&Envelope { payload, signature }).unwrap()
+    }
+    #[test]
+    fn older_release_must_be_authentic_current_and_below_only_the_running_version() {
+        use crate::network::verify_offer;
+        use barlets::updates::Check;
+        let k = key();
+        let public = k.verifying_key();
+        let current = Version::current();
+        let older = version("0.1.3");
+        let mut item = Release::new(older, NOW, INSTALLER).unwrap();
+        let bytes = signed(&item, &k);
+        assert!(verify(&bytes, &public, NOW, current).is_err());
+        assert_eq!(
+            verify_offer(&bytes, &public, NOW, current).unwrap_err(),
+            Check::Ahead(older)
+        );
+        assert_eq!(
+            verify_offer(&bytes, &public, NOW, version("999.0.0")).unwrap_err(),
+            Check::Invalid
+        );
+        assert_eq!(
+            verify_offer(&bytes, &public, NOW + LIFETIME, current).unwrap_err(),
+            Check::Invalid
+        );
+        assert_eq!(
+            verify_offer(&bytes, &public, NOW - 3600, current).unwrap_err(),
+            Check::Invalid
+        );
+        assert_eq!(
+            verify_offer(&bytes, &key().verifying_key(), NOW, current).unwrap_err(),
+            Check::Invalid
+        );
+        item.repository = "other/repository".into();
+        assert_eq!(
+            verify_offer(&signed(&item, &k), &public, NOW, current).unwrap_err(),
+            Check::Invalid
+        );
     }
     #[test]
     fn one_signed_version_only_and_exact_bytes() {

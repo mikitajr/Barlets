@@ -1,0 +1,674 @@
+app_save_failed	Einstellungen nicht gespeichert
+app_result_failed	Ergebnis nicht gespeichert
+app_site_denied	Website hat den Befehl abgelehnt
+app_canceled	Titel oder Fenster gewechselt
+app_mic_key_taken	Kürzel steuert das Mikrofon
+app_detected	Kürzel von Spotify übernommen
+app_not_detected	Kein Kürzel gefunden. Zum Festlegen klicken.
+app_connected	Spotify verbunden
+app_local_removed	Lokaler Zugriff entfernt
+app_login_canceled	Anmeldung abgebrochen
+app_check_client	Client ID und Redirect URI prüfen
+app_connect_error	Verbindung nicht geändert
+app_reconnect	Spotify erneut verbinden
+app_saved	In „Lieblingssongs“
+app_link_spotify	Spotify in den Einstellungen verbinden
+app_mismatch	Spotify spielt einen anderen Titel
+app_rate_limit	Zu viele Anfragen. Später erneut versuchen.
+app_like_failed	Titel nicht gespeichert
+app_refreshed	Daten aktualisiert
+app_refresh_failed	Aktualisierung fehlgeschlagen
+app_demo_offline	Keine Anfragen in der Vorschau
+app_app_managed	Daten von der App
+app_busy_spotify	Kürzel steuert Spotify-Likes
+app_key_busy	Kürzel belegt. Anderes wählen.
+app_key_default	Standardkürzel für Spotify
+app_no_paste	Einfügen in der Vorschau deaktiviert
+app_key_saved	Kürzel gespeichert
+app_paste_key	Kürzel wie Alt + Shift + B einfügen
+app_no_detect	Erkennung in der Vorschau deaktiviert
+app_no_control	Steuerung in der Vorschau deaktiviert
+app_no_dashboard	Dashboard konnte nicht geöffnet werden
+app_uri_copied	Redirect URI kopiert
+app_uri_failed	URI konnte nicht kopiert werden
+app_copy_client	Client ID aus dem Spotify-Dashboard kopieren
+app_demo_library	Die Vorschau ändert die Bibliothek nicht
+app_compare	Titel wird mit Spotify abgeglichen…
+app_session_error	Spotify-Sitzung nicht verfügbar
+app_copied	In die Zwischenablage kopiert
+app_copy_error	Titelinfos nicht kopiert
+app_port_copied	Port kopiert
+app_port_failed	Port konnte nicht kopiert werden
+app_no_store	Store für Erweiterungen nicht verfügbar
+app_rescanned	Liste aktualisiert
+app_hint	Ctrl oder Alt mit Buchstabe oder Ziffer
+app_cooldown	In 30 Sekunden erneut versuchen
+app_finish_action	Aktuelle Aktion in Barlets beenden
+app_update_state	Update-Status nicht gespeichert
+app_demo_install	Vorschau ohne Download oder Installation
+app_github_failed	GitHub konnte nicht geöffnet werden
+app_notice	Barlets-Benachrichtigung
+app_details	Details zu Barlets
+app_no_sessions	Kein Zugriff auf Mediensitzungen
+app_media_unavailable	Quelle gewechselt oder Befehl nicht verfügbar
+audio_mixer_offline	Mixer nicht verfügbar
+audio_volume_failed	Lautstärke nicht geändert
+audio_key_reserved	Dieses Kürzel steuert das Mikrofon
+audio_mic_failed	Mikrofon nicht umgeschaltet
+audio_outputs_failed	Audioausgänge nicht geladen
+audio_switch_unavailable	Ausgabewechsel nicht möglich
+audio_outputs_changed	Liste geändert. Ausgabe erneut wählen.
+audio_switch_failed	Windows hat den Wechsel nicht bestätigt
+audio_switch_in_settings	Ausgabe in den Windows-Einstellungen wählen
+audio_settings_failed	Soundeinstellungen nicht verfügbar
+audio_mixer	Mixer
+audio_output	Ausgabe
+audio_searching	Geräte werden gesucht…
+audio_no_output	Kein Ausgabegerät
+audio_checking	Prüfung…
+audio_off	Aus
+audio_on	Ein
+audio_mic_unavailable	Mikrofon nicht verfügbar
+audio_active_apps	Aktive Apps
+audio_apps	Apps
+audio_finding_apps	Apps werden gesucht…
+audio_no_active_apps	Keine aktiven Apps
+audio_no_sessions	Keine Audiositzungen
+audio_change_output	Ausgabegerät wechseln
+audio_unmute_mic	Mikrofon einschalten
+audio_mute_mic	Mikrofon stummschalten
+audio_unmute	Ton einschalten
+audio_mute	Stummschalten
+audio_wheel	Mausrad ändert die Lautstärke um {step} %
+audio_output_title	Audioausgabe
+audio_windows_output	Windows-Standardausgabe
+audio_no_outputs	Keine Ausgabegeräte
+audio_checking_output	Ausgabe wird geprüft…
+audio_mic_unchanged	Mikrofon bleibt unverändert
+audio_sound_settings	Windows-Soundeinstellungen
+audio_system_sounds	Systemsounds
+audio_numbered_output	Ausgabegerät {number}
+audio_microphone	Mikrofon
+audio_app	App
+cfg_taskbar	Taskleiste
+cfg_player	Player
+cfg_devices	Geräte
+cfg_limits	KI-Limits
+cfg_audio	Sound
+cfg_network	Netzwerk
+cfg_alerts	Mitteilungen
+cfg_updates	Updates
+cfg_size	Größe
+cfg_full	Groß
+cfg_compact	Kompakt
+cfg_mini	Mini
+cfg_indicators	Anzeigen
+cfg_displays	Bildschirme
+cfg_sources	Quellen
+cfg_browser	Im Browser
+cfg_primary	Alle auf 1
+cfg_reset	Zurücksetzen
+cfg_inherit	Wie alle
+cfg_mixer	Mixer
+cfg_test	Test
+cfg_open	Öffnen
+cfg_check	Prüfen
+cfg_preview	Vorschau
+cfg_dark	Dunkel
+cfg_light	Hell
+cfg_system	Systemstandard
+cfg_helper_missing	Updater fehlt
+cfg_checking	Update-Suche läuft…
+cfg_deferred	Installation verschoben
+cfg_downloading	Update wird geladen…
+cfg_installing	Update wird installiert…
+cfg_unchecked	Noch keine Prüfung
+cfg_available	Version {v} verfügbar
+cfg_current	Aktuell
+cfg_ahead	Neuer als {v}
+cfg_rolled_back	Vorversion wiederhergestellt
+cfg_offline	GitHub nicht erreichbar
+cfg_unpublished	Keine Version verfügbar
+cfg_invalid	Prüfung fehlgeschlagen
+cfg_failed	Update fehlgeschlagen
+cfg_no_exe	barlets-update.exe fehlt
+cfg_example	Beispieldaten
+cfg_last_check	Zuletzt geprüft  {time}
+cfg_stable	Stabiler Kanal
+cfg_update	Aktualisieren
+cfg_release	Zum Release
+cfg_check_auto	Automatisch prüfen
+cfg_update_auto	Automatisch installieren
+cfg_open_bundle	Barlets.exe aus dem Komplettpaket starten.
+cfg_defer_finish	Download wird ohne Neustart abgeschlossen.
+cfg_defer_retry	Neuer Versuch bei der nächsten Prüfung.
+cfg_defer_manual	Sie können das Update später installieren.
+cfg_defer	Installation verschieben
+cfg_restart_after	Nach der Dateiprüfung startet Barlets neu.
+cfg_verify_now	Barlets prüft die Signatur und startet neu.
+cfg_retain_settings	Ihre Einstellungen bleiben erhalten.
+cfg_repair	Barlets per Installer wiederherstellen
+cfg_extract	oder das ganze Archiv entpacken.
+cfg_installed_channel	Stabiler Kanal für Windows x64
+cfg_portable_channel	Portable Version für Windows x64
+cfg_verify_short	Signatur- und Integritätsprüfung
+cfg_verify_full	Prüfung der Signatur und Dateiintegrität
+cfg_low_devices	Niedriger Akkustand
+cfg_threshold	Warnschwelle
+cfg_show_time	Anzeigedauer
+cfg_seconds_5	5 s
+cfg_seconds_8	8 s
+cfg_seconds_15	15 s
+cfg_corner	Bildschirmecke
+cfg_top_left	Oben links
+cfg_top_right	Oben rechts
+cfg_bottom_left	Unten links
+cfg_bottom_right	Unten rechts
+cfg_update_notification	Barlets-Update
+cfg_checks_disabled	Automatische Update-Suche deaktiviert.
+cfg_pin	In der Taskleiste anzeigen
+cfg_dynamic	Flexible Playerbreite
+cfg_max_width	Max. Breite
+cfg_width	Breite
+cfg_gap	Tastenabstand
+cfg_simple	Nur Wiedergabe und Pause
+cfg_off	Aus
+cfg_wave	Welle
+cfg_rhythm	Takt
+cfg_flow	Fluss
+cfg_backdrop	Effekt
+cfg_cover	Coverfarben nutzen
+cfg_liked	Spotify-Likes
+cfg_add_only	Nur speichern
+cfg_sign_in	Anmeldung einrichten
+cfg_app_button	Schaltfläche
+cfg_clear	Standard
+cfg_reset_name	Standardname
+cfg_position	Position
+cfg_low	Akkuwarnung
+cfg_default	Standard
+cfg_common	Auto
+cfg_level	Standardwarnung bei {level} %
+cfg_cancel	Abbrechen
+cfg_done	Fertig
+cfg_enabled	Ein
+cfg_disabled	Aus
+cfg_show_disconnected	Getrennte Geräte anzeigen
+cfg_remaining	Restlimit
+cfg_five_hours	5 Stunden
+cfg_week	Woche
+cfg_minimum	Minimum
+cfg_refresh	Aktualisierung
+cfg_manual	Manuell
+cfg_mins_10	10 min
+cfg_mins_30	30 min
+cfg_layout	Limitansicht
+cfg_rows	Zeilen
+cfg_lines	Linien
+cfg_cells	Blöcke
+cfg_pairs	Paare
+cfg_numbers	Werte
+cfg_no_clients	Keine Apps erkannt
+cfg_rescan	Nach der Installation die Liste aktualisieren
+cfg_stale	Veraltet
+cfg_now	Jetzt
+cfg_minutes_ago	Vor {n} min
+cfg_waiting	Wartet…
+cfg_no_data	Keine Daten
+cfg_pin_mixer	Mixer in der Taskleiste
+cfg_wheel	Mausradschritt
+cfg_active_only	Nur aktive Apps
+cfg_mic	Mikrofon
+cfg_muted	Stumm
+cfg_unmuted	Aktiv
+cfg_checking_mic	Prüfung…
+cfg_unmute	Einschalten
+cfg_mute	Stummschalten
+cfg_finding_mic	Mikrofon wird gesucht…
+cfg_missing_mic	Kein Standardmikrofon verfügbar
+cfg_pin_mic	Eigene Mikrofontaste
+cfg_shortcut	Tastenkürzel
+cfg_busy_shortcut	Kürzel belegt. Anderes wählen.
+cfg_indicator	Anzeige
+cfg_icon	Symbol
+cfg_traffic	Datenrate
+cfg_test_size	Daten je Test
+cfg_mb_12	Bis 12 MB
+cfg_mb_40	Bis 40 MB
+cfg_traffic_long	Datenverkehr am PC pro Sekunde, auch im lokalen Netz
+cfg_traffic_short	Datenverkehr pro Sekunde, auch im lokalen Netz
+cfg_selected	Gewählt
+cfg_choose	Wählen
+cfg_keys	Kürzel
+cfg_record	Kürzel drücken oder mit Esc abbrechen
+cfg_detect	Suchen
+cfg_paste	Einfügen
+cfg_searching	Spotify-Kürzel wird gesucht…
+cfg_waiting_spotify	Bitte warten…
+cfg_unlike	Erneut klicken, um das Like zu entfernen
+cfg_local	Spotify-App
+cfg_matching	Titel und Interpret werden verglichen
+cfg_send_key	Kürzel senden
+cfg_remove	Like entfernen
+cfg_add	Like vergeben
+cfg_local_method	Oben eine lokale Option wählen
+cfg_modifiers	Ctrl oder Alt mit Buchstabe oder Ziffer
+cfg_play_spotify	Titel in Spotify starten
+cfg_spotify_missing	Anmeldung erfordert barlets-spotify.exe
+cfg_signed_in	Angemeldet
+cfg_logout	Hier abmelden
+cfg_web_save	Speichert Titel über die Spotify Web API.
+cfg_redirect	Redirect URI im Dashboard eintragen.
+cfg_dashboard	Dashboard
+cfg_copy_uri	URI kopieren
+cfg_keep_liked	Vorhandene Likes bleiben erhalten.
+cfg_login	Mit Spotify anmelden
+cfg_paste_login	Client ID einfügen und anmelden
+cfg_finish_login	Anmeldung im Browser abschließen…
+cfg_demo_disabled	Steuerung in der Vorschau deaktiviert
+cfg_web_only	Über die Spotify Web API speichern
+cfg_default_keys	Spotify-Standard. Bitte Kürzel prüfen.
+cfg_activate	Das Kürzel holt Spotify in den Vordergrund
+cfg_no_sign_in	Keine Anmeldung bei Barlets nötig
+cfg_color	Farbe
+cfg_indicator_colors	Anzeigefarbe
+cfg_lock	Anordnung sperren
+cfg_unlock	Zum Verschieben entsperren
+cfg_drag_short	Mit Shift frei bewegen, mit Esc abbrechen
+cfg_drag	Widgets ziehen. Shift zum freien Bewegen, Esc zum Abbrechen.
+cfg_bluetooth	Bluetooth-Geräte
+cfg_show_battery	Zuerst die Akkuanzeige aktivieren
+cfg_bt_off	Bluetooth ist in Barlets deaktiviert
+cfg_reading	Akkustände werden geprüft…
+cfg_empty	Keine Akkudaten verfügbar
+cfg_gallery	12 Stile
+cfg_check_date	%d.%m   %H:%M
+cfg_rescan_list	Neu laden
+charge_common	Alle
+charge_mouse	Maus
+charge_keyboard	Tastatur
+charge_headset	Kopfhörer
+charge_bluetooth	Bluetooth
+charge_icon	Symbol
+charge_size	Größe
+charge_full	Groß
+charge_compact	Kompakt
+charge_mini	Mini
+charge_weight	Stärke
+charge_fine	Fein
+charge_regular	Normal
+charge_bold	Fett
+charge_spacing	Abstand
+charge_tight	Eng
+charge_normal	Normal
+charge_airy	Weit
+charge_paused	Glanz pausiert
+charge_shine	Glanz auf der Anzeige
+charge_example	Vorschau
+charge_device_example	{device} (Vorschau)
+charge_contour	Kontur
+charge_frame	Rahmen
+charge_arc	Bogen
+charge_fill	Füllung
+charge_under	Linie
+charge_cells	Segmente
+charge_dots	Punkte
+charge_side	Säule
+charge_number	Zahl
+charge_stack	Gestapelt
+charge_bar	Skala
+charge_ring	Ring
+charge_wired	Per Kabel verbunden
+charge_charging	Wird geladen
+charge_connected	Verbunden
+charge_estimated	{power}  {mv} mV (geschätzt)
+charge_wireless	Funk
+charge_absent	Nicht gefunden
+charge_no_link	Getrennt
+charge_unavailable	Keine Antwort
+charge_recent	weniger als 1 min
+charge_minutes	{count} min
+charge_hours	{count} h
+charge_days	{count} d
+charge_last	{status}, Messung vor {age}
+charge_no_receiver	Keine Verbindung zum Empfänger
+charge_devices	Geräte
+charge_off	Aus
+charge_windows	Bluetooth (Windows)
+charge_disabled	Abfrage deaktiviert
+charge_gallery	Akkuanzeige
+charge_reading	Bluetooth-Akkustände werden gelesen…
+charge_no_data	Keine Bluetooth-Akkudaten
+charge_items	Bluetooth-Akkustände ({count})
+device_mouse	Funkmaus
+device_mic_off	Mikrofon stummgeschaltet
+device_mic_on	Mikrofon eingeschaltet
+device_mic_unknown	Mikrofonstatus nicht verfügbar
+device_low_charge	Niedriger Akkustand
+device_preview	Vorschau
+device_update	Barlets-Update
+device_version	Version {version} ist verfügbar
+device_update_settings	Update-Einstellungen öffnen
+music_yandex	Yandex Music
+music_vk	VK Music
+music_all_players	Alle Player
+music_none_selected	Keine Auswahl
+music_none_available	Keine verfügbar
+music_selected_count	{count} von {total} gewählt
+music_site_name	{name} (Web)
+music_sources	Quellen
+music_all	Alle
+music_count	{active} von {count}
+music_no_players	Keine Player gefunden
+music_refresh_hint	Musik starten und Liste aktualisieren
+music_source_web	Website
+music_source_app	Desktop-App
+music_playing	Läuft
+music_paused	Pausiert
+music_browser_music	Musik im Browser
+music_player_off	Player ist aus
+music_connecting	Verbindungsaufbau…
+music_play_site	Musik auf Website starten
+music_connected	Erweiterung verbunden
+music_waiting	Warte auf Erweiterung
+music_port_busy	Port belegt
+music_configure	Einrichten
+music_get_extension	1   WebNowPlaying installieren
+music_browsers	Für Brave, Chrome und Edge.
+music_open_store	Im Chrome Web Store öffnen
+music_add_adapter	2   Barlets zur Erweiterung hinzufügen
+music_port	Port   {port}
+music_copy	Kopieren
+music_play_step	3   Musik starten
+music_choose_sites	Musikseiten in der Erweiterung wählen.
+music_automatic_sites	Die Website erscheint beim Abspielen in der Liste.
+music_manual_sites	Dann die Website unter „Quellen“ wählen.
+music_port_unavailable	Lokaler Port nicht verfügbar
+music_enable_player	Zuerst den Player einschalten
+music_connection_off	Verbindung deaktiviert
+music_media	Medien
+music_open_spotify	Spotify öffnen
+music_connect_browser	Browser verbinden
+music_pick_player	Player wählen
+music_play	Musik starten
+music_untitled	Ohne Titel
+music_source_help	Einstellungen unter „Quellen“
+music_is_playing	Läuft gerade
+music_is_paused	Pausiert
+music_copy_track	Titel und Interpret kopieren  Ctrl+C
+music_demo	Steuerung in der Demo deaktiviert
+music_checking	Lieblingssongs werden geprüft…
+music_shortcut	Kürzel setzt oder entfernt das Like
+music_source_choice	Quellen wählen
+quota_title	KI-Limits
+quota_reset_at	Reset am
+quota_reset_in	Reset in
+quota_reset_passed	Reset erfolgt
+quota_reset_date	%d.%m, %H:%M
+quota_under_minute	< 1 min
+quota_minutes	{minutes} min
+quota_hours	{hours} h
+quota_hours_minutes	{hours} h {minutes} min
+quota_days	{days} d
+quota_days_hours	{days} d {hours} h
+quota_no_clients	Keine KI-Apps gefunden
+quota_refresh_hint	Liste in den Einstellungen aktualisieren
+quota_stale	Veraltet
+quota_now	Gerade eben
+quota_age	Vor {minutes} min
+quota_request	Abrufen
+quota_waiting	Warte auf statusLine
+quota_no_data	Keine Daten
+quota_sample	Beispieldaten
+quota_five_hours	5 Stunden
+quota_day	Tag
+quota_week	Woche
+quota_month	Monat
+quota_total	Limit
+quota_key	Schlüssellimit
+quota_month_code	Code pro Monat
+quota_spend	Kosten
+quota_day_spend	Tageskosten
+quota_week_spend	Wochenkosten
+quota_month_spend	Monatskosten
+quota_balance	API-Guthaben
+quota_primary	Primär
+quota_secondary	Sekundär
+quota_plan	Tarif
+quota_gemini_five	Gemini  5 h
+quota_gemini_week	Gemini  Woche
+quota_gemini_seven	Gemini  7 d
+quota_other_week	Claude/GPT  Woche
+quota_other_seven	Claude/GPT  7 d
+quota_model_input	{model} (Eingabe)
+quota_model_output	{model} (Ausgabe)
+screen_identify	Identifizieren
+screen_primary	Primär
+screen_secondary	Sekundär
+screen_disconnected	Getrennt
+screen_left	Links
+screen_right	Rechts
+screen_above	Oben
+screen_below	Unten
+screen_resolution	{width} × {height}
+screen_scaled	{width} × {height}   {scale} %
+screen_player	Player
+screen_limits	KI-Limits
+screen_battery	Akku
+screen_speed	Tempo
+screen_mixer	Mixer
+screen_microphone	Mikrofon
+screen_off	aus
+screen_both	Beide
+screen_alerts	Hinweise
+screen_notifications	Mitteilungen
+screen_cursor	Cursor
+screen_no_taskbar	Bildschirm {display} hat keine Taskleiste.
+screen_fallback	Widgets sind vorerst auf Bildschirm 1.
+setup_removing	Barlets wird deinstalliert
+setup_removing_detail	Taskleistenanzeigen und Verknüpfungen werden entfernt.
+setup_installing	Barlets wird installiert
+setup_installing_detail	Dateien werden vorbereitet und der Start geprüft.
+setup_removed	Barlets deinstalliert
+setup_removed_detail	Ihre Einstellungen bleiben für die Neuinstallation erhalten.
+setup_done	Fertig
+setup_ready	Alles bereit
+setup_ready_detail	Barlets läuft. Wählen Sie die Anzeigen für Ihre Taskleiste.
+setup_customize	Anpassen
+setup_remove_title	Barlets deinstallieren?
+setup_remove_detail	Barlets wird beendet, Dateien und Verknüpfungen gelöscht.
+setup_remove	Deinstallieren
+setup_update_title	Barlets aktualisieren
+setup_update_detail	Einstellungen und Anordnung der Anzeigen bleiben erhalten.
+setup_update	Aktualisieren
+setup_repair_title	Barlets reparieren
+setup_repair_detail	App-Dateien werden ersetzt. Einstellungen bleiben erhalten.
+setup_repair	Reparieren
+setup_install_title	Barlets installieren
+setup_restart_detail	Barlets startet mit Ihren Einstellungen neu.
+setup_install	Installieren
+setup_install_detail	Nur für Ihr Windows-Konto.
+setup_finishing_removal	Deinstallation wird abgeschlossen
+setup_stay_open	Dieses Fenster bleibt offen, bis Sie es schließen.
+setup_checking	Installation wird geprüft
+setup_first_launch	Warten Sie, bis Barlets zum ersten Mal startet.
+setup_settings_kept	Ihre Einstellungen sind noch auf diesem PC
+setup_appearance_kept	Ihr Layout ist nach der Neuinstallation wieder verfügbar.
+setup_tip	Tipp
+setup_open_settings	Rechtsklick auf eine Anzeige öffnet die Einstellungen.
+setup_keep_settings	Ihre Einstellungen bleiben auf diesem PC
+setup_keep_styles	Dazu gehören Gerätenamen und Stile.
+setup_startup	Mit Windows starten
+setup_desktop	Desktopverknüpfung erstellen
+setup_cancel	Abbrechen
+setup_retry	Erneut versuchen
+setup_busy	Dateien belegt. Andere Setups schließen und erneut versuchen.
+setup_foreign	Eine andere App nutzt den Ordner oder die Verknüpfung.
+setup_conflict	Andere Barlets-Instanz schließen und erneut versuchen.
+setup_launch_failed	Barlets startet nicht. Setup erneut ausführen.
+setup_invalid	Installation beschädigt. Dateien prüfen.
+setup_shell_failed	Windows-Verknüpfungen konnten nicht eingerichtet werden.
+setup_paused	Setup pausiert. Später erneut versuchen.
+setup_rolled_back	Update startet nicht. Vorversion wiederhergestellt.
+setup_recovery_failed	Wiederherstellung fehlgeschlagen. Setup erneut starten.
+setup_older	Eine neuere Barlets-Version ist bereits installiert.
+setup_write_failed	Schreibfehler. Freien Speicherplatz prüfen.
+setup_remove_caption	Barlets deinstallieren
+setup_install_caption	Barlets-Setup
+setup_remove_failed	Deinstallation startet nicht. Barlets-Installation prüfen.
+speed_date	%d.%m
+speed_seconds	{value} s
+speed_milliseconds	{value} ms
+speed_compact_g	{value}G
+speed_compact_t	1T
+speed_connecting	Verbinden
+speed_download	Download
+speed_upload	Upload
+speed_bps	B/s
+speed_kbps	kB/s
+speed_mbps	MB/s
+speed_gbps	GB/s
+speed_tbps	TB/s
+speed_history	Verlauf
+speed_empty_history	Hier erscheinen abgeschlossene Tests
+speed_range	{first}–{last} von {total}
+speed_time	Zeit
+speed_down_header	↓ Mbit/s
+speed_up_header	↑ Mbit/s
+speed_ping	Ping
+speed_jitter	Jitter
+speed_title	Netzwerktest
+speed_partial	Teilweise
+speed_megabits	Mbit/s
+speed_reconnecting	Erneut verbinden…
+speed_waiting	Warte auf Daten…
+speed_no_data	Keine neuen Daten
+speed_no_tests	Noch keine Tests
+speed_retry_connection	Erneuter Verbindungsaufbau
+speed_bytes	{value} B
+speed_kilobytes	{value} kB
+speed_megabytes	{value} MB
+speed_progress	{seconds} s   {pct} %
+speed_cancel	Test abbrechen
+speed_connect_timeout	Zeitüberschreitung beim Verbinden
+speed_download_timeout	Download-Zeitlimit erreicht
+speed_upload_timeout	Upload-Zeitlimit erreicht
+speed_lost_connection	Verbindung verloren
+speed_lost_download	Download unterbrochen
+speed_lost_upload	Upload unterbrochen
+speed_cancelled	Test abgebrochen
+speed_limited	Zu viele Anfragen
+speed_unavailable	Test konnte nicht starten
+speed_invalid	Unvollständige Antwort
+speed_new_test	Neuer Test
+speed_after_retry	Wiederholung erfolgreich
+speed_last_test	Letzter Test
+speed_retry	Test wiederholen
+speed_run	Test starten
+speed_extended	Erweitert, bis 40 MB
+speed_quick	Schnell, bis 12 MB
+speed_cli	Speedtest im Barlets-Fenster starten.
+spotify_open_app	Spotify-App auf diesem PC öffnen
+spotify_release_keys	Tasten loslassen und erneut versuchen
+spotify_focus_changed	Aktives Fenster gewechselt
+spotify_restore_window	Spotify-Fenster wiederherstellen
+spotify_open_retry	Spotify öffnen und erneut versuchen
+spotify_shortcut_failed	Kürzel nicht an Spotify gesendet
+spotify_track_mismatch	Spotify-Titel nicht bestätigt
+spotify_window_timeout	Spotify öffnete sich nicht rechtzeitig
+spotify_shortcut_canceled	Fenster gewechselt. Kürzel verworfen
+spotify_saved	In „Lieblingssongs“
+spotify_absent	Nicht in „Lieblingssongs“
+spotify_added	Zu „Lieblingssongs“ hinzugefügt
+spotify_removed	Aus „Lieblingssongs“ entfernt
+spotify_unconfirmed	Spotify hat die Änderung nicht bestätigt
+spotify_open_player	Spotify auf diesem PC öffnen
+spotify_button_unavailable	Schaltfläche inaktiv. Kürzel verwenden.
+spotify_canceled	Aktion abgebrochen
+system_language	Systemstandard
+system_choose	Sprache
+system_missing	Keine Wiedergabe
+system_media	Medien
+system_indicators	Anzeigen
+system_favorites	In „Lieblingssongs“
+system_absent	Nicht in „Lieblingssongs“
+system_unknown	Status nicht verfügbar
+system_unconfirmed	Nicht bestätigt
+dl_title	Downloads
+dl_save	Herunterladen
+dl_url	Link einfügen
+dl_choose	Ordner wählen
+dl_default	In „Downloads“
+dl_show	Im Ordner zeigen
+dl_path	Speicherort
+dl_ready	Bereit zum Download
+dl_wait	Link wird geprüft…
+dl_joining	Spuren verbinden
+dl_active	Download läuft
+dl_saved	Gespeichert
+dl_stopping	Wird gestoppt…
+dl_stopped	Abgebrochen
+dl_again	Neuer Download
+dl_other	Anderer Link
+dl_files	Dateien
+dl_left	Noch {time}
+dl_paste	Link aus der Zwischenablage einfügen
+dl_invalid	HTTP- oder HTTPS-Link eingeben
+dl_unsafe	Adresse oder Dateityp nicht erlaubt
+dl_offline	Internetverbindung prüfen
+dl_timeout	Server antwortet nicht rechtzeitig
+dl_missing	Datei nicht gefunden
+dl_blocked	Website schränkt Zugriff ein
+dl_unsupported	Keine Dateien zum Download gefunden
+dl_too_large	Datei oder Sammlung zu groß
+dl_incomplete	Verbindung unterbrochen
+dl_disk	Schreibfehler. Speicherplatz prüfen
+dl_folder	Anderen Ordner wählen
+dl_busy	Zuerst laufenden Download beenden
+dl_expired	Neuen Downloadlink anfordern
+dl_speed	{rate}/s
+dl_filter	Dateien wählen
+dl_all	Alle Dateien
+dl_first	Erste Datei
+dl_partial	Einige Dateien gespeichert
+dl_stop	Stoppen
+dl_pending	In Warteschlange
+dl_size_unknown	Größe unbekannt
+dl_link	Link
+dl_hls	Videostream
+dl_paused	Pausiert
+dl_pause	Pausieren
+dl_resume	Fortsetzen
+dl_history	Downloadverlauf
+dl_keep_history	Verlauf speichern
+dl_history_empty	Noch keine Downloads
+dl_history_clear	Verlauf löschen
+dl_history_confirm	Downloadverlauf löschen?
+dl_history_keep_files	Ihre Dateien bleiben auf dem PC
+dl_clear	Löschen
+dl_open	Datei öffnen
+dl_complete	Heruntergeladen
+dl_deleted	Gelöscht
+dl_changed	Datei geändert
+dl_unavailable	Nicht verfügbar
+dl_failed	Fehler
+dl_history_error	Downloadverlauf nicht gespeichert
+dl_open_error	Datei lässt sich nicht öffnen
+dl_gallery	Galerien
+dl_connection	Verbindung
+dl_proxy	HTTP-Proxy
+dl_proxy_hint	Nur für Downloads
+dl_proxy_error	Host und Port ohne Anmeldedaten eingeben
+dl_proxy_apply	Übernehmen
+dl_direct	Direkt
+dl_engines	Download-Tools
+dl_not_installed	Nicht installiert
+dl_engine_hint	Installierte Download-Tools nutzen
+dl_engine_missing	Kein passendes Download-Tool gefunden
+dl_proxy_fail	Keine Verbindung zum Proxy
+dl_direct_link	Diese Seite braucht einen direkten Dateilink
+dl_source_disabled	Download nicht verfügbar
+dl_on_device	Auf diesem PC
+dl_select	Auswählen
+dl_system_path	Installiert
+dl_service	Dienst

@@ -20,7 +20,6 @@ const CANDIDATES: [Id; 4] = [
     Id(0x0951, 0x173f),
 ];
 
-#[derive(Clone)]
 struct Collection {
     id: Id,
     path: Vec<u16>,
@@ -262,7 +261,11 @@ impl Receiver {
     }
 
     pub fn read(&self) -> io::Result<Reading> {
-        let (file, caps, product) = self.0.open(GENERIC_READ | GENERIC_WRITE)?;
+        Self::read_collection(&self.0)
+    }
+
+    fn read_collection(collection: &Collection) -> io::Result<Reading> {
+        let (file, caps, product) = collection.open(GENERIC_READ | GENERIC_WRITE)?;
         if caps.InputReportByteLength != 17
             || caps.OutputReportByteLength != 17
             || product != "Wireless mouse 8k NANO dongle-L"
@@ -608,6 +611,79 @@ fn live_hyperx() {
 #[cfg(test)]
 mod history_tests {
     use super::*;
+    #[test]
+    fn sequenced_keyboard_echo_with_padding_has_no_zero_percent_reading() {
+        let mut reply = [0; 32];
+        reply[..4].copy_from_slice(&[4, 1, 0, 0x1a]);
+        reply[31] = 0xff;
+        assert_eq!(parse_keyboard(&reply, 1), None);
+    }
+
+    #[test]
+    fn clock_rollback_discards_a_future_last_reading_until_reconnected() {
+        let mut book = DeviceBook::default();
+        let mut input = [Sample::default(); 3];
+        input[0] = Sample {
+            connection: Connection::Wireless,
+            battery: Some(Battery {
+                percent: 18,
+                charging: true,
+            }),
+            mv: None,
+        };
+        book.observe(input, 1000);
+        let sleeping = [Sample::status(Connection::NoLink); 3];
+        book.observe(sleeping, 1050);
+        assert_eq!(book.0[0].display(), Display::LastKnown(18));
+        assert!(book.observe(sleeping, 900));
+        assert_eq!(book.0[0].display(), Display::Unknown);
+        assert_eq!(book.history()[0], None);
+        book.observe(input, 901);
+        assert_eq!(
+            book.0[0].display(),
+            Display::Live(input[0].battery.unwrap())
+        );
+    }
+
+    #[test]
+    fn out_of_range_live_readings_do_not_replace_the_last_valid_level() {
+        let mut book = DeviceBook::default();
+        let mut samples = [Sample::default(); 3];
+        for (now, percent, mv) in [(500, 60, 3838), (600, 101, 3900), (700, 0, 0)] {
+            samples[2] = Sample {
+                connection: Connection::Wireless,
+                battery: Some(Battery {
+                    percent,
+                    charging: false,
+                }),
+                mv: Some(mv),
+            };
+            book.observe(samples, now);
+            assert_eq!(book.history()[2].unwrap().seen, 500);
+        }
+        assert_eq!(book.0[2].display(), Display::LastKnown(60));
+    }
+
+    #[test]
+    fn disconnected_data_cannot_refresh_an_old_level_or_charging_flag() {
+        let mut book = DeviceBook::default();
+        let mut samples = [Sample::default(); 3];
+        samples[2] = Sample {
+            connection: Connection::Wireless,
+            battery: Some(Battery {
+                percent: 67,
+                charging: true,
+            }),
+            mv: Some(3990),
+        };
+        book.observe(samples, 500);
+        samples[2].connection = Connection::NoLink;
+        book.observe(samples, 800);
+        assert_eq!(book.0[2].display(), Display::LastKnown(67));
+        assert_eq!(book.0[2].sample, Sample::status(Connection::NoLink));
+        assert_eq!(book.history()[2].unwrap().seen, 500);
+    }
+
     #[test]
     fn no_radio_echo_can_turn_into_zero_percent() {
         let mut echo = [0u8; 64];

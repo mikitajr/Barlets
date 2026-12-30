@@ -5,6 +5,7 @@ use serde_json::{Value as Json, json};
 use std::{env, path::PathBuf};
 
 type Result<T> = std::result::Result<T, &'static str>;
+const MAX_ROWS: usize = 64;
 
 const CLIENTS: &[(&str, &[&str])] = &[
     ("Codex", &["codex"]),
@@ -112,39 +113,46 @@ fn label(value: &Json) -> Option<&str> {
         .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
 }
 
-fn reset(value: &Json) -> Json {
-    if value.as_u64().is_some_and(|t| t > 0) {
-        return value.clone();
+// Missing reset times are legitimate. An invalid one must never produce a
+// reading that stays active after the real window has expired.
+fn reset(value: &Json) -> Option<Json> {
+    if !value.is_null() {
+        if value.as_str().is_some_and(|s| s.len() > 40) {
+            return None;
+        }
+        crate::quota::timestamp(value)?;
     }
-    if let Some(s) = label(value)
-        && s.contains('T')
-        && s.len() <= 40
-        && s.chars()
-            .all(|c| c.is_ascii_digit() || "-:TZ.+".contains(c))
-    {
-        return json!(s);
-    }
-    Json::Null
+    Some(value.clone())
 }
 
 fn valid(value: &Json, maximum: f64) -> Option<f64> {
     value.as_f64().filter(|v| (0.0..=maximum).contains(v))
 }
 
-fn percentage(tag: &str, left: f64, when: &Json) -> Json {
-    json!({"bucket":tag,"remainingPercent":(left*100.0).round()/100.0,"reset":reset(when)})
+fn percentage(tag: &str, left: f64, when: &Json) -> Option<Json> {
+    // Let the display format the raw reading. Rounding here can fabricate
+    // zero or full quota at the ends of the scale.
+    Some(json!({"bucket":tag,"remainingPercent":left,"reset":reset(when)?}))
 }
 
 fn codex(root: &Json, rows: &mut Vec<Json>) {
+    if !root["error"].is_null() {
+        return;
+    }
     let source = root
         .get("result")
         .or_else(|| root.get("params"))
         .unwrap_or(root);
     let mut add = |id: &str, limits: &Json| {
         for key in ["primary", "secondary"] {
+            if rows.len() > MAX_ROWS {
+                return;
+            }
             let item = &limits[key];
-            if let Some(used) = valid(&item["usedPercent"], 100.0) {
-                let mut row = percentage(&format!("{id}/{key}"), 100.0 - used, &item["resetsAt"]);
+            if let Some(used) = valid(&item["usedPercent"], 100.0)
+                && let Some(mut row) =
+                    percentage(&format!("{id}/{key}"), 100.0 - used, &item["resetsAt"])
+            {
                 if let Some(minutes) = item["windowDurationMins"].as_u64().filter(|n| *n > 0) {
                     row["minutes"] = json!(minutes);
                 }
@@ -167,36 +175,55 @@ fn codex(root: &Json, rows: &mut Vec<Json>) {
     }
 }
 
-fn agy_bucket(id: &str, b: &Json) -> Option<Json> {
+fn agy_bucket(id: &str, b: &Json, now: i64) -> Option<Json> {
     if b["disabled"] == true || id.is_empty() || id.len() > 128 || id.chars().any(char::is_control)
     {
         return None;
     }
+    // The absolute instant wins even if a rounded countdown also arrived.
+    let relative;
+    let mut when = &b["reset_time"];
+    if when.is_null() && !b["reset_in_seconds"].is_null() {
+        let seconds = b["reset_in_seconds"].as_i64().filter(|n| *n >= 0)?;
+        let end = now.checked_add(seconds)?;
+        if !(1..253402300800).contains(&end) {
+            return None;
+        }
+        relative = json!(end);
+        when = &relative;
+    }
     if let Some(left) = valid(&b["remaining_fraction"], 1.0) {
-        Some(percentage(id, left * 100.0, &b["reset_time"]))
+        percentage(id, left * 100.0, when)
     } else {
-        b["remaining_amount"]
-            .as_u64()
-            .map(|n| json!({"bucket":id,"remainingCount":n,"reset":reset(&b["reset_time"])}))
+        let n = b["remaining_amount"].as_u64()?;
+        Some(json!({"bucket":id,"remainingCount":n,"reset":reset(when)?}))
     }
 }
 
-fn antigravity(root: &Json, rows: &mut Vec<Json>) {
+fn antigravity(root: &Json, rows: &mut Vec<Json>, now: i64) {
     // Either an existing statusLine hook or a one-shot 'agy usage --json' response.
-    if let Some(map) = root["quota"].as_object() {
-        rows.extend(map.iter().filter_map(|(id, b)| agy_bucket(id, b)));
-    } else if root["status"]
+    let ok = root["status"]
         .as_str()
-        .is_some_and(|s| s.eq_ignore_ascii_case("success") || s.eq_ignore_ascii_case("ok"))
-        && let Some(groups) = root["command"]["data"]["groups"].as_array()
+        .is_some_and(|s| s.eq_ignore_ascii_case("success") || s.eq_ignore_ascii_case("ok"));
+    if (ok || root["status"].is_null())
+        && let Some(map) = root["quota"].as_object()
     {
+        rows.extend(
+            map.iter()
+                .filter_map(|(id, b)| agy_bucket(id, b, now))
+                .take(MAX_ROWS + 1),
+        );
+    } else if ok && let Some(groups) = root["command"]["data"]["groups"].as_array() {
         for group in groups {
             if let Some(buckets) = group["buckets"].as_array() {
                 for b in buckets {
                     if let Some(id) = label(&b["id"])
-                        && let Some(row) = agy_bucket(id, b)
+                        && let Some(row) = agy_bucket(id, b, now)
                     {
                         rows.push(row);
+                        if rows.len() > MAX_ROWS {
+                            return;
+                        }
                     }
                 }
             }
@@ -205,23 +232,39 @@ fn antigravity(root: &Json, rows: &mut Vec<Json>) {
 }
 
 pub fn parse(provider: &str, root: &Json) -> Result<Vec<Json>> {
+    parse_at(provider, root, chrono::Utc::now().timestamp())
+}
+
+pub(crate) fn parse_at(provider: &str, root: &Json, now: i64) -> Result<Vec<Json>> {
     let mut rows = Vec::new();
     match provider {
         "codex" => codex(root, &mut rows),
-        "antigravity" => antigravity(root, &mut rows),
+        "antigravity" => antigravity(root, &mut rows, now),
         "claude" => {
-            for tag in ["five_hour", "seven_day", "spend_limit"] {
+            for tag in ["five_hour", "seven_day"] {
                 let v = &root["rate_limits"][tag];
                 if let Some(used) = valid(&v["used_percentage"], 100.0) {
-                    rows.push(percentage(tag, 100.0 - used, &v["resets_at"]));
+                    rows.extend(percentage(tag, 100.0 - used, &v["resets_at"]));
                 }
+            }
+            // Claude gateway reports overages above 100%. The optional USD
+            // figures are estimates refreshed independently of this percentage.
+            let spend = &root["rate_limits"]["spend_limit"];
+            if let Some(used) = valid(&spend["used_percentage"], f64::MAX)
+                && let Some(mut row) =
+                    percentage("spend_limit", (100. - used).max(0.), &spend["resets_at"])
+            {
+                if let Some(period @ ("daily" | "weekly" | "monthly")) = spend["period"].as_str() {
+                    row["period"] = json!(period);
+                }
+                rows.push(row);
             }
         }
         "grok" => {
             if root["status"] == "ok"
                 && let Some(used) = valid(&root["usedPercent"], 100.0)
             {
-                rows.push(percentage(
+                rows.extend(percentage(
                     label(&root["period"]).unwrap_or("plan"),
                     100.0 - used,
                     &root["resetsAt"],
@@ -233,9 +276,9 @@ pub fn parse(provider: &str, root: &Json) -> Result<Vec<Json>> {
                 let usages = &root["data"]["quota"]["usages"];
                 for tag in ["limit5h", "limit7d", "monthTotal", "monthCode"] {
                     if let Some(used) = valid(&usages[tag]["usedRatio"], 1.0) {
-                        rows.push(percentage(
+                        rows.extend(percentage(
                             tag,
-                            100.0 * (1.0 - used),
+                            100.0 - 100.0 * used,
                             &usages[tag]["resetAt"],
                         ));
                     }
@@ -254,6 +297,9 @@ pub fn parse(provider: &str, root: &Json) -> Result<Vec<Json>> {
                     if total.len() <= 32 && total.parse::<f64>().is_ok_and(f64::is_finite) {
                         // This is a currency balance, not a subscription percentage.
                         rows.push(json!({"currency":currency,"balance":total}));
+                        if rows.len() > MAX_ROWS {
+                            break;
+                        }
                     }
                 }
             }
@@ -266,6 +312,9 @@ pub fn parse(provider: &str, root: &Json) -> Result<Vec<Json>> {
             );
         }
     }
+    if rows.len() > MAX_ROWS {
+        return Err("Too many rate limits");
+    }
     if rows.is_empty() {
         return Err("No usable quota or balance in this snapshot");
     }
@@ -275,6 +324,38 @@ pub fn parse(provider: &str, root: &Json) -> Result<Vec<Json>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn too_many_readings_are_rejected_before_publication() {
+        let bucket = json!({"id":"model","remaining_fraction":0.5});
+        let agy =
+            json!({"status":"ok","command":{"data":{"groups":[{"buckets":vec![bucket;65]}]}}});
+        assert!(parse("antigravity", &agy).is_err());
+        let balance = json!({"currency":"USD","total_balance":"0.00"});
+        assert!(parse("deepseek", &json!({"balance_infos":vec![balance;65]})).is_err());
+        let limits = (0..65)
+            .map(|i| (format!("model-{i}"), json!({"primary":{"usedPercent":55}})))
+            .collect::<serde_json::Map<_, _>>();
+        assert!(parse("codex", &json!({"rateLimitsByLimitId":limits})).is_err());
+    }
+
+    #[test]
+    fn failed_replies_do_not_publish_embedded_quota_fields() {
+        assert!(
+            parse(
+                "antigravity",
+                &json!({"status":"error","quota":{"daily":{"remaining_fraction":1.0}}})
+            )
+            .is_err()
+        );
+        assert!(
+            parse(
+                "codex",
+                &json!({"error":{"code":-1},"result":{"rateLimits":{"primary":{"usedPercent":12}}}})
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn codex_uses_dynamic_windows_without_double_counting() {
         let one = json!({"primary":{"usedPercent":35,"resetsAt":1700000000,"windowDurationMins":10080},"secondary":null});

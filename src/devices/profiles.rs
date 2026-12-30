@@ -35,13 +35,27 @@ impl Profiles {
     pub fn read<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         // Invalid optional profiles should never discard the existing media or layout choices.
         let raw = serde_json::Value::deserialize(d)?;
-        let mut p: Self = serde_json::from_value(raw).unwrap_or_default();
-        if !Peripheral::ALL.iter().all(|d| p.order.contains(d)) {
-            p.order = Peripheral::ALL;
-        }
-        p.aliases = p.aliases.map(|name| alias::sanitize(&name));
-        p.levels = p.levels.map(|n| n.and_then(check_level));
-        Ok(p)
+        // Order is one permutation. Labels and thresholds belong to individual
+        // sensors, so recover each independently if one value is damaged.
+        let order = <[Peripheral; 3]>::deserialize(&raw["order"])
+            .ok()
+            .filter(|order| Peripheral::ALL.iter().all(|d| order.contains(d)))
+            .unwrap_or(Peripheral::ALL);
+        let aliases = std::array::from_fn(|i| {
+            raw["aliases"][i]
+                .as_str()
+                .map(alias::sanitize)
+                .unwrap_or_default()
+        });
+        let levels = std::array::from_fn(|i| {
+            let level = u8::try_from(raw["levels"][i].as_u64()?).ok()?;
+            check_level(level)
+        });
+        Ok(Self {
+            order,
+            aliases,
+            levels,
+        })
     }
     pub fn order(&self) -> [Peripheral; 3] {
         self.order
@@ -131,6 +145,24 @@ mod tests {
                 assert!(Peripheral::ALL.iter().all(|w| order.contains(w)));
             }
         }
+    }
+
+    #[test]
+    fn malformed_fields_do_not_discard_other_devices_personal_settings() {
+        let settings: crate::storage::Settings = serde_json::from_value(serde_json::json!({
+            "profiles": {
+                "aliases": ["Мышь", 1, "Наушники"],
+                "levels": [30, 276, 10],
+                "order": ["headset", "keyboard", "mouse"]
+            }
+        }))
+        .unwrap();
+        let profiles = settings.profiles;
+        assert_eq!(profiles.order(), [Headset, Keyboard, Mouse]);
+        assert_eq!(profiles.thresholds(20), [30, 20, 10, 20]);
+        assert_eq!(profiles.label(Mouse), "Мышь");
+        assert_eq!(profiles.label(Keyboard), Keyboard.label());
+        assert_eq!(profiles.label(Headset), "Наушники");
     }
 
     #[test]

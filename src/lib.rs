@@ -1,6 +1,8 @@
 pub mod canvas;
 pub mod charge;
 pub mod devices;
+pub mod download;
+pub mod i18n;
 pub mod layout;
 pub mod media;
 pub mod mixer;
@@ -14,5 +16,6 @@ pub mod shortcut;
 pub mod sources;
 pub mod speed;
 pub mod storage;
+pub mod traffic;
 pub mod updates;
 pub mod view;

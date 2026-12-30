@@ -10,7 +10,7 @@ use crate::{
 };
 use barlets::{
     storage::{CLASS, wide},
-    updates::HEALTH,
+    updates::{HEALTH, MANUAL_UPDATE, PORTABLE_UPDATE, Version},
 };
 pub(crate) use portable::portable_offer;
 use portable::{Portable, handoff};
@@ -81,16 +81,24 @@ fn same_path(real: &Path, expected: &Path) -> bool {
         _ => false,
     }
 }
-pub(crate) fn stop_named(class: &str, expected: Option<&Path>, automatic: bool) -> Result<bool> {
+pub(crate) fn stop_named(
+    class: &str,
+    expected: Option<&Path>,
+    required_probe: Option<usize>,
+) -> Result<bool> {
     let Some((window, pid)) = anchor(class) else {
-        return Ok(false);
+        return if required_probe.is_some() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(false)
+        };
     };
     let path = expected.ok_or(Error::Conflict)?;
     let (process, image) = inspect(pid)?;
     if !same_path(&image, path) {
         return Err(Error::Conflict);
     }
-    if automatic && !query(window, true) {
+    if required_probe.is_some_and(|kind| probe(window, kind) != 1) {
         return Err(Error::Cancelled);
     }
     stop_checked(class, window, pid, process)?;
@@ -163,23 +171,44 @@ pub(crate) fn process(tree: &Tree, slot: Slot) -> Result<Command> {
 }
 #[derive(Default)]
 pub struct Windows {
-    automatic: bool,
+    restart_probe: Option<usize>,
     portable_tree: bool,
     portable_pid: Option<u32>,
     paused: Option<Portable>,
 }
 impl Windows {
+    fn take_restart_probe(&mut self, slot: Option<Slot>) -> Option<usize> {
+        // Consume once. A rollback must be able to stop our own trial process.
+        let kind = self.restart_probe.take()?;
+        // The installed 0.1.0–0.1.3 apps only know the basic health probe for
+        // a manual update. Select by the active slot, never by a failed probe.
+        if kind == MANUAL_UPDATE
+            && let Some(s) = slot
+            && (Version::parse("0.1.0").unwrap()..=Version::parse("0.1.3").unwrap())
+                .contains(&s.version)
+        {
+            return Some(0);
+        }
+        Some(kind)
+    }
     pub fn updater(automatic: bool) -> Self {
         Self {
-            automatic,
+            restart_probe: Some(if automatic { 1 } else { MANUAL_UPDATE }),
+            ..Self::default()
+        }
+    }
+    fn portable_host() -> Self {
+        Self {
+            portable_tree: true,
             ..Self::default()
         }
     }
     fn portable(automatic: bool) -> Self {
+        // The preliminary probe identifies the tree. Recheck readiness after
+        // staging in case the user deferred installation in the meantime.
         Self {
-            portable_tree: true,
-            automatic,
-            ..Self::default()
+            restart_probe: Some(if automatic { 1 } else { PORTABLE_UPDATE }),
+            ..Self::portable_host()
         }
     }
     pub(crate) fn interactive(portable_pid: Option<u32>) -> Self {
@@ -237,16 +266,11 @@ impl System for Windows {
             self.paused = handoff(CLASS, pid, &tree.program(trial.after.active))?;
             return Ok(self.paused.is_some());
         }
-        let answer = stop_named(
+        stop_named(
             CLASS,
             expected.map(|s| tree.program(s)).as_deref(),
-            self.automatic,
-        );
-        if self.automatic && answer == Ok(false) {
-            return Err(Error::Cancelled);
-        }
-        self.automatic = false;
-        answer
+            self.take_restart_probe(expected),
+        )
     }
     fn start(&mut self, tree: &Tree, slot: Slot) -> Result<()> {
         start_checked(process(tree, slot)?, CLASS, Duration::from_secs(12))
@@ -305,7 +329,7 @@ pub fn update_portable(
     let (window, pid) = anchor(CLASS).ok_or(Error::Cancelled)?;
     let (_handle, image) = inspect(pid)?;
     let (tree, state) = portable_from(&image, crate::files::MAIN)?;
-    if state.active.version != expected || probe(window, barlets::updates::PORTABLE_UPDATE) != 1 {
+    if state.active.version != expected || probe(window, PORTABLE_UPDATE) != 1 {
         return Err(Error::Cancelled);
     }
     transaction::install(
@@ -328,7 +352,7 @@ pub fn launch() -> Result<()> {
     }
     let _guard = tree.lock(false)?;
     let mut system = if portable {
-        Windows::portable(false)
+        Windows::portable_host()
     } else {
         Windows::default()
     };
@@ -356,6 +380,43 @@ pub fn report(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn portable_update_rechecks_deferral_after_staging() {
+        let predecessor = Some(Slot {
+            version: Version::parse("0.0.0").unwrap(),
+            id: 1,
+        });
+        assert_eq!(
+            Windows::portable_host().take_restart_probe(predecessor),
+            None
+        );
+        for (auto, kind) in [(false, PORTABLE_UPDATE), (true, 1)] {
+            let mut portable = Windows::portable(auto);
+            assert_eq!(portable.take_restart_probe(predecessor), Some(kind));
+            assert_eq!(portable.take_restart_probe(predecessor), None);
+        }
+    }
+    #[test]
+    fn installed_update_probes_the_active_predecessor_once_and_never_rollback() {
+        let slot = |v| {
+            Some(Slot {
+                version: Version::parse(v).unwrap(),
+                id: 1,
+            })
+        };
+        for v in ["0.0.0", "0.1.4", "1.0.0"] {
+            let mut manual = Windows::updater(false);
+            assert_eq!(manual.take_restart_probe(slot(v)), Some(MANUAL_UPDATE));
+            assert_eq!(manual.take_restart_probe(slot("2.0.0")), None);
+        }
+        for v in ["0.1.2", "0.1.3"] {
+            assert_eq!(Windows::updater(false).take_restart_probe(slot(v)), Some(0));
+        }
+        let mut auto = Windows::updater(true);
+        assert_eq!(auto.take_restart_probe(slot("0.1.3")), Some(1));
+        assert_eq!(auto.take_restart_probe(slot("0.1.4")), None);
+        assert_eq!(Windows::default().take_restart_probe(slot("0.1.4")), None);
+    }
     #[test]
     fn portable_paths_require_the_active_slot_and_skip_shell_configuration() {
         use crate::files::{
@@ -469,7 +530,7 @@ mod tests {
         assert!(h.wait().unwrap().success());
         let mut restored = stopped.resume().arg("--smoke").spawn().unwrap();
         assert!(ready(&mut restored, class, Duration::from_secs(8)));
-        assert_eq!(stop_named(class, Some(&exe), false), Ok(true));
+        assert_eq!(stop_named(class, Some(&exe), None), Ok(true));
         assert!(restored.wait().unwrap().success());
         assert!(handoff(class, id, &exe).unwrap().is_none());
     }
@@ -477,7 +538,7 @@ mod tests {
     #[test]
     fn foreign_class_never_receives_close() {
         let missing = "Barlets.Fixture.Missing.2048997";
-        assert_eq!(stop_named(missing, None, false), Ok(false));
+        assert_eq!(stop_named(missing, None, None), Ok(false));
     }
     #[test]
     #[ignore = "Uses a local Rust release build in isolated smoke mode"]
@@ -496,10 +557,10 @@ mod tests {
         }
         assert!(healthy);
         let wrong = file.with_file_name("other.exe");
-        assert_eq!(stop_named(class, Some(&wrong), false), Err(Error::Conflict));
-        assert_eq!(stop_named(class, None, false), Err(Error::Conflict));
+        assert_eq!(stop_named(class, Some(&wrong), None), Err(Error::Conflict));
+        assert_eq!(stop_named(class, None, None), Err(Error::Conflict));
         assert!(handle.try_wait().unwrap().is_none());
-        assert_eq!(stop_named(class, Some(&file), false), Ok(true));
+        assert_eq!(stop_named(class, Some(&file), None), Ok(true));
         let _ = handle.wait();
     }
 }

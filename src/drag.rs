@@ -3,7 +3,7 @@
 use super::*;
 use barlets::layout::{Landing, Lane};
 pub(super) struct Drag {
-    screen: Screen,
+    screen: usize,
     part: Widget,
     lane: Lane,
     base: i32,
@@ -12,13 +12,13 @@ pub(super) struct Drag {
     last: Option<Landing>,
 }
 impl Host {
-    pub(super) fn press(&mut self, screen: Screen, part: Widget, local: i32) {
+    pub(super) fn press(&mut self, screen: usize, part: Widget, local: i32) {
         self.origin = screen;
         self.anchor = Some(part);
         if self.ui.cfg.locked || self.drag.is_some() {
             return;
         }
-        let Some(bar) = &self.desktop.bars[screen as usize] else {
+        let Some(bar) = &self.desktop.bars[screen] else {
             return;
         };
         let positions = barlets::layout::ALL.map(|item| {
@@ -28,7 +28,7 @@ impl Host {
         let Some(origin) = positions[part as usize] else {
             return;
         };
-        let rail = bar.rail(self.ui.cfg.gap);
+        let rail = bar.rail(barlets::layout::GAP);
         let Some(lane) = rail.lane(part, self.ui.widths(bar.dpi), positions) else {
             return;
         };
@@ -118,10 +118,10 @@ impl Host {
         self.ui.moving = None;
         self.down = None;
         if commit {
-            let current = self.ui.cfg.positions_for(drag.screen);
+            let current = self.ui.cfg.positions_on(drag.screen, &self.ui.displays);
             let next = drag.lane.finish(current, hit);
             if next != current {
-                self.ui.cfg.place(drag.screen, next);
+                self.ui.cfg.place_on(drag.screen, &self.ui.displays, next);
                 self.save();
             }
         }

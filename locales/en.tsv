@@ -1,0 +1,674 @@
+app_save_failed	Couldn’t save settings
+app_result_failed	Couldn’t save this result
+app_site_denied	The site declined the command
+app_canceled	The song or window changed
+app_mic_key_taken	Microphone uses this shortcut
+app_detected	Shortcut received from Spotify
+app_not_detected	No shortcut found. Click to set one.
+app_connected	Spotify connected
+app_local_removed	Local access removed
+app_login_canceled	Sign-in canceled
+app_check_client	Check the Client ID and redirect URI
+app_connect_error	Couldn’t change the connection
+app_reconnect	Reconnect Spotify
+app_saved	In Liked Songs
+app_link_spotify	Connect Spotify in settings
+app_mismatch	Spotify is playing another track
+app_rate_limit	Too many requests. Try again later.
+app_like_failed	Couldn’t save this track
+app_refreshed	Up to date
+app_refresh_failed	Refresh failed
+app_demo_offline	Requests are disabled in this preview
+app_app_managed	Provided by the app
+app_busy_spotify	Spotify Likes uses this shortcut
+app_key_busy	Shortcut in use. Choose another.
+app_key_default	Default Spotify shortcut
+app_no_paste	Paste is disabled in this preview
+app_key_saved	Shortcut saved
+app_paste_key	Paste a shortcut like Alt + Shift + B
+app_no_detect	Detection is disabled in this preview
+app_no_control	Controls are disabled in this preview
+app_no_dashboard	Couldn’t open the dashboard
+app_uri_copied	Redirect URI copied
+app_uri_failed	Couldn’t copy the URI
+app_copy_client	Copy the Client ID from Spotify’s dashboard
+app_demo_library	This preview leaves your library unchanged
+app_compare	Checking the track in Spotify…
+app_session_error	Spotify session unavailable
+app_copied	Copied to clipboard
+app_copy_error	Couldn’t copy track info
+app_port_copied	Port copied
+app_port_failed	Couldn’t copy the port
+app_no_store	Couldn’t open the extension store
+app_rescanned	List refreshed
+app_hint	Use Ctrl or Alt and a letter or digit
+app_cooldown	Try again in 30 seconds
+app_finish_action	Finish the current action in Barlets
+app_update_state	Couldn’t save update status
+app_demo_install	No downloads or installation in this preview
+app_github_failed	Couldn’t open GitHub
+app_notice	Barlets notification
+app_details	Barlets details
+app_no_sessions	Can’t access media sessions
+app_media_unavailable	Source changed or control unavailable
+audio_mixer_offline	Mixer unavailable
+audio_volume_failed	Couldn’t change volume
+audio_key_reserved	This shortcut controls the microphone
+audio_mic_failed	Couldn’t toggle the microphone
+audio_outputs_failed	Couldn’t load audio outputs
+audio_switch_unavailable	Can’t switch audio outputs
+audio_outputs_changed	Outputs changed. Choose an output again.
+audio_switch_failed	Windows didn’t confirm the switch
+audio_switch_in_settings	Choose an output in Windows Settings
+audio_settings_failed	Couldn’t open Sound settings
+audio_mixer	Mixer
+audio_output	Output
+audio_searching	Finding devices…
+audio_no_output	No output device
+audio_checking	Checking…
+audio_off	Off
+audio_on	On
+audio_mic_unavailable	Microphone unavailable
+audio_active_apps	Active apps
+audio_apps	Apps
+audio_finding_apps	Finding apps…
+audio_no_active_apps	No active apps
+audio_no_sessions	No audio sessions
+audio_change_output	Switch output device
+audio_unmute_mic	Unmute microphone
+audio_mute_mic	Mute microphone
+audio_unmute	Unmute
+audio_mute	Mute
+audio_wheel	Scroll to adjust volume by {step}%
+audio_output_title	Audio output
+audio_windows_output	Default Windows output
+audio_no_outputs	No outputs available
+audio_checking_output	Checking output…
+audio_mic_unchanged	Your microphone won’t change
+audio_sound_settings	Windows Sound settings
+audio_system_sounds	System sounds
+audio_numbered_output	Output device {number}
+audio_microphone	Microphone
+audio_app	App
+cfg_taskbar	Taskbar
+cfg_player	Player
+cfg_devices	Devices
+cfg_limits	AI limits
+cfg_audio	Sound
+cfg_network	Network speed
+cfg_alerts	Notifications
+cfg_updates	Updates
+cfg_size	Size
+cfg_full	Full
+cfg_compact	Compact
+cfg_mini	Mini
+cfg_indicators	Indicators
+cfg_displays	Displays
+cfg_sources	Sources
+cfg_browser	In the browser
+cfg_primary	All on 1
+cfg_reset	Reset
+cfg_inherit	Inherit
+cfg_mixer	Mixer
+cfg_test	Test
+cfg_open	Open
+cfg_check	Check
+cfg_preview	Preview
+cfg_dark	Dark mode
+cfg_light	Light mode
+cfg_system	System default
+cfg_helper_missing	Updater missing
+cfg_checking	Checking for updates…
+cfg_deferred	Installation deferred
+cfg_downloading	Downloading update…
+cfg_installing	Installing update…
+cfg_unchecked	No checks yet
+cfg_available	Version {v} available
+cfg_current	Up to date
+cfg_ahead	Newer than {v}
+cfg_rolled_back	Previous version restored
+cfg_offline	Can’t reach GitHub
+cfg_unpublished	No release available
+cfg_invalid	Verification failed
+cfg_failed	Update failed
+cfg_no_exe	Missing barlets-update.exe
+cfg_example	Sample data
+cfg_last_check	Last checked  {time}
+cfg_stable	Stable channel
+cfg_update	Update
+cfg_release	Release
+cfg_check_auto	Check automatically
+cfg_update_auto	Install automatically
+cfg_open_bundle	Run Barlets.exe from the complete package.
+cfg_defer_finish	The download will finish without a restart.
+cfg_defer_retry	We’ll retry at the next check.
+cfg_defer_manual	You can install the update later.
+cfg_defer	Defer installation
+cfg_restart_after	Barlets will restart after verifying the file.
+cfg_verify_now	Barlets will verify the signature and restart.
+cfg_retain_settings	Your settings will be kept.
+cfg_repair	Restore Barlets with the installer
+cfg_extract	or extract the entire archive.
+cfg_installed_channel	Stable channel for Windows x64
+cfg_portable_channel	Portable version for Windows x64
+cfg_verify_short	Signature and integrity checks
+cfg_verify_full	Release signature and file integrity checks
+cfg_low_devices	Low battery
+cfg_threshold	Default alert
+cfg_show_time	Duration
+cfg_seconds_5	5 sec
+cfg_seconds_8	8 sec
+cfg_seconds_15	15 sec
+cfg_corner	Screen corner
+cfg_top_left	Top left
+cfg_top_right	Top right
+cfg_bottom_left	Bottom left
+cfg_bottom_right	Bottom right
+cfg_update_notification	Barlets update
+cfg_checks_disabled	Automatic update checks are off.
+cfg_pin	Show on taskbar
+cfg_dynamic	Dynamic player width
+cfg_max_width	Max width
+cfg_width	Width
+cfg_gap	Button gap
+cfg_simple	Play and pause only
+cfg_off	Off
+cfg_wave	Wave
+cfg_rhythm	Beat
+cfg_flow	Flow
+cfg_backdrop	Effect
+cfg_cover	Use cover colors
+cfg_liked	Spotify Likes
+cfg_add_only	Save only
+cfg_sign_in	Set up sign-in
+cfg_app_button	Player button
+cfg_clear	Reset
+cfg_reset_name	Reset name
+cfg_position	Position
+cfg_low	Low battery
+cfg_default	Default
+cfg_common	Auto
+cfg_level	Default alert at {level}%
+cfg_cancel	Cancel
+cfg_done	Done
+cfg_enabled	On
+cfg_disabled	Off
+cfg_show_disconnected	Show disconnected devices
+cfg_remaining	Remaining
+cfg_five_hours	5 hours
+cfg_week	Weekly
+cfg_minimum	Lowest
+cfg_refresh	Refresh
+cfg_manual	Manual
+cfg_mins_10	10 min
+cfg_mins_30	30 min
+cfg_layout	Limits layout
+cfg_rows	Rows
+cfg_lines	Lines
+cfg_cells	Blocks
+cfg_pairs	Pairs
+cfg_numbers	Values
+cfg_no_clients	No apps detected
+cfg_rescan	Refresh the list after installing an app
+cfg_stale	Outdated
+cfg_now	Now
+cfg_minutes_ago	{n} min ago
+cfg_waiting	Waiting
+cfg_no_data	No data
+cfg_pin_mixer	Show mixer on taskbar
+cfg_wheel	Wheel step
+cfg_active_only	Active apps only
+cfg_mic	Microphone
+cfg_muted	Muted
+cfg_unmuted	Live
+cfg_checking_mic	Checking…
+cfg_unmute	Unmute
+cfg_mute	Mute
+cfg_finding_mic	Looking for a microphone…
+cfg_missing_mic	No default microphone available
+cfg_pin_mic	Separate microphone button
+cfg_shortcut	Shortcut
+cfg_busy_shortcut	Shortcut in use. Choose another.
+cfg_indicator	Indicator
+cfg_icon	Icon
+cfg_traffic	Traffic
+cfg_test_size	Test size
+cfg_mb_12	Up to 12 MB
+cfg_mb_40	Up to 40 MB
+cfg_traffic_long	Computer traffic per second, including local transfers
+cfg_traffic_short	Traffic per second, including local transfers
+cfg_selected	Selected
+cfg_choose	Select
+cfg_keys	Shortcut
+cfg_record	Press a shortcut or Esc to cancel
+cfg_detect	Detect
+cfg_paste	Paste
+cfg_searching	Looking for a Spotify shortcut…
+cfg_waiting_spotify	Please wait…
+cfg_unlike	Click again to remove the song from Likes
+cfg_local	Spotify app
+cfg_matching	Matching track title and artist
+cfg_send_key	Send shortcut
+cfg_remove	Remove from Likes
+cfg_add	Add to Likes
+cfg_local_method	Choose a local method above
+cfg_modifiers	Ctrl or Alt and a letter or digit
+cfg_play_spotify	Play a song in Spotify
+cfg_spotify_missing	Sign-in requires barlets-spotify.exe
+cfg_signed_in	Signed in
+cfg_logout	Sign out here
+cfg_web_save	Saves tracks via the Spotify Web API.
+cfg_redirect	Set the redirect URI in the dashboard.
+cfg_dashboard	Dashboard
+cfg_copy_uri	Copy URI
+cfg_keep_liked	Existing likes won’t change.
+cfg_login	Sign in with Spotify
+cfg_paste_login	Paste Client ID and sign in
+cfg_finish_login	Complete sign-in in your browser…
+cfg_demo_disabled	Controls are disabled in this preview
+cfg_web_only	Save through the Spotify Web API
+cfg_default_keys	Spotify default. Check your shortcut.
+cfg_activate	The shortcut brings Spotify to the front
+cfg_no_sign_in	No Barlets sign-in needed
+cfg_color	Color
+cfg_indicator_colors	Indicator color
+cfg_lock	Lock layout
+cfg_unlock	Unlock to move widgets
+cfg_drag_short	Shift for free movement, Esc to cancel
+cfg_drag	Drag a widget to move it. Hold Shift to skip snapping.
+cfg_bluetooth	Bluetooth devices
+cfg_show_battery	Enable the battery indicator first
+cfg_bt_off	Bluetooth is disabled in Barlets
+cfg_reading	Checking battery levels…
+cfg_empty	No battery readings available
+cfg_gallery	12 styles
+cfg_check_date	%m/%d   %H:%M
+cfg_rescan_list	Refresh
+charge_common	All
+charge_mouse	Mouse
+charge_keyboard	Keyboard
+charge_headset	Headphones
+charge_bluetooth	Bluetooth
+charge_icon	Icon
+charge_size	Size
+charge_full	Full
+charge_compact	Compact
+charge_mini	Mini
+charge_weight	Weight
+charge_fine	Light
+charge_regular	Regular
+charge_bold	Bold
+charge_spacing	Spacing
+charge_tight	Tight
+charge_normal	Normal
+charge_airy	Wide
+charge_paused	Shimmer (paused)
+charge_shine	Indicator shimmer
+charge_example	Preview
+charge_device_example	{device} preview
+charge_contour	Outline
+charge_frame	Frame
+charge_arc	Arc
+charge_fill	Fill
+charge_under	Line
+charge_cells	Segments
+charge_dots	Dots
+charge_side	Side bar
+charge_number	Number
+charge_stack	Stacked
+charge_bar	Meter
+charge_ring	Ring
+charge_wired	Wired connection
+charge_charging	Charging
+charge_connected	Connected
+charge_estimated	{power}  {mv} mV (estimated)
+charge_wireless	Wireless
+charge_absent	Not found
+charge_no_link	Disconnected
+charge_unavailable	No response
+charge_recent	under a minute
+charge_minutes	{count} min
+charge_hours	{count} h
+charge_days	{count} d
+charge_last	{status}, last read {age} ago
+charge_no_receiver	Receiver disconnected
+charge_devices	Devices
+charge_off	Off
+charge_windows	Bluetooth (from Windows)
+charge_disabled	Monitoring off
+charge_gallery	Battery style
+charge_reading	Reading Bluetooth battery levels…
+charge_no_data	No Bluetooth battery data
+charge_items	Bluetooth battery levels ({count})
+device_mouse	Wireless mouse
+device_mic_off	Microphone muted
+device_mic_on	Microphone unmuted
+device_mic_unknown	Mic status unavailable
+device_low_charge	Low battery
+device_preview	Preview
+device_update	Barlets update
+device_version	Version {version} is available
+device_update_settings	Open update settings
+music_yandex	Yandex Music
+music_vk	VK Music
+music_all_players	All players
+music_none_selected	None selected
+music_none_available	None available
+music_selected_count	{count} of {total} selected
+music_site_name	{name} (web)
+music_sources	Sources
+music_all	All
+music_count	{active} of {count}
+music_no_players	No players found
+music_refresh_hint	Play some music and refresh the list
+music_source_web	Website
+music_source_app	Desktop app
+music_playing	Playing
+music_paused	Paused
+music_browser_music	Browser music
+music_player_off	Player is off
+music_connecting	Connecting…
+music_play_site	Play music on a site
+music_connected	Extension connected
+music_waiting	Waiting for extension
+music_port_busy	Port in use
+music_configure	Set up
+music_get_extension	1   Install WebNowPlaying
+music_browsers	Works with Brave, Chrome and Edge.
+music_open_store	Open in Chrome Web Store
+music_add_adapter	2   Add Barlets to the extension
+music_port	Port   {port}
+music_copy	Copy
+music_play_step	3   Play some music
+music_choose_sites	Choose music sites in the extension.
+music_automatic_sites	Sites appear in the list when music plays.
+music_manual_sites	Then select the site under Sources.
+music_port_unavailable	Local port unavailable
+music_enable_player	Turn on the player first
+music_connection_off	Connection disabled
+music_media	Media
+music_open_spotify	Open Spotify
+music_connect_browser	Connect your browser
+music_pick_player	Choose a player
+music_play	Play some music
+music_untitled	Untitled
+music_source_help	Change settings under Sources
+music_is_playing	Now playing
+music_is_paused	Paused
+music_copy_track	Copy title and artist  Ctrl+C
+music_demo	Controls are disabled in the demo
+music_checking	Checking Liked Songs…
+music_shortcut	Shortcut adds or removes this song
+music_source_choice	Choose sources
+quota_title	AI limits
+quota_reset_at	Resets at
+quota_reset_in	Resets in
+quota_reset_passed	Reset passed
+quota_reset_date	%m/%d, %H:%M
+quota_under_minute	< 1 min
+quota_minutes	{minutes} min
+quota_hours	{hours} h
+quota_hours_minutes	{hours} h {minutes} min
+quota_days	{days} d
+quota_days_hours	{days} d {hours} h
+quota_no_clients	No AI clients found
+quota_refresh_hint	Open settings and refresh the list
+quota_stale	Out of date
+quota_now	Just now
+quota_age	{minutes} min ago
+quota_request	Fetch limits
+quota_waiting	Waiting for statusLine
+quota_no_data	No data
+quota_sample	Sample data
+quota_five_hours	5 hours
+quota_day	Daily
+quota_week	Weekly
+quota_month	Monthly
+quota_total	Limit
+quota_key	Key limit
+quota_month_code	Monthly code
+quota_spend	Spend
+quota_day_spend	Daily spend
+quota_week_spend	Weekly spend
+quota_month_spend	Monthly spend
+quota_balance	API balance
+quota_primary	Primary
+quota_secondary	Secondary
+quota_plan	Plan
+quota_gemini_five	Gemini  5 h
+quota_gemini_week	Gemini  Weekly
+quota_gemini_seven	Gemini  7 d
+quota_other_week	Claude/GPT  Weekly
+quota_other_seven	Claude/GPT  7 d
+quota_model_input	{model} (input)
+quota_model_output	{model} (output)
+screen_identify	Identify
+screen_primary	Primary
+screen_secondary	Secondary
+screen_disconnected	Disconnected
+screen_left	Left
+screen_right	Right
+screen_above	Above
+screen_below	Below
+screen_resolution	{width} × {height}
+screen_scaled	{width} × {height}   {scale}%
+screen_player	Player
+screen_limits	AI limits
+screen_battery	Battery
+screen_speed	Speed
+screen_mixer	Mixer
+screen_microphone	Microphone
+screen_off	off
+screen_both	Both
+screen_alerts	Alerts
+screen_notifications	Notifications
+screen_cursor	Cursor
+screen_no_taskbar	Display {display} has no taskbar.
+screen_fallback	Widgets are on display 1 for now.
+setup_removing	Uninstalling Barlets
+setup_removing_detail	Removing taskbar indicators and shortcuts.
+setup_installing	Installing Barlets
+setup_installing_detail	Preparing files and checking that Barlets starts.
+setup_removed	Barlets uninstalled
+setup_removed_detail	Your settings are saved for the next install.
+setup_done	Done
+setup_ready	You’re all set
+setup_ready_detail	Barlets is running. Choose what appears on your taskbar.
+setup_customize	Customize
+setup_remove_title	Uninstall Barlets?
+setup_remove_detail	Barlets will close and its files and shortcuts will be removed.
+setup_remove	Uninstall
+setup_update_title	Update Barlets
+setup_update_detail	Your settings and indicator order will stay the same.
+setup_update	Update
+setup_repair_title	Repair Barlets
+setup_repair_detail	Setup will replace the app files and keep your settings.
+setup_repair	Repair
+setup_install_title	Install Barlets
+setup_restart_detail	Barlets will restart with your current settings.
+setup_install	Install
+setup_install_detail	Only for your Windows account.
+setup_finishing_removal	Finishing uninstall
+setup_stay_open	This window will stay open until you close it.
+setup_checking	Checking the installation
+setup_first_launch	Wait for Barlets to start for the first time.
+setup_settings_kept	Your settings are still on this PC
+setup_appearance_kept	Your layout will be ready when you reinstall.
+setup_tip	Tip
+setup_open_settings	Right-click an indicator to open its settings.
+setup_keep_settings	Your settings will stay on this PC
+setup_keep_styles	This includes device names and styles.
+setup_startup	Start with Windows
+setup_desktop	Create a desktop shortcut
+setup_cancel	Cancel
+setup_retry	Try again
+setup_busy	Files are in use. Close other setup windows and try again.
+setup_foreign	Another app is using the folder or shortcut.
+setup_conflict	Close the other copy of Barlets and try again.
+setup_launch_failed	Barlets couldn’t start. Run setup again.
+setup_invalid	The installation is damaged. Check the files.
+setup_shell_failed	Couldn’t create or update Windows shortcuts.
+setup_paused	Setup paused. You can try again later.
+setup_rolled_back	Update failed to start. Restored the previous version.
+setup_recovery_failed	Couldn’t restore the previous version. Run setup again.
+setup_older	A newer version of Barlets is already installed.
+setup_write_failed	Couldn’t write files. Check your free disk space.
+setup_remove_caption	Uninstall Barlets
+setup_install_caption	Barlets Setup
+setup_remove_failed	Couldn’t open the uninstaller. Check your Barlets installation.
+speed_date	%m/%d
+speed_seconds	{value} s
+speed_milliseconds	{value} ms
+speed_compact_g	{value}G
+speed_compact_t	1T
+speed_connecting	Connecting
+speed_download	Download
+speed_upload	Upload
+speed_bps	B/s
+speed_kbps	kB/s
+speed_mbps	MB/s
+speed_gbps	GB/s
+speed_tbps	TB/s
+speed_history	History
+speed_empty_history	Completed tests will appear here
+speed_range	{first}–{last} of {total}
+speed_time	Time
+speed_down_header	↓ Mbps
+speed_up_header	↑ Mbps
+speed_ping	Ping
+speed_jitter	Jitter
+speed_title	Network speed
+speed_partial	Partial
+speed_megabits	Mbps
+speed_reconnecting	Reconnecting…
+speed_waiting	Waiting for data…
+speed_no_data	No new data
+speed_no_tests	No tests yet
+speed_retry_connection	Retrying connection
+speed_bytes	{value} B
+speed_kilobytes	{value} kB
+speed_megabytes	{value} MB
+speed_progress	{seconds} s   {pct}%
+speed_cancel	Cancel test
+speed_connect_timeout	Connection timed out
+speed_download_timeout	Download timed out
+speed_upload_timeout	Upload timed out
+speed_lost_connection	Connection lost
+speed_lost_download	Download interrupted
+speed_lost_upload	Upload interrupted
+speed_cancelled	Test canceled
+speed_limited	Too many requests
+speed_unavailable	Couldn’t start the test
+speed_invalid	Incomplete response
+speed_new_test	New test
+speed_after_retry	Completed on retry
+speed_last_test	Last test
+speed_retry	Retry test
+speed_run	Start test
+speed_extended	Extended, up to 40 MB
+speed_quick	Quick, up to 12 MB
+speed_cli	Run a speed test from the Barlets panel.
+spotify_open_app	Open the Spotify app on this PC
+spotify_release_keys	Release the keys and try again
+spotify_focus_changed	The active window changed
+spotify_restore_window	Restore the Spotify window
+spotify_open_retry	Open Spotify and try again
+spotify_shortcut_failed	Couldn’t send the shortcut to Spotify
+spotify_track_mismatch	Couldn’t match the Spotify track
+spotify_window_timeout	Spotify didn’t open in time
+spotify_shortcut_canceled	Window changed. Shortcut canceled
+spotify_saved	In Liked Songs
+spotify_absent	Not in Liked Songs
+spotify_added	Added to Liked Songs
+spotify_removed	Removed from Liked Songs
+spotify_unconfirmed	Spotify couldn’t confirm the change
+spotify_open_player	Open Spotify on this PC
+spotify_button_unavailable	Button unavailable. Try the shortcut
+spotify_canceled	Action canceled
+system_language	System default
+system_choose	Language
+system_missing	Nothing playing
+system_media	Media
+system_indicators	Indicators
+system_favorites	In Liked Songs
+system_absent	Not in Liked Songs
+system_unknown	Status unavailable
+system_unconfirmed	Couldn’t confirm
+dl_title	Downloads
+dl_save	Download
+dl_url	Paste a link
+dl_choose	Choose folder
+dl_default	Use Downloads
+dl_show	Show in folder
+dl_path	Save to
+dl_ready	Ready to download
+dl_wait	Checking link…
+dl_joining	Combining tracks
+dl_active	Downloading
+dl_saved	Saved
+dl_stopping	Stopping…
+dl_stopped	Cancelled
+dl_again	New download
+dl_other	Another link
+dl_files	Files
+dl_left	{time} left
+dl_paste	Paste a link from the clipboard
+dl_invalid	Enter an HTTP or HTTPS link
+dl_unsafe	This address or file type isn’t allowed
+dl_offline	Check your internet connection
+dl_timeout	The server took too long to respond
+dl_missing	File not found
+dl_blocked	The site requires access
+dl_unsupported	No downloadable media found
+dl_too_large	The file or collection is too large
+dl_incomplete	The connection was interrupted
+dl_disk	Can’t write to disk. Check free space
+dl_folder	Choose a different folder
+dl_busy	Finish the current download first
+dl_expired	Get a fresh download link
+dl_speed	{rate}/s
+dl_filter	Select files
+dl_all	All files
+dl_first	First file
+dl_partial	Some files were saved
+dl_stop	Stop
+dl_pending	Queued
+dl_size_unknown	Size unknown
+dl_link	Link
+dl_hls	Video stream
+dl_paused	Paused
+dl_pause	Pause
+dl_resume	Resume
+dl_history	Download history
+dl_keep_history	Save download history
+dl_history_empty	No downloads yet
+dl_history_clear	Clear history
+dl_history_confirm	Clear download history?
+dl_history_keep_files	Your files will stay on disk
+dl_clear	Clear
+dl_open	Open file
+dl_complete	Downloaded
+dl_deleted	Deleted
+dl_changed	File changed
+dl_unavailable	Unavailable
+dl_failed	Failed
+dl_history_error	Couldn’t save download history
+dl_open_error	Couldn’t open this file
+dl_gallery	Galleries
+dl_connection	Connection
+dl_proxy	HTTP proxy
+dl_proxy_hint	For downloads only
+dl_proxy_error	Enter a host and port without credentials
+dl_proxy_apply	Apply
+dl_direct	Direct
+dl_engines	Download tools
+dl_not_installed	Not installed
+dl_engine_hint	Use installed download tools
+dl_engine_missing	No compatible download tool was found
+dl_proxy_fail	Couldn’t connect to the proxy
+dl_direct_link	This site requires a direct file link
+dl_source_disabled	This download is not available
+dl_on_device	On this PC
+dl_select	Choose
+dl_system_path	Installed
+dl_service	Service

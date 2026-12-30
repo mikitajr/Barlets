@@ -45,49 +45,49 @@ impl Screen {
     fn label(&self) -> (&'static str, &'static str, &'static str) {
         match (self.form.phase, self.form.mode) {
             (Phase::Working, Remove) => (
-                "Удаляем Barlets",
-                "Освобождаем панель задач и удаляем ярлыки.",
+                barlets::tr!(setup_removing),
+                barlets::tr!(setup_removing_detail),
                 "",
             ),
             (Phase::Working, _) => (
-                "Устанавливаем Barlets",
-                "Подготавливаем файлы и проверяем запуск.",
+                barlets::tr!(setup_installing),
+                barlets::tr!(setup_installing_detail),
                 "",
             ),
             (Phase::Done, Remove) => (
-                "Barlets удалён",
-                "Настройки сохранены для повторной установки.",
-                "Готово",
+                barlets::tr!(setup_removed),
+                barlets::tr!(setup_removed_detail),
+                barlets::tr!(setup_done),
             ),
             (Phase::Done, _) => (
-                "Всё готово",
-                "Barlets уже запущен. Выберите, что видеть на панели задач.",
-                "Настроить",
+                barlets::tr!(setup_ready),
+                barlets::tr!(setup_ready_detail),
+                barlets::tr!(setup_customize),
             ),
             (_, Remove) => (
-                "Удалить Barlets?",
-                "Программа закроется. Её файлы и ярлыки будут удалены.",
-                "Удалить",
+                barlets::tr!(setup_remove_title),
+                barlets::tr!(setup_remove_detail),
+                barlets::tr!(setup_remove),
             ),
             (_, Repair) if self.upgrading() => (
-                "Обновить Barlets",
-                "Ваши настройки и порядок индикаторов сохранятся.",
-                "Обновить",
+                barlets::tr!(setup_update_title),
+                barlets::tr!(setup_update_detail),
+                barlets::tr!(setup_update),
             ),
             (_, Repair) => (
-                "Восстановить Barlets",
-                "Заменим файлы программы и сохраним настройки.",
-                "Восстановить",
+                barlets::tr!(setup_repair_title),
+                barlets::tr!(setup_repair_detail),
+                barlets::tr!(setup_repair),
             ),
             (_, Install) if self.portable_pid.is_some() => (
-                "Установить Barlets",
-                "Barlets перезапустится с вашими настройками.",
-                "Установить",
+                barlets::tr!(setup_install_title),
+                barlets::tr!(setup_restart_detail),
+                barlets::tr!(setup_install),
             ),
             (_, Install) => (
-                "Установить Barlets",
-                "Только для вашей учётной записи Windows.",
-                "Установить",
+                barlets::tr!(setup_install_title),
+                barlets::tr!(setup_install_detail),
+                barlets::tr!(setup_install),
             ),
         }
     }
@@ -180,28 +180,28 @@ impl Screen {
             let (icon, text, sub) = match (self.form.mode, working, done) {
                 (Remove, true, _) => (
                     Mark::Trash,
-                    "Завершаем удаление",
-                    "Это окно закроется по вашей команде.",
+                    barlets::tr!(setup_finishing_removal),
+                    barlets::tr!(setup_stay_open),
                 ),
                 (_, true, _) => (
                     Mark::Package,
-                    "Проверка установки",
-                    "Дождитесь первого запуска приложения.",
+                    barlets::tr!(setup_checking),
+                    barlets::tr!(setup_first_launch),
                 ),
                 (Remove, _, true) => (
                     Mark::Done,
-                    "Настройки остались на компьютере",
-                    "Вы сможете продолжить с прежним оформлением.",
+                    barlets::tr!(setup_settings_kept),
+                    barlets::tr!(setup_appearance_kept),
                 ),
                 (_, _, true) => (
                     Mark::Done,
-                    "Подсказка",
-                    "Правый клик по индикатору откроет его настройки.",
+                    barlets::tr!(setup_tip),
+                    barlets::tr!(setup_open_settings),
                 ),
                 _ => (
                     Mark::Folder,
-                    "Настройки останутся на компьютере",
-                    "Включая подписи устройств и выбранные стили.",
+                    barlets::tr!(setup_keep_settings),
+                    barlets::tr!(setup_keep_styles),
                 ),
             };
             s.mark(R(50, 278, 30, 30), icon, INK);
@@ -213,13 +213,8 @@ impl Screen {
                 s.fill(R(30 + 7 * x.min(100 - x), 364, 94, 3), 2, INK);
             }
         } else {
-            self.choice(s, Startup, "Запускать вместе с Windows", self.form.startup);
-            self.choice(
-                s,
-                Desktop,
-                "Создать ярлык на рабочем столе",
-                self.form.desktop,
-            );
+            self.choice(s, Startup, barlets::tr!(setup_startup), self.form.startup);
+            self.choice(s, Desktop, barlets::tr!(setup_desktop), self.form.desktop);
             s.mark(R(30, 341, 18, 18), Mark::Folder, DIM);
             s.left(
                 R(58, 333, W - 95, 34),
@@ -238,7 +233,13 @@ impl Screen {
             if destructive || self.hover == Some(Cancel) {
                 s.fill(r, 21, if destructive { INK } else { PANEL });
             }
-            s.center(r, "Отмена", 15, 620, if destructive { BG } else { DIM });
+            s.center(
+                r,
+                barlets::tr!(setup_cancel),
+                15,
+                620,
+                if destructive { BG } else { DIM },
+            );
         }
         if self.form.available(Primary) {
             let R(x, y, w, h) = self.rect(Primary);
@@ -253,7 +254,7 @@ impl Screen {
             let text = if danger { ALERT } else { BG };
             s.fill(self.rect(Primary), 21, col);
             let label = if self.form.phase == Phase::Failed {
-                "Повторить"
+                barlets::tr!(setup_retry)
             } else {
                 primary
             };
@@ -305,17 +306,17 @@ impl Screen {
 }
 pub fn failure(error: Error) -> &'static str {
     match error {
-        Error::Busy => "Файлы заняты. Закройте другие окна установки и повторите.",
-        Error::Foreign => "Папка или ярлык заняты другой программой.",
-        Error::Conflict => "Закройте другую копию Barlets и повторите установку.",
-        Error::Launch => "Приложение не запустилось. Повторите установку.",
-        Error::Invalid => "Состояние установки повреждено. Проверьте файлы.",
-        Error::Shell => "Не удалось создать или изменить ярлыки Windows.",
-        Error::Cancelled => "Установка приостановлена. Можно повторить позже.",
-        Error::RolledBack | Error::Blocked => "Новая версия не запустилась. Возвращена предыдущая.",
-        Error::Recovery => "Не удалось вернуть прежнюю версию. Запустите мастер снова.",
-        Error::Older => "Уже установлена более новая версия Barlets.",
-        Error::Io => "Не удалось записать файлы. Проверьте место на диске.",
+        Error::Busy => barlets::tr!(setup_busy),
+        Error::Foreign => barlets::tr!(setup_foreign),
+        Error::Conflict => barlets::tr!(setup_conflict),
+        Error::Launch => barlets::tr!(setup_launch_failed),
+        Error::Invalid => barlets::tr!(setup_invalid),
+        Error::Shell => barlets::tr!(setup_shell_failed),
+        Error::Cancelled => barlets::tr!(setup_paused),
+        Error::RolledBack | Error::Blocked => barlets::tr!(setup_rolled_back),
+        Error::Recovery => barlets::tr!(setup_recovery_failed),
+        Error::Older => barlets::tr!(setup_older),
+        Error::Io => barlets::tr!(setup_write_failed),
     }
 }
 
@@ -341,16 +342,42 @@ mod tests {
         assert_ne!(normal.1, installing.1);
         assert!(installing.1.contains("перезапуст"));
         assert_eq!(normal.2, installing.2);
-        let canvas = Surface::new(W, H, 96).unwrap();
-        assert!(canvas.text_width(installing.1, 14, 575) <= W - 60);
     }
 
     #[test]
     fn layout_is_keyboard_equivalent_and_has_no_clipped_errors() {
-        let s = Surface::new(W, H, 96).unwrap();
-        for m in [Install, Repair, Remove] {
+        use barlets::i18n::{Language, language, set_language};
+        let previous = language();
+        for dpi in [96, 120, 144, 192] {
+            let surface = Surface::new(W, H, dpi).unwrap();
+            for &lang in &Language::ALL[1..] {
+                set_language(lang);
+                check_layout(&surface, dpi);
+            }
+        }
+        set_language(previous);
+    }
+    fn check_layout(s: &Surface, dpi: u32) {
+        let fits = |label: &str, size, weight, available| {
+            let width = s.text_width(label, size, weight);
+            assert!(
+                width <= available,
+                "{:?} at {dpi} DPI, {label:?} needs {width} DIP, available {available}",
+                barlets::i18n::language()
+            );
+        };
+        let old = Version::parse("0.0.1").unwrap();
+        for (m, current, portable_pid) in [
+            (Install, None, None),
+            (Install, None, Some(42)),
+            (Repair, None, None),
+            (Repair, Some(old), None),
+            (Remove, None, None),
+        ] {
             for p in [Phase::Ready, Phase::Working, Phase::Failed, Phase::Done] {
-                let page = sample(m, p);
+                let mut page = sample(m, p);
+                page.current = current;
+                page.portable_pid = portable_pid;
                 for c in [Startup, Desktop, Close, Primary, Cancel] {
                     let R(x, y, w, h) = page.rect(c);
                     assert_eq!(
@@ -358,27 +385,74 @@ mod tests {
                         page.form.available(c).then_some(c)
                     );
                 }
-                let (title, details, _) = page.label();
-                assert!(s.text_width(title, 25, 740) <= W - 60);
-                assert!(s.text_width(details, 14, 500) <= W - 60, "{details}");
+                let (title, details, primary) = page.label();
+                fits(title, 25, 740, W - 60);
+                if p != Phase::Failed {
+                    fits(details, 14, 500, W - 60);
+                }
+                if page.form.available(Primary) {
+                    let width = page.rect(Primary).2;
+                    if p == Phase::Failed {
+                        fits(barlets::tr!(setup_retry), 15, 660, width - 35);
+                    } else if m == Remove && p == Phase::Done {
+                        fits(primary, 15, 670, width);
+                    } else {
+                        fits(primary, 15, 660, width - 35);
+                    }
+                }
             }
+        }
+        let page = sample(Install, Phase::Ready);
+        fits(barlets::tr!(setup_cancel), 15, 620, page.rect(Cancel).2);
+        fits(
+            barlets::tr!(setup_startup),
+            15,
+            575,
+            page.rect(Startup).2 - 75,
+        );
+        fits(
+            barlets::tr!(setup_desktop),
+            15,
+            575,
+            page.rect(Desktop).2 - 75,
+        );
+        for (text, sub) in [
+            (
+                barlets::tr!(setup_finishing_removal),
+                barlets::tr!(setup_stay_open),
+            ),
+            (
+                barlets::tr!(setup_checking),
+                barlets::tr!(setup_first_launch),
+            ),
+            (
+                barlets::tr!(setup_settings_kept),
+                barlets::tr!(setup_appearance_kept),
+            ),
+            (barlets::tr!(setup_tip), barlets::tr!(setup_open_settings)),
+            (
+                barlets::tr!(setup_keep_settings),
+                barlets::tr!(setup_keep_styles),
+            ),
+        ] {
+            fits(text, 15, 660, 362);
+            fits(sub, 13, 510, 362);
         }
         use Error::*;
         for e in [
             Busy, Conflict, Foreign, Invalid, Io, Cancelled, Recovery, Older, RolledBack, Launch,
-            Shell,
+            Blocked, Shell,
         ] {
-            assert!(
-                s.text_width(failure(e), 13, 575) <= W - 60,
-                "{}",
-                failure(e)
-            );
+            fits(failure(e), 13, 575, W - 60);
         }
     }
     #[test]
     #[ignore = "Writes the synthetic setup UI to target/previews"]
     fn export_setup() {
         use barlets::canvas::blend;
+        use barlets::i18n::{Language, language, set_language};
+        let previous = language();
+        set_language(Language::En);
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/previews");
         std::fs::create_dir_all(&out).unwrap();
         for dpi in [96, 120, 144, 192] {
@@ -414,5 +488,6 @@ mod tests {
                     .unwrap();
             }
         }
+        set_language(previous);
     }
 }

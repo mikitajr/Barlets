@@ -1,17 +1,20 @@
 //! Audio interactions are scoped to a binding generation. Only a pinned mic or
 //! the Sound page keeps a capture-volume callback after closing the mixer.
 mod binding;
+mod hotkey;
 mod outputs;
 use super::*;
 use barlets::{
     canvas::{R, dip},
     mixer::{self, Id, Value},
+    view::MicPending,
 };
 use binding::{Binding, Scope};
 
 #[derive(Default)]
 pub(super) struct Controls {
     binding: Binding,
+    key: Option<hotkey::Registration>,
     worker: Option<worker::Mixer>,
     drag: Option<(Id, R)>,
     wheel: Option<(Id, i32)>,
@@ -35,7 +38,6 @@ impl Host {
             self.page == Some(Page::Mixer),
             sound,
             self.ui.cfg.microphone,
-            self.ui.cfg.tray_only,
             self.mode.demo,
         ) else {
             return;
@@ -45,7 +47,6 @@ impl Host {
         self.controls.worker = None;
         self.ui.audio_page = 0;
         self.ui.audio = Default::default();
-        self.ui.mic_pending = false;
         self.ui.loading_audio = scope != Scope::Off;
         if scope != Scope::Off {
             self.controls.worker = Some(worker::Mixer::start(
@@ -53,6 +54,10 @@ impl Host {
                 epoch,
                 scope == Scope::Mic,
             ));
+        } else {
+            // A completed operation needs no refresh without a visible binding.
+            // An outstanding write still owns the gate until MicResult arrives.
+            self.ui.mic_pending.snapshot_ready();
         }
         if self.ui.cfg.microphone {
             self.repaint_widget(Widget::Microphone);
@@ -65,29 +70,46 @@ impl Host {
         snapshot: mixer::Snapshot,
         ok: bool,
     ) {
+        let failed_open = !ok && serial == 0 && self.ui.loading_audio;
         if !self.controls.binding.accepts(epoch)
-            || !self
-                .controls
-                .worker
-                .as_ref()
-                .is_some_and(|w| w.accepts(serial))
+            || !(failed_open
+                || self
+                    .controls
+                    .worker
+                    .as_ref()
+                    .is_some_and(|w| w.accepts(serial)))
         {
             return;
         }
         let mixer = self.page == Some(Page::Mixer);
         let size = mixer.then(|| self.ui.size(self.page));
-        if self
+        let dragged = self
             .controls
             .drag
-            .is_some_and(|(id, _)| snapshot.get(id).is_none())
+            .map(|(id, _)| (id, self.ui.slider_row(id)));
+        if failed_open {
+            // A refresh may have queued during startup. The failed worker
+            // cannot answer it, so this initial error is terminal for its epoch.
+            self.controls.worker = None;
+        }
+        self.ui.receive_audio(snapshot, ok);
+        if dragged
+            .is_some_and(|(id, previous)| previous.is_none() || self.ui.slider_row(id) != previous)
         {
             self.release_slider();
         }
-        let was_loading = self.ui.loading_audio;
-        self.ui.loading_audio = false;
-        self.ui.mic_pending = false;
-        self.ui.audio = snapshot;
-        self.ui.audio_page = self.ui.audio_page.min(self.ui.audio_pages() - 1);
+        if self
+            .controls
+            .wheel
+            .is_some_and(|(id, _)| !self.ui.slider_present(id))
+        {
+            self.controls.wheel = None;
+        }
+        if matches!(self.fly.focus, Some(Action::Level(id) | Action::Mute(id))
+            if !self.ui.slider_present(id) && self.ui.audio.mic.as_ref().is_none_or(|mic| mic.id != id))
+        {
+            self.fly.focus = None;
+        }
         if size.is_some_and(|s| self.ui.size(self.page) != s) {
             self.place_card(false)
         }
@@ -98,10 +120,10 @@ impl Host {
             return;
         }
         if !ok {
-            self.message(if was_loading {
-                "Микшер недоступен"
+            self.message(if failed_open {
+                barlets::tr!(audio_mixer_offline)
             } else {
-                "Не удалось изменить громкость"
+                barlets::tr!(audio_volume_failed)
             });
         }
         self.fly.repaint();
@@ -118,22 +140,24 @@ impl Host {
         }
         // Never paint a muted microphone until Core Audio has confirmed the change.
         if mic && !self.mode.demo {
-            if self.ui.mic_pending || !matches!(value, Value::Mute(_)) {
+            let Value::Mute(mute) = value else { return };
+            if !self.ui.mic_pending.begin(MicPending::Button) {
                 return;
             }
-            let command = mixer::Edit { target: id, value };
-            if self
+            if !self
                 .controls
                 .worker
                 .as_mut()
-                .is_some_and(|w| w.change(command))
+                .is_some_and(|w| w.microphone(id, Some(mute)))
             {
-                self.ui.mic_pending = true;
-            } else if self.page.is_some() {
-                self.message("Микрофон недоступен");
+                self.mic_result(None);
+                return;
             }
             self.repaint_widget(Widget::Microphone);
             self.fly.repaint();
+            return;
+        }
+        if !mic && !self.ui.slider_present(id) {
             return;
         }
         let before = self.ui.audio.get(id).map(|c| (c.volume, c.muted));
@@ -151,7 +175,7 @@ impl Host {
                 self.ui.audio.change(id, Value::Level(vol));
                 self.ui.audio.change(id, Value::Mute(mute));
             }
-            self.message("Микшер недоступен");
+            self.message(barlets::tr!(audio_mixer_offline));
         }
         if mic {
             self.repaint_widget(Widget::Microphone);
@@ -168,6 +192,13 @@ impl Host {
             let next = i32::from(c.volume) + steps * i32::from(self.ui.cfg.audio_step);
             self.edit_channel(id, Value::Level(next.clamp(0, 100) as u8))
         }
+    }
+    pub(super) fn audio_page(&mut self, index: usize) {
+        self.release_slider();
+        self.controls.wheel = None;
+        self.ui.audio_page = index.min(self.ui.audio_pages() - 1);
+        self.fly.focus = None;
+        self.fly.repaint();
     }
     pub(super) fn mixer_wheel(&mut self, w: WPARAM, l: LPARAM) {
         // WM_MOUSEWHEEL is reported in screen coordinates. Do not send a volume

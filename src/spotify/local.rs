@@ -1,8 +1,10 @@
 //! Client-side Spotify actions use only the verified desktop player's public
 //! accessibility tree. No shortcut injection in direct mode and no polling
 //! outside the short, user-initiated confirmation window.
-use super::{desktop, verify_client};
+mod playlist;
+use super::{SongCommand, command, desktop, verify_client};
 use barlets::{media::Selection, shortcut::Favorite};
+use playlist::{Press, is_playlist};
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -27,6 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Task {
     Read,
+    Inspect,
     BeforeKey,
     Set(bool),
     AfterKey { before: Option<bool>, window: usize },
@@ -42,7 +45,27 @@ pub enum Outcome {
     Ambiguous,
     Cancelled,
 }
+impl From<windows::core::Error> for Outcome {
+    fn from(_: windows::core::Error) -> Self {
+        Self::Unavailable
+    }
+}
+impl Task {
+    fn opens_menu(self) -> bool {
+        matches!(self, Self::Set(_) | Self::Inspect)
+    }
+}
 impl Outcome {
+    pub fn after(self, task: Task, before: Favorite) -> Favorite {
+        // A passive refresh of the same revision cannot contradict a
+        // confirmed save just because Spotify now labels the control generically.
+        if self == Self::Ambiguous && task == Task::Read && before == Favorite::Saved {
+            before
+        } else {
+            self.state()
+        }
+    }
+
     pub fn state(self) -> Favorite {
         match self {
             Self::Observed(v) | Self::Changed(v) => Favorite::from_observation(v),
@@ -52,15 +75,15 @@ impl Outcome {
     }
     pub fn note(self) -> &'static str {
         match self {
-            Self::Observed(true) => "В избранном Spotify",
-            Self::Observed(false) => "Нет в избранном Spotify",
-            Self::Changed(true) => "Добавлено в избранное Spotify",
-            Self::Changed(false) => "Убрано из избранного Spotify",
-            Self::Unconfirmed => "Spotify не подтвердил изменение",
-            Self::Unavailable => "Откройте плеер Spotify на этом ПК",
-            Self::Mismatch => "Не удалось сверить трек со Spotify",
-            Self::Ambiguous => "Кнопка недоступна. Попробуйте клавиши",
-            Self::Cancelled => "Команда отменена",
+            Self::Observed(true) => barlets::tr!(spotify_saved),
+            Self::Observed(false) => barlets::tr!(spotify_absent),
+            Self::Changed(true) => barlets::tr!(spotify_added),
+            Self::Changed(false) => barlets::tr!(spotify_removed),
+            Self::Unconfirmed => barlets::tr!(spotify_unconfirmed),
+            Self::Unavailable => barlets::tr!(spotify_open_player),
+            Self::Mismatch => barlets::tr!(spotify_track_mismatch),
+            Self::Ambiguous => barlets::tr!(spotify_button_unavailable),
+            Self::Cancelled => barlets::tr!(spotify_canceled),
         }
     }
 }
@@ -103,26 +126,84 @@ pub struct Reply {
 }
 
 fn action(name: &str) -> Option<bool> {
-    // A generic playlist or library check does not prove Liked Songs membership.
-    match name.trim().to_lowercase().as_str() {
-        "add to liked songs"
-        | "save to liked songs"
-        | "добавить в любимые треки"
-        | "сохранить в любимые треки"
-        | "добавить в «любимые треки»"
-        | "сохранить в «любимые треки»"
-        | "добавить в плейлист «любимые треки»" => Some(false),
-        "remove from liked songs"
-        | "удалить из любимых треков"
-        | "убрать из любимых треков"
-        | "удалить из «любимых треков»"
-        | "убрать из «любимых треков»"
-        | "удалить из плейлиста «любимые треки»" => Some(true),
-        _ => None,
+    match command(name)?.0 {
+        SongCommand::Add => Some(false),
+        SongCommand::Remove => Some(true),
+        SongCommand::Toggle => None,
     }
 }
 fn settle(before: Option<bool>, after: Option<bool>) -> Option<bool> {
     (before? != after?).then_some(after?)
+}
+
+fn visible_action(name: &str, enabled: bool, offscreen: bool) -> Option<bool> {
+    (enabled && !offscreen).then(|| action(name)).flatten()
+}
+fn current_action(item: &IUIAutomationElement) -> WinResult<Option<bool>> {
+    // Both the first lookup and the final pre-Invoke check require a visible,
+    // enabled button. A cached accessible name alone is insufficient.
+    unsafe {
+        Ok(visible_action(
+            &item.CurrentName()?.to_string(),
+            item.CurrentIsEnabled()?.as_bool(),
+            item.CurrentIsOffscreen()?.as_bool(),
+        ))
+    }
+}
+
+/// Some Spotify builds submit the primary artist only to SMTC. Allow that
+/// exact pair only when every other link is a real credit in the same region.
+/// Never trim a multi-artist SMTC string to its first component.
+fn credit_names<'a>(track: &Selection, names: &'a [String], verified: bool) -> &'a [String] {
+    if verified
+        && names.len() > 2
+        && names.iter().all(|s| !s.trim().is_empty())
+        && track.matches_links(&names[..2])
+    {
+        &names[..2]
+    } else {
+        names
+    }
+}
+fn is_artist_link(value: &str) -> bool {
+    let path = value.split(['?', '#']).next().unwrap_or("");
+    [
+        "https://xpui.app.spotify.com/artist/",
+        "https://open.spotify.com/artist/",
+        "spotify:artist:",
+    ]
+    .into_iter()
+    .any(|prefix| {
+        path.strip_prefix(prefix)
+            .is_some_and(|id| id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+    })
+}
+fn artist_credit(item: &IUIAutomationElement) -> bool {
+    // Read the public link target transiently. Nothing from it is kept.
+    unsafe {
+        item.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            .and_then(|v| v.CurrentValue())
+            .is_ok_and(|v| is_artist_link(&v.to_string()))
+    }
+}
+
+fn selected_button<T>(
+    track: &Selection,
+    links: &[String],
+    buttons: Vec<T>,
+) -> Result<Option<T>, Outcome> {
+    // A keyboard fallback may tolerate an ambiguous button, never a mismatch.
+    if links.iter().any(|name| name.trim().is_empty()) || !track.matches_links(links) {
+        return Err(Outcome::Mismatch);
+    }
+    unique(buttons)
+}
+
+fn unique<T>(mut values: Vec<T>) -> Result<Option<T>, Outcome> {
+    if values.len() > 1 {
+        return Err(Outcome::Ambiguous);
+    }
+    Ok(values.pop())
 }
 
 const BARS: &[&str] = &[
@@ -137,6 +218,10 @@ struct Reader {
     root: IUIAutomationElement,
     hwnd: usize,
     pid: u32,
+}
+enum Control {
+    Explicit(Button),
+    Playlist(IUIAutomationElement),
 }
 struct Button {
     saved: bool,
@@ -198,14 +283,6 @@ impl Reader {
                 .CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(id.0))
         }
     }
-    /// Walk only the named playback bar and its direct track region. Buttons in
-    /// search results, album lists, the library or side panels never qualify.
-    fn button(&self, track: &Selection) -> Result<Option<Button>, Outcome> {
-        if !self.valid() {
-            return Err(Outcome::Unavailable);
-        }
-        self.inspect(track).unwrap_or(Err(Outcome::Unavailable))
-    }
     fn playback_bar(&self) -> WinResult<Option<IUIAutomationElement>> {
         unsafe {
             let group = self.typed(UIA_GroupControlTypeId)?;
@@ -224,26 +301,49 @@ impl Reader {
         };
         // Only consult the explicit favorite control, never a playlist row.
         unsafe {
-            let names = self.named(super::COMMANDS)?;
             let buttons = self.typed(UIA_ButtonControlTypeId)?;
-            let query = self.ui.CreateAndCondition(&names, &buttons)?;
-            let candidates = bar.FindAll(TreeScope_Descendants, &query)?;
-            if candidates.Length()? != 1 {
+            let candidates = bar.FindAll(TreeScope_Descendants, &buttons)?;
+            let count = candidates.Length()?;
+            if !(1..=64).contains(&count) {
                 return Ok(None);
             }
-            let item = candidates.GetElement(0)?;
-            let fields = [item.CurrentAcceleratorKey(), item.CurrentHelpText()];
-            Ok(super::consistent_binding(
-                fields
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|s| super::binding(&s.to_string())),
+            let mut found = None;
+            for i in 0..count {
+                let item = candidates.GetElement(i)?;
+                if let Some((_, inline)) = command(&item.CurrentName()?.to_string())
+                    && item.CurrentIsEnabled()?.as_bool()
+                    && !item.CurrentIsOffscreen()?.as_bool()
+                {
+                    if found.is_some() {
+                        return Ok(None);
+                    }
+                    found = Some((item, inline));
+                }
+            }
+            let Some((item, inline)) = found else {
+                return Ok(None);
+            };
+            Ok(super::shortcut_hint(
+                inline,
+                &item.CurrentAcceleratorKey()?.to_string(),
+                &item.CurrentHelpText()?.to_string(),
             ))
         }
     }
-    fn inspect(&self, track: &Selection) -> WinResult<Result<Option<Button>, Outcome>> {
+    /// Walk only the named playback bar and its direct track region. Buttons in
+    /// search results, album lists, the library or side panels never qualify.
+    fn button(&self, track: &Selection) -> Result<Option<Button>, Outcome> {
+        Ok(match self.control(track)? {
+            Some(Control::Explicit(b)) => Some(b),
+            _ => None,
+        })
+    }
+    fn control(&self, track: &Selection) -> Result<Option<Control>, Outcome> {
+        if !self.valid() {
+            return Err(Outcome::Unavailable);
+        }
         let Some(bar) = self.playback_bar()? else {
-            return Ok(Err(Outcome::Unavailable));
+            return Err(Outcome::Unavailable);
         };
         unsafe {
             let group = self.typed(UIA_GroupControlTypeId)?;
@@ -255,43 +355,47 @@ impl Reader {
                 &self.ui.CreateAndCondition(&role, &group)?,
             )?;
             if regions.Length()? != 1 {
-                return Ok(Err(Outcome::Ambiguous));
+                return Err(Outcome::Ambiguous);
             }
             let area = regions.GetElement(0)?;
             let kids = area.FindAll(TreeScope_Children, &self.ui.CreateTrueCondition()?)?;
-            if !(3..=32).contains(&kids.Length()?) {
-                return Ok(Err(Outcome::Mismatch));
+            let count = kids.Length()?;
+            if !(3..=32).contains(&count) {
+                return Err(Outcome::Mismatch);
             }
             let mut links = Vec::new();
-            let mut current = None;
-            for n in 0..kids.Length()? {
+            let mut credits = Vec::new();
+            let mut buttons = Vec::new();
+            for n in 0..count {
                 let item = kids.GetElement(n)?;
                 let ty = item.CurrentControlType()?;
                 if ty == UIA_HyperlinkControlTypeId {
                     links.push(item.CurrentName()?.to_string());
-                } else if ty == UIA_ButtonControlTypeId
-                    && item.CurrentIsEnabled()?.as_bool()
-                    && let Some(saved) = action(&item.CurrentName()?.to_string())
-                {
-                    if current.is_some() {
-                        return Ok(Err(Outcome::Ambiguous));
+                    if links.len() > 1 {
+                        credits.push(item);
                     }
-                    current = Some(Button {
-                        saved,
-                        element: item,
-                    });
+                } else if ty == UIA_ButtonControlTypeId && playlist::usable(&item, self.pid)? {
+                    let name = item.CurrentName()?.to_string();
+                    if let Some(saved) = action(&name) {
+                        buttons.push(Control::Explicit(Button {
+                            saved,
+                            element: item,
+                        }));
+                    } else if is_playlist(&name) && item.CurrentAriaRole()? == "button" {
+                        buttons.push(Control::Playlist(item));
+                    }
                 }
             }
-            if !track.matches_links(&links) {
-                return Ok(Err(Outcome::Mismatch));
-            }
-            Ok(Ok(current))
+            let verified = links.len() > 2
+                && track.matches_links(&links[..2])
+                && credits.iter().all(artist_credit);
+            selected_button(track, credit_names(track, &links, verified), buttons)
         }
     }
     // Some releases replace the explicit button with an ambiguous playlist
     // menu after saving. Only a *new*, exact accessibility status on the same
     // track is admissible in that case, never the menu icon itself.
-    fn notice(&self) -> WinResult<Option<bool>> {
+    fn notice(&self) -> Result<Option<bool>, Outcome> {
         unsafe {
             let role = |name: &str| {
                 self.ui
@@ -301,17 +405,18 @@ impl Reader {
                 .ui
                 .CreateOrCondition(&role("alert")?, &role("status")?)?;
             let regions = self.root.FindAll(TreeScope_Descendants, &either)?;
-            let mut found = None;
-            if regions.Length()? > 12 {
-                return Ok(None);
+            let mut found = Vec::new();
+            let total = regions.Length()?;
+            if total > 12 {
+                return Err(Outcome::Ambiguous);
             }
-            for i in 0..regions.Length()? {
+            for i in 0..total {
                 let area = regions.GetElement(i)?;
                 let text =
                     area.FindAll(TreeScope_Descendants, &self.typed(UIA_TextControlTypeId)?)?;
                 let count = text.Length()?;
                 if count > 6 {
-                    continue;
+                    return Err(Outcome::Ambiguous);
                 }
                 let mut words = String::new();
                 for n in 0..count {
@@ -321,18 +426,23 @@ impl Reader {
                     words.push_str(&text.GetElement(n)?.CurrentName()?.to_string());
                 }
                 if let Some(v) = notice_state(&words) {
-                    if found.is_some() {
-                        return Ok(None);
-                    }
-                    found = Some(v);
+                    found.push(v);
                 }
             }
-            Ok(found)
+            // Ambiguous or incomplete evidence must never be treated as an
+            // empty baseline. An old alert could otherwise appear new.
+            unique(found)
         }
     }
 }
 fn notice_state(text: &str) -> Option<bool> {
-    match text.trim().trim_end_matches('.').to_lowercase().as_str() {
+    let text = text.trim();
+    match text
+        .strip_suffix('.')
+        .unwrap_or(text)
+        .to_lowercase()
+        .as_str()
+    {
         "added to liked songs"
         | "saved to liked songs"
         | "добавлено в любимые треки"
@@ -355,7 +465,7 @@ fn probe_change(
     let mut latest = None;
     for ms in [90, 165, 310, 530, 740] {
         std::thread::sleep(Duration::from_millis(ms));
-        if !request.gate.current(request.id) || !r.valid() {
+        if !request.gate.current(request.id) {
             return Outcome::Cancelled;
         }
         match r.button(&request.selection) {
@@ -369,8 +479,7 @@ fn probe_change(
                     return Outcome::Changed(changed);
                 }
             }
-            Err(Outcome::Mismatch | Outcome::Ambiguous) => return Outcome::Unconfirmed,
-            Err(_) => break,
+            Err(_) => return Outcome::Unconfirmed,
         }
     }
     // With no baseline, describe only the observed current state. Do not
@@ -412,8 +521,11 @@ fn perform(request: &Request) -> Outcome {
     if let Task::AfterKey { before, .. } = request.task {
         return probe_change(&r, request, before, false);
     }
-    let button = match r.button(&request.selection) {
-        Ok(Some(b)) => b,
+    let button = match r.control(&request.selection) {
+        Ok(Some(Control::Explicit(b))) => b,
+        Ok(Some(Control::Playlist(menu))) => {
+            return r.playlist(request, &menu, start).unwrap_or_else(|v| v);
+        }
         Ok(None) => return Outcome::Ambiguous,
         Err(outcome) => return outcome,
     };
@@ -432,23 +544,16 @@ fn perform(request: &Request) -> Outcome {
     if fresh.saved != button.saved {
         return Outcome::Observed(fresh.saved);
     }
-    unsafe {
+    let invoked = unsafe {
         if !r
             .ui
             .CompareElements(&button.element, &fresh.element)
             .is_ok_and(|v| v.as_bool())
-            || !fresh.element.CurrentIsEnabled().is_ok_and(|v| v.as_bool())
-            || !fresh
-                .element
-                .CurrentName()
-                .is_ok_and(|name| action(&name.to_string()) == Some(button.saved))
+            || current_action(&fresh.element).ok().flatten() != Some(button.saved)
         {
             return Outcome::Mismatch;
         }
-        let Ok(invoke) = fresh
-            .element
-            .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-        else {
+        let Ok(invoke) = Press::get(&fresh.element) else {
             return Outcome::Unavailable;
         };
         if !r.valid()
@@ -459,9 +564,9 @@ fn perform(request: &Request) -> Outcome {
         }
         // Even a timeout can follow a successful call. Never retry or fall
         // through to keyboard input. Read the resulting state instead.
-        let _ = invoke.Invoke();
-    }
-    probe_change(&r, request, Some(button.saved), no_notice)
+        invoke.send().is_ok()
+    };
+    probe_change(&r, request, Some(button.saved), invoked && no_notice)
 }
 pub fn run(request: Request) -> Reply {
     let mut outcome = perform(&request);
@@ -485,6 +590,51 @@ pub fn run(request: Request) -> Reply {
 mod tests {
     use super::*;
     #[test]
+    fn playlist_menu_is_never_passively_opened_or_used_as_proof() {
+        for label in ["Add to playlist", "Добавить в плейлист", "Edit playlists"] {
+            assert!(is_playlist(label));
+            assert_eq!(action(label), None);
+        }
+        for label in [
+            "Add to playlist X",
+            "Playlist",
+            "Add to Liked Songs",
+            "Remove from playlist",
+            "Add to playlist\n",
+        ] {
+            assert!(!is_playlist(label));
+        }
+        assert!(!Task::Read.opens_menu());
+        assert!(!Task::BeforeKey.opens_menu());
+        assert!(Task::Inspect.opens_menu());
+        assert!(Task::Set(false).opens_menu());
+    }
+
+    #[test]
+    fn passive_unknown_preserves_only_the_current_confirmed_like() {
+        assert_eq!(
+            Outcome::Ambiguous.after(Task::Read, Favorite::Saved),
+            Favorite::Saved
+        );
+        assert_eq!(
+            Outcome::Ambiguous.after(Task::Read, Favorite::Absent),
+            Favorite::Unknown
+        );
+        assert_eq!(
+            Outcome::Ambiguous.after(Task::Set(false), Favorite::Saved),
+            Favorite::Unknown
+        );
+        assert_eq!(
+            Outcome::Mismatch.after(Task::Read, Favorite::Saved),
+            Favorite::Unknown
+        );
+        assert_eq!(
+            Outcome::Observed(false).after(Task::Read, Favorite::Saved),
+            Favorite::Absent
+        );
+    }
+
+    #[test]
     fn stale_results_are_invalidated_and_generic_notifications_are_not_confirmation() {
         let gate = Gate::default();
         let reply = Reply {
@@ -497,6 +647,7 @@ mod tests {
         gate.advance();
         assert!(!gate.applies(&reply, 44));
         assert_eq!(notice_state("Added to Liked Songs."), Some(true));
+        assert_eq!(notice_state("Added to Liked Songs..."), None);
         assert_eq!(notice_state("Removed from Liked Songs"), Some(false));
         assert_eq!(notice_state("Added to playlist"), None);
         assert_eq!(notice_state("Added to Liked Songs by someone else"), None);
@@ -555,6 +706,100 @@ mod tests {
         ] {
             assert_eq!(action(name), None, "{name}");
         }
+    }
+    #[test]
+    fn disabled_and_offscreen_controls_cannot_be_invoked() {
+        let name = "Add to Liked Songs";
+        assert_eq!(visible_action(name, true, false), Some(false));
+        assert_eq!(visible_action(name, false, false), None);
+        assert_eq!(visible_action(name, true, true), None);
+    }
+    #[test]
+    fn duplicate_controls_never_mask_a_mismatch_before_a_shortcut() {
+        let selection = barlets::media::Track {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            source: Some(barlets::model::Kind::Spotify),
+            ..Default::default()
+        }
+        .selection()
+        .unwrap();
+        let wrong = ["Another song".into(), "Artist".into()];
+        let right = ["Song".into(), "Artist".into()];
+        assert_eq!(
+            selected_button(&selection, &right, vec![true]),
+            Ok(Some(true))
+        );
+        assert_eq!(
+            selected_button(&selection, &wrong, vec![true, false]),
+            Err(Outcome::Mismatch)
+        );
+        assert_eq!(
+            selected_button(&selection, &right, vec![true, false]),
+            Err(Outcome::Ambiguous)
+        );
+    }
+    #[test]
+    fn spotify_can_report_only_the_first_artist_on_windows() {
+        let selection = barlets::media::Track {
+            title: "Day".into(),
+            artist: "North".into(),
+            source: Some(barlets::model::Kind::Spotify),
+            ..Default::default()
+        }
+        .selection()
+        .unwrap();
+        let links = ["Day".to_owned(), "North".to_owned(), "South".to_owned()];
+        assert!(!selection.matches_links(&links));
+        assert_eq!(credit_names(&selection, &links, true), &links[..2]);
+        assert_eq!(credit_names(&selection, &links, false), &links[..]);
+        for wrong in [
+            ["Day", "North", " "],
+            ["Other", "North", "South"],
+            ["Day", "North Star", "South"],
+            ["Day", "South", "North"],
+        ] {
+            let names = wrong.map(str::to_owned);
+            assert_eq!(
+                selected_button(
+                    &selection,
+                    credit_names(&selection, &names, true),
+                    vec![true]
+                ),
+                Err(Outcome::Mismatch)
+            );
+        }
+        let id = "1234567890ABCDefghIJKL";
+        for root in ["https://xpui.app.spotify.com", "https://open.spotify.com"] {
+            assert!(is_artist_link(&format!("{root}/artist/{id}")));
+            assert!(!is_artist_link(&format!("{root}/track/{id}")));
+            assert!(!is_artist_link(&format!("{root}/artist/")));
+            assert!(!is_artist_link(&format!("{root}.unknown/artist/{id}")));
+        }
+    }
+
+    #[test]
+    fn an_empty_artist_link_cannot_be_hidden_by_whitespace_cleanup() {
+        let selection = barlets::media::Track {
+            title: "Song".into(),
+            artist: "Artist,".into(),
+            source: Some(barlets::model::Kind::Spotify),
+            ..Default::default()
+        }
+        .selection()
+        .unwrap();
+        let links = ["Song".into(), "Artist".into(), String::new()];
+        assert_eq!(
+            selected_button(&selection, &links, vec![true]),
+            Err(Outcome::Mismatch)
+        );
+    }
+    #[test]
+    fn multiple_old_notices_are_never_a_clean_baseline() {
+        assert_eq!(unique::<bool>(vec![]), Ok(None));
+        assert_eq!(unique(vec![true]), Ok(Some(true)));
+        assert_eq!(unique(vec![true, true]), Err(Outcome::Ambiguous));
+        assert_eq!(unique(vec![false, true]), Err(Outcome::Ambiguous));
     }
     #[test]
     fn player_metadata_must_match_both_fields_in_order() {

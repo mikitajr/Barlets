@@ -26,11 +26,13 @@ fn main() {
     match args.as_slice() {
         [a] if a == "--uninstall" => {
             if package::removal_copy().is_err() {
-                desktop::report("Не удалось открыть мастер удаления. Проверьте установку Barlets.");
+                barlets::i18n::set_language(barlets::i18n::Language::System);
+                desktop::report(barlets::tr!(setup_remove_failed));
                 std::process::exit(1)
             }
         }
         [a, id] if a == "--remove" => {
+            barlets::i18n::set_language(barlets::i18n::Language::System);
             if let Err(e) = remove(id) {
                 desktop::report(barlets_delivery::appearance::failure(e));
                 std::process::exit(1)

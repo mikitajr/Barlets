@@ -1,0 +1,762 @@
+//! Public single-item routes only. A successful metadata command does
+//! not itself establish that there is a downloadable file.
+use super::{
+    Control, Error, Page,
+    external::{self, Tool},
+    net,
+};
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Site {
+    YouTube,
+    TikTok,
+    Instagram,
+    Pinterest,
+    X,
+    Vk,
+    SoundCloud,
+    Vimeo,
+    Reddit,
+    Imgur,
+}
+use Site::*;
+struct Route {
+    site: Site,
+    url: String,
+    id: String,
+    tool: Tool,
+}
+fn numeric(id: &str) -> bool {
+    (1..=24).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit())
+}
+fn slug(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+fn sub(host: &str, domain: &str) -> bool {
+    host == domain || host.strip_suffix(domain).is_some_and(|p| p.ends_with('.'))
+}
+fn pin_host(host: &str) -> bool {
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    sub(host, "pinterest.com")
+        || matches!(
+            host,
+            "pinterest.de"
+                | "pinterest.co.uk"
+                | "pinterest.fr"
+                | "pinterest.es"
+                | "pinterest.ru"
+                | "pinterest.it"
+                | "pinterest.jp"
+                | "pinterest.ca"
+                | "pinterest.com.au"
+        )
+}
+fn site(host: &str) -> Option<Site> {
+    Some(match host {
+        "youtu.be" | "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => {
+            YouTube
+        }
+        "www.tiktok.com" | "tiktok.com" | "m.tiktok.com" | "vm.tiktok.com" | "vt.tiktok.com" => {
+            TikTok
+        }
+        "instagram.com" | "www.instagram.com" | "m.instagram.com" => Instagram,
+        "pin.it" => Pinterest,
+        "x.com" | "www.x.com" | "mobile.x.com" | "twitter.com" | "mobile.twitter.com"
+        | "www.twitter.com" => X,
+        "vk.com" | "www.vk.com" | "m.vk.com" | "vkvideo.ru" | "www.vkvideo.ru" | "m.vkvideo.ru" => {
+            Vk
+        }
+        "soundcloud.com" | "www.soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com" => {
+            SoundCloud
+        }
+        "vimeo.com" | "www.vimeo.com" | "player.vimeo.com" => Vimeo,
+        "reddit.com" | "www.reddit.com" | "old.reddit.com" | "redd.it" => Reddit,
+        "imgur.com" | "www.imgur.com" | "m.imgur.com" => Imgur,
+        _ if pin_host(host) => Pinterest,
+        _ => return None,
+    })
+}
+pub(super) fn recognized(url: &str) -> bool {
+    url.split_once("://")
+        .and_then(|(_, tail)| tail.split('/').next())
+        .and_then(site)
+        .is_some()
+}
+fn vk_id(value: &str) -> bool {
+    value
+        .strip_prefix('-')
+        .unwrap_or(value)
+        .split_once('_')
+        .is_some_and(|(owner, id)| numeric(owner) && numeric(id))
+}
+fn route(url: &str) -> Option<Route> {
+    let (host, tail) = url.strip_prefix("https://")?.split_once('/')?;
+    let (path, query) = tail.split_once('?').unwrap_or((tail, ""));
+    let parts = path
+        .trim_end_matches('/')
+        .split('/')
+        .take(8)
+        .collect::<Vec<_>>();
+    let site = site(host)?;
+    let mut tool = Tool::Video;
+    let (link, id) = match site {
+        YouTube => {
+            let id = match parts.as_slice() {
+                [id] if host == "youtu.be" => *id,
+                ["watch"] => query.split('&').find_map(|s| s.strip_prefix("v="))?,
+                ["shorts" | "embed" | "live", id] => *id,
+                _ => return None,
+            };
+            if !slug(id) || id.len() != 11 {
+                return None;
+            }
+            (format!("https://www.youtube.com/watch?v={id}"), id)
+        }
+        TikTok => match parts.as_slice() {
+            [author, kind @ ("video" | "photo"), id]
+                if author
+                    .strip_prefix('@')
+                    .is_some_and(|s| slug(&s.replace('.', "")))
+                    && numeric(id) =>
+            {
+                if *kind == "photo" {
+                    tool = Tool::Gallery
+                }
+                (format!("https://www.tiktok.com/{author}/{kind}/{id}"), *id)
+            }
+            [key] if matches!(host, "vm.tiktok.com" | "vt.tiktok.com") && slug(key) => {
+                (format!("https://{host}/{key}/"), "")
+            }
+            ["t", key] if slug(key) => (format!("https://www.tiktok.com/t/{key}/"), ""),
+            _ => return None,
+        },
+        Instagram => match parts.as_slice() {
+            [kind @ ("p" | "reel" | "reels" | "tv"), id] if slug(id) => {
+                if *kind == "p" {
+                    tool = Tool::Gallery
+                }
+                (format!("https://www.instagram.com/{kind}/{id}/"), *id)
+            }
+            _ => return None,
+        },
+        X => {
+            let (author, id, photo) = match parts.as_slice() {
+                ["i", "web", "status", id] => ("i", *id, false),
+                [user, "status", id] => (*user, *id, false),
+                [user, "status", id, part @ ("video" | "photo"), n] if numeric(n) => {
+                    (*user, *id, *part == "photo")
+                }
+                _ => return None,
+            };
+            if !slug(author) || !numeric(id) {
+                return None;
+            }
+            if photo {
+                tool = Tool::Gallery
+            }
+            (format!("https://x.com/{author}/status/{id}"), id)
+        }
+        Pinterest => {
+            tool = Tool::Gallery;
+            match parts.as_slice() {
+                ["pin", name] => {
+                    let id = name.rsplit_once("--").map_or(*name, |(_, n)| n);
+                    if !numeric(id) || id.starts_with('0') {
+                        return None;
+                    }
+                    (format!("https://www.pinterest.com/pin/{id}/"), id)
+                }
+                [key] if host == "pin.it" && slug(key) => (format!("https://pin.it/{key}"), ""),
+                _ => return None,
+            }
+        }
+        Imgur => {
+            tool = Tool::Gallery;
+            match parts.as_slice() {
+                [kind @ ("gallery" | "a"), name] => {
+                    let id = name.rsplit_once('-').map_or(*name, |(_, n)| n);
+                    if !slug(id) || !(5..=10).contains(&id.len()) {
+                        return None;
+                    }
+                    (format!("https://imgur.com/{kind}/{id}"), id)
+                }
+                [id] if slug(id) && (5..=10).contains(&id.len()) => {
+                    (format!("https://imgur.com/{id}"), *id)
+                }
+                _ => return None,
+            }
+        }
+        Vk => {
+            let [item] = parts.as_slice() else {
+                return None;
+            };
+            let item = if matches!(*item, "video" | "clips") {
+                let target = query.split('&').find_map(|s| s.strip_prefix("z="))?;
+                target.split(['/', '%']).next()?
+            } else {
+                *item
+            };
+            let id = item
+                .strip_prefix("video")
+                .or_else(|| item.strip_prefix("clip"))?;
+            if !vk_id(id) {
+                return None;
+            }
+            (format!("https://{host}/{item}"), id)
+        }
+        SoundCloud => match parts.as_slice() {
+            [artist, track]
+                if slug(artist)
+                    && slug(track)
+                    && !matches!(
+                        *artist,
+                        "discover"
+                            | "stream"
+                            | "search"
+                            | "you"
+                            | "charts"
+                            | "stations"
+                            | "tags"
+                            | "upload"
+                    ) =>
+            {
+                (format!("https://soundcloud.com/{artist}/{track}"), "")
+            }
+            [id] if host == "on.soundcloud.com" && slug(id) => {
+                (format!("https://on.soundcloud.com/{id}"), "")
+            }
+            _ => return None,
+        },
+        Vimeo => match parts.as_slice() {
+            [id] | ["video", id] if numeric(id) => (format!("https://vimeo.com/{id}"), *id),
+            _ => return None,
+        },
+        Reddit => {
+            tool = Tool::Gallery;
+            match parts.as_slice() {
+                ["r", community, "comments", id] | ["r", community, "comments", id, _]
+                    if slug(community) && slug(id) =>
+                {
+                    (
+                        format!("https://www.reddit.com/r/{community}/comments/{id}/"),
+                        *id,
+                    )
+                }
+                ["gallery", id] if slug(id) => {
+                    (format!("https://www.reddit.com/gallery/{id}"), *id)
+                }
+                [id] if host == "redd.it" && slug(id) => (format!("https://redd.it/{id}"), *id),
+                _ => return None,
+            }
+        }
+    };
+    Some(Route {
+        site,
+        url: link,
+        id: id.into(),
+        tool,
+    })
+}
+fn domains(site: Site) -> &'static [&'static str] {
+    match site {
+        YouTube => &["googlevideo.com"],
+        TikTok => &[
+            "tiktok.com",
+            "tiktokcdn.com",
+            "tiktokcdn-us.com",
+            "tiktokcdn-eu.com",
+            "tiktokv.com",
+            "ibytedtos.com",
+            "byteoversea.com",
+            "tiktokcdn-eu.net",
+        ],
+        X => &["twimg.com"],
+        Instagram => &["cdninstagram.com", "fbcdn.net"],
+        Pinterest => &["pinimg.com"],
+        Vk => &[
+            "vk-cdn.net",
+            "vkuser.net",
+            "userapi.com",
+            "vk.com",
+            "vkvideo.ru",
+            "mycdn.me",
+            "okcdn.ru",
+            "vkuseraudio.net",
+            "vkvideo-cdn.net",
+        ],
+        SoundCloud => &["sndcdn.com", "soundcloud.com"],
+        Reddit => &["redd.it", "redditmedia.com"],
+        Vimeo => &["vimeocdn.com", "vimeo.com", "vimeo.map.fastly.net"],
+        Imgur => &["i.imgur.com"],
+    }
+}
+fn media_url(site: Site, raw: &str, poster: bool) -> Option<String> {
+    let url = net::normalize(raw).ok()?;
+    let (host, path) = url.strip_prefix("https://")?.split_once('/')?;
+    if path.is_empty()
+        || host.contains(':')
+        || !(domains(site).iter().any(|d| sub(host, d))
+            || poster && matches!(site, YouTube) && sub(host, "ytimg.com"))
+    {
+        return None;
+    }
+    Some(url)
+}
+fn restricted(item: &Value) -> bool {
+    !item.is_object()
+        || [
+            "is_private",
+            "private",
+            "protected",
+            "is_live",
+            "is_upcoming",
+            "has_drm",
+            "is_login_required",
+            "needs_auth",
+            "is_restricted",
+            "is_protected",
+            "is_paid",
+            "is_locked",
+        ]
+        .iter()
+        .any(|k| {
+            item.get(k)
+                .is_some_and(|v| !v.is_null() && v != false && v != 0)
+        })
+        || [
+            "can_download",
+            "allow_download",
+            "downloadable",
+            "is_downloadable",
+            "download_allowed",
+        ]
+        .iter()
+        .any(|k| item.get(k).is_some_and(|v| v == false || v == 0))
+        || item["availability"]
+            .as_str()
+            .is_some_and(|v| !matches!(v, "public" | "unlisted"))
+        || item["live_status"]
+            .as_str()
+            .is_some_and(|v| !matches!(v, "not_live" | "was_live"))
+        || item["http_headers"].as_object().is_some_and(|headers| {
+            headers.keys().any(|k| {
+                ["authorization", "cookie", "proxy-authorization"]
+                    .iter()
+                    .any(|n| k.eq_ignore_ascii_case(n))
+            })
+        })
+}
+fn title(item: &Value) -> String {
+    ["title", "alt_description", "description", "filename"]
+        .into_iter()
+        .filter_map(|k| item[k].as_str())
+        .find(|s| !s.trim().is_empty() && !s.contains("://"))
+        .unwrap_or("")
+        .chars()
+        .take(128)
+        .filter(|c| !c.is_control())
+        .collect()
+}
+fn video(site: Site, item: &Value) -> Option<Page> {
+    if restricted(item)
+        || item["_type"].as_str().is_some_and(|kind| kind != "video")
+        || [
+            "entries",
+            "requested_formats",
+            "fragments",
+            "fragment_base_url",
+        ]
+        .iter()
+        .any(|k| !item[k].is_null())
+        || !matches!(item["protocol"].as_str()?, "https" | "m3u8" | "m3u8_native")
+        || item["acodec"] == "none"
+        // yt-dlp labels an offered original with this exact format id.
+        // Its public dump can omit the separate "downloadable" flag.
+        || matches!(site, SoundCloud) && (item["format_id"] != "download" || item["protocol"] != "https")
+    {
+        return None;
+    }
+    if item["vcodec"] == "none"
+        && item["formats"].as_array().is_some_and(|formats| {
+            formats
+                .iter()
+                .any(|v| v["vcodec"].as_str().is_some_and(|t| t != "none"))
+        })
+    {
+        return None;
+    }
+    let url = media_url(site, item["url"].as_str()?, false)?;
+    let poster = item["thumbnail"]
+        .as_str()
+        .and_then(|v| media_url(site, v, true));
+    if poster.as_ref() == Some(&url) {
+        return None;
+    }
+    Some(Page {
+        title: title(item),
+        poster,
+        items: vec![url],
+    })
+}
+fn consistent_id(site: Site, item: &Value, wanted: &str) -> bool {
+    if wanted.is_empty() {
+        return true;
+    }
+    let field = match site {
+        X => "tweet_id",
+        Pinterest => "pin_id",
+        Instagram => "shortcode",
+        Reddit => "post_id",
+        _ => return true,
+    };
+    match &item[field] {
+        Value::String(id) => id == wanted,
+        Value::Number(id) => id.to_string() == wanted,
+        Value::Null => true,
+        _ => false,
+    }
+}
+fn gallery(site: Site, root: &Value, id: &str) -> Option<Page> {
+    let mut page = Page::default();
+    for row in root.as_array()? {
+        let record = row.as_array()?;
+        match record.first()?.as_u64()? {
+            2 => {
+                let info = record.get(1)?;
+                if restricted(info) || !consistent_id(site, info, id) {
+                    return None;
+                }
+                page.title = title(info);
+            }
+            3 => {
+                let info = record.get(2)?;
+                if restricted(info) || !consistent_id(site, info, id) {
+                    return None;
+                }
+                let url = media_url(site, record.get(1)?.as_str()?, false)?;
+                if site == Pinterest {
+                    let path = url.split('?').next()?.to_ascii_lowercase();
+                    if ![".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"]
+                        .iter()
+                        .any(|ext| path.ends_with(ext))
+                    {
+                        return None;
+                    }
+                }
+                if page.title.is_empty() {
+                    page.title = title(info)
+                }
+                if !page.items.contains(&url) {
+                    if page.items.len() >= 100 {
+                        return None;
+                    }
+                    page.items.push(url);
+                }
+            }
+            // No recursive jobs, failed items or unrecognized commands.
+            _ => return None,
+        }
+    }
+    (!page.items.is_empty()).then_some(page)
+}
+
+/// Direct clear tracks only. The muxer also checks the actual sample tables
+/// before publishing. Labels in a helper response cannot establish validity.
+pub(super) struct Tracks {
+    pub title: String,
+    pub poster: Option<String>,
+    pub video: String,
+    pub audio: String,
+    pub sizes: [Option<u64>; 2],
+}
+pub(super) enum Selection {
+    Files(Page),
+    Pair(Tracks),
+}
+fn tracks(site: Site, item: &Value) -> Option<Tracks> {
+    if restricted(item)
+        || !matches!(site, YouTube | Vimeo | Vk | Reddit | X | TikTok | Instagram)
+        || item["_type"].as_str().is_some_and(|kind| kind != "video")
+        || !item["entries"].is_null()
+        || item["protocol"] != "https+https"
+    {
+        return None;
+    }
+    let [v, a] = item["requested_formats"].as_array()?.as_slice() else {
+        return None;
+    };
+    for stream in [v, a] {
+        if restricted(stream)
+            || stream["protocol"] != "https"
+            || !stream["fragments"].is_null()
+            || !stream["fragment_base_url"].is_null()
+            || !stream["manifest_url"].is_null()
+        {
+            return None;
+        }
+    }
+    if v["ext"] != "mp4"
+        || !v["vcodec"].as_str()?.starts_with("avc1")
+        || v["acodec"] != "none"
+        || a["vcodec"] != "none"
+        || a["ext"] != "m4a"
+        || !a["acodec"].as_str()?.starts_with("mp4a")
+    {
+        return None;
+    }
+    let video = media_url(site, v["url"].as_str()?, false)?;
+    let audio = media_url(site, a["url"].as_str()?, false)?;
+    if video == audio {
+        return None;
+    }
+    Some(Tracks {
+        title: title(item),
+        poster: item["thumbnail"]
+            .as_str()
+            .and_then(|v| media_url(site, v, true)),
+        video,
+        audio,
+        sizes: [v["filesize"].as_u64(), a["filesize"].as_u64()],
+    })
+}
+pub(super) fn select(url: &str, control: &Control) -> Result<Selection, Error> {
+    let route = route(url).ok_or(Error::NoLink)?;
+    let alternate = match (route.site, route.tool) {
+        (X | Instagram, Tool::Gallery) => Some(Tool::Video),
+        (X | Instagram, Tool::Video) => Some(Tool::Gallery),
+        _ => None,
+    };
+    let mut missing = true;
+    for tool in [Some(route.tool), alternate].into_iter().flatten() {
+        control.check()?;
+        let data = match external::query(
+            tool,
+            &route.url,
+            control.proxy.as_ref().map(|p| p.as_str()),
+            &control.cancel,
+        ) {
+            Ok(data) => data,
+            Err(Error::EngineMissing) => continue,
+            Err(Error::NoLink) => {
+                missing = false;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        let parsed: Value = serde_json::from_slice(&data).map_err(|_| Error::NoLink)?;
+        let result = match tool {
+            Tool::Video if !parsed["requested_formats"].is_null() => {
+                tracks(route.site, &parsed).map(Selection::Pair)
+            }
+            Tool::Video => video(route.site, &parsed).map(Selection::Files),
+            Tool::Gallery => gallery(route.site, &parsed, &route.id).map(Selection::Files),
+        };
+        return result.ok_or(Error::NoLink);
+    }
+    Err(if missing {
+        Error::EngineMissing
+    } else {
+        Error::NoLink
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    #[ignore = "Internet access: only the open Blender CC BY test clip metadata, no file stored"]
+    fn check_public_video_metadata() {
+        let control = Control::default();
+        for tool in [Tool::Video, Tool::Gallery] {
+            eprintln!(
+                "{} detected={}",
+                tool.name(),
+                external::installed(tool).is_some()
+            );
+        }
+        let url = "https://www.youtube.com/watch?v=YE7VzlLtp-4";
+        let result = select(url, &control);
+        match result {
+            Ok(Selection::Pair(pair)) => {
+                assert_ne!(pair.video, pair.audio);
+                eprintln!(
+                    "Verified separate tracks. Sizes {:?}. Preview {}.",
+                    pair.sizes,
+                    pair.poster.is_some()
+                );
+            }
+            Ok(Selection::Files(page)) => {
+                assert_eq!(page.items.len(), 1);
+                eprintln!(
+                    "A single public file was offered. Preview={}",
+                    page.poster.is_some()
+                );
+            }
+            Err(error) => panic!("No downloadable version of the public clip: {error:?}"),
+        }
+    }
+
+    #[test]
+    #[ignore = "Network, gallery-dl: public upstream test cases, metadata only, no media stored"]
+    fn check_public_gallery_metadata() {
+        let control = Control::default();
+        assert!(external::installed(Tool::Gallery).is_some());
+        let mut count = 0;
+        for url in [
+            "https://imgur.com/zxaY6",
+            "https://imgur.com/a/TcBmP",
+            "https://www.pinterest.com/pin/725220346239561090/",
+            "https://www.pinterest.com/pin/1025272671423645004/",
+        ] {
+            let item = route(url).unwrap();
+            assert_eq!(item.tool, Tool::Gallery);
+            match select(url, &control) {
+                Ok(Selection::Files(page)) => {
+                    let n = page.items.len();
+                    assert!(n > 0 && n <= 100);
+                    if url.ends_with("/a/TcBmP") {
+                        assert!(n > 1, "album silently truncated to one photo");
+                    }
+                    assert!(
+                        page.items
+                            .iter()
+                            .all(|u| media_url(item.site, u, false).is_some())
+                    );
+                    eprintln!("{:?} public metadata: {n} item(s)", item.site);
+                    count += 1;
+                }
+                Ok(Selection::Pair(_)) => panic!("expected a gallery"),
+                Err(e) => eprintln!("{:?} metadata unavailable: {e:?}", item.site),
+            }
+        }
+        assert!(count > 0);
+    }
+    #[test]
+    fn one_item_routes_drop_tracking_and_never_resolve_feeds() {
+        for (link, site) in [
+            ("https://youtu.be/BaW_jenozKc?list=skip", Site::YouTube),
+            ("https://www.youtube.com/shorts/BaW_jenozKc", Site::YouTube),
+            (
+                "https://www.youtube.com/watch?list=skip&v=BaW_jenozKc&t=30",
+                Site::YouTube,
+            ),
+            (
+                "https://www.tiktok.com/@artist/video/1234567890",
+                Site::TikTok,
+            ),
+            ("https://www.instagram.com/reel/ABC_1234/", Site::Instagram),
+            (
+                "https://www.pinterest.com/pin/21143251221/",
+                Site::Pinterest,
+            ),
+            ("https://x.com/name/status/1234567890/photo/1", Site::X),
+            ("https://twitter.com/i/web/status/122123123123", Site::X),
+            ("https://vkvideo.ru/video-100_999", Site::Vk),
+            ("https://vk.com/video?z=video-808_123%2Ffoo", Site::Vk),
+            (
+                "https://www.pinterest.com/pin/a-forest--21143251221/",
+                Site::Pinterest,
+            ),
+            ("https://imgur.com/gallery/sunset-abc1234", Site::Imgur),
+            ("https://vk.com/clip123_101", Site::Vk),
+            (
+                "https://soundcloud.com/artist/track?si=test",
+                Site::SoundCloud,
+            ),
+            ("https://vimeo.com/991111", Site::Vimeo),
+        ] {
+            let route = route(link).unwrap();
+            assert_eq!(route.site, site);
+            assert!(!route.url.contains("list=") && !route.url.contains("si=test"));
+            assert_eq!(net::normalize(&route.url).unwrap(), route.url);
+        }
+        for link in [
+            "https://youtube.com/playlist?list=12345",
+            "https://www.youtube.com/watch?v=short",
+            "https://youtube.com.evil.example/watch?v=BaW_jenozKc",
+            "https://www.instagram.com/artist/",
+            "https://www.tiktok.com/@artist/",
+            "https://instagram.com/p/a%0d%0ab/",
+            "https://x.com/name/status/1234/other",
+            "https://x.com/artist/",
+            "https://vk.com/videos-2",
+            "https://vk.com/video--13_42",
+            "https://vk.com/video?z=wall-112_10",
+            "https://www.pinterest.com/pin/this--text/",
+            "https://soundcloud.com/user/sets/list",
+            "https://soundcloud.com/discover/sets",
+            "https://youtu.be/BaW_jenozKc/extra",
+        ] {
+            assert!(route(link).is_none(), "{link}");
+        }
+    }
+    #[test]
+    fn video_requires_an_actual_unrestricted_file_and_the_right_service() {
+        let mut good = json!({"id":"BaW_jenozKc","title":"Test","url":"https://v.googlevideo.com/videoplayback?id=1","protocol":"https","vcodec":"avc1","acodec":"mp4a","ext":"mp4","thumbnail":"https://i.ytimg.com/vi/abc/test.jpg"});
+        let page = video(Site::YouTube, &good).unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert!(page.poster.is_some());
+        for (key, value) in [
+            ("is_live", json!(true)),
+            ("has_drm", json!(true)),
+            ("availability", json!("private")),
+            ("_type", json!("playlist")),
+            ("entries", json!([])),
+            ("requested_formats", json!([{}, {}])),
+            ("url", json!("https://example.net/v.mp4")),
+            ("url", json!("https://127.0.0.1/v")),
+            ("acodec", json!("none")),
+            ("url", json!("https://i.ytimg.com/poster.jpg")),
+            ("live_status", json!("is_upcoming")),
+            ("http_headers", json!({"Authorization":"ignored"})),
+        ] {
+            let mut bad = good.clone();
+            bad[key] = value;
+            assert!(video(Site::YouTube, &bad).is_none(), "{key}");
+        }
+        good["vcodec"] = json!("none");
+        good["formats"] = json!([{"vcodec":"avc1"}]);
+        assert!(video(Site::YouTube, &good).is_none());
+    }
+    #[test]
+    fn only_a_public_original_is_eligible_for_soundcloud() {
+        let mut info = json!({"url":"https://cf.sndcdn.com/files/track.wav","protocol":"https","format_id":"download","vcodec":"none","acodec":"pcm"});
+        assert!(video(SoundCloud, &info).is_some());
+        for (k, v) in [
+            ("downloadable", json!(false)),
+            ("format_id", json!("http_mp3_128")),
+            ("availability", json!("needs_auth")),
+            ("protocol", json!("m3u8")),
+        ] {
+            let original = info[k].clone();
+            info[k] = v;
+            assert!(video(SoundCloud, &info).is_none());
+            info[k] = original;
+        }
+    }
+
+    #[test]
+    fn album_extraction_rejects_replies_and_partial_errors() {
+        let one = json!([3,"https://pbs.twimg.com/media/photo.jpg",{"tweet_id":42}]);
+        let gallery_data =
+            json!([[2,{}],one,one,[3,"https://pbs.twimg.com/media/second.png",{"tweet_id":42}]]);
+        assert_eq!(
+            gallery(Site::X, &gallery_data, "42").unwrap().items.len(),
+            2
+        );
+        for bad in [
+            json!([one, [-1, "error"]]),
+            json!([[3,"https://pbs.twimg.com/a.jpg",{"tweet_id":41}]]),
+            json!([one, [6, "https://pbs.twimg.com/a", {}]]),
+            json!([[3, "https://evil.example/t.jpg", {}]]),
+            json!([[3,"https://pbs.twimg.com/a.jpg",{"private":true}]]),
+        ] {
+            assert!(gallery(Site::X, &bad, "42").is_none())
+        }
+    }
+}

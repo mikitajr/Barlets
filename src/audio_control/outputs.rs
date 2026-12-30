@@ -37,7 +37,7 @@ impl Host {
                 ..Default::default()
             });
             if !loading {
-                self.message("Не удалось открыть список выходов")
+                self.message(barlets::tr!(audio_outputs_failed))
             }
         }
         self.place_card(false)
@@ -49,10 +49,7 @@ impl Host {
         let Some(menu) = &mut self.ui.outputs else {
             return;
         };
-        if menu.pending.is_some() || menu.loading {
-            return;
-        }
-        let Some(req) = menu.data.request(id) else {
+        let Some(req) = menu.request(id, self.ui.max_height) else {
             return;
         };
         if self.mode.demo {
@@ -71,7 +68,7 @@ impl Host {
             self.ui.status.clear();
             self.fly.repaint();
         } else {
-            self.message("Смена выхода недоступна");
+            self.message(barlets::tr!(audio_switch_unavailable));
         }
     }
     pub(crate) fn output_update(
@@ -94,6 +91,16 @@ impl Host {
         let Some(menu) = &mut self.ui.outputs else {
             return;
         };
+        if menu.data != data {
+            // A reordered device list invalidates any key focus or press
+            // originating on a row before the change.
+            if matches!(self.fly.focus, Some(Action::UseOutput(_))) {
+                self.fly.focus = None;
+            }
+            if matches!(self.down, Some((_, Action::UseOutput(_)))) {
+                self.down = None;
+            }
+        }
         menu.data = data;
         if menu.loading {
             menu.loading = false;
@@ -109,10 +116,10 @@ impl Host {
                     return;
                 }
                 SwitchResult::Applied | SwitchResult::Changed => {
-                    self.message("Список изменился. Выберите выход ещё раз")
+                    self.message(barlets::tr!(audio_outputs_changed))
                 }
-                SwitchResult::Failed => self.message("Windows не подтвердила смену выхода"),
-                SwitchResult::Unsupported => self.message("Выберите выход в параметрах Windows"),
+                SwitchResult::Failed => self.message(barlets::tr!(audio_switch_failed)),
+                SwitchResult::Unsupported => self.message(barlets::tr!(audio_switch_in_settings)),
             }
         }
         self.place_card(false)
@@ -133,7 +140,7 @@ impl Host {
             )
         };
         if (result as isize) <= 32 {
-            self.message("Не удалось открыть параметры звука")
+            self.message(barlets::tr!(audio_settings_failed))
         }
     }
 }

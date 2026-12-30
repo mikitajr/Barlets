@@ -1,3 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-  <path d="M12 8Q18 7.6 18 13.5Q18 19.2 12 21.4Q6 19.2 6 13.5Q6 7.6 12 8Z M6 13C.5 12.7 1.3 2.5 6.6 3.4Q9.7 3.7 10.7 8 M18 13C23.5 12.7 22.7 2.5 17.4 3.4Q14.3 3.7 13.3 8 M6.8 12H17.2M7.1 16H16.9"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+  <defs>
+    <linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="24">
+      <stop offset="0" stop-color="#FFEA67"/>
+      <stop offset="1" stop-color="#FF9E00"/>
+    </linearGradient>
+  </defs>
+  <path fill="#FFBD17" d="M6.01 14.1C-1.49 12.08 .38 1.28 6.67 2.51Q10.44 3.07 12 8.3Q13.56 3.07 17.33 2.51C23.62 1.28 25.49 12.08 17.99 14.1Z"/>
+  <path fill="#FFF" d="M6.43 12.32C1.45 10.71 2.42 3.46 6.35 4.39Q9.18 5.21 10.19 9.05ZM17.57 12.32C22.55 10.71 21.58 3.46 17.65 4.39Q14.82 5.21 13.81 9.05Z"/>
+  <path fill="url(#shade)" d="M12 7.1C21.31 7.1 21.55 18.28 12 22.52C2.45 18.28 2.69 7.1 12 7.1Z"/>
+  <path fill="#432B17" d="M5.57 11.39Q12 13.22 18.43 11.39Q18.95 12.6 18.83 13.94Q12 16.03 5.17 13.94Q5.05 12.6 5.57 11.39ZM5.58 16.35Q12 18.12 18.42 16.35L16.55 19.33Q12 20.27 7.45 19.33Z"/>
 </svg>

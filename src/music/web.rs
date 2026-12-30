@@ -16,6 +16,7 @@ pub const GUIDE: &str = "https://wnp.keifufu.dev/extension/getting-started";
 pub const EXTENSION: &str =
     "https://chromewebstore.google.com/detail/webnowplaying/jfakgfcdgpghbbefmdfjkbdlibjgnbli";
 const WEB: u64 = 1 << 63;
+const MAX_PLAYERS: usize = 16;
 pub fn is_web(revision: u64) -> bool {
     revision & WEB != 0
 }
@@ -36,11 +37,12 @@ struct Entry {
     id: u32,
     source: Source,
     track: Track,
-    at: i64,
+    at: Option<i64>,
     total: i64,
     updated: i64,
     active: u64,
     state: u8,
+    muted: bool,
 }
 impl Entry {
     fn new(id: u32, source: Source) -> Self {
@@ -50,14 +52,14 @@ impl Entry {
             track: Track {
                 source: Some(Kind::Browser),
                 name: source.player.name(),
-                revision: next_revision(),
                 ..Default::default()
             },
-            at: 0,
+            at: None,
             total: 0,
             updated: 0,
             active: 0,
             state: 2,
+            muted: false,
         }
     }
     fn timeline(&self) -> Option<Timeline> {
@@ -65,7 +67,7 @@ impl Entry {
             return None;
         }
         Some(Timeline {
-            at_ms: self.at.min(self.total),
+            at_ms: self.at?.min(self.total),
             total_ms: self.total,
             updated_ms: self.updated,
             rate_milli: 1000,
@@ -79,6 +81,7 @@ impl Entry {
     fn update(&mut self, fields: [&str; 26], now: i64, cover: Option<Arc<Vec<u8>>>) -> Option<()> {
         let text = |s: &str| clean(&s.replace("\\|", "|"));
         let old = self.track.clone();
+        let old_state = self.state;
         let t = &mut self.track;
         if !fields[2].is_empty() {
             t.title = text(fields[2]);
@@ -89,9 +92,10 @@ impl Entry {
         if !fields[5].is_empty() {
             t.cover = if fields[5] == "\x01" { None } else { cover };
         }
-        let changed = t.title != old.title || t.artist != old.artist;
-        if changed {
-            self.at = 0;
+        // The extension can fill in the artist after playback has started.
+        // Only a new title starts a fresh position anchor.
+        if t.title != old.title {
+            self.at = Some(0);
             self.updated = now;
         }
         if !fields[6].is_empty() {
@@ -103,17 +107,22 @@ impl Entry {
             };
             t.playing = self.state == 0;
             if old.playing && !t.playing {
-                self.at = (self.at + now.saturating_sub(self.updated).clamp(0, self.total))
-                    .min(self.total);
+                let delta = now.saturating_sub(self.updated).clamp(0, self.total);
+                self.at = self.at.map(|at| (at + delta).min(self.total));
             }
-            self.updated = now;
+            if old.playing != t.playing {
+                self.updated = now;
+            }
         }
         if !fields[7].is_empty() {
-            self.at = seconds(fields[7]).unwrap_or(0);
+            self.at = seconds(fields[7]);
             self.updated = now;
         }
         if !fields[8].is_empty() {
             self.total = seconds(fields[8]).unwrap_or(0);
+        }
+        if !fields[9].is_empty() {
+            self.muted = fields[9].parse::<f64>() == Ok(0.);
         }
         for (index, flag) in [
             (15, &mut t.toggle),
@@ -128,7 +137,7 @@ impl Entry {
         if !fields[25].is_empty() {
             self.active = fields[25].parse().unwrap_or_default();
         }
-        if t != &old || t.revision == 0 {
+        if self.state != old_state || !t.same_transport(&old) || t.revision == 0 {
             t.revision = next_revision();
         }
         Some(())
@@ -160,6 +169,9 @@ fn split(data: &str) -> Option<[&str; 26]> {
 #[derive(Default)]
 pub struct Session {
     entries: Vec<Entry>,
+    // A site that is still loading first sends the extension's empty default
+    // player. Keep only its ID until it supplies an explicit music site name.
+    loading: Vec<u32>,
     pending: Option<(u32, Vec<u8>)>,
 }
 impl Session {
@@ -174,7 +186,7 @@ impl Session {
         self.entries
             .iter()
             .filter(|e| policy.allows(e.source) && e.state != 2 && !e.track.title.is_empty())
-            .max_by_key(|e| (e.track.playing, e.active, e.id))
+            .max_by_key(|e| (e.track.playing, e.track.playing && !e.muted, e.active, e.id))
     }
     pub fn select(&self, policy: Policy) -> Option<(Track, Option<Timeline>)> {
         let row = self.best(policy)?;
@@ -204,6 +216,7 @@ impl Session {
         match verb {
             "2" => {
                 self.pending = None;
+                self.loading.retain(|p| *p != id);
                 let previous = self.entries.len();
                 self.entries.retain(|p| p.id != id);
                 return self.entries.len() != previous;
@@ -217,17 +230,31 @@ impl Session {
             .iter()
             .position(|p| p.id == id)
             .map(|pos| self.entries.swap_remove(pos));
+        let loading = self.loading.iter().position(|p| *p == id);
         let Some(fields) = split(data) else {
+            self.loading.retain(|p| *p != id);
             return old.is_some();
         };
         if !fields[0].is_empty() && fields[0].parse() != Ok(id) {
+            self.loading.retain(|p| *p != id);
             return old.is_some();
         }
-        let mut row = if verb == "0" {
+        if let Some(index) = loading {
+            if verb == "1" && fields[1].is_empty() {
+                return false;
+            }
+            self.loading.swap_remove(index);
+        }
+        let added = verb == "0" || loading.is_some();
+        if fields[1] == "\x01" && (added || old.is_some()) && self.loading.len() < MAX_PLAYERS {
+            self.loading.push(id);
+            return old.is_some();
+        }
+        let mut row = if added {
             let Some(name) = super::web(fields[1]) else {
                 return old.is_some();
             };
-            if self.entries.len() >= 16 {
+            if self.entries.len() >= MAX_PLAYERS {
                 return false;
             }
             Entry::new(id, Source::site(name))
@@ -245,9 +272,18 @@ impl Session {
         if [1, 2, 3, 5, 6, 8, 15, 16, 17, 18, 25]
             .iter()
             .all(|&i| fields[i].is_empty())
-            && verb == "1"
+            && !added
+            && (fields[9].is_empty() || (fields[9].parse::<f64>() == Ok(0.)) == row.muted)
         {
             let projected = row.timeline().map(|t| t.elapsed(now, row.track.playing));
+            // A stream can have a position but no usable duration. Save its
+            // latest sample without waking the worker for an invisible line.
+            if row.total < 1000 && !fields[7].is_empty() {
+                row.at = seconds(fields[7]);
+                row.updated = now;
+                self.entries.push(row);
+                return false;
+            }
             let jitter = if row.track.playing { 1250 } else { 0 };
             if fields[7].is_empty()
                 || projected
@@ -258,8 +294,9 @@ impl Session {
                 return false;
             }
         }
-        let picture =
-            cover.and_then(|(_, bytes)| crate::media::web_art(&bytes).ok().flatten().map(Arc::new));
+        let picture = cover
+            .filter(|_| !matches!(fields[5], "" | "\x01"))
+            .and_then(|(_, bytes)| crate::media::web_art(&bytes).ok().flatten().map(Arc::new));
         if row.update(fields, now, picture).is_some() {
             self.entries.push(row);
         }
@@ -310,6 +347,107 @@ mod tests {
         Policy {
             browser: true,
             ..Filter::All.into()
+        }
+    }
+    #[test]
+    fn a_loading_page_can_identify_its_music_player_later() {
+        let mut s = Session::default();
+        let loading = "0 9 9|\x01|\x01|\x01|\x01|\x01|2|0|0|100|0|1|0|0|1|0|0|0|0|0|0|0|0|10|10|0|";
+        assert!(!s.ingest(loading, 0));
+        assert!(s.sources().is_empty());
+        assert!(!s.ingest(&change(9, 2, "Unidentified"), 0));
+        let ready = "1 9 |Spotify|Song|Artist|||0|15|160|||||||1|||||||||11|11|";
+        assert!(s.ingest(ready, 1));
+        let (song, _) = s.select(policy()).unwrap();
+        assert_eq!(song.name, "Spotify");
+        assert!(song.playing && song.toggle && !song.previous);
+        assert!(s.ingest(&change(9, 1, "\x01"), 2));
+        assert!(s.select(policy()).is_none());
+        assert!(s.ingest(ready, 3));
+        assert!(
+            s.command(policy(), song.revision, Transport::Toggle, 1)
+                .is_none()
+        );
+        s.ingest("2 9", 4);
+        assert!(!s.ingest(ready, 5));
+        assert!(s.select(policy()).is_none());
+        s.ingest(loading, 6);
+        s.ingest(&change(9, 1, "YouTube"), 7);
+        assert!(!s.ingest(ready, 8));
+        assert!(s.sources().is_empty());
+    }
+    #[test]
+    fn an_audible_music_site_outweighs_a_more_recent_muted_site() {
+        let mut s = Session::default();
+        s.ingest(&message(1, "Spotify", "A"), 0);
+        s.ingest(&message(2, "SoundCloud", "B"), 1);
+        let old = s.select(policy()).unwrap().0;
+        assert_eq!(old.title, "B");
+        assert!(s.ingest(&change(2, 9, "0"), 2));
+        assert_eq!(s.select(policy()).unwrap().0.title, "A");
+        assert!(
+            s.command(policy(), old.revision, Transport::Next, 1)
+                .is_none()
+        );
+        assert!(!s.ingest(&change(1, 9, "12"), 3));
+        assert!(s.ingest(&change(2, 9, "1"), 4));
+        assert_eq!(s.select(policy()).unwrap().0.title, "B");
+        s.ingest(&change(2, 6, "1"), 5);
+        s.ingest(&change(1, 9, "0"), 6);
+        assert_eq!(s.select(policy()).unwrap().0.title, "A");
+    }
+    #[test]
+    fn late_artist_info_and_duplicate_state_do_not_restart_the_song() {
+        let mut s = Session::default();
+        s.ingest(&message(3, "Apple Music", "A"), 0);
+        s.ingest(&change(3, 3, "Updated artist"), 1500);
+        s.ingest(&change(3, 6, "0"), 2500);
+        s.ingest(&change(3, 6, "1"), 3500);
+        assert_eq!(s.select(policy()).unwrap().1.unwrap().at_ms, 16000);
+        s.ingest(&change(3, 2, "B"), 4500);
+        assert_eq!(s.select(policy()).unwrap().1.unwrap().at_ms, 0);
+    }
+    #[test]
+    fn stopping_and_restarting_a_paused_song_invalidates_old_commands() {
+        let mut s = Session::default();
+        s.ingest(&message(3, "Apple Music", "A"), 0);
+        s.ingest(&change(3, 6, "1"), 100);
+        let rev = s.select(policy()).unwrap().0.revision;
+        s.ingest(&change(3, 6, "2"), 200);
+        assert!(s.select(policy()).is_none());
+        s.ingest(&change(3, 6, "1"), 300);
+        assert!(s.command(policy(), rev, Transport::Next, 1).is_none());
+    }
+    #[test]
+    fn a_stream_without_duration_keeps_position_silently_until_a_duration_arrives() {
+        let mut s = Session::default();
+        s.ingest(&message(1, "SoundCloud", "Stream"), 0);
+        s.ingest(&change(1, 8, "0"), 500);
+        for i in 1..=30 {
+            assert!(!s.ingest(&change(1, 7, &i.to_string()), i * 1000));
+        }
+        assert!(s.select(policy()).unwrap().1.is_none());
+        assert!(s.ingest(&change(1, 8, "90"), 30000));
+        assert_eq!(s.select(policy()).unwrap().1.unwrap().at_ms, 30000);
+    }
+    #[test]
+    fn a_bad_position_disables_seeking_until_a_valid_sample_arrives() {
+        let mut s = Session::default();
+        s.ingest(&message(1, "Spotify", "A"), 0);
+        let rev = s.select(policy()).unwrap().0.revision;
+        for invalid in ["NaN", "Infinity", "-1", "605000"] {
+            assert!(s.ingest(&change(1, 7, invalid), 100));
+            assert!(s.select(policy()).unwrap().1.is_none());
+            assert!(
+                s.command(policy(), rev, Transport::Seek(2000, 180000), 1)
+                    .is_none()
+            );
+            assert!(s.ingest(&change(1, 7, "0"), 200));
+            assert_eq!(s.select(policy()).unwrap().1.unwrap().at_ms, 0);
+            assert!(
+                s.command(policy(), rev, Transport::Seek(2000, 180000), 2)
+                    .is_some()
+            );
         }
     }
     #[test]
@@ -425,8 +563,10 @@ mod tests {
         let art = s.select(policy()).unwrap().0.cover.unwrap();
         assert_eq!(art.len(), 80 * 80 * 4);
         assert_eq!(&art[..4], &[37, 82, 207, 255]);
+        let rev = s.select(policy()).unwrap().0.revision;
         s.ingest(&change(7, 5, "\x01"), 4);
         assert!(s.select(policy()).unwrap().0.cover.is_none());
+        assert!(s.command(policy(), rev, Transport::Next, 1).is_some());
         s.picture(&bytes);
         s.ingest("2 7", 5);
         s.ingest(&message(7, "Apple Music", "New"), 6);
@@ -450,7 +590,23 @@ mod tests {
             web_music: true,
             ..Default::default()
         };
-        cfg.solo(Source::site(Player::Spotify));
+        let desktop = Source::app(Player::Spotify);
+        let website = Source::site(Player::Spotify);
+        let mut available = s.sources();
+        available.include(desktop);
+        cfg.toggle_all_sources();
+        cfg.toggle_available_source(desktop, available);
+        assert!(cfg.music().only(desktop));
+        assert!(s.select(cfg.music()).is_none());
+        assert!(
+            s.command(cfg.music(), t.revision, Transport::Toggle, 2)
+                .is_none()
+        );
+        cfg.toggle_available_source(website, available);
+        assert!(cfg.music().allows(desktop));
+        assert_eq!(s.select(cfg.music()).unwrap().0.name, "Spotify");
+        cfg.toggle_available_source(desktop, available);
+        assert!(cfg.music().only(website));
         assert!(
             s.command(cfg.music(), t.revision, Transport::Toggle, 2)
                 .is_none()

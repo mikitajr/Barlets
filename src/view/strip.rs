@@ -15,16 +15,16 @@ pub(super) struct PlayerGeometry {
 impl Ui {
     fn title(&self) -> &str {
         if self.track.title.trim().is_empty() {
-            "Медиа"
+            crate::tr!(system_media)
         } else {
             &self.track.title
         }
     }
     fn subtitle(&self) -> &str {
         if self.track.source.is_none() {
-            "Нет воспроизведения"
+            crate::tr!(system_missing)
         } else if self.track.artist.trim().is_empty() {
-            self.track.name
+            self.player_caption()
         } else {
             &self.track.artist
         }
@@ -63,11 +63,14 @@ impl Ui {
         };
         let fit = self.cfg.fit_title;
         let text_w = if fit {
-            let title = crate::canvas::label_width(self.title(), size, 600);
             let visible = if compact {
-                title
+                crate::canvas::label_width(self.title(), size, 600)
             } else {
-                title.max(crate::canvas::label_width(self.subtitle(), 12, 500))
+                let [title, artist] = crate::canvas::label_widths([
+                    (self.title(), size, 600),
+                    (self.subtitle(), 12, 500),
+                ]);
+                title.max(artist)
             };
             // Leave room for fractional glyph advances at mixed DPI.
             (visible + 2).clamp(12, max)
@@ -76,7 +79,12 @@ impl Ui {
         };
         // The extra space is outside the text box, so it never consumes the artist's width.
         let breathing = if fit { (text_w + 9) / 10 } else { 0 };
-        let controls = text_x + text_w + breathing + i32::from(self.cfg.control_gap.min(32));
+        let gap = if fit {
+            i32::from(self.cfg.control_gap.min(32))
+        } else {
+            4
+        };
+        let controls = text_x + text_w + breathing + gap;
         let cell = if compact || fit { 22 } else { 28 };
         let count = if self.cfg.simple_controls { 1 } else { 3 };
         let star = self.spotify_track() && !self.cfg.simple_controls;
@@ -95,7 +103,7 @@ impl Ui {
         }
     }
     pub(super) fn player_effect(&self, s: &mut Surface, t: Theme) {
-        if !self.track.playing || !self.cfg.motion || self.cfg.eco || self.reduced {
+        if !self.track.playing || !self.cfg.motion || self.reduced {
             return;
         }
         let art = Self::cover_rect(self.cfg.density[Widget::Player as usize]);
@@ -116,7 +124,7 @@ impl Ui {
         self.draw_motion(s, None);
     }
     pub fn draw_motion(&self, s: &mut Surface, _hover: Option<Action>) {
-        if self.track.playing && self.cfg.motion && !self.cfg.eco && !self.reduced {
+        if self.track.playing && self.cfg.motion && !self.reduced {
             s.play_effect(self.frame);
         }
     }
@@ -125,23 +133,19 @@ impl Ui {
         let track = &self.track;
         let g = self.player_geometry();
         p.bare(R(0, 0, g.controls, 40), Action::Open(Page::Media));
-        if self.cfg.artwork_colors
-            && track.playing
-            && let Some(data) = track.cover.as_ref()
-        {
-            p.s.glow(g.art, data, t.accent, self.light_bar);
-        }
-        self.art(p, g.art);
+        self.art(p, g.art, self.light_bar);
         if g.text_w > 0 {
             let title = if g.compact {
                 R(g.text_x, 10, g.text_w, 19)
             } else {
-                R(g.text_x, 1, g.text_w, 19)
+                // Center the visible two-line block against the 34-DIP cover.
+                // The font's line boxes include space for ascenders and descenders.
+                R(g.text_x, 3, g.text_w, 19)
             };
             p.s.left(title, self.title(), g.size, 600, t.ink);
             if !g.compact {
                 p.s.left(
-                    R(g.text_x, 19, g.text_w, 17),
+                    R(g.text_x, 21, g.text_w, 17),
                     self.subtitle(),
                     12,
                     500,
@@ -205,7 +209,7 @@ impl Ui {
             } else if pct.is_some_and(|n| n <= 10.) {
                 t.warning
             } else {
-                t.ink
+                t.accent
             };
             match self.cfg.density[1] {
                 Density::Mini => {
@@ -221,7 +225,9 @@ impl Ui {
                     }
                 }
                 mode => {
-                    let value = row.map(|v| v.value(p.now)).unwrap_or_else(|| "—".into());
+                    let value = row
+                        .map(|v| v.display_value(p.now))
+                        .unwrap_or_else(|| "—".into());
                     let small = mode == Density::Compact;
                     let dx = if small { 21 } else { 27 };
                     p.s.brand(
@@ -245,6 +251,128 @@ impl Ui {
             let r = R(left + 1, 9, OVERFLOW - 2, 22);
             p.s.fill(r, 7, blend(t.bg, t.ink, 0.12));
             p.s.center(r, &format!("+{extra}"), 12, 600, t.ink);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::px;
+
+    const PLAYER: Option<Page> = Some(Page::Strip(Widget::Player));
+
+    #[test]
+    fn player_type_is_centered_by_visible_ink() {
+        let mut ui = Ui::demo(0);
+        ui.cfg.motion = false;
+        ui.cfg.fit_title = false;
+        let samples = [
+            ("Peach Skies", "Luna Arcade"),
+            ("Город в огнях", "Алиса"),
+            ("Северный ветер", "Линия"),
+            ("Море", "Дайте танк (!)"),
+        ];
+        for mode in [Density::Full, Density::Compact] {
+            ui.cfg.density[0] = mode;
+            let g = ui.player_geometry();
+            for dpi in [96, 120, 144, 192] {
+                let mut s = Surface::new(g.width, 40, dpi).unwrap();
+                let mut centers = 0.;
+                for (title, artist) in samples {
+                    ui.track.title = title.into();
+                    ui.track.artist = artist.into();
+                    ui.draw(&mut s, PLAYER, 0, None);
+                    let left = px(g.text_x, dpi) as usize;
+                    let right = px(g.text_x + g.text_w, dpi) as usize;
+                    let mut visible = s
+                        .pixels()
+                        .chunks_exact(s.size().0)
+                        .enumerate()
+                        .filter(|(_, row)| row[left..right].iter().any(|&p| p >> 24 >= 64))
+                        .map(|(i, _)| i);
+                    let first = visible.next().expect("title");
+                    let last = visible.next_back().expect("visible glyphs");
+                    centers += (first + last + 1) as f32 * 48. / dpi as f32;
+                }
+                let center = centers / samples.len() as f32;
+                assert!(
+                    (center - 20.).abs() <= 1.1,
+                    "{mode:?} at {dpi} dpi, center {center}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn visualizer_moves_across_the_background_and_preserves_the_foreground() {
+        let mut ui = Ui::demo(0);
+        for mode in [Density::Full, Density::Compact, Density::Mini] {
+            ui.cfg.density[0] = mode;
+            let g = ui.player_geometry();
+            for (dpi, light) in [(96, false), (120, true), (144, false), (192, true)] {
+                ui.light_bar = light;
+                let mut s = Surface::new(g.width, 40, dpi).unwrap();
+                let (w, h) = s.size();
+                let left = g.art.scaled(dpi).right as usize;
+                ui.cfg.motion = false;
+                ui.draw(&mut s, PLAYER, 0, None);
+                let still = s.pixels().to_vec();
+                ui.cfg.motion = true;
+                for style in [Effect::Light, Effect::Rhythm, Effect::Sweep] {
+                    ui.cfg.effect = style;
+                    ui.frame = 0;
+                    ui.draw(&mut s, PLAYER, 0, None);
+                    let start = s.pixels().to_vec();
+                    ui.frame = 45;
+                    ui.draw_motion(&mut s, None);
+                    let mut moving = [false; 3];
+                    for (i, &p) in s.pixels().iter().enumerate() {
+                        let x = i % w;
+                        if x < left || still[i] >> 24 == 255 || i / w == 0 || i / w == h - 1 {
+                            assert_eq!(p, still[i]);
+                        } else {
+                            if p != start[i] {
+                                moving[3 * (x - left) / (w - left)] = true;
+                            }
+                            assert!((p >> 24).abs_diff(still[i] >> 24) <= 51);
+                            assert!([0, 8, 16].iter().all(|shift| (p >> shift) & 255 <= p >> 24));
+                        }
+                    }
+                    assert!(
+                        moving.iter().all(|&v| v),
+                        "{mode:?} {dpi} {style:?} {moving:?}"
+                    );
+                    for frame in [87, 119, 120] {
+                        ui.frame = frame;
+                        ui.draw_motion(&mut s, None);
+                    }
+                    assert!(s.pixels() == start, "loop seam in {mode:?} {dpi} {style:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn visualizer_honors_pause_motion_switch_and_system_preference() {
+        let mut ui = Ui::demo(0);
+        let mut s = Surface::new(ui.size(PLAYER).0, 40, 120).unwrap();
+        for (playing, motion, reduced) in [
+            (false, true, false),
+            (true, false, false),
+            (true, true, true),
+        ] {
+            ui.track.playing = playing;
+            ui.cfg.motion = motion;
+            ui.reduced = reduced;
+            ui.frame = 0;
+            ui.draw(&mut s, PLAYER, 0, None);
+            let before = s.pixels().to_vec();
+            ui.frame = 55;
+            ui.draw_motion(&mut s, None);
+            assert!(s.pixels() == before);
+            ui.draw(&mut s, PLAYER, 0, None);
+            assert!(s.pixels() == before);
         }
     }
 }

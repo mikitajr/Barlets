@@ -1,14 +1,28 @@
 //! Windows interactive desktop. Messages are sent only to windows of our isolated demo process.
-use barlets::{canvas::px, storage::wide};
+use barlets::{
+    canvas::{R, Surface, dip, px},
+    charge::{Change, Icon, Scope, Space, Weight},
+    devices::Peripheral,
+    i18n::Language,
+    layout::{GAP, Widget},
+    model::{Accent, Appearance, BatteryStyle, Density, Priority},
+    music::{Player, Source},
+    notice::Corner,
+    screens::{NoticeScreen, Route},
+    storage::wide,
+    view::{Action, Detail, DownloadAction as D, Hits, OutputMenu, Page, Section, Ui},
+};
 use std::{
     process::{Child, Command},
-    ptr::null,
+    ptr::{null, null_mut},
+    sync::{Mutex, MutexGuard},
     thread::sleep,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::*,
-    UI::{HiDpi::*, WindowsAndMessaging::*},
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+    UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 struct Owned(Child);
 impl Drop for Owned {
@@ -18,46 +32,59 @@ impl Drop for Owned {
     }
 }
 #[track_caller]
-fn wait(check: impl Fn() -> bool) {
+fn wait(mut check: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(4);
     while !check() {
         assert!(Instant::now() < end, "expected native window state");
         sleep(Duration::from_millis(25))
     }
 }
+fn owned_window(parent: HWND, name: &str, child: &Child) -> Option<HWND> {
+    let class = wide(name);
+    let mut hwnd = null_mut();
+    loop {
+        // The NUL-terminated class name stays alive for the synchronous lookup.
+        hwnd = unsafe { FindWindowExW(parent, hwnd, class.as_ptr(), null()) };
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == child.id() {
+            return Some(hwnd);
+        }
+    }
+}
+#[track_caller]
 fn find(name: &str, child: &Child) -> HWND {
-    let mut hwnd: HWND = std::ptr::null_mut();
+    let slot = name.starts_with("Barlets.Smoke.v1.") && !name.ends_with(".Notification");
+    let shell = wide(if name.contains(".Second.") {
+        "Shell_SecondaryTrayWnd"
+    } else {
+        "Shell_TrayWnd"
+    });
     let end = Instant::now() + Duration::from_secs(3);
-    while hwnd.is_null() && Instant::now() < end {
-        // Windows are labelled with an isolated class and PID checked before use.
-        hwnd = unsafe {
-            if name.ends_with("Metrics")
-                || name.ends_with("Player")
-                || name.ends_with("Battery")
-                || name.ends_with("Speed")
-                || name.ends_with("Mixer")
-                || name.ends_with("Microphone")
-            {
-                let bar = if name.contains(".Second.") {
-                    "Shell_SecondaryTrayWnd"
-                } else {
-                    "Shell_TrayWnd"
-                };
-                let shell = FindWindowW(wide(bar).as_ptr(), null());
-                FindWindowExW(shell, std::ptr::null_mut(), wide(name).as_ptr(), null())
-            } else {
-                FindWindowW(wide(name).as_ptr(), null())
+    loop {
+        // Explorer can expose multiple secondary bars in any order. Never return
+        // another process's window, even if its class matches the smoke class.
+        let mut parent = null_mut();
+        loop {
+            if slot {
+                parent = unsafe { FindWindowExW(null_mut(), parent, shell.as_ptr(), null()) };
+                if parent.is_null() {
+                    break;
+                }
             }
-        };
+            if let Some(hwnd) = owned_window(parent, name, child) {
+                return hwnd;
+            }
+            if !slot {
+                break;
+            }
+        }
+        assert!(Instant::now() < end, "missing {name} in PID {}", child.id());
         sleep(Duration::from_millis(30));
     }
-    assert!(!hwnd.is_null(), "missing {name}");
-    let mut pid = 0;
-    unsafe {
-        GetWindowThreadProcessId(hwnd, &mut pid);
-    }
-    assert_eq!(pid, child.id());
-    hwnd
 }
 fn rect(hwnd: HWND) -> RECT {
     let mut rect = RECT::default();
@@ -66,29 +93,48 @@ fn rect(hwnd: HWND) -> RECT {
     }
     rect
 }
+#[track_caller]
 fn send(hwnd: HWND, msg: u32, w: usize, l: isize) {
-    unsafe {
-        PostMessageW(hwnd, msg, w, l);
-    }
+    assert_ne!(
+        unsafe { PostMessageW(hwnd, msg, w, l) },
+        0,
+        "posting {msg:#x}"
+    );
+}
+fn key(hwnd: HWND, code: u16) {
+    send(hwnd, WM_KEYDOWN, code as usize, 0);
+}
+fn scale(hwnd: HWND, value: i32) -> i32 {
+    px(value, unsafe { GetDpiForWindow(hwnd) })
+}
+fn point(x: i32, y: i32) -> isize {
+    // Both coordinates are signed words. In particular a drag to the left
+    // must not sign-extend its negative x into the high word.
+    (x as u16 as usize | ((y as u16 as usize) << 16)) as isize
 }
 fn click(hwnd: HWND, x: i32, y: i32) {
     // Let the posted layout render its hit regions before the next simulated action.
     sleep(Duration::from_millis(100));
     let dpi = unsafe { GetDpiForWindow(hwnd) };
-    let l = (px(x, dpi) | (px(y, dpi) << 16)) as isize;
+    let l = point(px(x, dpi), px(y, dpi));
     send(hwnd, WM_LBUTTONDOWN, 1, l);
     send(hwnd, WM_LBUTTONUP, 0, l);
 }
-fn synthetic() -> Owned {
+fn synthetic() -> (MutexGuard<'static, ()>, Owned) {
+    // All --smoke children use the same class and the same desktop slots.
+    static SMOKE: Mutex<()> = Mutex::new(());
+    let guard = SMOKE.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
-    Owned(
+    barlets::i18n::set_language(Language::System);
+    let child = Owned(
         Command::new(env!("CARGO_BIN_EXE_barlets"))
             .arg("--smoke")
             .spawn()
             .unwrap(),
-    )
+    );
+    (guard, child)
 }
 fn visible(hwnd: HWND) -> bool {
     unsafe { IsWindowVisible(hwnd) != 0 }
@@ -101,128 +147,438 @@ fn width(hwnd: HWND) -> i32 {
     let r = rect(hwnd);
     r.right - r.left
 }
-#[test]
-#[ignore = "requires an interactive desktop with the Explorer taskbar"]
-fn charge_windows_keep_their_origin_while_the_strip_resizes() {
-    let owned = synthetic();
-    let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
-    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
-    wait(|| visible(battery));
-    sleep(Duration::from_millis(150));
-    let initial = width(battery);
-    let initial_left = rect(battery).left;
-    click(battery, 18, 16);
-    wait(|| visible(fly));
-    let p = position(fly);
-    click(fly, 216, 305);
-    wait(|| width(battery) > initial);
-    sleep(Duration::from_millis(120));
-    assert_ne!(rect(battery).left, initial_left);
-    assert_eq!(position(fly), p, "quick styles");
-    click(fly, 302, 300);
-    wait(|| width(fly) == px(706, unsafe { GetDpiForWindow(fly) }));
-    let fixed = position(fly);
-    click(fly, 259, 198);
-    wait(|| width(battery) == initial);
-    assert_eq!(position(fly), fixed, "gallery");
-    // The label, rim and glyph can be changed independently of the preset.
-    click(fly, 536, 308);
-    wait(|| width(battery) > initial);
-    click(fly, 638, 343);
-    click(fly, 645, 378);
-    click(fly, 439, 308);
-    wait(|| width(battery) == initial);
-    click(fly, 359, 90);
-    click(fly, 476, 377);
-    click(fly, 536, 307);
-    wait(|| width(battery) > initial);
-    click(fly, 590, 34);
-    wait(|| width(battery) == initial);
-    assert_eq!(position(fly), fixed, "custom mouse reset");
-    click(fly, 266, 90);
-    click(fly, 266, 284);
-    wait(|| width(battery) > initial);
-    assert_eq!(position(fly), fixed, "number");
-    send(fly, WM_KEYDOWN, 27, 0);
-    sleep(Duration::from_millis(120));
-    assert!(visible(fly));
-    assert_eq!(position(fly), fixed, "return from gallery");
-    click(fly, 252, 322);
-    wait(|| width(battery) == initial);
-    assert_eq!(position(fly), fixed, "quick switch inside settings");
-    send(fly, WM_KEYDOWN, 27, 0);
-    wait(|| !visible(fly));
+fn work_area(hwnd: HWND) -> RECT {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // The local struct is valid for this synchronous request.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    assert_ne!(unsafe { GetMonitorInfoW(monitor, &mut info) }, 0);
+    info.rcWork
+}
+
+// Locate controls by their action in an in-memory copy of the demo layout.
+// The tests still send genuine mouse messages and assert the resulting HWND
+// geometry, without reading screen pixels or encoding another copy of the UI.
+struct Panel {
+    hwnd: HWND,
+    hits: Hits,
+}
+const SAMPLE_TIME: i64 = 1_798_538_400;
+impl Panel {
+    #[track_caller]
+    fn prepared(hwnd: HWND, page: Page, prepare: impl FnOnce(&mut Ui)) -> Self {
+        wait(|| visible(hwnd));
+        let dpi = unsafe { GetDpiForWindow(hwnd) };
+        let area = work_area(hwnd);
+        let mut ui = Ui::demo(SAMPLE_TIME);
+        ui.max_width = dip(area.right - area.left, dpi) - 24;
+        ui.max_height = dip(area.bottom - area.top, dpi) - 24;
+        prepare(&mut ui);
+        let (w, h) = ui.size(Some(page));
+        wait(|| {
+            let r = rect(hwnd);
+            visible(hwnd) && r.right - r.left == px(w, dpi) && r.bottom - r.top == px(h, dpi)
+        });
+        let mut surface = Surface::new(w, h, dpi).unwrap();
+        let hits = ui.draw(&mut surface, Some(page), SAMPLE_TIME, None);
+        Self { hwnd, hits }
+    }
+    #[track_caller]
+    fn page(hwnd: HWND, page: Page) -> Self {
+        Self::prepared(hwnd, page, |_| {})
+    }
+    #[track_caller]
+    fn settings(hwnd: HWND, section: Section, detail: Detail) -> Self {
+        Self::prepared(hwnd, Page::Settings, |ui| {
+            ui.section = section;
+            ui.detail = detail;
+        })
+    }
+    #[track_caller]
+    fn target(&self, action: Action) -> R {
+        let R(x, y, w, h) = self
+            .hits
+            .0
+            .iter()
+            .find_map(|&(r, a)| (a == action).then_some(r))
+            .unwrap_or_else(|| panic!("missing {action:?}"));
+        assert_eq!(self.hits.hit(x + w / 2, y + h / 2), Some(action));
+        R(x, y, w, h)
+    }
+    #[track_caller]
+    fn click(&self, action: Action) {
+        let R(x, y, w, h) = self.target(action);
+        click(self.hwnd, x + w / 2, y + h / 2);
+    }
+    #[track_caller]
+    fn drag(&self, action: Action) {
+        let R(x, y, w, h) = self.target(action);
+        let at = |quarter| {
+            point(
+                scale(self.hwnd, x + w * quarter / 4),
+                scale(self.hwnd, y + h / 2),
+            )
+        };
+        sleep(Duration::from_millis(100));
+        send(self.hwnd, WM_LBUTTONDOWN, 1, at(1));
+        send(self.hwnd, WM_MOUSEMOVE, 1, at(3));
+        send(self.hwnd, WM_LBUTTONUP, 0, at(2));
+    }
+    #[track_caller]
+    fn tab(&self, section: Section) -> Self {
+        self.click(Action::Tab(section));
+        Self::settings(self.hwnd, section, Detail::Main)
+    }
 }
 #[test]
 #[ignore = "requires an interactive desktop with the Explorer taskbar"]
-fn media_sources_are_nested_and_keep_settings_pinned() {
-    let owned = synthetic();
+fn charge_windows_keep_their_origin_while_the_strip_resizes() {
+    let (_guard, owned) = synthetic();
+    let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(battery));
+    let initial = width(battery);
+    let edge = rect(battery).right;
+    click(battery, 18, 16);
+    let card = Panel::page(fly, Page::Battery);
+    let common = Detail::Battery(Scope::Common);
+    card.click(Action::Detail(common));
+    let gallery = Panel::settings(fly, Section::Devices, common);
+    let fixed = position(fly);
+    let tune = |change| gallery.click(Action::Tune(change));
+
+    // The style now owns the outline and label. Size, glyph, stroke and
+    // spacing remain independent, including per-device overrides.
+    tune(Change::Style(BatteryStyle::Number));
+    wait(|| width(battery) > initial);
+    let numeric = width(battery);
+    assert_eq!(rect(battery).right, edge);
+    assert_eq!(position(fly), fixed);
+    tune(Change::Icon(Icon::Third));
+    tune(Change::Weight(Weight::Bold));
+    tune(Change::Size(Density::Mini));
+    wait(|| width(battery) < numeric);
+    tune(Change::Size(Density::Full));
+    wait(|| width(battery) == numeric);
+    tune(Change::Space(Space::Airy));
+    wait(|| width(battery) > numeric);
+    tune(Change::Reset);
+    wait(|| width(battery) == initial);
+    gallery.click(Action::Detail(Detail::Battery(Scope::Device(
+        Peripheral::Mouse,
+    ))));
+    tune(Change::Style(BatteryStyle::Number));
+    wait(|| width(battery) > initial && width(battery) < numeric);
+    tune(Change::Reset);
+    wait(|| width(battery) == initial);
+    assert_eq!(position(fly), fixed, "custom mouse reset");
+    gallery.click(Action::Detail(common));
+    tune(Change::Style(BatteryStyle::Number));
+    wait(|| width(battery) == numeric);
+    key(fly, VK_ESCAPE);
+    let devices = Panel::settings(fly, Section::Devices, Detail::Main);
+    devices.click(Action::Detail(common));
+    tune(Change::Style(BatteryStyle::Under));
+    wait(|| width(battery) == initial);
+    assert_eq!(position(fly), fixed, "gallery reopened through Devices");
+    key(fly, VK_ESCAPE);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn bluetooth_switches_share_the_same_battery_card_setting() {
+    let (_guard, owned) = synthetic();
+    let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(battery));
+    click(battery, 18, 16);
+    Panel::page(fly, Page::Battery).click(Action::Open(Page::Settings));
+    let devices = Panel::settings(fly, Section::Devices, Detail::Main);
+    devices.click(Action::Bluetooth);
+    devices.click(Action::Open(Page::Battery));
+    // No real radio access in --smoke. The extra status row is the observable
+    // change even when no synthetic Bluetooth peripherals are connected.
+    let off = Panel::prepared(fly, Page::Battery, |ui| ui.cfg.bluetooth = false);
+    off.click(Action::Open(Page::Settings));
+    Panel::settings(fly, Section::Devices, Detail::Main).click(Action::Detail(Detail::Bluetooth));
+    let bluetooth = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Devices;
+        ui.detail = Detail::Bluetooth;
+        ui.cfg.bluetooth = false;
+    });
+    bluetooth.click(Action::Bluetooth);
+    key(fly, VK_ESCAPE);
+    devices.click(Action::Open(Page::Battery));
+    Panel::page(fly, Page::Battery).click(Action::Close);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn cancelled_mouse_press_cannot_fire_on_a_later_release() {
+    let (_guard, owned) = synthetic();
     let player = find("Barlets.Smoke.v1.Player", &owned.0);
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
     wait(|| visible(player));
     send(player, WM_RBUTTONUP, 0, 0);
-    wait(|| visible(fly) && width(fly) == px(706, unsafe { GetDpiForWindow(fly) }));
+    let settings = Panel::settings(fly, Section::Player, Detail::Main);
+    sleep(Duration::from_millis(160));
+    let R(x, y, w, h) = settings.target(Action::Close);
+    let close = point(scale(fly, x + w / 2), scale(fly, y + h / 2));
+    for cancel in [0x02a3, WM_CANCELMODE, WM_CAPTURECHANGED] {
+        send(fly, WM_LBUTTONDOWN, 1, close);
+        send(fly, cancel, 0, 0);
+        send(fly, WM_LBUTTONUP, 0, close);
+        sleep(Duration::from_millis(140));
+        assert!(visible(fly), "unpaired release after {cancel:#x}");
+    }
+    settings.click(Action::Close);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn language_choice_returns_focus_and_escape_dismisses_only_the_menu() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let general = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::General);
+    let fixed = position(fly);
+    general.click(Action::LanguageMenu);
+    let menu = Panel::prepared(fly, Page::Settings, |ui| ui.language_menu = true);
+    for language in [Language::Es, Language::Ja, Language::System] {
+        menu.click(Action::Language(language));
+        // Enter should reopen the selector, whose Escape consumes only the menu.
+        key(fly, VK_RETURN);
+        key(fly, VK_ESCAPE);
+        sleep(Duration::from_millis(150));
+        assert!(visible(fly), "lost settings after selecting {language:?}");
+        assert_eq!(position(fly), fixed);
+        general.click(Action::LanguageMenu);
+    }
+    sleep(Duration::from_millis(150));
+    key(fly, VK_DOWN);
+    key(fly, VK_RETURN);
+    // The first click outside the list dismisses it without activating the
+    // underlying Close button. The next Escape must close settings.
+    general.click(Action::LanguageMenu);
+    general.click(Action::Close);
+    sleep(Duration::from_millis(150));
+    assert!(visible(fly), "click passed through the language menu");
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn player_control_gap_previews_until_release_and_accepts_keyboard_adjustments() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let settings = Panel::settings(fly, Section::Player, Detail::Main);
+    let fixed = width(player);
+    settings.click(Action::FitTitle);
+    wait(|| width(player) < fixed);
+    let fitted = width(player);
+    let initial = Ui::demo(SAMPLE_TIME).cfg.control_gap;
+    let dynamic = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Player;
+        ui.cfg.fit_title = true;
+    });
+    let R(x, y, w, h) = dynamic.target(Action::ControlGap(initial));
+    let at = |v| point(scale(fly, v), scale(fly, y + h / 2));
+    let start = at(x + 2);
+    let end = at(x + w - 2);
+    let expected =
+        |gap| (width(player) - fitted - scale(player, gap - i32::from(initial))).abs() <= 1;
+    sleep(Duration::from_millis(140));
+    send(fly, WM_LBUTTONDOWN, 1, start);
+    send(fly, WM_MOUSEMOVE, 1, end);
+    sleep(Duration::from_millis(100));
+    assert_eq!(
+        width(player),
+        fitted,
+        "live preview must not resize the strip"
+    );
+    key(fly, VK_ESCAPE);
+    send(fly, WM_LBUTTONUP, 0, end);
+    sleep(Duration::from_millis(100));
+    assert!(visible(fly));
+    assert_eq!(width(player), fitted, "cancelled drag");
+    send(fly, WM_LBUTTONDOWN, 1, start);
+    send(fly, WM_MOUSEMOVE, 1, at(x + w / 2));
+    send(fly, WM_LBUTTONUP, 0, end);
+    wait(|| expected(32));
+    key(fly, VK_HOME);
+    wait(|| expected(0));
+    key(fly, VK_RIGHT);
+    key(fly, VK_RIGHT);
+    key(fly, VK_RIGHT);
+    wait(|| expected(3));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn media_sources_are_nested_and_keep_settings_pinned() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let settings = Panel::settings(fly, Section::Player, Detail::Main);
     let fixed = position(fly);
     let stable = || {
         sleep(Duration::from_millis(330));
         assert!(visible(fly));
         assert_eq!(position(fly), fixed);
     };
-    let esc = || send(fly, WM_KEYDOWN, 27, 0);
-    // Sources, a per-client switch, solo, all, then the nested browser guide.
-    click(fly, 603, 140);
+    settings.click(Action::Detail(Detail::Music));
     stable();
-    for (x, y) in [(662, 187), (588, 142), (598, 35), (662, 434), (619, 478)] {
-        click(fly, x, y);
-    }
+    let music = Panel::settings(fly, Section::Player, Detail::Music);
+    // Clear all, choose Spotify alone, add another source, then restore all.
+    music.click(Action::AllSources);
+    music.click(Action::Source(Source::app(Player::Spotify)));
+    music.click(Action::Source(Source::app(Player::Apple)));
+    music.click(Action::AllSources);
+    music.click(Action::WebMusic);
+    music.click(Action::Detail(Detail::Sites));
     stable();
-    esc();
+    key(fly, VK_ESCAPE);
     stable();
-    esc();
+    key(fly, VK_ESCAPE);
     stable();
-    esc();
+    key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
     // The media card and the settings tab lead to the same source picker.
     click(player, 19, 17);
-    wait(|| visible(fly) && width(fly) < px(400, unsafe { GetDpiForWindow(fly) }));
-    let card = rect(fly);
-    click(
-        fly,
-        265,
-        (card.bottom - card.top) * 96 / unsafe { GetDpiForWindow(fly) } as i32 - 46,
-    );
-    wait(|| width(fly) == px(706, unsafe { GetDpiForWindow(fly) }));
-    sleep(Duration::from_millis(360));
-    esc();
+    Panel::page(fly, Page::Media).click(Action::Detail(Detail::Music));
+    Panel::settings(fly, Section::Player, Detail::Music);
+    key(fly, VK_ESCAPE);
     sleep(Duration::from_millis(330));
     assert!(visible(fly));
-    esc();
+    key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
 }
+
+// The drag starts inside the physical strip window. Its target is an absolute
+// desktop left edge, converted to a signed client delta at the strip's own DPI.
+#[track_caller]
+fn drag_to(hwnd: HWND, target: i32) {
+    let origin = position(hwnd);
+    let x = scale(hwnd, 12);
+    let y = scale(hwnd, 18);
+    let grip = point(x, y);
+    let offset = target - origin.0;
+    assert!(i16::try_from(x + offset).is_ok());
+    send(hwnd, WM_LBUTTONDOWN, 1, grip);
+    send(hwnd, WM_MOUSEMOVE, 1, point(x + offset, y));
+    wait(|| rect(hwnd).left != origin.0);
+    send(hwnd, WM_LBUTTONUP, 0, grip);
+    sleep(Duration::from_millis(150));
+    assert_eq!(rect(hwnd).top, origin.1);
+}
+
+#[test]
+#[ignore = "shows a non-interactive monitor number on each attached desktop for 2.4 seconds"]
+fn identify_every_monitor_without_stealing_focus() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    Panel::settings(fly, Section::Player, Detail::Main)
+        .tab(Section::General)
+        .click(Action::Detail(Detail::Screens));
+    let controls = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.detail = Detail::Screens;
+        ui.section = Section::General;
+        ui.displays.push(barlets::screens::Display {
+            id: 1,
+            width: 1920,
+            height: 1080,
+            dpi: 96,
+            taskbar: true,
+            ..Default::default()
+        });
+    });
+    let count = unsafe { GetSystemMetrics(SM_CMONITORS) } as usize;
+    let labels = || {
+        let class = wide("Barlets.Smoke.v1.Identify");
+        let mut hwnd = null_mut();
+        let mut result = Vec::new();
+        loop {
+            hwnd = unsafe { FindWindowExW(null_mut(), hwnd, class.as_ptr(), null()) };
+            if hwnd.is_null() {
+                break;
+            }
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+            if pid == owned.0.id() && visible(hwnd) {
+                result.push(hwnd)
+            }
+        }
+        result
+    };
+    assert!(labels().is_empty());
+    let owner = unsafe { GetForegroundWindow() };
+    controls.click(Action::IdentifyScreens);
+    wait(|| labels().len() == count);
+    let mut monitors = std::collections::BTreeSet::new();
+    for hwnd in labels() {
+        let flags = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+        let required = WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT;
+        assert_eq!(flags & required, required);
+        assert!(
+            monitors.insert(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) } as usize)
+        );
+    }
+    assert_eq!(owner, unsafe { GetForegroundWindow() });
+    assert_eq!(monitors.len(), count);
+    wait(|| labels().is_empty());
+    assert!(visible(fly));
+    controls.click(Action::IdentifyScreens);
+    wait(|| labels().len() == count);
+    key(fly, VK_ESCAPE);
+    wait(|| labels().is_empty());
+    assert!(visible(fly));
+    eprintln!(
+        "Verified {} distinct monitors, non-activating labels, timeout and early dismissal",
+        count
+    );
+}
+
 #[test]
 #[ignore = "requires two Explorer taskbars on the current Windows desktop"]
 fn dual_taskbars_route_mirror_and_drag_independently() {
-    use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
     let monitor = |h| unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) };
-    let owned = synthetic();
+    let (_guard, owned) = synthetic();
     let control = find("Barlets.Smoke.v1", &owned.0);
     let player = find("Barlets.Smoke.v1.Player", &owned.0);
     let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
     wait(|| visible(player) && visible(battery));
-    sleep(Duration::from_millis(150));
     send(player, WM_RBUTTONUP, 0, 0);
-    wait(|| visible(fly));
-    // A tab click posts the next paint. Wait for its hit map before targeting it.
-    let choose = |x, y| {
-        click(fly, x, y);
-        sleep(Duration::from_millis(150));
-    };
+    let music = Panel::settings(fly, Section::Player, Detail::Main);
     let home = position(fly);
-    choose(90, 90);
-    choose(582, 35);
-    sleep(Duration::from_millis(140));
-    choose(550, 174);
+    // Keep room for the second strip and its drag lane even on a short rail.
+    let full = width(player);
+    music.click(Action::Density(Widget::Player, Density::Mini));
+    wait(|| width(player) < full);
+    music
+        .tab(Section::General)
+        .click(Action::Detail(Detail::Screens));
+    let screens = Panel::settings(fly, Section::General, Detail::Screens);
+    screens.click(Action::Route(Widget::Player, Route::Secondary));
     let other = find("Barlets.Smoke.v1.Second.Player", &owned.0);
     wait(|| visible(other) && !visible(player));
     assert_eq!(
@@ -233,22 +589,19 @@ fn dual_taskbars_route_mirror_and_drag_independently() {
     assert_ne!(monitor(other), monitor(battery));
     let bar = unsafe { GetAncestor(other, GA_PARENT) };
     assert_ne!(bar, unsafe { GetAncestor(battery, GA_PARENT) });
-    let safe = rect(bar).right - px(128, unsafe { GetDpiForWindow(bar) });
+    let safe = rect(bar).right - scale(bar, 128);
     assert!(rect(other).right <= safe);
-    choose(640, 248);
+    screens.click(Action::Route(Widget::Battery, Route::Both));
     let copy = find("Barlets.Smoke.v1.Second.Battery", &owned.0);
     wait(|| visible(copy) && visible(battery));
+    assert_eq!(unsafe { GetAncestor(copy, GA_PARENT) }, bar);
     assert!(rect(copy).right <= safe);
     let first = position(battery);
     let origin = position(copy);
-    let scale = |v| px(v, unsafe { GetDpiForWindow(copy) });
-    let delta = |x: i32| (scale(x) as u16 as usize | ((scale(18) as usize) << 16)) as isize;
-    send(copy, WM_LBUTTONDOWN, 1, delta(12));
-    send(copy, WM_MOUSEMOVE, 1, delta(-85));
-    wait(|| rect(copy).left < origin.0 - scale(50));
-    send(copy, WM_LBUTTONUP, 0, delta(12));
+    drag_to(copy, origin.0 - scale(copy, 97));
     wait(|| !visible(fly));
     let moved = position(copy);
+    assert!(moved.0 < origin.0 - scale(copy, 50));
     send(control, WM_DISPLAYCHANGE, 0, 0);
     sleep(Duration::from_millis(450));
     assert_eq!(position(battery), first);
@@ -262,15 +615,17 @@ fn dual_taskbars_route_mirror_and_drag_independently() {
     send(other, WM_RBUTTONUP, 0, 0);
     wait(|| visible(fly) && monitor(fly) == monitor(other));
     let fixed = position(fly);
-    choose(90, 90);
-    choose(582, 35);
-    choose(550, 397);
-    choose(595, 35);
+    // Recompute the hit regions on the other monitor (possibly a different DPI).
+    Panel::settings(fly, Section::Player, Detail::Main)
+        .tab(Section::General)
+        .click(Action::Detail(Detail::Screens));
+    let screens = Panel::settings(fly, Section::General, Detail::Screens);
+    screens.click(Action::NoticeScreen(NoticeScreen::Secondary));
+    screens.click(Action::AllPrimary);
     wait(|| visible(player) && !visible(other) && !visible(copy));
     assert_eq!(position(fly), fixed, "reset from secondary");
-    choose(550, 397);
-    choose(100, 344);
-    choose(570, 34);
+    screens.click(Action::NoticeScreen(NoticeScreen::Secondary));
+    screens.tab(Section::Alerts).click(Action::TestNotice);
     let toast = find("Barlets.Smoke.v1.Notification", &owned.0);
     wait(|| visible(toast) && monitor(toast) == monitor(bar));
     assert_eq!(position(fly), fixed);
@@ -279,15 +634,7 @@ fn dual_taskbars_route_mirror_and_drag_independently() {
 #[test]
 #[ignore = "temporarily displays synthetic windows in this Windows desktop"]
 fn native_clicks_anchor_the_flyout_and_release_resources() {
-    unsafe {
-        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    }
-    let mut owned = Owned(
-        Command::new(env!("CARGO_BIN_EXE_barlets"))
-            .arg("--smoke")
-            .spawn()
-            .unwrap(),
-    );
+    let (_guard, mut owned) = synthetic();
     let control = find("Barlets.Smoke.v1", &owned.0);
     let strip = find("Barlets.Smoke.v1.Metrics", &owned.0);
     let player = find("Barlets.Smoke.v1.Player", &owned.0);
@@ -295,7 +642,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     let shell = unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) };
     let bar = rect(shell);
     for hwnd in [player, strip, battery] {
-        wait(|| unsafe { IsWindowVisible(hwnd) != 0 });
+        wait(|| visible(hwnd));
         assert_eq!(unsafe { GetAncestor(hwnd, GA_PARENT) }, shell);
         assert_ne!(
             unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32 & WS_CHILD,
@@ -304,250 +651,244 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
         let r = rect(hwnd);
         assert!(r.top >= bar.top && r.bottom <= bar.bottom);
     }
-    assert!(rect(player).right <= rect(strip).left);
-    sleep(Duration::from_millis(200));
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
-    wait(|| unsafe { IsWindowVisible(strip) != 0 });
-    let visible = || unsafe { IsWindowVisible(fly) != 0 };
-    let height = || rect(fly).bottom - rect(fly).top;
-    let scale = |v| px(v, unsafe { GetDpiForWindow(fly) });
-    // The test simulates a held left button. The cursor on the real desktop stays put.
-    let delta = |x: i32| (x as u16 as usize | ((scale(18) as usize) << 16)) as isize;
-    let origin = rect(strip).left;
-    assert!((origin - rect(player).right - scale(4)).abs() <= 1);
-    let old_top = rect(strip).top;
-    let old_battery = rect(battery).left;
-    send(strip, WM_LBUTTONDOWN, 1, delta(scale(18)));
-    send(strip, WM_MOUSEMOVE, 1, delta(scale(92)));
-    wait(|| rect(strip).left > origin + scale(40));
-    let moved = rect(strip).left;
-    send(strip, WM_LBUTTONUP, 0, delta(scale(18)));
-    sleep(Duration::from_millis(120));
-    assert!(!visible());
-    assert_eq!(rect(strip).left, moved);
-    assert_eq!(rect(strip).top, old_top);
-    assert_eq!(rect(battery).left, old_battery);
-    send(strip, WM_LBUTTONDOWN, 1, delta(scale(18)));
-    send(strip, WM_MOUSEMOVE, 1, delta(origin - moved + scale(20)));
-    wait(|| rect(strip).left == origin);
-    send(strip, WM_LBUTTONUP, 0, delta(scale(18)));
-    sleep(Duration::from_millis(70));
-    assert!(!visible());
+    // Edges starts with AI immediately before the battery. Drag it left to
+    // the player group and back, respecting any occupied space after Player.
+    sleep(Duration::from_millis(150));
+    let gap = scale(strip, i32::from(GAP));
+    let origin = position(strip);
+    let stationary = (position(player), position(battery));
+    let mut beside_player = rect(player).right + gap;
+    if let Some(downloads) = owned_window(shell, "Barlets.Smoke.v1.Downloads", &owned.0)
+        && visible(downloads)
+        && rect(downloads).left == beside_player
+    {
+        beside_player = rect(downloads).right + gap;
+    }
+    assert_eq!(rect(strip).right + gap, rect(battery).left);
+    assert!(origin.0 > beside_player);
+    drag_to(strip, beside_player + scale(strip, 2));
+    assert!(!visible(fly));
+    assert_eq!(rect(strip).left, beside_player);
+    assert_eq!((position(player), position(battery)), stationary);
+    drag_to(strip, origin.0 - scale(strip, 2));
+    assert_eq!(position(strip), origin);
+    assert_eq!((position(player), position(battery)), stationary);
+    assert!(!visible(fly));
+
     click(strip, 47, 20);
-    wait(|| visible() && height() == scale(438));
+    let limits = Panel::page(fly, Page::Limits);
     assert!(rect(fly).bottom <= rect(strip).top);
-    click(fly, 204, 20);
-    click(fly, 204, 20);
-    click(fly, 334, 22);
-    wait(|| visible() && height() == scale(536));
-    let tab = |section: barlets::view::Section| {
-        click(fly, 100, 92 + 42 * section as i32);
-        sleep(Duration::from_millis(125));
-        assert!(visible() && height() == scale(536));
-    };
-    use barlets::view::Section;
-    tab(Section::App);
+    limits.click(Action::Clock);
+    limits.click(Action::Clock);
+    limits.click(Action::Open(Page::Settings));
+    let settings = Panel::settings(fly, Section::Limits, Detail::Main);
     // Isolated input may explore update options, never execute a network helper.
-    click(fly, 666, 222);
-    click(fly, 666, 222);
-    click(fly, 605, 268);
-    click(fly, 572, 34);
-    assert!(visible() && height() == scale(536));
-    tab(Section::Alerts);
-    click(fly, 447, 150);
-    click(fly, 570, 34);
+    let app = settings.tab(Section::App);
+    app.click(Action::UpdateChecks);
+    app.click(Action::UpdateChecks);
+    app.click(Action::Automatic(true));
+    app.click(Action::CheckNow);
+
+    let alerts = app.tab(Section::Alerts);
+    alerts.click(Action::NoticeDuration(5));
+    alerts.click(Action::TestNotice);
     let toast = find("Barlets.Smoke.v1.Notification", &owned.0);
-    wait(|| unsafe { IsWindowVisible(toast) != 0 });
+    wait(|| visible(toast));
     assert_ne!(
         unsafe { GetWindowLongW(toast, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE,
         0
     );
     assert_ne!(unsafe { GetForegroundWindow() }, toast);
-    use windows_sys::Win32::Graphics::Gdi::{
-        GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-    };
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    assert_ne!(
-        unsafe {
-            GetMonitorInfoW(
-                MonitorFromWindow(shell, MONITOR_DEFAULTTONEAREST),
-                &mut info,
-            )
-        },
-        0
-    );
-    let work = info.rcWork;
-    for (x, y, right, bottom) in [
-        (470, 276, false, false),
-        (617, 277, true, false),
-        (474, 328, false, true),
-        (616, 328, true, true),
-    ] {
-        click(fly, x, y);
+    let work = work_area(shell);
+    for corner in Corner::ALL {
+        alerts.click(Action::NoticeCorner(corner));
         wait(|| {
             let area = rect(toast);
-            let dx = if right {
+            let dx = if corner.right() {
                 work.right - area.right
             } else {
                 area.left - work.left
             };
-            let dy = if bottom {
+            let dy = if corner.bottom() {
                 work.bottom - area.bottom
             } else {
                 area.top - work.top
             };
-            dx == scale(16) && dy == scale(16)
+            visible(toast) && dx == scale(toast, 16) && dy == scale(toast, 16)
         });
-        assert!(visible());
+        assert!(visible(fly));
     }
-    click(toast, 303, 22);
-    wait(|| unsafe { IsWindowVisible(toast) == 0 });
-    assert!(visible());
-    click(fly, 570, 34);
-    wait(|| unsafe { IsWindowVisible(toast) != 0 });
+    Panel::prepared(toast, Page::Notice, |ui| {
+        ui.notice = Some(barlets::notice::Notice::sample());
+    })
+    .click(Action::HideNotice);
+    wait(|| !visible(toast));
+    assert!(visible(fly));
+    alerts.click(Action::TestNotice);
+    wait(|| visible(toast));
     let until = Instant::now() + Duration::from_secs(7);
-    while unsafe { IsWindowVisible(toast) != 0 } {
+    while visible(toast) {
         assert!(Instant::now() < until, "preview dismissed on its deadline");
         sleep(Duration::from_millis(40));
     }
-    assert!(visible());
-    tab(Section::Devices);
+    assert!(visible(fly));
+
+    let devices = alerts.tab(Section::Devices);
     // Edit only the isolated draft, cancel with Escape, then reopen and commit via Enter.
-    click(fly, 610, 219);
-    sleep(Duration::from_millis(100));
+    let edit = Action::EditDevice(Peripheral::Headset);
+    devices.click(edit);
     for v in "Временное".encode_utf16() {
         send(fly, WM_CHAR, v as usize, 0);
     }
-    send(fly, WM_KEYDOWN, 27, 0);
+    key(fly, VK_ESCAPE);
+    key(fly, VK_HOME);
     sleep(Duration::from_millis(100));
-    assert!(visible() && height() == scale(536));
-    click(fly, 610, 219);
-    sleep(Duration::from_millis(100));
-    click(fly, 447, 372);
-    click(fly, 652, 418);
-    click(fly, 325, 322);
+    assert!(visible(fly));
+    devices.click(edit);
+    // On short monitors the editor scrolls into view when the draft opens.
+    key(fly, VK_PRIOR);
+    let draft = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Devices;
+        ui.device_draft = Some(ui.cfg.profiles.edit(Peripheral::Headset));
+    });
+    draft.click(Action::Rank(0));
+    draft.click(Action::DeviceLow(Some(30)));
+    draft.click(Action::Rename);
     for v in "Гарнитура".encode_utf16() {
         send(fly, WM_CHAR, v as usize, 0);
     }
-    send(fly, WM_KEYDOWN, 13, 0);
-    sleep(Duration::from_millis(120));
-    // With the headset now first, switching off its row leaves one wireless mouse.
-    let battery_width = || rect(battery).right - rect(battery).left;
-    assert_eq!(battery_width(), scale(84));
-    click(fly, 664, 139);
-    wait(|| battery_width() == scale(42));
-    click(fly, 664, 139);
-    wait(|| battery_width() == scale(84));
-    tab(Section::Player);
-    // The local editor must cancel on Escape without closing the panel or invoking Spotify.
-    click(fly, 590, 477);
-    wait(|| visible() && height() == scale(492));
-    click(fly, 245, 76);
-    click(fly, 178, 109);
-    send(fly, WM_KEYDOWN, 27, 0);
+    key(fly, VK_RETURN);
+    // The second row now contains the mouse. If the order wasn't applied,
+    // that row would still toggle a wired keyboard and leave the width intact.
+    let reordered = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Devices;
+        let mut headset = ui.cfg.profiles.edit(Peripheral::Headset);
+        headset.rank = 0;
+        ui.cfg.profiles.apply(headset);
+    });
+    let initial = width(battery);
+    let mouse = Action::Device(Peripheral::Mouse);
+    reordered.click(mouse);
+    wait(|| (width(battery) * 2 - initial).abs() <= 1);
+    reordered.click(mouse);
+    wait(|| width(battery) == initial);
+
+    let music = reordered.tab(Section::Player);
+    // The local editor must cancel on Escape without closing or invoking Spotify.
+    music.click(Action::Spotify);
+    let spotify = Panel::page(fly, Page::Spotify);
+    spotify.click(Action::LocalKeys(true));
+    let keys = Panel::prepared(fly, Page::Spotify, |ui| ui.cfg.spotify_shortcut = true);
+    keys.click(Action::RecordShortcut);
+    key(fly, VK_ESCAPE);
     sleep(Duration::from_millis(100));
-    assert!(visible() && height() == scale(492));
-    click(fly, 24, 25);
-    wait(|| visible() && height() == scale(536));
-    tab(Section::Limits);
-    let width = || rect(strip).right - rect(strip).left;
-    let original = width();
-    click(fly, 655, 486);
-    wait(|| width() == scale(140));
-    click(fly, 655, 486);
-    wait(|| width() == original);
-    let fixed = rect(fly).left;
-    click(fly, 540, 141);
-    tab(Section::General);
-    click(fly, 408, 135);
+    assert!(visible(fly));
+    keys.click(Action::Open(Page::Settings));
+
+    let ai = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Limits);
+    let original = width(strip);
+    let provider = Action::ShowProvider(
+        barlets::quota::CLIENTS
+            .iter()
+            .position(|&(id, _)| id == "claude")
+            .unwrap(),
+    );
+    let mut demo = Ui::demo(SAMPLE_TIME);
+    demo.cfg.toggle_provider("claude");
+    let reduced = scale(strip, demo.size(Some(Page::Strip(Widget::Limits))).0);
+    assert!(reduced < original);
+    ai.click(provider);
+    wait(|| width(strip) == reduced);
+    ai.click(provider);
+    wait(|| width(strip) == original);
+    let fixed = position(fly);
+    ai.click(Action::SelectPriority(Priority::Weekly));
+    let general = ai.tab(Section::General);
+    for accent in Accent::ALL {
+        general.click(Action::Accent(accent));
+    }
+    for theme in [Appearance::Light, Appearance::System, Appearance::Dark] {
+        general.click(Action::Theme(theme));
+    }
     sleep(Duration::from_millis(100));
-    assert_eq!(rect(fly).left, fixed);
-    send(fly, WM_KEYDOWN, 27, 0);
-    wait(|| !visible());
+    assert_eq!(position(fly), fixed);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
     click(strip, 32, 14);
-    wait(|| visible() && height() == scale(438));
-    send(fly, WM_KEYDOWN, 27, 0);
-    wait(|| !visible());
+    Panel::page(fly, Page::Limits);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
     click(player, 86, 18);
-    wait(|| visible() && height() == scale(308));
+    let media = Panel::page(fly, Page::Media);
     // The preview changes on drag. Only release issues a seek, in the mock session.
-    let at = |x: i32| (scale(x) as u16 as usize | ((scale(143) as usize) << 16)) as isize;
-    send(fly, WM_LBUTTONDOWN, 1, at(100));
-    send(fly, WM_MOUSEMOVE, 1, at(234));
-    send(fly, WM_LBUTTONUP, 0, at(193));
-    send(fly, WM_KEYDOWN, 37, 0);
-    click(fly, 300, 26);
-    wait(|| height() == scale(536));
-    tab(Section::Limits);
-    click(fly, 658, 97);
-    wait(|| unsafe { IsWindowVisible(strip) == 0 });
-    click(fly, 658, 97);
-    wait(|| unsafe { IsWindowVisible(strip) != 0 });
-    // All optional strips use the same Explorer child-window path. The synthetic
-    // audio controls do not touch the user's output, mic or application sessions.
-    tab(Section::Network);
-    click(fly, 660, 100);
-    tab(Section::Sound);
-    click(fly, 662, 103);
-    click(fly, 662, 395);
+    media.drag(Action::Seek(demo.track.revision));
+    key(fly, VK_LEFT);
+    media.click(Action::Open(Page::Settings));
+    let ai = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Limits);
+    ai.click(Action::Ai);
+    wait(|| !visible(strip));
+    ai.click(Action::Ai);
+    wait(|| visible(strip));
+    // These optional strips only interact with synthetic sessions.
+    ai.tab(Section::Network).click(Action::Speed);
+    let sound = ai.tab(Section::Sound);
+    sound.click(Action::Mixer);
+    sound.click(Action::Microphone);
     let speed = find("Barlets.Smoke.v1.Speed", &owned.0);
     let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
     let mic = find("Barlets.Smoke.v1.Microphone", &owned.0);
     for hwnd in [speed, mixer, mic] {
-        wait(|| unsafe { IsWindowVisible(hwnd) != 0 });
+        wait(|| visible(hwnd));
         assert_eq!(unsafe { GetAncestor(hwnd, GA_PARENT) }, shell);
     }
-    send(fly, WM_KEYDOWN, 27, 0);
-    wait(|| !visible());
-    // Mute twice in the demo. These changes do not leave the synthetic snapshot.
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
     click(mic, 16, 19);
     click(mic, 16, 19);
     sleep(Duration::from_millis(120));
-    assert!(!visible());
+    assert!(!visible(fly));
     click(speed, 17, 20);
-    wait(|| visible() && height() == scale(500));
-    send(fly, WM_KEYDOWN, 27, 0);
-    wait(|| !visible());
+    Panel::page(fly, Page::Speed);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
     click(mixer, 17, 20);
-    wait(|| visible() && height() == scale(458));
-    let picker = || visible() && height() == scale(330);
-    click(fly, 226, 25);
-    wait(picker);
-    click(fly, 142, 171);
-    wait(|| visible() && height() == scale(458));
-    click(fly, 226, 25);
-    wait(picker);
-    send(fly, WM_KEYDOWN, 27, 0);
-    wait(|| visible() && height() == scale(458));
-    let point = |x: i32| (scale(x) as u16 as usize | ((scale(237) as usize) << 16)) as isize;
-    send(fly, WM_LBUTTONDOWN, 1, point(100));
-    send(fly, WM_MOUSEMOVE, 1, point(300));
-    send(fly, WM_LBUTTONUP, 0, point(244));
-    send(fly, WM_KEYDOWN, 39, 0);
-    click(fly, 37, 226);
-    click(fly, 292, 22);
-    wait(|| visible() && height() == scale(536));
-    click(fly, 127, 446);
-    send(fly, WM_KEYDOWN, 27, 0);
-    wait(|| !visible());
+    let audio = Panel::page(fly, Page::Mixer);
+    let picker = || {
+        Panel::prepared(fly, Page::Mixer, |ui| {
+            ui.outputs = Some(OutputMenu::example())
+        })
+    };
+    audio.click(Action::Outputs(true));
+    picker().click(Action::UseOutput(OutputMenu::example().data.entries[1].id));
+    Panel::page(fly, Page::Mixer).click(Action::Outputs(true));
+    picker();
+    key(fly, VK_ESCAPE);
+    let audio = Panel::page(fly, Page::Mixer);
+    let channel = barlets::mixer::Snapshot::example().sessions[0].id;
+    audio.drag(Action::Level(channel));
+    key(fly, VK_RIGHT);
+    audio.click(Action::Mute(channel));
+    audio.click(Action::Open(Page::Settings));
+    Panel::settings(fly, Section::Sound, Detail::Main).click(Action::Theme(Appearance::Light));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+
     // Explorer and other non-activating surfaces can take application activation even
     // when the popup receives no mouse messages at all. Exercise both close paths.
     click(battery, 20, 20);
-    wait(|| visible() && height() == scale(344));
+    Panel::page(fly, Page::Battery);
     send(fly, WM_ACTIVATEAPP, 0, 0);
-    wait(|| !visible());
+    wait(|| !visible(fly));
     click(battery, 20, 20);
-    wait(visible);
+    wait(|| visible(fly));
     click(battery, 20, 20);
-    wait(|| !visible());
+    wait(|| !visible(fly));
     for _ in 0..10 {
         click(battery, 35, 18);
-        wait(|| visible() && height() == scale(344));
-        send(fly, WM_KEYDOWN, 27, 0);
-        wait(|| !visible());
+        Panel::page(fly, Page::Battery);
+        key(fly, VK_ESCAPE);
+        wait(|| !visible(fly));
     }
     send(control, WM_CLOSE, 0, 0);
     let end = Instant::now() + Duration::from_secs(5);
@@ -684,4 +1025,266 @@ fn resume_and_replug_schedule_one_device_read_per_burst() {
         .split_whitespace()
         .find_map(|s| s.strip_prefix("hid_attempts="));
     assert_eq!(reads, Some("3"), "{report}");
+}
+
+#[test]
+#[ignore = "uses the isolated Windows taskbar and flyout"]
+fn downloads_field_edits_a_link_and_opens_its_settings() {
+    let (_guard, owned) = synthetic();
+    let icon = find("Barlets.Smoke.v1.Downloads", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(icon));
+    click(icon, 18, 20);
+    wait(|| visible(fly));
+    let height = || rect(fly).bottom - rect(fly).top;
+    wait(|| height() == scale(fly, 218));
+    for unit in "localhost".encode_utf16() {
+        send(fly, WM_CHAR, unit as usize, 0)
+    }
+    key(fly, VK_RETURN);
+    wait(|| height() == scale(fly, 250));
+    key(fly, VK_BACK);
+    wait(|| height() == scale(fly, 218));
+    click(fly, 264, 83);
+    click(fly, 301, 25);
+    wait(|| width(fly) > scale(fly, 360));
+    let settings = Panel::settings(fly, Section::Downloads, Detail::Main);
+    settings.click(Action::Downloads);
+    wait(|| !visible(icon));
+    settings.click(Action::Downloads);
+    wait(|| visible(icon));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires explicit opt-in, network and no ordinary running Barlets instance"]
+fn download_button_completes_after_closing_the_card() {
+    if std::env::var("BARLETS_DOWNLOAD_TEST").as_deref() != Ok("once") {
+        return;
+    }
+    let class = barlets::storage::CLASS;
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        assert!(FindWindowW(wide(class).as_ptr(), null()).is_null());
+    }
+    let base = std::env::current_dir()
+        .unwrap()
+        .join(format!("target/transfer-qa-{}", std::process::id()));
+    std::fs::create_dir(&base).unwrap();
+    let data = base.join("Barlets");
+    std::fs::create_dir(&data).unwrap();
+    let prefs = data.join("settings.json");
+    let config = serde_json::json!({"ai":false,"media":false,"microphone":false,"battery":false,"speed":false,"mixer":false,
+        "check_updates":false,"downloads":true,"download_folder":base});
+    std::fs::write(&prefs, serde_json::to_vec(&config).unwrap()).unwrap();
+    let mut owned = Owned(
+        Command::new(env!("CARGO_BIN_EXE_barlets"))
+            .arg("--downloads")
+            .env("PATH", "")
+            .env("LOCALAPPDATA", &base)
+            .spawn()
+            .unwrap(),
+    );
+    let control = find(class, &owned.0);
+    let fly = find(&format!("{class}.Flyout"), &owned.0);
+    let shell = unsafe { FindWindowW(wide("Shell_TrayWnd").as_ptr(), null()) };
+    wait(|| visible(fly));
+    let icon = owned_window(shell, &format!("{class}.Downloads"), &owned.0).unwrap();
+    wait(|| visible(icon));
+    // The real picker is owned by the isolated test app. Closing it must not
+    // dismiss the card, mutate the chosen folder or initiate a transfer.
+    click(fly, 125, 132);
+    let mut picker = null_mut();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < deadline {
+        let popup = unsafe { GetWindow(fly, GW_ENABLEDPOPUP) };
+        if !popup.is_null() && popup != fly && visible(popup) {
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(popup, &mut pid) };
+            if pid == owned.0.id() {
+                picker = popup;
+                break;
+            }
+        }
+        sleep(Duration::from_millis(45));
+    }
+    assert!(
+        !picker.is_null(),
+        "no dialog, visible={} height={} enabled={}",
+        visible(fly),
+        rect(fly).bottom - rect(fly).top,
+        unsafe { IsWindowEnabled(fly) }
+    );
+    assert_eq!(unsafe { GetWindow(picker, GW_OWNER) }, fly);
+    assert!(visible(fly));
+    send(picker, WM_CLOSE, 0, 0);
+    wait(|| !visible(picker) && unsafe { IsWindowEnabled(fly) != 0 });
+    assert!(visible(fly));
+    let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&prefs).unwrap()).unwrap();
+    assert_eq!(after["download_folder"], config["download_folder"]);
+    eprintln!("Verified folder picker ownership, dismissal and original path");
+    let file = base.join("flower.mp4");
+    let height = || rect(fly).bottom - rect(fly).top;
+    for unit in "https://developer.mozilla.org/shared-assets/videos/flower.mp4".encode_utf16() {
+        send(fly, WM_CHAR, unit as usize, 0);
+    }
+    click(fly, 169, 179);
+    wait(|| height() == scale(fly, 248));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !file.is_file() && Instant::now() < deadline {
+        sleep(Duration::from_millis(55))
+    }
+    assert!(file.is_file(), "No saved file after card dismissal");
+    click(icon, 17, 20);
+    wait(|| visible(fly) && height() == scale(fly, 248));
+    click(fly, 70, 211);
+    wait(|| height() == scale(fly, 218));
+    let history = data.join("downloads.json");
+    wait(|| history.is_file());
+    let saved = std::fs::read_to_string(&history).unwrap();
+    let records: Vec<barlets::download::history::Record> = serde_json::from_str(&saved).unwrap();
+    assert_eq!(records.len(), 1);
+    let entry = &records[0];
+    assert_eq!(entry.result, barlets::download::history::Outcome::Saved);
+    assert_eq!(entry.path.as_ref(), Some(&file));
+    assert_eq!(entry.name, "flower.mp4");
+    assert_eq!(entry.bytes, std::fs::metadata(&file).unwrap().len());
+    assert!(!saved.contains("http") && !saved.contains("mozilla") && !saved.contains("proxy"));
+    let setting = |name: &str| {
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&prefs).unwrap()).unwrap();
+        v.get(name).cloned().unwrap_or_default()
+    };
+    click(fly, 260, 25);
+    let list = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Downloads;
+        ui.detail = Detail::History;
+        ui.download_panel.history = barlets::download::history::Listing::sample(SAMPLE_TIME);
+    });
+    let confirm = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Downloads;
+        ui.detail = Detail::History;
+        ui.download_panel.confirming = true;
+    });
+    list.click(Action::Download(D::KeepHistory));
+    wait(|| setting("download_history") == false);
+    list.click(Action::Download(D::KeepHistory));
+    wait(|| setting("download_history") == true);
+    list.click(Action::Download(D::ClearHistory));
+    confirm.click(Action::Download(D::ConfirmClear(false)));
+    sleep(Duration::from_millis(180));
+    assert_eq!(std::fs::read_to_string(&history).unwrap(), saved);
+    list.click(Action::Download(D::ClearHistory));
+    confirm.click(Action::Download(D::ConfirmClear(true)));
+    wait(|| std::fs::read_to_string(&history).is_ok_and(|s| s.trim() == "[]"));
+    assert!(file.is_file());
+    eprintln!(
+        "Verified a single entry without the origin, opt-out, cancellation and clearing without file deletion"
+    );
+    key(fly, VK_ESCAPE);
+    let settings = Panel::settings(fly, Section::Downloads, Detail::Main);
+    let editor = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Downloads;
+        ui.download_panel.proxy = Some(Default::default());
+    });
+    settings.click(Action::Download(D::EditProxy));
+    for unit in "127.0.0.1".encode_utf16() {
+        send(fly, WM_CHAR, unit as usize, 0);
+    }
+    key(fly, VK_RETURN);
+    sleep(Duration::from_millis(130));
+    assert!(setting("download_proxy").is_null());
+    for unit in ":51432".encode_utf16() {
+        send(fly, WM_CHAR, unit as usize, 0);
+    }
+    key(fly, VK_RETURN);
+    wait(|| setting("download_proxy") == "http://127.0.0.1:51432");
+    settings.click(Action::Download(D::EditProxy));
+    editor.click(Action::Download(D::ClearProxy));
+    key(fly, VK_ESCAPE);
+    sleep(Duration::from_millis(130));
+    assert_eq!(setting("download_proxy"), "http://127.0.0.1:51432");
+    settings.click(Action::Download(D::EditProxy));
+    editor.click(Action::Download(D::ClearProxy));
+    editor.click(Action::Download(D::ApplyProxy));
+    wait(|| setting("download_proxy").is_null());
+    eprintln!("Verified invalid proxy rejection, canonical save, Esc and explicit clearing");
+    if std::env::var("BARLETS_TOOLS_TEST").as_deref() == Ok("once") {
+        install_from_download_settings(fly, &data);
+    }
+    send(control, WM_CLOSE, 0, 0);
+    wait(|| owned.0.try_wait().unwrap().is_some());
+    let bytes = std::fs::read(&file).unwrap();
+    assert_eq!(bytes.get(4..8), Some(&b"ftyp"[..]));
+    assert!(
+        !std::fs::read_to_string(&prefs)
+            .unwrap()
+            .contains("flower.mp4")
+    );
+    eprintln!(
+        "Verified {} bytes received with the card closed",
+        bytes.len()
+    );
+    if std::env::var("BARLETS_TOOLS_TEST").as_deref() == Ok("once") {
+        let tools = data.join("tools");
+        for name in ["yt-dlp", "gallery-dl"] {
+            let dir = tools.join(name);
+            std::fs::remove_file(dir.join(format!("{name}.exe"))).unwrap();
+            std::fs::remove_dir(dir).unwrap();
+        }
+        std::fs::remove_dir(tools).unwrap();
+    }
+    for path in [&file, &prefs, &history] {
+        std::fs::remove_file(path).unwrap();
+    }
+    let _ = std::fs::remove_dir(&data);
+    let _ = std::fs::remove_dir(&base);
+}
+
+// The app child has a disposable LOCALAPPDATA, an empty PATH and no existing tools.
+// Exercise each button separately, including completion while the card is closed.
+// The UI does not start either executable.
+fn install_from_download_settings(fly: HWND, data: &std::path::Path) {
+    use barlets::download::external::Tool;
+    use sha2::{Digest, Sha256};
+    let controls = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Downloads;
+        ui.download_panel.tools = Some([false, false]);
+    });
+    for (tool, expected) in [
+        (
+            Tool::Video,
+            "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
+        ),
+        (
+            Tool::Gallery,
+            "558efa58ac58504c2a2612f91598f6d60cd55d7a07bf7b075007c89ad2c68397",
+        ),
+    ] {
+        let dir = data.join("tools").join(tool.name());
+        let exe = dir.join(format!("{}.exe", tool.name()));
+        assert!(!exe.exists());
+        controls.click(Action::Download(D::Install(tool)));
+        if tool == Tool::Gallery {
+            key(fly, VK_ESCAPE);
+            wait(|| !visible(fly));
+        }
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while !exe.is_file() {
+            assert!(Instant::now() < deadline, "install failed for {tool:?}");
+            sleep(Duration::from_millis(100));
+        }
+        let mut hash = Sha256::new();
+        let size = std::io::copy(&mut std::fs::File::open(&exe).unwrap(), &mut hash).unwrap();
+        assert_eq!(format!("{:x}", hash.finalize()), expected);
+        eprintln!(
+            "Verified installation of {} from the settings button, {} bytes",
+            tool.name(),
+            size
+        );
+        assert!(dir.read_dir().unwrap().count() == 1);
+        sleep(Duration::from_millis(250));
+    }
 }

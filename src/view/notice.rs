@@ -13,12 +13,34 @@ impl Ui {
         p.target(R(0, 0, w - 40, 41), Action::ReadNotice);
         p.target(R(0, 41, w, h - 41), Action::ReadNotice);
         match notice {
+            Notice::Microphone { muted } => {
+                let (mark, label, tone) = match muted {
+                    Some(true) => (Mark::MicOff, crate::tr!(device_mic_off), t.warning),
+                    Some(false) => (Mark::Mic, crate::tr!(device_mic_on), t.accent),
+                    None => (Mark::Mic, crate::tr!(device_mic_unknown), t.warning),
+                };
+                p.s.mark(R(15, 12, 22, 22), mark, tone);
+                p.s.left(R(48, 6, w - 90, 34), label, 14, 630, t.ink);
+            }
             Notice::Battery { items, preview } => {
                 let tone = t.warning;
                 p.s.mark(R(16, 12, 22, 22), Mark::Low, tone);
-                p.s.left(R(48, 9, 175, 27), "Низкий заряд", 16, 670, t.ink);
+                let title_width = if *preview { 145 } else { w - 95 };
+                p.s.left(
+                    R(48, 9, title_width, 27),
+                    crate::tr!(device_low_charge),
+                    16,
+                    670,
+                    t.ink,
+                );
                 if *preview {
-                    p.s.right(R(201, 9, 78, 27), "Пример", 12, 550, t.dim);
+                    p.s.right(
+                        R(201, 9, 78, 27),
+                        crate::tr!(device_preview),
+                        12,
+                        550,
+                        t.dim,
+                    );
                 }
                 for (i, item) in items.iter().take(4).enumerate() {
                     let top = 42 + i as i32 * 48;
@@ -28,24 +50,24 @@ impl Ui {
                     } else {
                         p.s.mark(mark, Mark::Bluetooth, t.muted);
                     }
-                    p.s.left(R(48, top, 198, 26), item.label(), 14, 550, t.ink);
-                    p.s.right(R(245, top, 62, 26), &item.value(), 14, 680, tone);
+                    p.s.left(R(48, top, 194, 26), item.label(), 14, 550, t.ink);
+                    p.s.right(R(249, top, 58, 26), &item.value(), 14, 680, tone);
                     p.meter(R(48, top + 32, w - 67, 5), item.percent, tone, false);
                 }
             }
             Notice::Update { version } => {
                 p.s.mark(R(16, 12, 22, 22), Mark::Refresh, t.accent);
-                p.s.left(R(48, 9, 220, 27), "Обновление Barlets", 16, 660, t.ink);
+                p.s.left(R(48, 9, 220, 27), crate::tr!(device_update), 16, 660, t.ink);
                 p.s.left(
                     R(18, 43, w - 36, 22),
-                    &format!("Доступна версия {version}"),
+                    &crate::tr!(device_version, version = version),
                     14,
                     600,
                     t.ink,
                 );
                 p.s.left(
-                    R(18, 66, w - 36, 22),
-                    "Открыть настройки обновлений",
+                    R(18, 66, w - 63, 22),
+                    crate::tr!(device_update_settings),
                     13,
                     500,
                     t.dim,

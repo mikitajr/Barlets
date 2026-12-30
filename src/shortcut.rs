@@ -15,10 +15,33 @@ impl Favorite {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Unknown => "Статус недоступен",
-            Self::Saved => "В избранном Spotify",
-            Self::Absent => "Нет в избранном",
-            Self::Unconfirmed => "Не удалось подтвердить",
+            Self::Unknown => crate::tr!(system_unknown),
+            Self::Saved => crate::tr!(system_favorites),
+            Self::Absent => crate::tr!(system_absent),
+            Self::Unconfirmed => crate::tr!(system_unconfirmed),
+        }
+    }
+}
+
+/// Only these explicit opt-in presets may be registered system-wide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MicKey {
+    #[default]
+    Off,
+    CtrlAltM,
+    CtrlShiftM,
+}
+impl MicKey {
+    pub fn matches(self, chord: Chord) -> bool {
+        match self {
+            Self::Off => false,
+            Self::CtrlAltM | Self::CtrlShiftM => {
+                chord.ctrl
+                    && chord.key == b'M' as u16
+                    && chord.alt == (self == Self::CtrlAltM)
+                    && chord.shift == (self == Self::CtrlShiftM)
+            }
         }
     }
 }

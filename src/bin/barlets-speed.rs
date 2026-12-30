@@ -57,7 +57,7 @@ fn status(value: u32, upload: bool) -> Result<()> {
         200 => Ok(()),
         204 if upload => Ok(()),
         403 | 401 | 429 => Err(Failure::Limit),
-        408 | 504 | 524 => Err(Failure::TimedOut),
+        408 | 504 | 522 | 524 => Err(Failure::TimedOut),
         502 | 503 => Err(Failure::Connection),
         _ => Err(Failure::Unavailable),
     }
@@ -69,7 +69,13 @@ fn path(stage: Phase, bytes: u32) -> (&'static str, String) {
         ("GET", format!("/__down?bytes={bytes}"))
     }
 }
-fn transfer(connection: &Handle, phase: Phase, bytes: u32, deadline: Instant) -> Result<Sample> {
+fn transfer(
+    connection: &Handle,
+    phase: Phase,
+    bytes: u32,
+    deadline: Instant,
+    mut report_bytes: impl FnMut(u32) -> bool,
+) -> Result<Sample> {
     let upload = phase == Phase::Upload;
     let (verb, resource) = path(phase, bytes);
     let mut buffer = [0u8; 32 * 1024];
@@ -116,7 +122,7 @@ fn transfer(connection: &Handle, phase: Phase, bytes: u32, deadline: Instant) ->
         let mut progress = |count| {
             if last.elapsed() >= Duration::from_millis(180) {
                 last = Instant::now();
-                if !send(Event::Bytes(phase, count)) {
+                if !report_bytes(count) {
                     return Err(Failure::Cancelled);
                 }
             }
@@ -214,10 +220,10 @@ fn run(large: bool) -> Result<Report> {
     let deadline = Instant::now() + MAX_TIME;
     let closed = std::cell::Cell::new(false);
     let mut transport: Option<Transport> = None;
-    speed::measure_live(
+    speed::measure_streamed(
         large,
-        |phase, size| {
-            if closed.get() || !send(Event::Started(phase, size)) {
+        |phase, size, report| {
+            if closed.get() {
                 return Err(Failure::Cancelled);
             }
             if Instant::now() >= deadline {
@@ -227,7 +233,10 @@ fn run(large: bool) -> Result<Report> {
                 Some(current) => current,
                 empty => empty.insert(connect()?),
             };
-            let result = transfer(&session.connection, phase, size, deadline);
+            let result = transfer(&session.connection, phase, size, deadline, |count| {
+                report(count);
+                !closed.get()
+            });
             if result.is_err() {
                 // A stalled connection, including a proxy tunnel, must not be
                 // reused by the bounded retry. Keep normal OS proxy and TLS policy.
@@ -247,7 +256,8 @@ fn main() {
         Some("--quick") => false,
         Some("--extended") => true,
         _ => {
-            println!("Run a speed test from the Barlets panel.");
+            barlets::i18n::set_language(barlets::i18n::Language::System);
+            println!("{}", barlets::tr!(speed_cli));
             return;
         }
     };
@@ -263,6 +273,7 @@ mod tests {
         assert_eq!(status(403, false), Err(Failure::Limit));
         assert_eq!(status(429, true), Err(Failure::Limit));
         assert_eq!(status(524, true), Err(Failure::TimedOut));
+        assert_eq!(status(522, false), Err(Failure::TimedOut));
         assert_eq!(status(502, false), Err(Failure::Connection));
         assert_eq!(status(302, true), Err(Failure::Unavailable));
         assert!(status(204, false).is_err());

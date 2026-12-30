@@ -45,7 +45,6 @@ fn local_profile(t: &Tree, scheduled: bool) -> PathBuf {
     let prefs = profile.join("Barlets");
     fs::create_dir_all(&prefs).unwrap();
     let cfg = Settings {
-        tray_only: true,
         battery: false,
         bluetooth: false,
         ai: false,
@@ -97,7 +96,7 @@ impl Drop for Clean<'_> {
     fn drop(&mut self) {
         let t = self.0;
         if let Ok(Some(state)) = t.read() {
-            let _ = stop_named(CLASS, Some(&t.program(state.active)), false);
+            let _ = stop_named(CLASS, Some(&t.program(state.active)), None);
         }
     }
 }
@@ -106,13 +105,13 @@ impl Drop for Clean<'_> {
 struct Isolated<'a>(&'a Path);
 impl System for Isolated<'_> {
     fn preflight(&self, t: &Tree, before: Option<State>, opts: Option<Options>) -> Result<()> {
-        Windows::portable(false).preflight(t, before, opts)
+        Windows::portable_host().preflight(t, before, opts)
     }
     fn configure(&mut self, t: &Tree, before: Option<State>, after: Option<State>) -> Result<()> {
-        Windows::portable(false).configure(t, before, after)
+        Windows::portable_host().configure(t, before, after)
     }
     fn stop(&mut self, t: &Tree, old: Option<Slot>) -> Result<bool> {
-        Windows::portable(false).stop(t, old)
+        Windows::portable_host().stop(t, old)
     }
     fn start(&mut self, t: &Tree, slot: Slot) -> Result<()> {
         let mut cmd = process(t, slot)?;
@@ -198,7 +197,7 @@ fn run(mode: Mode) {
         serde_json::from_slice(&fs::read(prefs.join("settings.json")).unwrap()).unwrap();
     assert_eq!(reloaded.auto_install, mode != Mode::Confirm);
     assert_eq!(reloaded.check_updates, mode != Mode::Confirm);
-    assert!(reloaded.tray_only && reloaded.light && !reloaded.media);
+    assert!(!reloaded.battery && reloaded.light && !reloaded.media);
     assert_eq!(reloaded.control_gap, 7);
     eprintln!(
         "{mode:?}: signed update, PID change and settings verified in {:?}",
@@ -230,7 +229,7 @@ fn run(mode: Mode) {
         eprintln!("Restored the running signed version and blocked the failed candidate.");
     }
     assert_eq!(
-        stop_named(CLASS, Some(&t.program(state.active)), false),
+        stop_named(CLASS, Some(&t.program(state.active)), None),
         Ok(true)
     );
     let _guard = wait_for("transaction exit", || t.lock(false).ok());

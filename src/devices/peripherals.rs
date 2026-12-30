@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 const KEY_WIRE: Id = Id(0x320f, 0x5055);
 const KEY_RADIO: Id = Id(0x320f, 0x5088);
 const HYPERX: Id = Id(0x0951, 0x173f);
+pub(super) const CELL_MV: std::ops::RangeInclusive<u16> = 3000..=4450;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(usize)]
@@ -17,7 +18,7 @@ impl Peripheral {
     pub const ALL: [Self; 3] = [Self::Mouse, Self::Keyboard, Self::Headset];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Mouse => "Беспроводная мышь",
+            Self::Mouse => crate::tr!(device_mouse),
             Self::Keyboard => "WOBKEY Rainy 75",
             Self::Headset => "HyperX Cloud Core Wireless",
         }
@@ -52,6 +53,19 @@ impl Sample {
             ..Self::status(connection)
         }
     }
+
+    /// A disconnected status cannot carry a live charge, even if an old payload
+    /// was copied along with it. Keep the connection when the level is unusable.
+    pub(super) fn validated(self) -> Self {
+        if matches!(self.connection, Connection::Wireless | Connection::Usb)
+            && self.battery.is_some_and(|b| b.percent <= 100)
+            && self.mv.is_none_or(|v| CELL_MV.contains(&v))
+        {
+            self
+        } else {
+            Self::status(self.connection)
+        }
+    }
 }
 fn one(list: &[Collection], id: Id, page: u16, usage: u16) -> Option<&Collection> {
     let mut iter = list
@@ -84,7 +98,7 @@ pub fn poll_devices(enabled: [bool; 3]) -> [Sample; 3] {
     if enabled[0]
         && let Some(c) = one(&list, MOUSE, 0xff02, 2)
     {
-        samples[0] = match Receiver(c.clone()).read() {
+        samples[0] = match Receiver::read_collection(c) {
             Ok(Reading::Live(b)) => Sample::reading(b, Connection::Wireless),
             Ok(Reading::NoLink) => Sample::status(Connection::NoLink),
             Err(_) => Sample::status(Connection::Unavailable),
@@ -127,7 +141,8 @@ pub(super) fn parse_keyboard(reply: &[u8], sequence: u16) -> Option<Battery> {
         || data[5..7] != [0, 0]
         || data[8] > 100
         || data[9] > 2
-        || reply[4..].iter().all(|&b| b == 0)
+        // Padding after the payload is never evidence of a real zero.
+        || data[4..].iter().all(|&b| b == 0)
     {
         return None;
     }
@@ -172,38 +187,48 @@ fn radio_status(file: &OwnedHandle) -> io::Result<Option<Battery>> {
     }
     Ok(None)
 }
+#[derive(Debug, PartialEq, Eq)]
+enum KeyboardProbe {
+    Status(Connection),
+    Radio,
+    Wired,
+}
+fn keyboard_probe(id: Id, product: &str, input: u16, output: u16) -> io::Result<KeyboardProbe> {
+    // Product identity can confirm a cable even when the report cannot carry
+    // a battery. An unsupported receiver layout must not trigger link retries.
+    match (id, product) {
+        (KEY_WIRE, "Rainy 75") if output == 64 && can_query(input) => Ok(KeyboardProbe::Wired),
+        (KEY_WIRE, "Rainy 75") => Ok(KeyboardProbe::Status(Connection::Usb)),
+        (KEY_RADIO, "Wireless Gaming Keyboard" | "Rainy 75") => {
+            Ok(if (input, output) == (64, 64) {
+                KeyboardProbe::Radio
+            } else {
+                KeyboardProbe::Status(Connection::Unavailable)
+            })
+        }
+        _ => Err(io::Error::other("Unknown keyboard")),
+    }
+}
 fn keyboard(c: &Collection) -> io::Result<Sample> {
     static SEQUENCE: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(1);
     let (file, caps, product) = c.open(GENERIC_READ | GENERIC_WRITE)?;
-    let wire = c.id == KEY_WIRE;
-    let is_rainy = if wire {
-        product == "Rainy 75"
-    } else {
-        c.id == KEY_RADIO && matches!(product.as_str(), "Wireless Gaming Keyboard" | "Rainy 75")
-    };
-    if !is_rainy
-        || !matches!(caps.InputReportByteLength, 8 | 32 | 64)
-        || caps.OutputReportByteLength != 64
-    {
-        return Err(io::Error::other("Unknown keyboard report layout"));
+    match keyboard_probe(
+        c.id,
+        &product,
+        caps.InputReportByteLength,
+        caps.OutputReportByteLength,
+    )? {
+        KeyboardProbe::Status(connection) => return Ok(Sample::status(connection)),
+        KeyboardProbe::Radio => {
+            return Ok(match radio_status(&file)? {
+                Some(b) => Sample::reading(b, Connection::Wireless),
+                None => Sample::status(Connection::NoLink),
+            });
+        }
+        KeyboardProbe::Wired => {}
     }
-    let link = if wire {
-        Connection::Usb
-    } else {
-        Connection::Wireless
-    };
-    let missing = Sample::status(if wire { link } else { Connection::NoLink });
-    // The short wired collection cannot return the ten required bytes. Skip
-    // both the request and its timeout, retaining USB status for the device list.
-    if !can_query(caps.InputReportByteLength) {
-        return Ok(missing);
-    }
-    if !wire && caps.InputReportByteLength == 64 {
-        return Ok(match radio_status(&file)? {
-            Some(b) => Sample::reading(b, link),
-            None => missing,
-        });
-    }
+    let link = Connection::Usb;
+    let missing = Sample::status(link);
     // Evision request 1A only. No configuration session, key map or lighting changes.
     let seq = SEQUENCE
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -220,8 +245,7 @@ fn keyboard(c: &Collection) -> io::Result<Sample> {
     let start = Instant::now();
     for _ in 0..5 {
         let mut reply = [0; 64];
-        let remaining = (if wire { 450u32 } else { 1700u32 })
-            .saturating_sub(start.elapsed().as_millis() as u32);
+        let remaining = 450u32.saturating_sub(start.elapsed().as_millis() as u32);
         if remaining == 0 {
             break;
         }
@@ -279,7 +303,7 @@ pub(super) fn parse_headset(data: &[u8]) -> Option<Sample> {
         return None;
     }
     let mv = u16::from_le_bytes([data[11], data[12]]);
-    if !(3000..=4450).contains(&mv) || !matches!(data[9], 3 | 5 | 6) {
+    if !CELL_MV.contains(&mv) || !matches!(data[9], 3 | 5 | 6) {
         return None;
     }
     let charging = data[9] == 5;
@@ -329,16 +353,23 @@ fn headset(c: &Collection) -> io::Result<Sample> {
     if product != "HyperX Cloud Core Wireless HID" || caps.FeatureReportByteLength != 64 {
         return Err(io::Error::other("Unknown audio receiver"));
     }
+    headset_status(|command, header| feature(&file, command, header))
+}
+
+fn headset_status(
+    mut query: impl FnMut(&[u8], [u8; 3]) -> io::Result<Option<[u8; 64]>>,
+) -> io::Result<Sample> {
     let query_link = [
         0xff, 7, 0, 0xfd, 4, 0, 0, 2, 0x82, 3, 5, 0x29, 0x0f, 0, 0, 3, 0x68, 0x10,
     ];
     let query_cell = [0xff, 7, 0, 0xfd, 4, 0x0c, 0xf1, 2, 1, 4, 0xf0, 0x0c];
-    match feature(&file, &query_link, [0xff, 0x0c, 5])? {
-        Some(data) if data[11] == 3 => return Ok(Sample::status(Connection::NoLink)),
-        Some(data) if data[11] != 1 => return Ok(Sample::status(Connection::Unavailable)),
-        _ => {}
+    // Treat any voltage as stale until this poll has confirmed a live link.
+    match query(&query_link, [0xff, 0x0c, 5])?.map(|data| data[11]) {
+        Some(1) => {}
+        Some(3) => return Ok(Sample::status(Connection::NoLink)),
+        _ => return Ok(Sample::status(Connection::Unavailable)),
     }
-    Ok(feature(&file, &query_cell, [0xff, 0x12, 5])?
+    Ok(query(&query_cell, [0xff, 0x12, 5])?
         .as_ref()
         .and_then(|b| parse_headset(b))
         .unwrap_or_else(|| Sample::status(Connection::Unavailable)))
@@ -347,6 +378,76 @@ fn headset(c: &Collection) -> io::Result<Sample> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn radio_cannot_enter_the_wired_protocol_or_retry_an_unsupported_layout() {
+        let radio =
+            |input| keyboard_probe(KEY_RADIO, "Wireless Gaming Keyboard", input, 64).unwrap();
+        assert_eq!(radio(64), KeyboardProbe::Radio);
+        for size in [8, 32] {
+            assert_eq!(radio(size), KeyboardProbe::Status(Connection::Unavailable));
+        }
+        assert!(keyboard_probe(KEY_RADIO, "Different keyboard", 64, 64).is_err());
+    }
+
+    #[test]
+    fn a_recognized_keyboard_stays_wired_without_a_queryable_report() {
+        for input in [32, 64] {
+            assert_eq!(
+                keyboard_probe(KEY_WIRE, "Rainy 75", input, 64).unwrap(),
+                KeyboardProbe::Wired
+            );
+        }
+        for (input, output) in [(8, 64), (8, 0), (16, 64), (64, 16)] {
+            assert_eq!(
+                keyboard_probe(KEY_WIRE, "Rainy 75", input, output).unwrap(),
+                KeyboardProbe::Status(Connection::Usb)
+            );
+        }
+        assert!(keyboard_probe(KEY_WIRE, "Different keyboard", 64, 64).is_err());
+    }
+
+    #[test]
+    fn hyperx_requires_a_positive_link_before_requesting_a_voltage() {
+        let mut cell = [0; 64];
+        cell[..13].copy_from_slice(&[
+            0xff, 0x12, 0x05, 0xfe, 0x0c, 4, 0x1f, 0x0b, 1, 5, 5, 0x6a, 0x0f,
+        ]);
+        for (link, expected) in [
+            (None, Sample::status(Connection::Unavailable)),
+            (Some(3), Sample::status(Connection::NoLink)),
+            (Some(0xff), Sample::status(Connection::Unavailable)),
+            (
+                Some(1),
+                Sample {
+                    connection: Connection::Wireless,
+                    battery: Some(Battery {
+                        percent: 50,
+                        charging: true,
+                    }),
+                    mv: Some(3946),
+                },
+            ),
+        ] {
+            let mut cell_queries = 0;
+            let sample = headset_status(|_, header| match header {
+                [0xff, 0x0c, 5] => Ok(link.map(|state| {
+                    let mut data = [0; 64];
+                    data[..3].copy_from_slice(&header);
+                    data[11] = state;
+                    data
+                })),
+                [0xff, 0x12, 5] => {
+                    cell_queries += 1;
+                    Ok(Some(cell))
+                }
+                _ => panic!("unexpected status request"),
+            })
+            .unwrap();
+            assert_eq!(sample, expected);
+            assert_eq!(cell_queries, u8::from(link == Some(1)));
+        }
+    }
+
     #[test]
     #[ignore = "read-only check of the matching Rainy75 radio receiver without reading key input"]
     fn check_rainy_receiver_only() {

@@ -1,7 +1,7 @@
 //! Stable-channel contract shared with the one-shot installer helper.
 //! Only the helper imports the HTTP and cryptographic implementations.
 use serde::{Deserialize, Serialize};
-use std::fmt;
+use std::{fmt, time::Duration};
 // A distinct reply keeps older installations that return bool out of handoff.
 pub const PORTABLE: usize = 2;
 pub const HEALTH: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 57;
@@ -10,6 +10,8 @@ pub const INSTALLED_OWNER: &[u8] = b"Barlets / per-user / schema 1\r\n";
 /// Only the running portable app awaiting an authenticated update may hand
 /// its version tree to an installer. Separate from interactive migration.
 pub const PORTABLE_UPDATE: usize = 3;
+/// The installed app may decline a manual restart if an edit began during transfer.
+pub const MANUAL_UPDATE: usize = 4;
 pub const REPOSITORY: &str = "mikitajr/Barlets";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Serialize, Deserialize)]
@@ -68,6 +70,8 @@ pub enum Check {
     #[default]
     Waiting,
     Release(Version),
+    /// The signed public version is older than this installation.
+    Ahead(Version),
     RolledBack(Version),
     Unpublished,
     Offline,
@@ -98,6 +102,9 @@ impl Record {
     }
     pub fn complete(&mut self, status: Check) {
         self.status = match status {
+            Check::Ahead(v) if v >= Version::current() || self.floor() > Version::current() => {
+                Check::Invalid
+            }
             Check::Release(v) | Check::RolledBack(v) if v < self.floor() => Check::Invalid,
             Check::Release(v) | Check::RolledBack(v) => {
                 // The in-progress mark is persisted before handoff. A power loss
@@ -148,6 +155,7 @@ pub struct Dashboard {
 }
 
 pub const INTERVAL: i64 = 1800;
+pub const MAX_DOWNLOAD: Duration = Duration::from_secs(15 * 60);
 const MANUAL_COOLDOWN: i64 = 30;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +238,21 @@ impl Reply {
     }
 }
 impl Dashboard {
+    pub fn finish_apply(&mut self, response: Reply) {
+        self.activity = Activity::Idle;
+        match response {
+            // Setup was deferred after downloading. Keep the manual offer,
+            // but only a fresh check may start another automatic download.
+            Reply::Cancelled => {}
+            Reply::Applied => self.activity = Activity::Started,
+            Reply::State(status) => {
+                if matches!(status, Check::Offline | Check::Unpublished | Check::Failed) {
+                    self.record.attempted = None;
+                }
+                self.record.complete(status);
+            }
+        }
+    }
     pub fn managed(self) -> bool {
         self.installed || self.portable
     }
@@ -448,6 +471,23 @@ mod channel_tests {
         assert!(!r.should_notify());
     }
     #[test]
+    fn ahead_is_informational_and_never_weakens_a_higher_floor() {
+        let older = Version::parse("0.1.3").unwrap();
+        let mut r = Record::default();
+        r.complete(Check::Ahead(older));
+        assert_eq!(r.status, Check::Ahead(older));
+        assert_eq!(r.floor(), Version::current());
+        assert_eq!(r.offer(), None);
+        assert!(!r.should_notify());
+        assert!(!r.may_apply(true, true, 1000));
+        r.complete(Check::Ahead(Version::current()));
+        assert_eq!(r.status, Check::Invalid);
+        r.complete(Check::RolledBack(future()));
+        r.complete(Check::Ahead(older));
+        assert_eq!(r.status, Check::Invalid);
+        assert_eq!(r.floor(), future());
+    }
+    #[test]
     fn automatic_install_requires_an_explicit_opt_in_and_fresh_check() {
         let mut r = Record {
             last: Some(500),
@@ -542,6 +582,32 @@ mod channel_tests {
         r.complete(Check::RolledBack(v));
         assert!(!r.may_apply(true, true, 1903));
         assert_eq!(r.attempted, Some(v));
+    }
+
+    #[test]
+    fn cancelled_setup_does_not_trigger_repeated_automatic_downloads() {
+        let version = future();
+        let mut view = Dashboard {
+            helper: true,
+            installed: true,
+            activity: Activity::Downloading,
+            record: Record {
+                last: Some(1000),
+                status: Check::Release(version),
+                highest: Some(version),
+                attempted: Some(version),
+                ..Record::default()
+            },
+            ..Dashboard::default()
+        };
+        let clock = Scheduler::new(view.record.last);
+        view.finish_apply(Reply::Cancelled);
+        assert_eq!(view.activity, Activity::Idle);
+        assert_eq!(view.record.offer(), Some(version));
+        assert_eq!(view.next(&clock, true, true, 1100, 0, 1115), Some(2800));
+        view.finish_apply(Reply::State(Check::Offline));
+        assert_eq!(view.record.offer(), None);
+        assert_eq!(view.record.floor(), version);
     }
 
     #[test]

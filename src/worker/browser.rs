@@ -76,13 +76,25 @@ impl State {
                 return false;
             }
             self.pending = None;
-            if status == "2" {
-                self.failed = Some(revision);
-                return true;
-            }
-            return false;
+            // Only the latest command can supply feedback. A newer success
+            // supersedes any unread failure before the worker takes its view.
+            self.failed = (status == "2").then_some(revision);
+            return self.failed.is_some();
         }
         self.session.ingest(text, now)
+    }
+    fn snapshot(&mut self, policy: Policy) -> Snapshot {
+        let song = self.session.select(policy);
+        let failed = self.failed.take().filter(|rev| {
+            song.as_ref()
+                .is_some_and(|(track, _)| track.revision == *rev)
+        });
+        Snapshot {
+            link: self.link,
+            sources: self.session.sources(),
+            song,
+            failed,
+        }
     }
 }
 #[derive(Default, Clone, PartialEq, Eq)]
@@ -141,12 +153,7 @@ impl Bridge {
                 ..Snapshot::default()
             };
         };
-        Snapshot {
-            link: state.link,
-            failed: state.failed.take(),
-            sources: state.session.sources(),
-            song: state.session.select(policy),
-        }
+        state.snapshot(policy)
     }
     pub fn control(&self, policy: Policy, revision: u64, action: Transport) -> bool {
         self.tx
@@ -291,9 +298,14 @@ fn serve(
                             close = true;
                             break;
                         }
-                        state.lock().ok()?.pending = Some((sequence, revision));
+                        let mut data = state.lock().ok()?;
+                        data.pending = Some((sequence, revision));
+                        data.failed = None;
                     } else {
-                        state.lock().ok()?.failed = Some(revision);
+                        let mut data = state.lock().ok()?;
+                        data.pending = None;
+                        data.failed = Some(revision);
+                        drop(data);
                         notify();
                     }
                 }
@@ -342,6 +354,38 @@ mod tests {
     };
     use std::sync::mpsc;
     use tungstenite::{client, client::IntoClientRequest};
+    #[test]
+    fn a_newer_success_supersedes_an_unread_failure() {
+        let mut state = State {
+            pending: Some((11, 99)),
+            ..Default::default()
+        };
+        assert!(state.message("3 11 2", 0));
+        state.pending = Some((12, 99));
+        assert!(!state.message("3 12 1", 1));
+        assert!(!state.message("3 11 2", 2));
+        assert!(state.failed.is_none());
+    }
+    #[test]
+    fn late_failure_cannot_follow_a_song_change_or_a_filter_switch() {
+        let mut state = State::default();
+        let mut policy = Policy::from(Filter::All);
+        policy.browser = true;
+        let row = "0 1 1|Spotify|A|Artist|Album||0|1|95|60|0|1|0|1|3|1|1|1|1|0|0|0|0|4|8|9|";
+        assert!(state.message(row, 0));
+        let first = state.snapshot(policy).song.unwrap().0.revision;
+        state.pending = Some((5, first));
+        assert!(state.message(&row.replace("|A|", "|B|"), 1));
+        assert!(state.message("3 5 2", 2));
+        let next = state.snapshot(policy);
+        assert!(next.failed.is_none());
+        let second = next.song.unwrap().0.revision;
+        assert_ne!(first, second);
+        state.pending = Some((6, second));
+        assert!(state.message("3 6 2", 3));
+        assert!(state.snapshot(Filter::Spotify.into()).failed.is_none());
+        assert!(state.snapshot(policy).failed.is_none());
+    }
     #[test]
     fn loopback_only_and_the_selected_song_owns_every_control() {
         let (tx, rx) = mpsc::channel();

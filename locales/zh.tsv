@@ -1,0 +1,674 @@
+app_save_failed	无法保存设置
+app_result_failed	无法保存本次结果
+app_site_denied	网站拒绝了此操作
+app_canceled	歌曲或窗口已切换，操作已取消
+app_mic_key_taken	此快捷键已用于控制麦克风
+app_detected	已获取 Spotify 快捷键
+app_not_detected	未找到快捷键，点击即可设置
+app_connected	已连接 Spotify
+app_local_removed	已撤销本机授权
+app_login_canceled	已取消登录
+app_check_client	请检查 Client ID 和重定向 URI
+app_connect_error	无法更改连接
+app_reconnect	重新连接 Spotify
+app_saved	已点赞
+app_link_spotify	请在设置中连接 Spotify
+app_mismatch	Spotify 正在播放另一首歌
+app_rate_limit	请求过于频繁，请稍后重试
+app_like_failed	无法为这首歌点赞
+app_refreshed	数据已刷新
+app_refresh_failed	刷新失败
+app_demo_offline	预览模式下不发送请求
+app_app_managed	数据由应用提供
+app_busy_spotify	此快捷键已用于 Spotify 点赞
+app_key_busy	快捷键已被占用，请换一个
+app_key_default	Spotify 默认快捷键
+app_no_paste	预览模式下无法粘贴
+app_key_saved	快捷键已保存
+app_paste_key	请粘贴快捷键，如 Alt + Shift + B
+app_no_detect	预览模式下无法查找快捷键
+app_no_control	预览模式下无法操作
+app_no_dashboard	无法打开控制台
+app_uri_copied	已复制重定向 URI
+app_uri_failed	无法复制 URI
+app_copy_client	请从 Spotify 控制台复制 Client ID
+app_demo_library	预览不会更改你的音乐库
+app_compare	正在核对 Spotify 曲目…
+app_session_error	Spotify 会话不可用
+app_copied	已复制到剪贴板
+app_copy_error	无法复制曲目信息
+app_port_copied	端口已复制
+app_port_failed	无法复制端口
+app_no_store	无法打开扩展商店
+app_rescanned	列表已刷新
+app_hint	请用 Ctrl 或 Alt 搭配字母或数字
+app_cooldown	请在 30 秒后重试
+app_finish_action	请先完成 Barlets 中的当前操作
+app_update_state	无法保存更新状态
+app_demo_install	预览模式下不会下载或安装
+app_github_failed	无法打开 GitHub
+app_notice	Barlets 通知
+app_details	Barlets 详情
+app_no_sessions	无法访问媒体会话
+app_media_unavailable	来源已切换或当前操作不可用
+audio_mixer_offline	混音器不可用
+audio_volume_failed	无法调节音量
+audio_key_reserved	此快捷键用于控制麦克风
+audio_mic_failed	无法切换麦克风状态
+audio_outputs_failed	无法加载音频输出设备
+audio_switch_unavailable	无法切换音频输出
+audio_outputs_changed	设备列表已变更，请重新选择输出设备
+audio_switch_failed	Windows 未确认切换结果
+audio_switch_in_settings	请在 Windows 设置中选择输出设备
+audio_settings_failed	无法打开声音设置
+audio_mixer	混音器
+audio_output	输出
+audio_searching	正在查找设备…
+audio_no_output	无输出设备
+audio_checking	正在检查…
+audio_off	关
+audio_on	开
+audio_mic_unavailable	麦克风不可用
+audio_active_apps	活跃应用
+audio_apps	应用
+audio_finding_apps	正在查找应用…
+audio_no_active_apps	暂无活跃应用
+audio_no_sessions	无音频会话
+audio_change_output	切换输出设备
+audio_unmute_mic	取消麦克风静音
+audio_mute_mic	将麦克风静音
+audio_unmute	取消静音
+audio_mute	静音
+audio_wheel	用滚轮调节音量，每格 {step}%
+audio_output_title	音频输出
+audio_windows_output	Windows 默认输出
+audio_no_outputs	无可用输出设备
+audio_checking_output	正在检查输出设备…
+audio_mic_unchanged	麦克风保持不变
+audio_sound_settings	Windows 声音设置
+audio_system_sounds	系统声音
+audio_numbered_output	输出设备 {number}
+audio_microphone	麦克风
+audio_app	应用
+cfg_taskbar	任务栏
+cfg_player	播放器
+cfg_devices	设备
+cfg_limits	AI 额度
+cfg_audio	声音
+cfg_network	网速
+cfg_alerts	通知
+cfg_updates	更新
+cfg_size	尺寸
+cfg_full	标准
+cfg_compact	紧凑
+cfg_mini	迷你
+cfg_indicators	指示器
+cfg_displays	显示器
+cfg_sources	来源
+cfg_browser	浏览器
+cfg_primary	全移至屏幕 1
+cfg_reset	重置
+cfg_inherit	沿用全局
+cfg_mixer	混音器
+cfg_test	测速
+cfg_open	打开
+cfg_check	检查
+cfg_preview	预览
+cfg_dark	深色模式
+cfg_light	浅色模式
+cfg_system	跟随系统
+cfg_helper_missing	缺少更新程序
+cfg_checking	正在检查更新…
+cfg_deferred	已推迟安装
+cfg_downloading	正在下载更新…
+cfg_installing	正在安装更新…
+cfg_unchecked	尚未检查
+cfg_available	有新版本 {v}
+cfg_current	已是最新版本
+cfg_ahead	当前版本高于 {v}
+cfg_rolled_back	已恢复上一版本
+cfg_offline	无法连接 GitHub
+cfg_unpublished	暂无可用版本
+cfg_invalid	验证失败
+cfg_failed	更新失败
+cfg_no_exe	缺少 barlets-update.exe
+cfg_example	示例数据
+cfg_last_check	上次检查  {time}
+cfg_stable	稳定通道
+cfg_update	更新
+cfg_release	查看发布页
+cfg_check_auto	自动检查更新
+cfg_update_auto	自动安装更新
+cfg_open_bundle	请从完整软件包中运行 Barlets.exe。
+cfg_defer_finish	下载将继续，完成后不会重启。
+cfg_defer_retry	将在下次检查时重试。
+cfg_defer_manual	你可以稍后安装更新。
+cfg_defer	推迟安装
+cfg_restart_after	文件验证通过后，Barlets 将重启。
+cfg_verify_now	Barlets 将验证签名并重启。
+cfg_retain_settings	将保留你的设置。
+cfg_repair	请用安装程序修复 Barlets
+cfg_extract	或将压缩包完整解压。
+cfg_installed_channel	Windows x64 稳定通道
+cfg_portable_channel	Windows x64 便携版
+cfg_verify_short	验证签名和完整性
+cfg_verify_full	验证版本签名和文件完整性
+cfg_low_devices	设备电量低
+cfg_threshold	默认提醒阈值
+cfg_show_time	显示时长
+cfg_seconds_5	5 秒
+cfg_seconds_8	8 秒
+cfg_seconds_15	15 秒
+cfg_corner	屏幕角落
+cfg_top_left	左上
+cfg_top_right	右上
+cfg_bottom_left	左下
+cfg_bottom_right	右下
+cfg_update_notification	Barlets 更新
+cfg_checks_disabled	已关闭自动检查更新。
+cfg_pin	在任务栏上显示
+cfg_dynamic	自动调整播放器宽度
+cfg_max_width	最大宽度
+cfg_width	宽度
+cfg_gap	文字与按钮间距
+cfg_simple	仅显示播放和暂停
+cfg_off	关
+cfg_wave	波浪
+cfg_rhythm	节拍
+cfg_flow	流动
+cfg_backdrop	特效
+cfg_cover	使用封面配色
+cfg_liked	Spotify 点赞
+cfg_add_only	仅点赞
+cfg_sign_in	设置登录
+cfg_app_button	播放器按钮
+cfg_clear	重置
+cfg_reset_name	重置名称
+cfg_position	位置
+cfg_low	电量低
+cfg_default	默认
+cfg_common	默认
+cfg_level	默认在 {level}% 时提醒
+cfg_cancel	取消
+cfg_done	完成
+cfg_enabled	开
+cfg_disabled	关
+cfg_show_disconnected	显示已断开的设备
+cfg_remaining	剩余额度
+cfg_five_hours	5 小时
+cfg_week	每周
+cfg_minimum	最低
+cfg_refresh	刷新
+cfg_manual	手动
+cfg_mins_10	10 分钟
+cfg_mins_30	30 分钟
+cfg_layout	额度布局
+cfg_rows	列表
+cfg_lines	线条
+cfg_cells	方格
+cfg_pairs	双列
+cfg_numbers	数值
+cfg_no_clients	未检测到应用
+cfg_rescan	安装应用后请刷新列表
+cfg_stale	已过期
+cfg_now	刚刚
+cfg_minutes_ago	{n} 分钟前
+cfg_waiting	等待响应
+cfg_no_data	暂无数据
+cfg_pin_mixer	在任务栏上显示混音器
+cfg_wheel	滚轮步长
+cfg_active_only	仅显示活跃应用
+cfg_mic	麦克风
+cfg_muted	已静音
+cfg_unmuted	未静音
+cfg_checking_mic	正在检查…
+cfg_unmute	取消静音
+cfg_mute	静音
+cfg_finding_mic	正在查找麦克风…
+cfg_missing_mic	默认麦克风不可用
+cfg_pin_mic	单独显示麦克风按钮
+cfg_shortcut	快捷键
+cfg_busy_shortcut	快捷键已被占用，请换一个
+cfg_indicator	指示器
+cfg_icon	图标
+cfg_traffic	实时
+cfg_test_size	测速流量上限
+cfg_mb_12	最多 12 MB
+cfg_mb_40	最多 40 MB
+cfg_traffic_long	本机每秒流量，含局域网传输
+cfg_traffic_short	每秒流量，含局域网传输
+cfg_selected	已选
+cfg_choose	选择
+cfg_keys	快捷键
+cfg_record	请按下快捷键，按 Esc 取消
+cfg_detect	检测
+cfg_paste	粘贴
+cfg_searching	正在查找 Spotify 快捷键…
+cfg_waiting_spotify	请稍候…
+cfg_unlike	再次点击即可取消点赞
+cfg_local	通过 Spotify 应用
+cfg_matching	核对曲名和艺人
+cfg_send_key	发送快捷键
+cfg_remove	取消点赞
+cfg_add	点赞
+cfg_local_method	请在上方选择本地操作方式
+cfg_modifiers	Ctrl 或 Alt 搭配字母或数字
+cfg_play_spotify	请在 Spotify 中播放歌曲
+cfg_spotify_missing	登录需要 barlets-spotify.exe
+cfg_signed_in	已登录
+cfg_logout	在本机退出登录
+cfg_web_save	通过 Spotify Web API 保存曲目。
+cfg_redirect	请在控制台设置重定向 URI。
+cfg_dashboard	控制台
+cfg_copy_uri	复制 URI
+cfg_keep_liked	已点赞的歌曲将保持不变。
+cfg_login	使用 Spotify 登录
+cfg_paste_login	粘贴 Client ID 并登录
+cfg_finish_login	请在浏览器中完成登录…
+cfg_demo_disabled	预览模式下无法操作
+cfg_web_only	通过 Spotify Web API 保存
+cfg_default_keys	当前为 Spotify 默认快捷键，请核对。
+cfg_activate	快捷键会将 Spotify 切换到前台
+cfg_no_sign_in	无需登录 Barlets
+cfg_color	颜色
+cfg_indicator_colors	指示器颜色
+cfg_lock	锁定布局
+cfg_unlock	解锁后即可移动小组件
+cfg_drag_short	按住 Shift 自由移动，按 Esc 取消
+cfg_drag	拖动小组件即可移动。按住 Shift 暂停吸附，按 Esc 取消。
+cfg_bluetooth	Bluetooth 设备
+cfg_show_battery	请先启用电量指示器
+cfg_bt_off	Barlets 已关闭 Bluetooth 功能
+cfg_reading	正在检查电量…
+cfg_empty	暂无设备电量数据
+cfg_gallery	12 种样式
+cfg_check_date	%m/%d   %H:%M
+cfg_rescan_list	刷新
+charge_common	全部
+charge_mouse	鼠标
+charge_keyboard	键盘
+charge_headset	耳机
+charge_bluetooth	Bluetooth
+charge_icon	图标
+charge_size	尺寸
+charge_full	标准
+charge_compact	紧凑
+charge_mini	迷你
+charge_weight	粗细
+charge_fine	细
+charge_regular	常规
+charge_bold	粗
+charge_spacing	间距
+charge_tight	紧凑
+charge_normal	标准
+charge_airy	宽松
+charge_paused	微光效果（已暂停）
+charge_shine	指示器微光
+charge_example	预览
+charge_device_example	{device}预览
+charge_contour	轮廓
+charge_frame	边框
+charge_arc	弧线
+charge_fill	填充
+charge_under	线条
+charge_cells	分段
+charge_dots	圆点
+charge_side	侧边条
+charge_number	数字
+charge_stack	上下排列
+charge_bar	刻度
+charge_ring	圆环
+charge_wired	有线连接
+charge_charging	充电中
+charge_connected	已连接
+charge_estimated	{power}  {mv} mV（估算）
+charge_wireless	无线连接
+charge_absent	未找到
+charge_no_link	已断开
+charge_unavailable	无响应
+charge_recent	不到一分钟
+charge_minutes	{count} 分钟
+charge_hours	{count} 小时
+charge_days	{count} 天
+charge_last	{status}，{age}前读取
+charge_no_receiver	接收器已断开
+charge_devices	设备
+charge_off	关
+charge_windows	Bluetooth（来自 Windows）
+charge_disabled	监测已关闭
+charge_gallery	电量样式
+charge_reading	正在读取 Bluetooth 设备电量…
+charge_no_data	暂无 Bluetooth 设备电量数据
+charge_items	Bluetooth 设备电量（{count}）
+device_mouse	无线鼠标
+device_mic_off	麦克风已静音
+device_mic_on	麦克风已取消静音
+device_mic_unknown	无法获取麦克风状态
+device_low_charge	电量低
+device_preview	预览
+device_update	Barlets 更新
+device_version	有新版本 {version}
+device_update_settings	打开更新设置
+music_yandex	Yandex Music
+music_vk	VK Music
+music_all_players	所有播放器
+music_none_selected	未选择
+music_none_available	无可用项
+music_selected_count	已选 {count}/{total} 项
+music_site_name	{name}（网页）
+music_sources	来源
+music_all	全部
+music_count	{active}/{count}
+music_no_players	未找到播放器
+music_refresh_hint	请先播放音乐，再刷新列表
+music_source_web	网站
+music_source_app	桌面应用
+music_playing	播放中
+music_paused	已暂停
+music_browser_music	浏览器音乐
+music_player_off	播放器已关闭
+music_connecting	正在连接…
+music_play_site	请在网站上播放音乐
+music_connected	扩展已连接
+music_waiting	等待扩展连接
+music_port_busy	端口已被占用
+music_configure	设置
+music_get_extension	1   安装 WebNowPlaying
+music_browsers	支持 Brave、Chrome 和 Edge。
+music_open_store	在 Chrome Web Store 中打开
+music_add_adapter	2   将 Barlets 添加到扩展
+music_port	端口   {port}
+music_copy	复制
+music_play_step	3   播放音乐
+music_choose_sites	在扩展中选择音乐网站。
+music_automatic_sites	播放音乐后，网站会出现在列表中。
+music_manual_sites	然后在“来源”中勾选该网站。
+music_port_unavailable	本地端口不可用
+music_enable_player	请先启用播放器
+music_connection_off	连接已禁用
+music_media	媒体
+music_open_spotify	打开 Spotify
+music_connect_browser	连接浏览器
+music_pick_player	选择播放器
+music_play	播放音乐
+music_untitled	无标题
+music_source_help	请在“来源”中更改设置
+music_is_playing	正在播放
+music_is_paused	已暂停
+music_copy_track	复制曲名和艺人  Ctrl+C
+music_demo	演示模式下无法操作
+music_checking	正在检查点赞状态…
+music_shortcut	使用快捷键点赞或取消点赞
+music_source_choice	选择来源
+quota_title	AI 额度
+quota_reset_at	重置时间
+quota_reset_in	重置倒计时
+quota_reset_passed	已过重置时间
+quota_reset_date	%m/%d %H:%M
+quota_under_minute	< 1 分钟
+quota_minutes	{minutes} 分钟
+quota_hours	{hours} 小时
+quota_hours_minutes	{hours}小时{minutes}分钟
+quota_days	{days} 天
+quota_days_hours	{days}天{hours}小时
+quota_no_clients	未找到 AI 客户端
+quota_refresh_hint	请打开设置并刷新列表
+quota_stale	已过期
+quota_now	刚刚
+quota_age	{minutes} 分钟前
+quota_request	获取额度
+quota_waiting	等待 statusLine
+quota_no_data	暂无数据
+quota_sample	示例数据
+quota_five_hours	5 小时
+quota_day	每日
+quota_week	每周
+quota_month	每月
+quota_total	额度
+quota_key	密钥额度
+quota_month_code	月度代码额度
+quota_spend	费用
+quota_day_spend	每日费用
+quota_week_spend	每周费用
+quota_month_spend	每月费用
+quota_balance	API 余额
+quota_primary	主要
+quota_secondary	次要
+quota_plan	套餐
+quota_gemini_five	Gemini  5 小时
+quota_gemini_week	Gemini  每周
+quota_gemini_seven	Gemini  7 天
+quota_other_week	Claude/GPT  每周
+quota_other_seven	Claude/GPT  7 天
+quota_model_input	{model}（输入）
+quota_model_output	{model}（输出）
+screen_identify	标识
+screen_primary	主屏
+screen_secondary	副屏
+screen_disconnected	未连接
+screen_left	左侧
+screen_right	右侧
+screen_above	上方
+screen_below	下方
+screen_resolution	{width} × {height}
+screen_scaled	{width} × {height}   {scale}%
+screen_player	播放器
+screen_limits	AI 额度
+screen_battery	电量
+screen_speed	网速
+screen_mixer	混音器
+screen_microphone	麦克风
+screen_off	关
+screen_both	双屏
+screen_alerts	提醒
+screen_notifications	通知
+screen_cursor	光标
+screen_no_taskbar	显示器 {display} 没有任务栏。
+screen_fallback	小组件暂时显示在屏幕 1 上。
+setup_removing	正在卸载 Barlets
+setup_removing_detail	正在移除任务栏指示器和快捷方式。
+setup_installing	正在安装 Barlets
+setup_installing_detail	正在准备文件并检查 Barlets 能否正常启动。
+setup_removed	已卸载 Barlets
+setup_removed_detail	已保留你的设置，供下次安装时使用。
+setup_done	完成
+setup_ready	一切就绪
+setup_ready_detail	Barlets 已启动。请选择要在任务栏上显示的内容。
+setup_customize	自定义
+setup_remove_title	要卸载 Barlets 吗？
+setup_remove_detail	Barlets 将关闭，程序文件和快捷方式将被删除。
+setup_remove	卸载
+setup_update_title	更新 Barlets
+setup_update_detail	你的设置和指示器顺序将保持不变。
+setup_update	更新
+setup_repair_title	修复 Barlets
+setup_repair_detail	安装程序将替换应用文件并保留你的设置。
+setup_repair	修复
+setup_install_title	安装 Barlets
+setup_restart_detail	Barlets 将使用当前设置重新启动。
+setup_install	安装
+setup_install_detail	仅为当前 Windows 账户安装。
+setup_finishing_removal	正在完成卸载
+setup_stay_open	此窗口会一直保留，直到你手动关闭。
+setup_checking	正在检查安装结果
+setup_first_launch	请等待 Barlets 首次启动。
+setup_settings_kept	设置已保留在此电脑上
+setup_appearance_kept	重新安装后即可沿用原来的布局。
+setup_tip	提示
+setup_open_settings	右键点击指示器即可打开对应设置。
+setup_keep_settings	设置将保留在此电脑上
+setup_keep_styles	包括设备名称和样式。
+setup_startup	随 Windows 启动
+setup_desktop	创建桌面快捷方式
+setup_cancel	取消
+setup_retry	重试
+setup_busy	文件正在使用中。请关闭其他安装窗口后重试。
+setup_foreign	其他应用正在使用该文件夹或快捷方式。
+setup_conflict	请关闭另一个 Barlets 实例后重试。
+setup_launch_failed	Barlets 未能启动。请重新运行安装程序。
+setup_invalid	安装已损坏，请检查文件。
+setup_shell_failed	无法创建或修改 Windows 快捷方式。
+setup_paused	安装已暂停，可稍后重试。
+setup_rolled_back	新版本未能启动，已恢复上一版本。
+setup_recovery_failed	无法恢复上一版本。请重新运行安装程序。
+setup_older	此电脑已安装更高版本的 Barlets。
+setup_write_failed	无法写入文件。请检查可用磁盘空间。
+setup_remove_caption	卸载 Barlets
+setup_install_caption	Barlets 安装程序
+setup_remove_failed	无法打开卸载程序。请检查 Barlets 安装是否正常。
+speed_date	%m/%d
+speed_seconds	{value} s
+speed_milliseconds	{value} ms
+speed_compact_g	{value}G
+speed_compact_t	1T
+speed_connecting	正在连接
+speed_download	下载
+speed_upload	上传
+speed_bps	B/s
+speed_kbps	kB/s
+speed_mbps	MB/s
+speed_gbps	GB/s
+speed_tbps	TB/s
+speed_history	历史记录
+speed_empty_history	完成测速后，结果会显示在这里
+speed_range	{first}–{last} / {total}
+speed_time	时间
+speed_down_header	↓ Mbps
+speed_up_header	↑ Mbps
+speed_ping	延迟
+speed_jitter	抖动
+speed_title	网速
+speed_partial	部分结果
+speed_megabits	Mbps
+speed_reconnecting	正在重新连接…
+speed_waiting	正在等待数据…
+speed_no_data	暂无新数据
+speed_no_tests	尚未测速
+speed_retry_connection	正在重试连接
+speed_bytes	{value} B
+speed_kilobytes	{value} kB
+speed_megabytes	{value} MB
+speed_progress	{seconds} s   {pct}%
+speed_cancel	取消测速
+speed_connect_timeout	连接超时
+speed_download_timeout	下载超时
+speed_upload_timeout	上传超时
+speed_lost_connection	连接已断开
+speed_lost_download	下载中断
+speed_lost_upload	上传中断
+speed_cancelled	已取消测速
+speed_limited	请求过于频繁
+speed_unavailable	无法开始测速
+speed_invalid	响应不完整
+speed_new_test	首次测速
+speed_after_retry	重试成功
+speed_last_test	上次测速
+speed_retry	重新测速
+speed_run	开始测速
+speed_extended	详细，最多 40 MB
+speed_quick	快速，最多 12 MB
+speed_cli	请从 Barlets 面板启动测速。
+spotify_open_app	请在此电脑上打开 Spotify 应用
+spotify_release_keys	请松开按键后重试
+spotify_focus_changed	活动窗口已切换
+spotify_restore_window	请还原 Spotify 窗口
+spotify_open_retry	请打开 Spotify 后重试
+spotify_shortcut_failed	无法向 Spotify 发送快捷键
+spotify_track_mismatch	无法核对 Spotify 曲目
+spotify_window_timeout	等待 Spotify 窗口超时
+spotify_shortcut_canceled	窗口已切换，已取消发送快捷键
+spotify_saved	已点赞
+spotify_absent	未点赞
+spotify_added	已为这首歌点赞
+spotify_removed	已取消点赞
+spotify_unconfirmed	Spotify 未确认更改
+spotify_open_player	请在此电脑上打开 Spotify
+spotify_button_unavailable	按钮不可用，请尝试快捷键
+spotify_canceled	操作已取消
+system_language	跟随系统
+system_choose	语言
+system_missing	当前未播放
+system_media	媒体
+system_indicators	指示器
+system_favorites	已点赞
+system_absent	未点赞
+system_unknown	状态不可用
+system_unconfirmed	无法确认
+dl_title	下载
+dl_save	下载
+dl_url	粘贴链接
+dl_choose	选择文件夹
+dl_default	存到“下载”
+dl_show	在文件夹中显示
+dl_path	保存到
+dl_ready	可以下载
+dl_wait	正在检查链接…
+dl_joining	合并音视频
+dl_active	正在下载
+dl_saved	已保存
+dl_stopping	正在停止…
+dl_stopped	已取消
+dl_again	新建下载
+dl_other	其他链接
+dl_files	文件
+dl_left	剩余 {time}
+dl_paste	请粘贴剪贴板中的链接
+dl_invalid	请输入 HTTP 或 HTTPS 链接
+dl_unsafe	不允许使用此地址或文件类型
+dl_offline	请检查网络连接
+dl_timeout	服务器响应超时
+dl_missing	找不到文件
+dl_blocked	网站限制了访问
+dl_unsupported	未找到可下载的文件
+dl_too_large	文件或合集过大
+dl_incomplete	连接已中断
+dl_disk	写入失败，请检查磁盘剩余空间
+dl_folder	请选择其他文件夹
+dl_busy	请先完成当前下载
+dl_expired	请获取新的下载链接
+dl_speed	{rate}/s
+dl_filter	选择文件
+dl_all	全部文件
+dl_first	首个文件
+dl_partial	已保存部分文件
+dl_stop	停止
+dl_pending	排队中
+dl_size_unknown	大小未知
+dl_link	链接
+dl_hls	视频流
+dl_paused	已暂停
+dl_pause	暂停
+dl_resume	继续
+dl_history	下载记录
+dl_keep_history	保留下载记录
+dl_history_empty	暂无下载记录
+dl_history_clear	清空记录
+dl_history_confirm	清空下载记录？
+dl_history_keep_files	文件将保留在磁盘上
+dl_clear	清空
+dl_open	打开文件
+dl_complete	已下载
+dl_deleted	已删除
+dl_changed	文件已更改
+dl_unavailable	不可用
+dl_failed	失败
+dl_history_error	无法保存下载记录
+dl_open_error	无法打开此文件
+dl_gallery	图库
+dl_connection	连接
+dl_proxy	HTTP 代理
+dl_proxy_hint	仅用于下载
+dl_proxy_error	请输入主机和端口，不要填写用户名和密码
+dl_proxy_apply	应用
+dl_direct	直连
+dl_engines	下载工具
+dl_not_installed	未安装
+dl_engine_hint	使用已安装的下载工具
+dl_engine_missing	未找到兼容的下载工具
+dl_proxy_fail	无法连接到代理服务器
+dl_direct_link	此网站需要文件直链
+dl_source_disabled	此下载不可用
+dl_on_device	在此电脑上
+dl_select	选择
+dl_system_path	已安装
+dl_service	服务

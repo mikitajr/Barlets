@@ -5,25 +5,39 @@ use crate::music::{
     web::{Link, PORT},
 };
 const ROWS: usize = 6;
-fn player_mark(player: Player) -> Mark {
-    match player {
-        Player::Spotify => Mark::PlayerSpotify,
-        Player::Yandex => Mark::PlayerYandex,
-        Player::Apple => Mark::PlayerApple,
-        Player::Youtube => Mark::PlayerYoutube,
-        Player::Soundcloud => Mark::PlayerSoundcloud,
-        Player::Aimp => Mark::PlayerAimp,
-        Player::Vk => Mark::PlayerVk,
-        Player::Deezer => Mark::PlayerDeezer,
-        Player::Tidal => Mark::PlayerTidal,
-        Player::Vlc => Mark::PlayerVlc,
-        Player::Foobar => Mark::PlayerFoobar,
-        Player::MediaPlayer => Mark::PlayerMediaPlayer,
-        Player::Screenbox => Mark::PlayerScreenbox,
-        Player::Amazon => Mark::PlayerAmazon,
-        Player::MusicBee => Mark::PlayerMusicBee,
-        Player::Winamp => Mark::PlayerWinamp,
-        Player::Bandcamp => Mark::PlayerBandcamp,
+#[derive(Clone, Copy)]
+enum Check {
+    Off,
+    Mixed,
+    On,
+}
+impl Paint<'_> {
+    fn source_check(&mut self, row: R, action: Action, state: Check, base: Color) {
+        self.target(row, action);
+        let t = self.t;
+        let hover = self.hover == Some(action);
+        let bg = if hover {
+            blend(base, t.ink, 0.075)
+        } else {
+            base
+        };
+        if bg != t.bg {
+            self.s.fill(row, 11, bg);
+        }
+        let box_rect = R(row.0 + 10, row.1 + (row.3 - 19) / 2, 19, 19);
+        let edge = match state {
+            Check::Off if hover => t.ink,
+            Check::Off => t.dim,
+            _ => t.accent,
+        };
+        self.s.fill(box_rect, 5, edge);
+        match state {
+            Check::On => self.s.mark(box_rect.inset(2), Mark::Check, t.contrast),
+            Check::Mixed => self
+                .s
+                .fill(R(box_rect.0 + 4, box_rect.1 + 8, 11, 3), 1, t.contrast),
+            Check::Off => self.s.fill(box_rect.inset(1), 4, bg),
+        }
     }
 }
 impl Ui {
@@ -42,45 +56,49 @@ impl Ui {
         self.music_sources().has(Source::app(Player::Spotify))
             || self.track.source == Some(Kind::Spotify)
     }
-    pub(in crate::view) fn music_picker(&self, p: &mut Paint, r: R) {
-        let enabled = self.music_sources();
-        let music = self.cfg.music();
-        let selected = enabled.iter().filter(|s| music.allows(*s)).count();
-        let solo = music.only(Source::app(Player::Spotify));
-        let show_spotify = self.spotify_installed();
-        let quick = if show_spotify {
-            (r.2 - 149).clamp(150, 205)
-        } else {
-            0
-        };
-        if show_spotify {
-            p.choices(
-                R(r.0, r.1, quick, r.3),
-                &[
-                    ("Все", Action::SetFilter(Filter::All)),
-                    ("Spotify", Action::SetFilter(Filter::Spotify)),
-                ],
-                if solo {
-                    Some(Action::SetFilter(Filter::Spotify))
-                } else if self.cfg.filter == Filter::All && self.cfg.music_selection.is_none() {
-                    Some(Action::SetFilter(Filter::All))
-                } else {
-                    None
-                },
-            );
+    fn music_summary(&self) -> String {
+        if self.cfg.all_sources() {
+            return crate::tr!(music_all_players).into();
         }
-        let gap = if show_spotify { quick + 8 } else { 0 };
-        let caption = if enabled.is_empty() || r.2 - gap < 181 {
-            "Источники".to_owned()
-        } else {
-            format!("Источники   {selected} из {}", enabled.count())
+        let sources = self.music_sources();
+        let music = self.cfg.music();
+        let mut selected = sources.iter().filter(|s| music.allows(*s));
+        let Some(first) = selected.next() else {
+            return if self.cfg.music_selection.is_some_and(Sources::is_empty) {
+                crate::tr!(music_none_selected).into()
+            } else {
+                crate::tr!(music_none_available).into()
+            };
         };
-        p.link(
-            R(r.0 + gap, r.1, r.2 - gap, r.3),
-            Action::Detail(Detail::Music),
-            &caption,
-            Mark::Right,
+        let count = 1 + selected.count();
+        if count > 1 {
+            crate::tr!(music_selected_count, count = count, total = sources.count())
+        } else if first.web {
+            crate::tr!(music_site_name, name = first.player.caption())
+        } else {
+            first.player.caption().into()
+        }
+    }
+    pub(in crate::view) fn music_picker(&self, p: &mut Paint, r: R) {
+        let t = p.t;
+        let mid = r.1 + r.3 / 2;
+        p.button(r, Action::Detail(Detail::Music), t.surface, r.3 / 2);
+        p.s.mark(R(r.0 + 13, mid - 9, 18, 18), Mark::Music, t.ink);
+        p.s.left(
+            R(r.0 + 39, r.1, 86, r.3),
+            crate::tr!(music_sources),
+            13,
+            600,
+            t.ink,
         );
+        p.s.right(
+            R(r.0 + 127, r.1, r.2 - 161, r.3),
+            &self.music_summary(),
+            13,
+            530,
+            t.muted,
+        );
+        p.s.mark(R(r.0 + r.2 - 26, mid - 8, 16, 16), Mark::Right, t.muted);
     }
     pub(super) fn music_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
@@ -90,83 +108,149 @@ impl Ui {
         let active = sources.iter().filter(|s| settings.allows(*s)).count();
         let pages = self.music_pages();
         let page = self.music_page.min(pages - 1);
+        let end = b.x + b.w;
+        let top = b.y + 78;
+        let master = R(b.x, top, b.w - if pages > 1 { 144 } else { 42 }, 38);
+        let state = if self.cfg.all_sources() {
+            Check::On
+        } else if active == 0 {
+            Check::Off
+        } else {
+            // A hand-picked list stays explicit even if it happens to contain
+            // every currently visible player. It excludes future discoveries.
+            Check::Mixed
+        };
+        p.source_check(master, Action::AllSources, state, t.surface);
+        let all = crate::tr!(music_all_players);
         p.s.left(
-            R(b.x, b.y + 80, b.w - 132, 30),
-            &format!("Включено  {active} из {count}"),
-            13,
-            600,
-            t.muted,
+            R(b.x + 40, top, master.2 - 111, 38),
+            if p.s.text_width(all, 14, 640) > master.2 - 111 {
+                crate::tr!(music_all)
+            } else {
+                all
+            },
+            14,
+            640,
+            t.ink,
         );
-        if pages > 1 {
-            let turn = R(b.x + b.w - 125, b.y + 80, 83, 30);
-            p.text_button(
-                turn,
-                Action::MusicPage((page + 1) % pages),
-                &format!("{} / {}  ›", page + 1, pages),
+        if count != 0 {
+            p.s.right(
+                R(b.x + master.2 - 73, top, 60, 38),
+                &crate::tr!(music_count, active = active, count = count),
+                12,
+                580,
+                t.muted,
             );
         }
+        if pages > 1 {
+            p.s.center(
+                R(end - 107, top, 37, 38),
+                &format!("{} / {}", page + 1, pages),
+                12,
+                580,
+                t.muted,
+            );
+            for (x, icon, to) in [
+                (end - 138, Mark::Back, page.checked_sub(1)),
+                (
+                    end - 69,
+                    Mark::Right,
+                    (page + 1 < pages).then_some(page + 1),
+                ),
+            ] {
+                let r = R(x, top + 3, 30, 32);
+                if let Some(to) = to {
+                    p.head_icon(r, Action::MusicPage(to), icon, 16);
+                } else {
+                    p.s.mark(R(x + 7, top + 11, 16, 16), icon, blend(t.bg, t.muted, 0.35));
+                }
+            }
+        }
         p.head_icon(
-            R(b.x + b.w - 33, b.y + 78, 33, 33),
+            R(end - 34, top + 2, 34, 34),
             Action::RefreshMusic,
             Mark::Refresh,
             17,
         );
         if count == 0 {
+            p.s.mark(R(b.x + b.w / 2 - 15, b.y + 196, 30, 30), Mark::Music, t.dim);
             p.s.center(
-                R(b.x, b.y + 176, b.w, 36),
-                "Нет музыкальных источников",
+                R(b.x, b.y + 235, b.w, 32),
+                crate::tr!(music_no_players),
                 16,
                 650,
                 t.ink,
             );
             p.s.center(
-                R(b.x, b.y + 216, b.w, 27),
-                "Откройте плеер и обновите список",
+                R(b.x, b.y + 268, b.w, 24),
+                crate::tr!(music_refresh_hint),
                 13,
                 500,
                 t.muted,
             );
         }
-        for (i, s) in sources.iter().skip(ROWS * page).take(ROWS).enumerate() {
-            let y = b.y + 118 + i as i32 * 47;
-            let on = settings.allows(s);
-            let ink = if on { t.ink } else { t.dim };
-            let current = self.track.name == s.player.name()
+        for (i, source) in sources.iter().skip(ROWS * page).take(ROWS).enumerate() {
+            let y = b.y + 122 + i as i32 * 47;
+            let on = settings.allows(source);
+            let current = on
+                && self.track.name == source.player.name()
                 && self.track.source.is_some()
-                && s.web == (self.track.source == Some(Kind::Browser));
-            let x = b.x;
-            let end = x + b.w;
-            p.s.mark(R(x + 1, y + 11, 23, 23), player_mark(s.player), ink);
-            let area = b.w - 169;
-            p.s.left(
-                R(x + 36, y + 2, area, 23),
-                s.player.name(),
-                if b.w < 360 { 13 } else { 14 },
-                640,
-                ink,
+                && source.web == (self.track.source == Some(Kind::Browser));
+            let row = R(b.x, y, b.w, 45);
+            p.source_check(
+                row,
+                Action::Source(source),
+                if on { Check::On } else { Check::Off },
+                t.bg,
             );
-            let tag = match (current && self.track.playing, s.web) {
-                (true, true) => "Играет в браузере",
-                (true, false) => "Сейчас играет",
-                (false, true) => "Браузер",
-                _ => "Приложение",
-            };
+            p.s.player_brand(R(b.x + 42, y + 9, 27, 27), source.player, self.cfg.light);
+            let text = b.x + 81;
+            let width = b.w - if current { 173 } else { 91 };
             p.s.left(
-                R(x + 36, y + 23, area, 19),
-                tag,
-                11,
-                500,
-                if current { ink } else { t.dim },
+                R(text, y + 2, width, 23),
+                source.player.caption(),
+                b.text(),
+                630,
+                if on { t.ink } else { t.muted },
             );
-            let button = R(end - 127, y + 7, 77, 30);
-            if settings.only(s) {
-                p.s.center(button, "Выбран", 12, 620, t.dim);
-            } else {
-                p.text_button(button, Action::Solo(s), "Только");
+            p.s.left(
+                R(text, y + 23, width, 19),
+                if source.web {
+                    crate::tr!(music_source_web)
+                } else {
+                    crate::tr!(music_source_app)
+                },
+                12,
+                490,
+                t.dim,
+            );
+            if current {
+                let playing = self.track.playing;
+                let signal = if self.cfg.light { 0x007451 } else { 0x48deac };
+                let label = if playing {
+                    crate::tr!(music_playing)
+                } else {
+                    crate::tr!(music_paused)
+                };
+                if playing && p.s.text_width(label, 12, 600) <= 53 {
+                    for (i, h) in [6, 12, 8].into_iter().enumerate() {
+                        p.s.fill(R(end - 79 + i as i32 * 4, y + 22 - h / 2, 2, h), 1, signal);
+                    }
+                }
+                p.s.right(
+                    R(end - 86, y, 74, 45),
+                    label,
+                    12,
+                    600,
+                    if playing { signal } else { t.dim },
+                );
             }
-            p.switch(R(end - 43, y + 4, 43, 36), Action::Source(s), on);
             if page * ROWS + i + 1 < count && i + 1 < ROWS {
-                p.rule(x + 35, y + 46, b.w - 35);
+                p.s.fill(
+                    R(b.x + 41, y + 45, b.w - 51, 1),
+                    0,
+                    blend(t.bg, t.edge, 0.64),
+                );
             }
         }
         if self.inventory.browser || self.cfg.web_music {
@@ -174,17 +258,18 @@ impl Ui {
             p.check(
                 b,
                 417,
-                "Музыка из браузера",
+                crate::tr!(music_browser_music),
                 Action::WebMusic,
                 self.cfg.web_music,
             );
             let status = match self.web_link {
-                Link::Off if self.cfg.web_music && !self.cfg.media => "Плеер выключен",
-                Link::Off if self.cfg.web_music => "Подключение…",
+                Link::Off if self.cfg.web_music && !self.cfg.media => crate::tr!(music_player_off),
+                Link::Off if self.cfg.web_music => crate::tr!(music_connecting),
                 Link::Off => "WebNowPlaying",
-                Link::Connected => "Расширение подключено",
-                Link::Listening => "Ожидание расширения",
-                Link::Busy => "Порт занят",
+                Link::Connected if sources.sites().is_empty() => crate::tr!(music_play_site),
+                Link::Connected => crate::tr!(music_connected),
+                Link::Listening => crate::tr!(music_waiting),
+                Link::Busy => crate::tr!(music_port_busy),
             };
             p.s.left(
                 R(b.x, b.y + 461, b.w - 126, 34),
@@ -196,7 +281,7 @@ impl Ui {
             p.link(
                 b.end(460, 121),
                 Action::Detail(Detail::Sites),
-                "Настроить",
+                crate::tr!(music_configure),
                 Mark::Right,
             );
         }
@@ -216,28 +301,28 @@ impl Ui {
         p.check(
             b,
             80,
-            "Музыка из браузера",
+            crate::tr!(music_browser_music),
             Action::WebMusic,
             self.cfg.web_music,
         );
         let title = |p: &mut Paint, y, text: &str| {
             p.s.left(R(b.x, b.y + y, b.w, 30), text, 15, 650, t.ink);
         };
-        title(p, 135, "1   Установите WebNowPlaying");
-        line(p, 166, "Подходит для Brave, Chrome и Edge.");
+        title(p, 135, crate::tr!(music_get_extension));
+        line(p, 166, crate::tr!(music_browsers));
         p.link(
             b.row(197),
             Action::OpenWebExtension,
-            "Открыть в Chrome Web Store",
+            crate::tr!(music_open_store),
             Mark::Open,
         );
-        title(p, 252, "2   Добавьте Barlets в расширение");
+        title(p, 252, crate::tr!(music_add_adapter));
         line(p, 284, "Adapters → Add custom adapter");
         let port = R(b.x, b.y + 316, b.w, 46);
         p.s.fill(port, 16, t.surface);
         p.s.left(
             R(b.x + 16, port.1, b.w - 153, 46),
-            &format!("Порт   {PORT}"),
+            &crate::tr!(music_port, port = PORT),
             14,
             640,
             t.ink,
@@ -245,18 +330,26 @@ impl Ui {
         p.text_button(
             R(b.x + b.w - 127, port.1 + 7, 118, 32),
             Action::CopyPort,
-            "Копировать",
+            crate::tr!(music_copy),
         );
-        title(p, 382, "3   Включите музыку");
-        line(p, 413, "Выберите в расширении музыкальные сайты.");
-        line(p, 438, "Они появятся в списке при воспроизведении.");
+        title(p, 382, crate::tr!(music_play_step));
+        line(p, 413, crate::tr!(music_choose_sites));
+        line(
+            p,
+            438,
+            if self.cfg.all_sources() {
+                crate::tr!(music_automatic_sites)
+            } else {
+                crate::tr!(music_manual_sites)
+            },
+        );
         if self.status.is_empty() {
             let caption = match self.web_link {
-                Link::Connected => "Расширение подключено",
-                Link::Busy => "Локальный порт недоступен",
-                Link::Listening => "Ожидание расширения",
-                Link::Off if !self.cfg.media => "Сначала включите плеер",
-                Link::Off => "Подключение выключено",
+                Link::Connected => crate::tr!(music_connected),
+                Link::Busy => crate::tr!(music_port_unavailable),
+                Link::Listening => crate::tr!(music_waiting),
+                Link::Off if !self.cfg.media => crate::tr!(music_enable_player),
+                Link::Off => crate::tr!(music_connection_off),
             };
             p.small(b, 485, caption);
         }
@@ -267,35 +360,181 @@ impl Ui {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn picker_summary_names_lone_apps_and_sites_and_counts_multiple_selections() {
+        let mut ui = Ui::demo(0);
+        ui.cfg.web_music = true;
+        let app = Source::app(Player::Spotify);
+        let site = Source::site(Player::Spotify);
+        ui.inventory.installed = Sources::default();
+        ui.inventory.installed.include(app);
+        ui.sessions = Sources::default();
+        ui.sessions.include(site);
+        assert_eq!(ui.music_summary(), "Все плееры");
+        ui.cfg.toggle_all_sources();
+        assert_eq!(ui.music_summary(), "Не выбраны");
+        let available = ui.music_sources();
+        ui.cfg.toggle_available_source(app, available);
+        assert_eq!(ui.music_summary(), "Spotify");
+        ui.cfg.toggle_available_source(site, available);
+        assert_eq!(ui.music_summary(), "Выбрано 2 из 2");
+        ui.cfg.toggle_available_source(app, available);
+        assert_eq!(ui.music_summary(), "Spotify (сайт)");
+        ui.cfg.web_music = false;
+        assert_eq!(ui.music_summary(), "Нет доступных");
+        assert!(!ui.cfg.music().allows(app));
+        ui.cfg.web_music = true;
+        assert_eq!(ui.music_summary(), "Spotify (сайт)");
+    }
+
+    #[test]
+    fn both_entry_points_and_every_player_use_one_full_row_per_action() {
+        let mut ui = Ui::demo(0);
+        ui.section = Section::Player;
+        ui.inventory.installed = Sources::example().apps();
+        ui.sessions = Sources::example().sites();
+        ui.cfg.web_music = true;
+        for (width, dpi, light) in [(404, 96, false), (624, 144, true), (706, 192, false)] {
+            ui.max_width = width;
+            ui.cfg.light = light;
+            for (page, detail) in [
+                (Page::Media, Detail::Main),
+                (Page::Settings, Detail::Main),
+                (Page::Settings, Detail::Music),
+            ] {
+                ui.detail = detail;
+                let (w, h) = ui.size(Some(page));
+                let mut s = Surface::new(w, h, dpi).unwrap();
+                let hits = ui.draw(&mut s, Some(page), 0, None);
+                let actions = if detail == Detail::Main {
+                    vec![Action::Detail(Detail::Music)]
+                } else {
+                    ui.music_sources().iter().map(Action::Source).collect()
+                };
+                for action in actions {
+                    let mut matches = hits.0.iter().filter(|(_, a)| *a == action);
+                    let &(r, _) = matches.next().unwrap();
+                    assert!(matches.next().is_none());
+                    assert!(r.2 >= 300 && r.3 >= 36, "{action:?} {r:?}");
+                    for x in [r.0 + 10, r.0 + 90, r.0 + r.2 - 10] {
+                        assert_eq!(hits.hit(x, r.1 + r.3 / 2), Some(action));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn paging_keeps_the_other_pages_checkboxes_and_all_can_clear_every_page() {
+        let mut ui = Ui::demo(0);
+        ui.section = Section::Player;
+        ui.detail = Detail::Music;
+        ui.max_width = 404;
+        ui.cfg.web_music = true;
+        ui.sessions = Sources::example().sites();
+        ui.inventory.installed = Sources::example().apps();
+        ui.inventory.installed.include(Source::app(Player::Vlc));
+        let available = ui.music_sources();
+        assert_eq!(ui.music_pages(), 2);
+        let (w, h) = ui.size(Some(Page::Settings));
+        let mut s = Surface::new(w, h, 120).unwrap();
+        let selected = Source::app(Player::Spotify);
+        ui.cfg.toggle_all_sources();
+        ui.cfg.toggle_available_source(selected, available);
+        for n in 0..2 {
+            ui.music_page = n;
+            let hits = ui.draw(&mut s, Some(Page::Settings), 0, None);
+            assert!(hits.0.iter().any(|e| e.1 == Action::AllSources));
+            assert!(hits.0.iter().any(|e| e.1 == Action::MusicPage(1 - n)));
+        }
+        let last = available.iter().last().unwrap();
+        ui.cfg.toggle_available_source(last, available);
+        assert!(ui.cfg.music().allows(selected));
+        assert!(ui.cfg.music().allows(last));
+        ui.cfg.toggle_all_sources();
+        assert!(available.iter().all(|s| ui.cfg.music().allows(s)));
+        ui.cfg.toggle_all_sources();
+        assert!(available.iter().all(|s| !ui.cfg.music().allows(s)));
+    }
+
+    // Sample several opaque pixels. A gradient only approaches the reference
+    // color on a few scanlines, particularly on a 16-pixel tile.
+    fn has_color(pixels: &[u32], rgb: u32) -> bool {
+        pixels
+            .iter()
+            .filter(|&&p| {
+                p >> 24 == 255
+                    && [0, 8, 16]
+                        .iter()
+                        .all(|shift| ((p >> shift) & 255).abs_diff((rgb >> shift) & 255) <= 15)
+            })
+            .count()
+            >= 4
+    }
+
     #[test]
     fn music_sources_keep_distinct_readable_marks_at_taskbar_scale() {
+        for dpi in [96, 120, 144, 192] {
+            for light in [false, true] {
+                for size in [16, 23] {
+                    check_tiles(dpi, light, size);
+                }
+            }
+        }
+    }
+
+    fn check_tiles(dpi: u32, light: bool, size: i32) {
+        use Player::*;
         let mut distinct = HashSet::new();
-        for player in [
-            Player::Spotify,
-            Player::Yandex,
-            Player::Apple,
-            Player::Youtube,
-            Player::Soundcloud,
-            Player::Vk,
-            Player::Deezer,
-            Player::Tidal,
-            Player::Aimp,
-            Player::Vlc,
-            Player::Foobar,
-            Player::MediaPlayer,
-            Player::Screenbox,
-            Player::Amazon,
-            Player::MusicBee,
-            Player::Winamp,
-            Player::Bandcamp,
+        let mut tile = Surface::new(size + 6, size + 6, dpi).unwrap();
+        let rect = R(3, 3, size, size);
+        let bounds = rect.scaled(dpi);
+        let width = tile.size().0;
+        let ink = if light { 0x1b1b1b } else { 0xf5f5f5 };
+        for (player, rgb, detail) in [
+            (Spotify, 0x1ed760, Some(0x000000)),
+            (Yandex, 0xffcc00, Some(0x111111)),
+            (Apple, 0xfa2d48, Some(0xffffff)),
+            (Youtube, 0xff0033, Some(0xffffff)),
+            (Soundcloud, 0xff5500, None),
+            (Vk, 0x0077ff, Some(0xffffff)),
+            (Deezer, 0xa238ff, None),
+            (Tidal, ink, None),
+            (Aimp, 0xff9500, Some(0x29252b)),
+            (Vlc, 0xff8000, Some(0xffffff)),
+            (Foobar, ink, None),
+            (MediaPlayer, 0xff603a, Some(0xffffff)),
+            (Screenbox, 0x407cff, Some(0xffffff)),
+            (Amazon, 0x25d1f6, None),
+            (MusicBee, 0xffc539, Some(0xffffff)),
+            (Winamp, 0xffab1a, Some(0x262428)),
+            (Bandcamp, 0x1da0c3, None),
         ] {
-            let mut tile = Surface::new(25, 25, 96).unwrap();
             tile.clear(0);
-            tile.mark(R(2, 2, 21, 21), player_mark(player), 0xffffffff);
-            tile.finish();
-            let ink = tile.pixels().iter().filter(|px| **px >> 24 > 96).count();
-            assert!((42..=250).contains(&ink), "{player:?} {ink}");
-            assert!(distinct.insert(tile.pixels().to_vec()), "{player:?}");
+            tile.player_brand(rect, player, light);
+            let pixels = tile.pixels();
+            let mut edges = 0;
+            for (i, &pixel) in pixels.iter().enumerate() {
+                let a = pixel >> 24;
+                assert!([0, 8, 16].iter().all(|shift| (pixel >> shift) & 255 <= a));
+                if a == 0 {
+                    continue;
+                }
+                assert!((bounds.left..bounds.right).contains(&((i % width) as i32)));
+                assert!((bounds.top..bounds.bottom).contains(&((i / width) as i32)));
+                if a < 255 {
+                    edges += 1;
+                }
+            }
+            assert!(edges >= 12, "aliased {player:?} {dpi} {size}");
+            for color in [Some(rgb), detail].into_iter().flatten() {
+                assert!(
+                    has_color(pixels, color),
+                    "missing #{color:06x} in {player:?} {dpi} {size}"
+                );
+            }
+            assert!(distinct.insert(pixels.to_vec()), "{player:?}");
         }
     }
 }

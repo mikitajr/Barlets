@@ -1,6 +1,7 @@
 //! All styles share the same input model, freshness checks, pagination and commands.
 use super::*;
 use QuotaStyle::*;
+use std::borrow::Cow;
 
 fn inks(t: Theme, style: QuotaStyle, light: bool) -> [Color; 3] {
     match (style, light) {
@@ -21,13 +22,98 @@ struct Row<'a> {
     color: Color,
     active: bool,
 }
-fn short_label(label: &str) -> &str {
-    match label {
-        "gemini-5h" => "Gemini  5 ч",
-        "gemini-weekly" => "Gemini  7 д",
-        "3p-weekly" => "Claude/GPT  7 д",
-        _ => caption(label),
+fn short_label(label: &str) -> Cow<'_, str> {
+    if label.starts_with("gemini-") {
+        if let Some(model) = label.strip_suffix(" (вход)") {
+            return crate::tr!(quota_model_input, model = model).into();
+        }
+        if let Some(model) = label.strip_suffix(" (выход)") {
+            return crate::tr!(quota_model_output, model = model).into();
+        }
     }
+    // The bridge appends the measured window to named Codex pools. Only
+    // translate the generated suffix, never the text inside a pool name.
+    let (name, window) = label.rsplit_once("  ").unwrap_or(("", label));
+    let duration = match window.rsplit_once(' ') {
+        Some((hours, "ч")) if hours.parse::<u64>().is_ok() => {
+            crate::tr!(quota_hours, hours = hours).into()
+        }
+        Some((minutes, "мин")) if minutes.parse::<u64>().is_ok() => {
+            crate::tr!(quota_minutes, minutes = minutes).into()
+        }
+        _ if !name.is_empty() && matches!(window, "5 часов" | "Неделя" | "Сутки") => {
+            caption(window).into()
+        }
+        _ => {
+            return Cow::Borrowed(match label {
+                "gemini-weekly" => crate::tr!(quota_gemini_seven),
+                "3p-weekly" => crate::tr!(quota_other_seven),
+                _ => caption(label),
+            });
+        }
+    };
+    if name.is_empty() {
+        duration
+    } else {
+        format!("{name}  {duration}").into()
+    }
+}
+
+// Keep translated text inside its column. Long external names may still
+// need ellipsis, so never shrink a label below a readable size.
+fn fitted_size(s: &Surface, label: &str, width: i32, size: i32, weight: i32) -> i32 {
+    if label.len() <= 8 {
+        return size;
+    }
+    let needed = s.text_width(label, size, weight);
+    if needed < width {
+        size
+    } else {
+        (size * (width - 1) / needed).max(size - 2)
+    }
+}
+
+#[test]
+fn labels_fit_the_narrowest_quota_columns_at_standard_and_high_dpi() {
+    use crate::i18n::{Language, set_language};
+    for dpi in [96, 144, 192] {
+        let surface = Surface::new(390, 50, dpi).unwrap();
+        for language in [Language::En, Language::Ru] {
+            set_language(language);
+            for (text, width, size, weight) in [
+                (crate::tr!(quota_title), 118, 19, 700),
+                (crate::tr!(quota_week_spend), 113, 13, 550),
+                (crate::tr!(quota_month_spend), 113, 13, 550),
+                (crate::tr!(quota_other_seven), 113, 13, 550),
+            ] {
+                let font = fitted_size(&surface, text, width, size, weight);
+                assert!(
+                    surface.text_width(text, font, weight) < width,
+                    "{dpi} dpi {text}"
+                );
+            }
+        }
+    }
+    set_language(Language::Ru);
+}
+
+#[test]
+fn localized_windows_preserve_the_model_name_and_unknown_labels() {
+    use crate::i18n::{Language, set_language};
+    set_language(Language::En);
+    for (saved, expected) in [
+        ("5 часов", "5 hours"),
+        ("codex_other  15 мин", "codex_other  15 min"),
+        ("codex_other  Неделя", "codex_other  Weekly"),
+        ("12 ч", "12 h"),
+        ("gemini-2.5-pro (вход)", "gemini-2.5-pro (input)"),
+        ("gemini-weekly", "Gemini  7 d"),
+        ("custom  app.1", "custom  app.1"),
+    ] {
+        assert_eq!(short_label(saved), expected);
+    }
+    set_language(Language::Ru);
+    assert_eq!(short_label("codex_other  15 мин"), "codex_other  15 мин");
 }
 impl Ui {
     pub(super) fn styled_limits(
@@ -43,10 +129,19 @@ impl Ui {
         let head = style.header();
         let inks = inks(t, style, self.cfg.light);
         let cy = head / 2;
-        p.s.left(
-            R(18, cy - 16, 143, 32),
-            "Лимиты AI",
+        let title = crate::tr!(quota_title);
+        let title_width = (w - 240).min(143);
+        let title_size = fitted_size(
+            p.s,
+            title,
+            title_width,
             if style == Grid { 17 } else { 19 },
+            700,
+        );
+        p.s.left(
+            R(18, cy - 16, title_width, 32),
+            title,
+            title_size,
             700,
             t.ink,
         );
@@ -68,9 +163,9 @@ impl Ui {
         p.s.left(
             R(clock.0 + 28, cy - 12, 80, 24),
             if self.cfg.clock {
-                "Сброс"
+                crate::tr!(quota_reset_at)
             } else {
-                "До сброса"
+                crate::tr!(quota_reset_in)
             },
             12,
             550,
@@ -110,14 +205,14 @@ impl Ui {
         if groups.is_empty() {
             p.s.left(
                 R(18, head + 6, w - 36, 24),
-                "Клиенты AI не найдены",
+                crate::tr!(quota_no_clients),
                 14,
                 650,
                 t.ink,
             );
             p.s.left(
                 R(18, head + 30, w - 36, 24),
-                "Откройте настройки и обновите список",
+                crate::tr!(quota_refresh_hint),
                 13,
                 500,
                 t.muted,
@@ -133,12 +228,12 @@ impl Ui {
             let age = snapshot.map(|s| p.now.saturating_sub(s.captured).max(0) / 60);
             let can = self.commands.get(provider) == Some(&true);
             let note = match age {
-                Some(_) if !fresh => "Устарело".into(),
-                Some(0) => "Сейчас".into(),
-                Some(n) => format!("{n} мин назад"),
-                None if can => "Запросить".into(),
-                None if id == "claude" => "Ждём statusLine".into(),
-                None => "Нет данных".into(),
+                Some(_) if !fresh => crate::tr!(quota_stale).into(),
+                Some(0) => crate::tr!(quota_now).into(),
+                Some(n) => crate::tr!(quota_age, minutes = n),
+                None if can => crate::tr!(quota_request).into(),
+                None if id == "claude" => crate::tr!(quota_waiting).into(),
+                None => crate::tr!(quota_no_data).into(),
             };
             let brand = inks[provider % 3];
             if (y != head && style != Pairs) || style == Grid {
@@ -181,7 +276,7 @@ impl Ui {
             for (j, &q) in rows.iter().skip(g.start).take(g.count).enumerate() {
                 let active = fresh && q.reset.is_none_or(|v| v > p.now);
                 let end = match q.reset {
-                    Some(t) if t <= p.now => "Сброс прошёл".into(),
+                    Some(t) if t <= p.now => crate::tr!(quota_reset_passed).into(),
                     Some(t) if self.cfg.clock => local(t),
                     Some(t) => countdown(t - p.now),
                     None => "—".into(),
@@ -193,10 +288,11 @@ impl Ui {
                 } else {
                     brand
                 };
+                let label = short_label(&q.label);
                 let item = Row {
-                    label: short_label(&q.label),
+                    label: &label,
                     end,
-                    value: q.value(p.now),
+                    value: q.display_value(p.now),
                     pct: q.percent,
                     color,
                     active,
@@ -217,7 +313,7 @@ impl Ui {
         }
         if self.demo || !self.status.is_empty() {
             let status = if self.status.is_empty() {
-                "Пример данных"
+                crate::tr!(quota_sample)
             } else {
                 &self.status
             };
@@ -261,7 +357,7 @@ impl Row<'_> {
         let grid = style == Grid;
         let h = if grid { 24 } else { 26 };
         let ink = if self.active { t.ink } else { t.dim };
-        let size = if grid { 12 } else { 13 };
+        let size = fitted_size(p.s, self.label, 113, if grid { 12 } else { 13 }, 550);
         p.s.left(R(18, y, 113, h), self.label, size, 550, t.muted);
         let x = if style == Paper { 196 } else { 135 };
         let width = if style == Paper { 78 } else { w - x - 165 };

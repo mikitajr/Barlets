@@ -1,0 +1,674 @@
+app_save_failed	설정을 저장하지 못했습니다
+app_result_failed	결과를 저장하지 못했습니다
+app_site_denied	사이트에서 명령을 거부했습니다
+app_canceled	곡이나 창이 바뀌어 취소했습니다
+app_mic_key_taken	마이크에서 사용 중인 단축키입니다
+app_detected	Spotify에서 단축키를 가져왔습니다
+app_not_detected	단축키를 찾지 못했습니다. 눌러서 설정하세요.
+app_connected	Spotify 연결됨
+app_local_removed	로컬 접근 권한 삭제됨
+app_login_canceled	로그인 취소됨
+app_check_client	Client ID와 Redirect URI를 확인하세요
+app_connect_error	연결을 변경하지 못했습니다
+app_reconnect	Spotify에 다시 연결하세요
+app_saved	좋아요 표시됨
+app_link_spotify	설정에서 Spotify를 연결하세요
+app_mismatch	Spotify에서 다른 곡을 재생 중입니다
+app_rate_limit	요청이 너무 많습니다. 잠시 후 다시 시도하세요.
+app_like_failed	곡을 저장하지 못했습니다
+app_refreshed	새로 고침 완료
+app_refresh_failed	새로 고침 실패
+app_demo_offline	미리 보기에서는 요청을 보내지 않습니다
+app_app_managed	앱에서 제공
+app_busy_spotify	Spotify 좋아요 단축키로 사용 중입니다
+app_key_busy	이미 사용 중입니다. 다른 단축키를 선택하세요.
+app_key_default	Spotify 기본 단축키
+app_no_paste	미리 보기에서는 붙여넣을 수 없습니다
+app_key_saved	단축키 저장됨
+app_paste_key	Alt + Shift + B 같은 단축키를 붙여넣으세요
+app_no_detect	미리 보기에서는 단축키를 찾을 수 없습니다
+app_no_control	미리 보기에서는 조작할 수 없습니다
+app_no_dashboard	대시보드를 열지 못했습니다
+app_uri_copied	Redirect URI 복사됨
+app_uri_failed	URI를 복사하지 못했습니다
+app_copy_client	Spotify 대시보드에서 Client ID를 복사하세요
+app_demo_library	미리 보기에서는 보관함이 바뀌지 않습니다
+app_compare	Spotify 곡 확인 중…
+app_session_error	Spotify 세션 사용 불가
+app_copied	클립보드에 복사됨
+app_copy_error	곡 정보를 복사하지 못했습니다
+app_port_copied	포트 복사됨
+app_port_failed	포트를 복사하지 못했습니다
+app_no_store	확장 프로그램 스토어를 열지 못했습니다
+app_rescanned	목록 새로 고침 완료
+app_hint	Ctrl 또는 Alt와 함께 문자나 숫자를 누르세요
+app_cooldown	30초 후 다시 시도하세요
+app_finish_action	Barlets에서 진행 중인 작업을 마치세요
+app_update_state	업데이트 상태를 저장하지 못했습니다
+app_demo_install	미리 보기에서는 다운로드 및 설치가 불가합니다
+app_github_failed	GitHub를 열지 못했습니다
+app_notice	Barlets 알림
+app_details	Barlets 세부 정보
+app_no_sessions	미디어 세션에 접근할 수 없습니다
+app_media_unavailable	소스가 바뀌었거나 조작할 수 없습니다
+audio_mixer_offline	믹서 사용 불가
+audio_volume_failed	볼륨을 변경하지 못했습니다
+audio_key_reserved	마이크 제어용 단축키입니다
+audio_mic_failed	마이크 상태를 변경하지 못했습니다
+audio_outputs_failed	오디오 출력을 불러오지 못했습니다
+audio_switch_unavailable	오디오 출력을 전환할 수 없습니다
+audio_outputs_changed	목록이 바뀌었습니다. 출력을 다시 선택하세요.
+audio_switch_failed	Windows에서 출력 전환을 확인하지 못했습니다
+audio_switch_in_settings	Windows 설정에서 출력을 선택하세요
+audio_settings_failed	소리 설정을 열지 못했습니다
+audio_mixer	믹서
+audio_output	출력
+audio_searching	장치 찾는 중…
+audio_no_output	출력 장치 없음
+audio_checking	확인 중…
+audio_off	끔
+audio_on	켬
+audio_mic_unavailable	마이크를 사용할 수 없습니다
+audio_active_apps	활성 앱
+audio_apps	앱
+audio_finding_apps	앱 찾는 중…
+audio_no_active_apps	활성 앱 없음
+audio_no_sessions	오디오 세션 없음
+audio_change_output	출력 장치 전환
+audio_unmute_mic	마이크 음소거 해제
+audio_mute_mic	마이크 음소거
+audio_unmute	음소거 해제
+audio_mute	음소거
+audio_wheel	휠을 돌려 볼륨을 {step}%씩 조절
+audio_output_title	오디오 출력
+audio_windows_output	Windows 기본 출력
+audio_no_outputs	사용 가능한 출력 없음
+audio_checking_output	출력 확인 중…
+audio_mic_unchanged	마이크는 변경되지 않습니다
+audio_sound_settings	Windows 소리 설정
+audio_system_sounds	시스템 소리
+audio_numbered_output	출력 장치 {number}
+audio_microphone	마이크
+audio_app	앱
+cfg_taskbar	작업 표시줄
+cfg_player	플레이어
+cfg_devices	장치
+cfg_limits	AI 한도
+cfg_audio	소리
+cfg_network	네트워크 속도
+cfg_alerts	알림
+cfg_updates	업데이트
+cfg_size	크기
+cfg_full	크게
+cfg_compact	작게
+cfg_mini	미니
+cfg_indicators	표시기
+cfg_displays	화면
+cfg_sources	소스
+cfg_browser	브라우저
+cfg_primary	모두 1번에
+cfg_reset	초기화
+cfg_inherit	공통 설정 적용
+cfg_mixer	믹서
+cfg_test	측정
+cfg_open	열기
+cfg_check	확인
+cfg_preview	미리 보기
+cfg_dark	어둡게
+cfg_light	밝게
+cfg_system	시스템 기본값
+cfg_helper_missing	업데이트 도구 없음
+cfg_checking	업데이트 확인 중…
+cfg_deferred	설치 보류됨
+cfg_downloading	업데이트 다운로드 중…
+cfg_installing	업데이트 설치 중…
+cfg_unchecked	확인 기록 없음
+cfg_available	{v} 버전 사용 가능
+cfg_current	최신 버전
+cfg_ahead	{v}보다 최신 버전
+cfg_rolled_back	이전 버전 복원됨
+cfg_offline	GitHub 연결 실패
+cfg_unpublished	사용 가능한 릴리스 없음
+cfg_invalid	검증 실패
+cfg_failed	업데이트 실패
+cfg_no_exe	barlets-update.exe 없음
+cfg_example	예시 데이터
+cfg_last_check	마지막 확인  {time}
+cfg_stable	안정 채널
+cfg_update	업데이트
+cfg_release	릴리스
+cfg_check_auto	자동 확인
+cfg_update_auto	자동 설치
+cfg_open_bundle	전체 패키지에서 Barlets.exe를 실행하세요.
+cfg_defer_finish	다운로드 후 다시 시작하지 않습니다.
+cfg_defer_retry	다음 확인 시 다시 시도합니다.
+cfg_defer_manual	업데이트는 나중에 설치할 수 있습니다.
+cfg_defer	설치 미루기
+cfg_restart_after	파일 검증 후 Barlets가 다시 시작됩니다.
+cfg_verify_now	서명 검증 후 Barlets가 다시 시작됩니다.
+cfg_retain_settings	설정은 유지됩니다.
+cfg_repair	설치 프로그램으로 Barlets를 복구하거나
+cfg_extract	압축 파일을 모두 풀어 주세요.
+cfg_installed_channel	Windows x64용 안정 채널
+cfg_portable_channel	Windows x64용 포터블 버전
+cfg_verify_short	서명 및 무결성 검증
+cfg_verify_full	릴리스 서명 및 파일 무결성 검증
+cfg_low_devices	배터리 부족
+cfg_threshold	기본 알림 기준
+cfg_show_time	표시 시간
+cfg_seconds_5	5초
+cfg_seconds_8	8초
+cfg_seconds_15	15초
+cfg_corner	화면 모서리
+cfg_top_left	왼쪽 위
+cfg_top_right	오른쪽 위
+cfg_bottom_left	왼쪽 아래
+cfg_bottom_right	오른쪽 아래
+cfg_update_notification	Barlets 업데이트
+cfg_checks_disabled	자동 업데이트 확인이 꺼져 있습니다.
+cfg_pin	작업 표시줄에 표시
+cfg_dynamic	플레이어 너비 자동 조절
+cfg_max_width	최대 너비
+cfg_width	너비
+cfg_gap	버튼 앞 간격
+cfg_simple	재생 및 일시 정지만
+cfg_off	끔
+cfg_wave	물결
+cfg_rhythm	리듬
+cfg_flow	흐름
+cfg_backdrop	배경
+cfg_cover	앨범 표지 색상 사용
+cfg_liked	Spotify 좋아요
+cfg_add_only	저장만 하기
+cfg_sign_in	로그인 설정
+cfg_app_button	플레이어 버튼
+cfg_clear	초기화
+cfg_reset_name	이름 초기화
+cfg_position	위치
+cfg_low	배터리 부족
+cfg_default	기본값
+cfg_common	기본
+cfg_level	기본 알림 기준 {level}%
+cfg_cancel	취소
+cfg_done	완료
+cfg_enabled	켬
+cfg_disabled	끔
+cfg_show_disconnected	연결이 끊긴 장치 표시
+cfg_remaining	잔여량
+cfg_five_hours	5시간
+cfg_week	주간
+cfg_minimum	최저
+cfg_refresh	새로 고침
+cfg_manual	수동
+cfg_mins_10	10분
+cfg_mins_30	30분
+cfg_layout	한도 표시 방식
+cfg_rows	행
+cfg_lines	선
+cfg_cells	블록
+cfg_pairs	쌍
+cfg_numbers	숫자
+cfg_no_clients	감지된 앱 없음
+cfg_rescan	앱 설치 후 목록을 새로 고치세요
+cfg_stale	오래된 정보
+cfg_now	현재
+cfg_minutes_ago	{n}분 전
+cfg_waiting	응답 대기 중
+cfg_no_data	데이터 없음
+cfg_pin_mixer	작업 표시줄에 믹서 표시
+cfg_wheel	휠 조절 단위
+cfg_active_only	활성 앱만
+cfg_mic	마이크
+cfg_muted	음소거됨
+cfg_unmuted	켜짐
+cfg_checking_mic	확인 중…
+cfg_unmute	음소거 해제
+cfg_mute	음소거
+cfg_finding_mic	마이크 찾는 중…
+cfg_missing_mic	기본 마이크를 사용할 수 없습니다
+cfg_pin_mic	별도 마이크 버튼
+cfg_shortcut	단축키
+cfg_busy_shortcut	이미 사용 중입니다. 다른 단축키를 선택하세요.
+cfg_indicator	표시기
+cfg_icon	아이콘
+cfg_traffic	트래픽
+cfg_test_size	측정 데이터량
+cfg_mb_12	최대 12 MB
+cfg_mb_40	최대 40 MB
+cfg_traffic_long	로컬 네트워크를 포함한 PC의 초당 전송량
+cfg_traffic_short	로컬 전송을 포함한 초당 전송량
+cfg_selected	선택됨
+cfg_choose	선택
+cfg_keys	단축키
+cfg_record	단축키 입력, Esc로 취소
+cfg_detect	찾기
+cfg_paste	붙여넣기
+cfg_searching	Spotify 단축키 찾는 중…
+cfg_waiting_spotify	잠시만요…
+cfg_unlike	다시 클릭하면 좋아요가 취소됩니다
+cfg_local	Spotify 앱
+cfg_matching	곡 제목과 아티스트 확인 중
+cfg_send_key	단축키 전송
+cfg_remove	좋아요 취소
+cfg_add	좋아요 표시
+cfg_local_method	위에서 로컬 방식을 선택하세요
+cfg_modifiers	Ctrl 또는 Alt와 문자나 숫자 조합
+cfg_play_spotify	Spotify에서 곡을 재생하세요
+cfg_spotify_missing	로그인에 barlets-spotify.exe 필요
+cfg_signed_in	로그인됨
+cfg_logout	이 PC에서 로그아웃
+cfg_web_save	Spotify Web API로 곡을 저장합니다.
+cfg_redirect	대시보드에서 Redirect URI를 설정하세요.
+cfg_dashboard	대시보드
+cfg_copy_uri	URI 복사
+cfg_keep_liked	이미 저장한 곡은 그대로 유지됩니다.
+cfg_login	Spotify로 로그인
+cfg_paste_login	Client ID 붙여넣고 로그인
+cfg_finish_login	브라우저에서 로그인을 마치세요…
+cfg_demo_disabled	미리 보기에서는 조작할 수 없습니다
+cfg_web_only	Spotify Web API로 저장
+cfg_default_keys	Spotify 기본값입니다. 단축키를 확인하세요.
+cfg_activate	단축키를 누르면 Spotify 창이 앞으로 나옵니다
+cfg_no_sign_in	Barlets 로그인 불필요
+cfg_color	색상
+cfg_indicator_colors	표시기 색상
+cfg_lock	배치 잠금
+cfg_unlock	이동하려면 잠금을 해제하세요
+cfg_drag_short	Shift로 자유 이동, Esc로 취소
+cfg_drag	위젯을 드래그하세요. Shift로 자유 이동, Esc로 취소합니다.
+cfg_bluetooth	Bluetooth 장치
+cfg_show_battery	먼저 배터리 표시기를 켜세요
+cfg_bt_off	Barlets의 Bluetooth 기능이 꺼져 있습니다
+cfg_reading	배터리 잔량 확인 중…
+cfg_empty	배터리 잔량 정보 없음
+cfg_gallery	스타일 12개
+cfg_check_date	%m/%d   %H:%M
+cfg_rescan_list	새로 고침
+charge_common	전체
+charge_mouse	마우스
+charge_keyboard	키보드
+charge_headset	헤드폰
+charge_bluetooth	Bluetooth
+charge_icon	아이콘
+charge_size	크기
+charge_full	크게
+charge_compact	작게
+charge_mini	미니
+charge_weight	두께
+charge_fine	얇게
+charge_regular	보통
+charge_bold	굵게
+charge_spacing	간격
+charge_tight	좁게
+charge_normal	보통
+charge_airy	넓게
+charge_paused	빛 반사 효과 (일시 정지)
+charge_shine	표시기 빛 반사 효과
+charge_example	미리 보기
+charge_device_example	{device} 미리 보기
+charge_contour	윤곽선
+charge_frame	테두리
+charge_arc	호
+charge_fill	채우기
+charge_under	선
+charge_cells	눈금
+charge_dots	점
+charge_side	세로 막대
+charge_number	숫자
+charge_stack	두 줄
+charge_bar	게이지
+charge_ring	고리
+charge_wired	유선 연결
+charge_charging	충전 중
+charge_connected	연결됨
+charge_estimated	{power}  {mv} mV (추정)
+charge_wireless	무선
+charge_absent	찾을 수 없음
+charge_no_link	연결 끊김
+charge_unavailable	응답 없음
+charge_recent	1분 미만
+charge_minutes	{count}분
+charge_hours	{count}시간
+charge_days	{count}일
+charge_last	{status}, {age} 전 확인
+charge_no_receiver	수신기 연결 끊김
+charge_devices	장치
+charge_off	끔
+charge_windows	Bluetooth (Windows 제공)
+charge_disabled	모니터링 꺼짐
+charge_gallery	배터리 스타일
+charge_reading	Bluetooth 배터리 잔량 확인 중…
+charge_no_data	Bluetooth 배터리 정보 없음
+charge_items	Bluetooth 배터리 잔량 ({count})
+device_mouse	무선 마우스
+device_mic_off	마이크 음소거됨
+device_mic_on	마이크 음소거 해제됨
+device_mic_unknown	마이크 상태를 확인할 수 없습니다
+device_low_charge	배터리 부족
+device_preview	미리 보기
+device_update	Barlets 업데이트
+device_version	{version} 버전 사용 가능
+device_update_settings	업데이트 설정 열기
+music_yandex	Yandex Music
+music_vk	VK Music
+music_all_players	모든 플레이어
+music_none_selected	선택 항목 없음
+music_none_available	사용 가능 항목 없음
+music_selected_count	{total}개 중 {count}개 선택
+music_site_name	{name} (웹)
+music_sources	소스
+music_all	전체
+music_count	{active} / {count}
+music_no_players	감지된 플레이어 없음
+music_refresh_hint	음악을 재생하고 목록을 새로 고치세요
+music_source_web	웹사이트
+music_source_app	데스크톱 앱
+music_playing	재생 중
+music_paused	일시 정지
+music_browser_music	브라우저 음악
+music_player_off	플레이어 꺼짐
+music_connecting	연결 중…
+music_play_site	사이트에서 음악을 재생하세요
+music_connected	확장 프로그램 연결됨
+music_waiting	확장 프로그램 대기 중
+music_port_busy	포트 사용 중
+music_configure	설정
+music_get_extension	1   WebNowPlaying 설치
+music_browsers	Brave, Chrome, Edge를 지원합니다.
+music_open_store	Chrome Web Store에서 열기
+music_add_adapter	2   확장 프로그램에 Barlets 추가
+music_port	포트   {port}
+music_copy	복사
+music_play_step	3   음악 재생
+music_choose_sites	확장 프로그램에서 음악 사이트를 선택하세요.
+music_automatic_sites	음악을 재생하면 사이트가 목록에 표시됩니다.
+music_manual_sites	그런 다음 소스에서 사이트를 선택하세요.
+music_port_unavailable	로컬 포트를 사용할 수 없습니다
+music_enable_player	먼저 플레이어를 켜세요
+music_connection_off	연결 꺼짐
+music_media	미디어
+music_open_spotify	Spotify를 여세요
+music_connect_browser	브라우저를 연결하세요
+music_pick_player	플레이어 선택
+music_play	음악을 재생하세요
+music_untitled	제목 없음
+music_source_help	소스에서 설정을 변경하세요
+music_is_playing	지금 재생 중
+music_is_paused	일시 정지
+music_copy_track	제목과 아티스트 복사  Ctrl+C
+music_demo	데모에서는 조작할 수 없습니다
+music_checking	좋아요 표시한 곡 확인 중…
+music_shortcut	단축키로 이 곡에 좋아요를 표시하거나 취소합니다
+music_source_choice	소스 선택
+quota_title	AI 한도
+quota_reset_at	초기화 시각
+quota_reset_in	초기화까지
+quota_reset_passed	초기화 시각 지남
+quota_reset_date	%m/%d %H:%M
+quota_under_minute	< 1분
+quota_minutes	{minutes}분
+quota_hours	{hours}시간
+quota_hours_minutes	{hours}시간 {minutes}분
+quota_days	{days}일
+quota_days_hours	{days}일 {hours}시간
+quota_no_clients	AI 앱을 찾지 못했습니다
+quota_refresh_hint	설정에서 목록을 새로 고치세요
+quota_stale	오래된 정보
+quota_now	방금
+quota_age	{minutes}분 전
+quota_request	한도 조회
+quota_waiting	statusLine 대기 중
+quota_no_data	데이터 없음
+quota_sample	예시 데이터
+quota_five_hours	5시간
+quota_day	일간
+quota_week	주간
+quota_month	월간
+quota_total	한도
+quota_key	키 한도
+quota_month_code	월간 코드
+quota_spend	지출
+quota_day_spend	일간 지출
+quota_week_spend	주간 지출
+quota_month_spend	월간 지출
+quota_balance	API 잔액
+quota_primary	기본
+quota_secondary	보조
+quota_plan	요금제
+quota_gemini_five	Gemini  5시간
+quota_gemini_week	Gemini  주간
+quota_gemini_seven	Gemini  7일
+quota_other_week	Claude/GPT  주간
+quota_other_seven	Claude/GPT  7일
+quota_model_input	{model} (입력)
+quota_model_output	{model} (출력)
+screen_identify	식별
+screen_primary	주 화면
+screen_secondary	보조 화면
+screen_disconnected	연결 끊김
+screen_left	왼쪽
+screen_right	오른쪽
+screen_above	위
+screen_below	아래
+screen_resolution	{width} × {height}
+screen_scaled	{width} × {height}   {scale}%
+screen_player	플레이어
+screen_limits	AI 한도
+screen_battery	배터리
+screen_speed	속도
+screen_mixer	믹서
+screen_microphone	마이크
+screen_off	끔
+screen_both	둘 다
+screen_alerts	알림
+screen_notifications	알림
+screen_cursor	커서
+screen_no_taskbar	{display}번 화면에 작업 표시줄이 없습니다.
+screen_fallback	위젯은 임시로 1번 화면에 표시됩니다.
+setup_removing	Barlets 제거 중
+setup_removing_detail	작업 표시줄의 표시기와 바로 가기를 제거합니다.
+setup_installing	Barlets 설치 중
+setup_installing_detail	파일을 준비하고 Barlets 실행 여부를 확인합니다.
+setup_removed	Barlets 제거 완료
+setup_removed_detail	다시 설치할 때를 위해 설정을 저장했습니다.
+setup_done	완료
+setup_ready	준비 완료
+setup_ready_detail	Barlets가 실행 중입니다. 작업 표시줄에 표시할 항목을 선택하세요.
+setup_customize	사용자 지정
+setup_remove_title	Barlets를 제거할까요?
+setup_remove_detail	Barlets를 종료하고 파일과 바로 가기를 제거합니다.
+setup_remove	제거
+setup_update_title	Barlets 업데이트
+setup_update_detail	설정과 표시기 순서는 유지됩니다.
+setup_update	업데이트
+setup_repair_title	Barlets 복구
+setup_repair_detail	앱 파일을 교체하고 설정은 유지합니다.
+setup_repair	복구
+setup_install_title	Barlets 설치
+setup_restart_detail	현재 설정으로 Barlets가 다시 시작됩니다.
+setup_install	설치
+setup_install_detail	현재 Windows 계정에만 설치합니다.
+setup_finishing_removal	제거 마무리 중
+setup_stay_open	직접 닫을 때까지 이 창은 열려 있습니다.
+setup_checking	설치 확인 중
+setup_first_launch	Barlets가 처음 실행될 때까지 기다려 주세요.
+setup_settings_kept	설정이 이 PC에 남아 있습니다
+setup_appearance_kept	다시 설치하면 이전 배치가 복원됩니다.
+setup_tip	팁
+setup_open_settings	표시기를 마우스 오른쪽 버튼으로 클릭하면 설정이 열립니다.
+setup_keep_settings	설정은 이 PC에 유지됩니다
+setup_keep_styles	장치 이름과 스타일도 포함됩니다.
+setup_startup	Windows 시작 시 실행
+setup_desktop	바탕 화면에 바로 가기 만들기
+setup_cancel	취소
+setup_retry	다시 시도
+setup_busy	파일이 사용 중입니다. 다른 설치 창을 닫고 다시 시도하세요.
+setup_foreign	다른 앱이 폴더나 바로 가기를 사용 중입니다.
+setup_conflict	실행 중인 다른 Barlets를 닫고 다시 시도하세요.
+setup_launch_failed	Barlets 실행 실패. 설치 프로그램을 다시 실행하세요.
+setup_invalid	설치가 손상되었습니다. 파일을 확인하세요.
+setup_shell_failed	Windows 바로 가기를 만들거나 수정하지 못했습니다.
+setup_paused	설치가 일시 중지되었습니다. 나중에 다시 시도할 수 있습니다.
+setup_rolled_back	새 버전이 실행되지 않아 이전 버전을 복원했습니다.
+setup_recovery_failed	이전 버전을 복원하지 못했습니다. 설치 프로그램을 다시 실행하세요.
+setup_older	더 최신 버전의 Barlets가 이미 설치되어 있습니다.
+setup_write_failed	파일을 쓰지 못했습니다. 디스크 여유 공간을 확인하세요.
+setup_remove_caption	Barlets 제거
+setup_install_caption	Barlets 설치 프로그램
+setup_remove_failed	제거 프로그램을 열지 못했습니다. Barlets 설치 상태를 확인하세요.
+speed_date	%m/%d
+speed_seconds	{value}초
+speed_milliseconds	{value} ms
+speed_compact_g	{value}G
+speed_compact_t	1T
+speed_connecting	연결 중
+speed_download	다운로드
+speed_upload	업로드
+speed_bps	B/s
+speed_kbps	kB/s
+speed_mbps	MB/s
+speed_gbps	GB/s
+speed_tbps	TB/s
+speed_history	기록
+speed_empty_history	측정이 끝나면 여기에 결과가 표시됩니다
+speed_range	{total}개 중 {first}–{last}
+speed_time	시간
+speed_down_header	↓ Mbps
+speed_up_header	↑ Mbps
+speed_ping	핑
+speed_jitter	지터
+speed_title	네트워크 속도
+speed_partial	부분 완료
+speed_megabits	Mbps
+speed_reconnecting	다시 연결 중…
+speed_waiting	데이터 대기 중…
+speed_no_data	새 데이터 없음
+speed_no_tests	측정 기록 없음
+speed_retry_connection	연결 재시도 중
+speed_bytes	{value} B
+speed_kilobytes	{value} kB
+speed_megabytes	{value} MB
+speed_progress	{seconds}초   {pct}%
+speed_cancel	측정 취소
+speed_connect_timeout	연결 시간 초과
+speed_download_timeout	다운로드 시간 초과
+speed_upload_timeout	업로드 시간 초과
+speed_lost_connection	연결 끊김
+speed_lost_download	다운로드 중단됨
+speed_lost_upload	업로드 중단됨
+speed_cancelled	측정 취소됨
+speed_limited	요청이 너무 많습니다
+speed_unavailable	측정을 시작하지 못했습니다
+speed_invalid	불완전한 응답
+speed_new_test	새 측정
+speed_after_retry	재시도 후 완료
+speed_last_test	최근 측정
+speed_retry	다시 측정
+speed_run	측정 시작
+speed_extended	확장 측정, 최대 40 MB
+speed_quick	빠른 측정, 최대 12 MB
+speed_cli	Barlets 패널에서 속도를 측정하세요.
+spotify_open_app	이 PC에서 Spotify 앱을 여세요
+spotify_release_keys	키에서 손을 떼고 다시 시도하세요
+spotify_focus_changed	활성 창이 바뀌었습니다
+spotify_restore_window	Spotify 창을 복원하세요
+spotify_open_retry	Spotify를 열고 다시 시도하세요
+spotify_shortcut_failed	Spotify에 단축키를 보내지 못했습니다
+spotify_track_mismatch	Spotify의 곡과 일치하는지 확인하지 못했습니다
+spotify_window_timeout	Spotify 창이 제때 열리지 않았습니다
+spotify_shortcut_canceled	창이 바뀌어 단축키 입력을 취소했습니다
+spotify_saved	좋아요 표시됨
+spotify_absent	좋아요 표시 안 됨
+spotify_added	좋아요 표시한 곡에 추가됨
+spotify_removed	좋아요 표시한 곡에서 삭제됨
+spotify_unconfirmed	Spotify에서 변경을 확인하지 못했습니다
+spotify_open_player	이 PC에서 Spotify를 여세요
+spotify_button_unavailable	버튼을 쓸 수 없습니다. 단축키를 사용하세요
+spotify_canceled	작업 취소됨
+system_language	시스템 기본값
+system_choose	언어
+system_missing	재생 중인 항목 없음
+system_media	미디어
+system_indicators	표시기
+system_favorites	좋아요 표시됨
+system_absent	좋아요 표시 안 됨
+system_unknown	상태 확인 불가
+system_unconfirmed	확인 실패
+dl_title	다운로드
+dl_save	다운로드
+dl_url	링크 붙여넣기
+dl_choose	폴더 선택
+dl_default	다운로드 폴더 사용
+dl_show	폴더에서 보기
+dl_path	저장 위치
+dl_ready	다운로드 준비 완료
+dl_wait	링크 확인 중…
+dl_joining	오디오와 영상 병합
+dl_active	다운로드 중
+dl_saved	저장됨
+dl_stopping	중지 중…
+dl_stopped	취소됨
+dl_again	새 다운로드
+dl_other	다른 링크
+dl_files	파일
+dl_left	{time} 남음
+dl_paste	클립보드에서 링크를 붙여넣으세요
+dl_invalid	HTTP 또는 HTTPS 링크를 입력하세요
+dl_unsafe	허용되지 않는 주소 또는 파일 형식입니다
+dl_offline	인터넷 연결을 확인하세요
+dl_timeout	서버 응답 시간이 초과되었습니다
+dl_missing	파일을 찾을 수 없습니다
+dl_blocked	사이트에서 접근을 제한합니다
+dl_unsupported	다운로드할 파일이 없습니다
+dl_too_large	파일 또는 모음의 용량이 너무 큽니다
+dl_incomplete	연결이 끊겼습니다
+dl_disk	쓰기 오류. 여유 공간을 확인하세요
+dl_folder	다른 폴더를 선택하세요
+dl_busy	먼저 현재 다운로드를 완료하세요
+dl_expired	새 다운로드 링크를 받으세요
+dl_speed	{rate}/s
+dl_filter	파일 선택
+dl_all	모든 파일
+dl_first	첫 번째 파일
+dl_partial	일부 파일이 저장되었습니다
+dl_stop	중지
+dl_pending	대기 중
+dl_size_unknown	크기 알 수 없음
+dl_link	링크
+dl_hls	동영상 스트림
+dl_paused	일시 중지됨
+dl_pause	일시 중지
+dl_resume	이어받기
+dl_history	다운로드 기록
+dl_keep_history	기록 저장
+dl_history_empty	아직 다운로드 기록이 없습니다
+dl_history_clear	기록 지우기
+dl_history_confirm	다운로드 기록을 지울까요?
+dl_history_keep_files	파일은 디스크에 그대로 남습니다
+dl_clear	지우기
+dl_open	파일 열기
+dl_complete	다운로드 완료
+dl_deleted	삭제됨
+dl_changed	파일이 변경됨
+dl_unavailable	사용 불가
+dl_failed	실패
+dl_history_error	다운로드 기록을 저장하지 못했습니다
+dl_open_error	파일을 열 수 없습니다
+dl_gallery	갤러리
+dl_connection	연결
+dl_proxy	HTTP 프록시
+dl_proxy_hint	다운로드 전용
+dl_proxy_error	인증 정보 없이 호스트와 포트를 입력하세요
+dl_proxy_apply	적용
+dl_direct	직접 연결
+dl_engines	다운로드 도구
+dl_not_installed	설치되지 않음
+dl_engine_hint	설치된 다운로드 도구 사용
+dl_engine_missing	호환되는 다운로드 도구를 찾을 수 없습니다
+dl_proxy_fail	프록시에 연결할 수 없습니다
+dl_direct_link	이 사이트에는 파일 직접 링크가 필요합니다
+dl_source_disabled	다운로드할 수 없습니다
+dl_on_device	이 PC에서
+dl_select	선택
+dl_system_path	설치됨
+dl_service	서비스

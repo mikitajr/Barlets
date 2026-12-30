@@ -16,9 +16,17 @@ pub use effect::EffectSpec;
 /// Natural DirectWrite advances are device independent, so the taskbar can size the child
 /// before allocating its pixel buffer. Share the existing thread's formats if available.
 pub fn label_width(text: &str, size: i32, weight: i32) -> i32 {
-    typeface::Fonts::new()
-        .width(text, 96, size, weight)
-        .unwrap_or_else(|| text.chars().count() as i32 * (size + 2) / 2)
+    label_widths([(text, size, weight)])[0]
+}
+pub(crate) fn label_widths<const N: usize>(labels: [(&str, i32, i32); N]) -> [i32; N] {
+    // At cold start there is no resident Surface yet. Keep one DirectWrite
+    // context alive for all labels belonging to the same widget.
+    let fonts = typeface::Fonts::new();
+    labels.map(|(text, size, weight)| {
+        fonts
+            .width(text, 96, size, weight)
+            .unwrap_or_else(|| text.chars().count() as i32 * (size + 2) / 2)
+    })
 }
 use std::{collections::BTreeMap, mem::size_of, ptr::null_mut};
 use tiny_skia::{
@@ -164,8 +172,9 @@ impl Surface {
         let rect = r.scaled(self.dpi);
         let side = (rect.right - rect.left).max(1) as usize;
         let n = *SIZES.iter().min_by_key(|s| s.abs_diff(side)).unwrap();
-        let stride = SIZES.iter().map(|s| s * s).sum::<usize>();
-        let offset = stride * (index * 2 + usize::from(light))
+        const OFFSETS: [[usize; 2]; crate::providers::CATALOG.len()] =
+            include!(concat!(env!("OUT_DIR"), "/marks_index.rs"));
+        let offset = OFFSETS[index][usize::from(light)]
             + SIZES
                 .iter()
                 .take_while(|&&s| s < n)
@@ -233,6 +242,21 @@ impl Surface {
         self.paint_path(path, c, stroke, None)
     }
     fn paint_path(&mut self, path: &Path, c: Color, stroke: f32, lower: Option<(f32, Color)>) {
+        // A one-physical-pixel transition keeps the level and the matching
+        // inverse icon aligned, even on a fractional scale. No temporary bitmap.
+        let gradient = lower.map(|(y, ink)| {
+            let half = 0.5 / (self.dpi as f32 / 96.);
+            (y - half, y + half, ink)
+        });
+        self.vertical_path(path, c, stroke, gradient);
+    }
+    fn vertical_path(
+        &mut self,
+        path: &Path,
+        c: Color,
+        stroke: f32,
+        gradient: Option<(f32, f32, Color)>,
+    ) {
         let (w, h) = (self.w as u32, self.h as u32);
         let mut paint = Paint {
             anti_alias: true,
@@ -241,16 +265,14 @@ impl Surface {
         // The DIB stores B,G,R,A. Swapping the paint channels lets tiny-skia draw into it directly.
         paint.set_color_rgba8(c as u8, (c >> 8) as u8, (c >> 16) as u8, 255);
         let ratio = self.dpi as f32 / 96.;
-        // A one-physical-pixel transition keeps the level and the matching
-        // inverse icon aligned, even on a fractional scale. No temporary bitmap.
-        if let Some((y, ink)) = lower {
+        if let Some((start, end, ink)) = gradient {
             use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
             let rgb = |v: u32| {
                 tiny_skia::Color::from_rgba8(v as u8, (v >> 8) as u8, (v >> 16) as u8, 255)
             };
             if let Some(shader) = LinearGradient::new(
-                Point::from_xy(0., y - 0.5 / ratio),
-                Point::from_xy(0., y + 0.5 / ratio),
+                Point::from_xy(0., start),
+                Point::from_xy(0., end),
                 vec![
                     GradientStop::new(0., rgb(c)),
                     GradientStop::new(1., rgb(ink)),
@@ -691,6 +713,27 @@ mod tests {
                 .iter()
                 .any(|&p| p != 0xff132030 && p != 0xffffe066)
         );
+    }
+
+    #[test]
+    fn provider_marks_keep_color_and_do_not_embed_identical_sets_twice() {
+        let mut s = Surface::new(32, 32, 96).unwrap();
+        for light in [false, true] {
+            for (id, _, _) in crate::providers::CATALOG {
+                s.clear(0);
+                s.brand(R(0, 0, 20, 20), id, light);
+                let mut color = 0;
+                for &pixel in s.pixels() {
+                    let [b, g, r, a] = pixel.to_le_bytes();
+                    if a > 90 && r.max(g).max(b) - r.min(g).min(b) > 12 {
+                        color += 1;
+                    }
+                }
+                assert!(color >= 3, "neutral {id}, light={light}");
+            }
+        }
+        let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/marks.bgra"));
+        assert!(bytes.len() <= 27 * 27776);
     }
 
     #[test]

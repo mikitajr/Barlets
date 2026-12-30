@@ -1,10 +1,17 @@
-use super::{Connection, Display, Sample};
+use super::{Connection, Display, Sample, peripherals::CELL_MV};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastReading {
     pub percent: u8,
     pub mv: Option<u16>,
     pub seen: i64,
+}
+impl LastReading {
+    fn valid(self, now: i64) -> bool {
+        self.percent <= 100
+            && self.mv.is_none_or(|v| CELL_MV.contains(&v))
+            && (0..=7 * 86400).contains(&now.saturating_sub(self.seen))
+    }
 }
 pub type History = [Option<LastReading>; 3];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -31,17 +38,14 @@ pub struct DeviceBook(pub [DeviceState; 3]);
 impl DeviceBook {
     pub fn from_history(entries: History, now: i64) -> Self {
         Self(entries.map(|entry| DeviceState {
-            last: entry.filter(|s| {
-                s.percent <= 100
-                    && s.mv.is_none_or(|v| (3000..=4450).contains(&v))
-                    && (0..=7 * 86400).contains(&now.saturating_sub(s.seen))
-            }),
+            last: entry.filter(|s| s.valid(now)),
             ..Default::default()
         }))
     }
     pub fn observe(&mut self, values: [Sample; 3], now: i64) -> bool {
         let mut changed = false;
         for (state, sample) in self.0.iter_mut().zip(values) {
+            let sample = sample.validated();
             changed |= state.sample != sample;
             state.sample = sample;
             if let Some(b) = sample.battery {
@@ -50,11 +54,7 @@ impl DeviceBook {
                     mv: sample.mv,
                     seen: now,
                 });
-            }
-            if state
-                .last
-                .is_some_and(|last| now.saturating_sub(last.seen) > 7 * 86400)
-            {
+            } else if state.last.is_some_and(|last| !last.valid(now)) {
                 state.last = None;
                 changed = true;
             }

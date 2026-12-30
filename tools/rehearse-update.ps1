@@ -13,10 +13,10 @@ try {
         & ./delivery/target/release/barlets-publish.exe verify
         if ($LASTEXITCODE) { throw 'Package a signed release first.' }
         $null = New-Item -ItemType Directory -Force -Path "$fixture/delivery"
-        foreach ($name in @('src','assets','.cargo','delivery/src')) {
+        foreach ($name in @('src','assets','locales','.cargo','delivery/src')) {
             Copy-Item -LiteralPath $name -Destination $(if ($name -eq 'delivery/src') { "$fixture/delivery" } else { $fixture }) -Recurse -Force
         }
-        foreach ($name in @('build.rs','build_icon.rs','build_version.rs','barlets.manifest','delivery/build.rs','delivery/release.pub')) {
+        foreach ($name in @('build.rs','build_i18n.rs','build_icon.rs','build_version.rs','barlets.manifest','delivery/build.rs','delivery/release.pub')) {
             Copy-Item -LiteralPath $name -Destination (Join-Path $fixture $name) -Force
         }
         foreach ($name in @('Cargo.toml','Cargo.lock','delivery/Cargo.toml','delivery/Cargo.lock')) {

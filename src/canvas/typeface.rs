@@ -1,7 +1,8 @@
 //! DirectWrite provides native shaping, natural spacing, ellipsis and fallback for music metadata.
 //! The software-only DC is a reusable glyph mask. It has no swap chain or GPU render loop.
 use super::{DT_CENTER, DT_RIGHT, Label, Surface};
-use std::cell::RefCell;
+use crate::i18n::{Language, language};
+use std::cell::{OnceCell, RefCell};
 use windows::{
     Win32::{
         Foundation::RECT,
@@ -12,8 +13,15 @@ use windows::{
             Gdi::{GdiFlush, HDC},
         },
     },
-    core::{Result, w},
+    core::{IUnknown, PCWSTR, Result, w},
 };
+
+static ONEST: &[u8] = include_bytes!("../../assets/fonts/Onest.ttf");
+
+// DirectWrite retains this independent COM object instead of copying ONEST.
+// It must never hold a reference back to the loader or the factory.
+#[windows::core::implement()]
+struct StaticFontOwner;
 
 // The family is private to the renderer. No system installation, registry change
 // or network access. Drop the collection before unregistering the loader.
@@ -36,19 +44,18 @@ struct Embedded {
 impl Embedded {
     fn new(base: &IDWriteFactory) -> Result<Self> {
         use windows::core::Interface;
-        const FONT: &[u8] = include_bytes!("../../assets/fonts/Onest.ttf");
-        // The font data is static and read-only. With a null owner DirectWrite
-        // takes a private copy and never keeps pointers into an expiring buffer.
+        // The immutable font data in the executable outlives every owner reference.
         unsafe {
             let factory = base.cast::<IDWriteFactory5>()?;
             let loader = factory.CreateInMemoryFontFileLoader()?;
             factory.RegisterFontFileLoader(&loader)?;
             let reg = Registration { factory, loader };
+            let owner: IUnknown = StaticFontOwner.into();
             let file = reg.loader.CreateInMemoryFontFileReference(
                 base,
-                FONT.as_ptr().cast(),
-                FONT.len() as u32,
-                None,
+                ONEST.as_ptr().cast(),
+                ONEST.len() as u32,
+                &owner,
             )?;
             let builder = reg.factory.CreateFontSetBuilder()?;
             builder.AddFontFile(&file)?;
@@ -72,18 +79,14 @@ impl Embedded {
         }
     }
 }
-struct Engine {
-    factory: IDWriteFactory,
+struct Renderer {
     dc: ID2D1DCRenderTarget,
     white: ID2D1SolidColorBrush,
-    formats: std::collections::BTreeMap<(u32, i32, i32, bool), IDWriteTextFormat>,
-    embedded: Option<Embedded>,
 }
-impl Engine {
-    fn new() -> Result<Self> {
+impl Renderer {
+    fn new(factory: &IDWriteFactory) -> Result<Self> {
         // All COM objects are created and released on the window thread.
         unsafe {
-            let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dc = d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -113,14 +116,55 @@ impl Engine {
                 DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
             )?;
             dc.SetTextRenderingParams(&params);
-            Ok(Self {
-                embedded: Embedded::new(&factory).ok(),
-                factory,
-                dc,
-                white,
-                formats: Default::default(),
-            })
+            Ok(Self { dc, white })
         }
+    }
+}
+
+// DirectWrite uses the locale for OpenType shaping and system font fallback.
+// In particular, Chinese and Japanese share code points but not glyph forms.
+fn text_locale(lang: Language) -> PCWSTR {
+    match lang {
+        Language::System => text_locale(lang.resolve()),
+        Language::En => w!("en-US"),
+        Language::Ru => w!("ru-RU"),
+        Language::Es => w!("es-ES"),
+        Language::De => w!("de-DE"),
+        Language::Fr => w!("fr-FR"),
+        Language::Pt => w!("pt-BR"),
+        Language::It => w!("it-IT"),
+        Language::Tr => w!("tr-TR"),
+        Language::Zh => w!("zh-CN"),
+        Language::Ja => w!("ja-JP"),
+        Language::Ko => w!("ko-KR"),
+    }
+}
+
+struct Engine {
+    factory: IDWriteFactory,
+    renderer: OnceCell<Option<Renderer>>,
+    language: Language,
+    formats: std::collections::BTreeMap<(u32, i32, i32, bool), IDWriteTextFormat>,
+    embedded: Option<Embedded>,
+}
+impl Engine {
+    fn new() -> Result<Self> {
+        // The shared DirectWrite factory and its formats stay on this thread.
+        let factory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        Ok(Self {
+            embedded: Embedded::new(&factory).ok(),
+            factory,
+            renderer: OnceCell::new(),
+            language: language(),
+            formats: Default::default(),
+        })
+    }
+    // Measuring a label before the first Surface needs DirectWrite alone. Cache
+    // a failed target creation too, so the GDI fallback reserves the right scale.
+    fn renderer(&self) -> Option<&Renderer> {
+        self.renderer
+            .get_or_init(|| Renderer::new(&self.factory).ok())
+            .as_ref()
     }
     fn format(
         &mut self,
@@ -129,6 +173,13 @@ impl Engine {
         weight: i32,
         icon: bool,
     ) -> Result<IDWriteTextFormat> {
+        // A live Surface can survive a language change. Keep one bounded cache
+        // for the active locale, shared by measurement and drawing.
+        let lang = language();
+        if self.language != lang {
+            self.formats.clear();
+            self.language = lang;
+        }
         // Formats live on the same thread as the factory.
         unsafe {
             let weight = if icon { 400 } else { weight.max(500) };
@@ -153,7 +204,7 @@ impl Engine {
                     DWRITE_FONT_STYLE_NORMAL,
                     DWRITE_FONT_STRETCH_NORMAL,
                     size as f32 * dpi as f32 / 96.,
-                    w!("ru-RU"),
+                    text_locale(lang),
                 )?;
                 fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
                 fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
@@ -207,8 +258,9 @@ impl Engine {
                 right: (r.right - r.left) as f32,
                 bottom: (r.bottom - r.top) as f32,
             };
+            let renderer = self.renderer().ok_or(windows::Win32::Foundation::E_FAIL)?;
             let text: Vec<u16> = l.text.encode_utf16().collect();
-            self.dc.BindDC(
+            renderer.dc.BindDC(
                 HDC(mask.dc),
                 &RECT {
                     left: 0,
@@ -217,22 +269,22 @@ impl Engine {
                     bottom: mask.h as i32,
                 },
             )?;
-            self.dc.BeginDraw();
-            self.dc.Clear(Some(&D2D1_COLOR_F {
+            renderer.dc.BeginDraw();
+            renderer.dc.Clear(Some(&D2D1_COLOR_F {
                 r: 0.,
                 g: 0.,
                 b: 0.,
                 a: 1.,
             }));
-            self.dc.DrawText(
+            renderer.dc.DrawText(
                 &text,
                 &font,
                 &draw,
-                &self.white,
+                &renderer.white,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
-            self.dc.EndDraw(None, None)?;
+            renderer.dc.EndDraw(None, None)?;
             let _ = GdiFlush();
         }
         Ok(())
@@ -256,7 +308,9 @@ impl Fonts {
         Self(engine)
     }
     pub(super) fn available(&self) -> bool {
-        self.0.is_some()
+        self.0
+            .as_ref()
+            .is_some_and(|e| e.borrow().renderer().is_some())
     }
     pub(super) fn mask(&self, m: &mut Surface, l: &Label, dpi: u32) -> bool {
         self.0
@@ -270,6 +324,90 @@ impl Fonts {
             .width(text, dpi, size, weight)
             .ok()
     }
+}
+
+#[test]
+fn measuring_a_caption_needs_no_drawing_target() -> Result<()> {
+    let mut engine = Engine::new()?;
+    let width = engine.width("Лимиты 81%", 120, 13, 600)?;
+    assert!(width > 0);
+    assert!(engine.renderer.get().is_none());
+    assert!(engine.renderer().is_some());
+    assert_eq!(engine.width("Лимиты 81%", 120, 13, 600)?, width);
+    Ok(())
+}
+
+#[test]
+fn cached_formats_follow_language_changes_at_the_same_dpi() -> Result<()> {
+    use crate::i18n::set_language;
+
+    let previous = language();
+    let mut engine = Engine::new()?;
+    for (lang, expected) in [
+        (Language::Ru, "ru-RU"),
+        (Language::Zh, "zh-CN"),
+        (Language::Ja, "ja-JP"),
+        (Language::Ko, "ko-KR"),
+        (Language::Tr, "tr-TR"),
+        (Language::En, "en-US"),
+        (Language::Es, "es-ES"),
+        (Language::De, "de-DE"),
+        (Language::Fr, "fr-FR"),
+        (Language::Pt, "pt-BR"),
+        (Language::It, "it-IT"),
+        (Language::Ru, "ru-RU"),
+    ] {
+        set_language(lang);
+        assert!(engine.width(lang.native_name(), 120, 14, 600)? > 0);
+        let format = engine.format(120, 14, 600, false)?;
+        let mut name = [0u16; 32];
+        // The format owns the locale and DirectWrite checks the supplied capacity.
+        let len = unsafe {
+            format.GetLocaleName(&mut name)?;
+            format.GetLocaleNameLength() as usize
+        };
+        let actual = String::from_utf16_lossy(&name[..len]);
+        assert!(actual.eq_ignore_ascii_case(expected), "{lang:?}: {actual}");
+        assert_eq!(engine.formats.len(), 1);
+    }
+    set_language(previous);
+    Ok(())
+}
+
+#[test]
+fn failed_renderer_selects_gdi_even_with_directwrite() -> Result<()> {
+    let engine = Engine::new()?;
+    assert!(engine.renderer.set(None).is_ok());
+    let fonts = Fonts(Some(Rc::new(RefCell::new(engine))));
+    assert!(!fonts.available());
+    Ok(())
+}
+
+#[test]
+fn onest_stream_uses_the_embedded_bytes() -> Result<()> {
+    let engine = Engine::new()?;
+    let font = engine.embedded.as_ref().expect("private Onest");
+    // Keep the collection and file alive while borrowing the loader's key and fragment.
+    unsafe {
+        let face = font
+            .collection
+            .GetFontFamily(0)?
+            .GetFont(0)?
+            .CreateFontFace()?;
+        let mut file = None;
+        let mut count = 1;
+        face.GetFiles(&mut count, Some(&mut file))?;
+        let file = file.expect("one font file");
+        let (mut key, mut len) = (std::ptr::null_mut(), 0);
+        file.GetReferenceKey(&mut key, &mut len)?;
+        let stream = file.GetLoader()?.CreateStreamFromKey(key, len)?;
+        let (mut bytes, mut context) = (std::ptr::null_mut(), std::ptr::null_mut());
+        stream.ReadFileFragment(&mut bytes, 0, ONEST.len() as u64, &mut context)?;
+        let borrowed = bytes.cast_const() == ONEST.as_ptr().cast();
+        stream.ReleaseFileFragment(context);
+        assert!(borrowed, "DirectWrite copied the embedded font");
+    }
+    Ok(())
 }
 
 // Confirm the actual selected family rather than assuming a successful layout

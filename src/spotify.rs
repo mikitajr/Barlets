@@ -113,41 +113,84 @@ fn desktop() -> Option<HWND> {
 pub fn paste_chord(hwnd: HWND) -> Option<Chord> {
     binding(&paste(hwnd, 128)?)
 }
-const COMMANDS: &[&str] = &[
-    "Like/Dislike Song",
-    "Like song",
-    "Save to Liked Songs",
-    "Add to Liked Songs",
-    "Remove from Liked Songs",
-    "Save to Your Library",
-    "Нравится / Не нравится",
-    "Сохранить в любимые треки",
-    "Добавить в любимые треки",
-    "Удалить из любимых треков",
-];
-fn binding(s: &str) -> Option<Chord> {
-    if s.len() > 192 || s.chars().any(|c| c.is_control() && c != '\t') {
+/// A shortcut can be attached to a toggle. Only Add and Remove establish
+/// membership for the current song, and a generic library command does neither.
+#[derive(Clone, Copy)]
+enum SongCommand {
+    Add,
+    Remove,
+    Toggle,
+}
+fn command(text: &str) -> Option<(SongCommand, Option<Chord>)> {
+    use SongCommand::*;
+    const COMMANDS: &[(&str, SongCommand)] = &[
+        ("add to liked songs", Add),
+        ("save to liked songs", Add),
+        ("добавить в любимые треки", Add),
+        ("сохранить в любимые треки", Add),
+        ("добавить в «любимые треки»", Add),
+        ("сохранить в «любимые треки»", Add),
+        ("добавить в плейлист «любимые треки»", Add),
+        ("remove from liked songs", Remove),
+        ("удалить из любимых треков", Remove),
+        ("убрать из любимых треков", Remove),
+        ("удалить из «любимых треков»", Remove),
+        ("убрать из «любимых треков»", Remove),
+        ("удалить из плейлиста «любимые треки»", Remove),
+        ("like/dislike song", Toggle),
+        ("like song", Toggle),
+        ("нравится / не нравится", Toggle),
+    ];
+    if text.len() > 192
+        || text
+            .chars()
+            .any(|c| (c.is_control() && c != '\t') || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
         return None;
     }
-    let s = s.trim();
-    Chord::parse(s).or_else(|| {
-        COMMANDS.iter().find_map(|name| {
-            let rest = s
-                .strip_prefix(name)?
-                .trim_start_matches([' ', ':', '\t', '\u{b7}']);
-            let key = rest
-                .strip_prefix('(')
-                .and_then(|v| v.strip_suffix(')'))
-                .unwrap_or(rest);
-            Chord::parse(key)
-        })
+    let text = text.trim();
+    COMMANDS.iter().find_map(|&(name, kind)| {
+        // Fold the action label only. Preserve the exact key for Chord's
+        // restricted alphabet even if a Unicode symbol folds to ASCII.
+        let (prefix, rest) = text.split_at_checked(name.len())?;
+        if prefix.to_lowercase() != name {
+            return None;
+        }
+        if rest.is_empty() {
+            return Some((kind, None));
+        }
+        let separator = [' ', ':', '\t', '\u{b7}', '\u{a0}'];
+        if !rest.starts_with(separator) {
+            return None;
+        }
+        let key = rest.trim_start_matches(separator);
+        let key = key
+            .strip_prefix('(')
+            .and_then(|v| v.strip_suffix(')'))
+            .unwrap_or(key);
+        Some((kind, Some(Chord::parse(key)?)))
     })
+}
+fn binding(s: &str) -> Option<Chord> {
+    Chord::parse(s).or_else(|| command(s)?.1)
 }
 /// Only compare explicit bindings reported by the verified playback bar.
 /// A disagreement between accelerator and tooltip needs user input.
 fn consistent_binding(mut keys: impl Iterator<Item = Chord>) -> Option<Chord> {
     let first = keys.next()?;
     keys.all(|other| other == first).then_some(first)
+}
+fn shortcut_hint(inline: Option<Chord>, accelerator: &str, help: &str) -> Option<Chord> {
+    let key = binding(accelerator);
+    let tooltip = binding(help);
+    // An unsupported accelerator or conflicting shortcut text cannot be
+    // silently discarded in favour of another hint.
+    if (!accelerator.trim().is_empty() && key.is_none())
+        || (help.contains('+') && tooltip.is_none())
+    {
+        return None;
+    }
+    consistent_binding([inline, key, tooltip].into_iter().flatten())
 }
 pub fn discover() -> Option<Chord> {
     local::discover(desktop()? as usize)
@@ -222,22 +265,22 @@ pub(super) struct Dispatch {
 }
 impl Dispatch {
     fn start(revision: u64, shortcut: Chord, previous: HWND) -> Result<Self, &'static str> {
-        let target = desktop().ok_or("Откройте приложение Spotify на этом ПК")?;
+        let target = desktop().ok_or(barlets::tr!(spotify_open_app))?;
         if !idle_modifiers(shortcut) {
-            return Err("Отпустите клавиши и повторите");
+            return Err(barlets::tr!(spotify_release_keys));
         }
         // Restoration and foreground activation are asynchronous when Spotify
         // belongs to another thread. Never wait for it in the window callback.
         unsafe {
             if GetForegroundWindow() != previous {
-                return Err("Активное окно сменилось");
+                return Err(barlets::tr!(spotify_focus_changed));
             }
             if IsIconic(target) != 0 {
                 if ShowWindowAsync(target, SW_RESTORE) == 0 {
-                    return Err("Разверните окно Spotify");
+                    return Err(barlets::tr!(spotify_restore_window));
                 }
             } else if previous != target && SetForegroundWindow(target) == 0 {
-                return Err("Откройте Spotify и повторите");
+                return Err(barlets::tr!(spotify_open_retry));
             }
         }
         Ok(Self {
@@ -272,7 +315,7 @@ impl Dispatch {
             if SendInput(keys.len() as u32, keys.as_ptr(), size_of::<INPUT>() as i32)
                 != keys.len() as u32
             {
-                return Err("Spotify не принял сочетание клавиш");
+                return Err(barlets::tr!(spotify_shortcut_failed));
             }
         }
         Ok(Step::Send)
@@ -294,6 +337,9 @@ impl Host {
         }
     }
     pub(super) fn read_liked(&mut self) {
+        self.refresh_liked(local::Task::Read);
+    }
+    pub(super) fn refresh_liked(&mut self, task: local::Task) {
         if self.ui.saving
             || self.ui.authorizing
             || self.ui.checking_liked
@@ -303,7 +349,7 @@ impl Host {
         {
             return;
         }
-        self.local_favorite(local::Task::Read);
+        self.local_favorite(task);
     }
     pub(super) fn local_favorite(&mut self, task: local::Task) {
         let Some(selection) = self.ui.track.selection() else {
@@ -317,7 +363,7 @@ impl Host {
             self.popup_epoch,
             unsafe { GetForegroundWindow() } as usize,
         );
-        self.ui.checking_liked = task == local::Task::Read;
+        self.ui.checking_liked = matches!(task, local::Task::Read | local::Task::Inspect);
         self.ui.saving = !self.ui.checking_liked;
         self.tx.desktop_favorite(local::Request {
             id: self.liked.advance(),
@@ -342,7 +388,7 @@ impl Host {
         self.liked.advance();
         self.ui.checking_liked = false;
         self.ui.saving = false;
-        self.ui.favorite = reply.outcome.state();
+        self.ui.favorite = reply.outcome.after(reply.task, self.ui.favorite);
         if reply.task == Task::BeforeKey {
             if let Some((id, _, _, _)) = self.shortcut {
                 if !matches!(reply.outcome, Outcome::Mismatch | Outcome::Cancelled)
@@ -352,14 +398,18 @@ impl Host {
                     return;
                 }
                 self.shortcut = None;
-                self.key_error("Не удалось сверить трек со Spotify");
+                self.key_error(barlets::tr!(spotify_track_mismatch));
             }
             return;
         }
         if reply.task != Task::Read {
             self.last_shortcut = Some(std::time::Instant::now());
         }
-        let note = reply.outcome.note();
+        let note = if reply.task == Task::Read && self.ui.favorite == Favorite::Saved {
+            Outcome::Observed(true).note()
+        } else {
+            reply.outcome.note()
+        };
         if !self.ui.detecting_shortcut && !self.ui.recording_shortcut {
             self.ui.spotify_notice = note.into();
         }
@@ -425,7 +475,7 @@ impl Host {
                 if unsafe { SetTimer(self.control.raw, T_SHORTCUT, 25, None) } != 0 {
                     self.delivery = Some(delivery);
                 } else {
-                    self.key_error("Не удалось дождаться окна Spotify")
+                    self.key_error(barlets::tr!(spotify_window_timeout))
                 }
             }
             Ok(Step::Send) => {
@@ -445,7 +495,7 @@ impl Host {
                 self.ui.saving = false;
                 self.repaint();
                 if self.page == Some(Page::Spotify) {
-                    self.message("Сменилось окно. Сочетание отменено")
+                    self.message(barlets::tr!(spotify_shortcut_canceled))
                 }
             }
             Err(problem) => self.key_error(problem),
@@ -509,6 +559,16 @@ mod tests {
             ),
             None
         );
+        assert_eq!(shortcut_hint(one, "", "Like song (Ctrl+Shift+L)"), one);
+        assert_eq!(shortcut_hint(one, "Alt+Shift+B", ""), None);
+        assert_eq!(
+            shortcut_hint(None, "Ctrl+Shift+L", "Like song (Ctrl+F4)"),
+            None
+        );
+        assert_eq!(
+            shortcut_hint(None, "Ctrl+F4", "Like song (Ctrl+Shift+L)"),
+            None
+        );
     }
     #[test]
     fn late_favorite_errors_never_reopen_dismissed_or_replaced_windows() {
@@ -527,6 +587,30 @@ mod tests {
         assert_eq!(binding("Сохранить в любимые треки (Ctrl+Shift+L)"), key);
         assert_eq!(binding("Go to Liked Songs Alt+Shift+S"), None);
         assert_eq!(binding("Like/Dislike Song Ctrl+Shift+L\nAlt+B"), None);
+    }
+    #[test]
+    fn shortcut_hints_follow_the_same_explicit_commands_as_the_player() {
+        let key = Chord::parse("Ctrl+Shift+L");
+        for label in [
+            "Добавить в «Любимые треки» (Ctrl+Shift+L)",
+            "Убрать из «Любимых треков» · Ctrl+Shift+L",
+            "Сохранить в любимые треки\tCtrl+Shift+L",
+            "Remove from liked songs: Ctrl+Shift+L",
+        ] {
+            assert_eq!(binding(label), key, "{label}");
+        }
+    }
+    #[test]
+    fn generic_or_malformed_hints_are_never_imported() {
+        for label in [
+            "Save to Your Library (Ctrl+Shift+L)",
+            "Like songCtrl+Shift+L",
+            "Like song\u{2028}Ctrl+Shift+L",
+            "Like song (Ctrl+Shift+\u{212a})",
+            "Save to Liked Songs (Ctrl+Shift+L) (Alt+B)",
+        ] {
+            assert_eq!(binding(label), None, "{label}");
+        }
     }
     #[test]
     #[ignore = "read the current Spotify accelerator only; never activate or send keys"]

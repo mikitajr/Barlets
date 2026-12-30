@@ -8,40 +8,85 @@ fn clock(ms: i64) -> String {
     }
 }
 impl Ui {
+    pub(super) fn track_brand(&self) -> Option<crate::music::Player> {
+        self.track.source?;
+        crate::music::Player::from_label(self.track.name)
+    }
+    pub(super) fn player_caption(&self) -> &'static str {
+        self.track_brand()
+            .map_or(self.track.name, crate::music::Player::caption)
+    }
+    fn can_copy_track(&self) -> bool {
+        self.track.source.is_some()
+            && self
+                .track
+                .title
+                .chars()
+                .any(|c| !c.is_whitespace() && !c.is_control())
+    }
+    pub fn track_credit(&self, revision: u64) -> Option<String> {
+        if self.track.revision != revision || !self.can_copy_track() {
+            return None;
+        }
+        let mut line = String::new();
+        for part in [&self.track.artist, &self.track.title] {
+            for (i, word) in part
+                .split(|c: char| c.is_control() || c.is_whitespace())
+                .filter(|w| !w.is_empty())
+                .enumerate()
+            {
+                if i > 0 {
+                    line.push(' ');
+                } else if !line.is_empty() {
+                    line.push_str(" — ");
+                }
+                line.push_str(word);
+            }
+        }
+        Some(line)
+    }
     pub(super) fn player(&self, p: &mut Paint) {
         let t = p.t;
         let track = &self.track;
-        p.header(if track.name.is_empty() {
-            "Медиа"
+        let label = if track.name.is_empty() {
+            crate::tr!(music_media)
         } else {
-            track.name
-        });
+            self.player_caption()
+        };
+        if track.cover.is_some()
+            && let Some(player) = self.track_brand()
+        {
+            p.s.player_brand(R(18, 14, 22, 22), player, self.cfg.light);
+            p.header_at(label, 48);
+        } else {
+            p.header(label);
+        }
         let music = self.cfg.music();
         let empty = if self.spotify_installed()
             && music.only(crate::music::Source::app(crate::music::Player::Spotify))
         {
-            "Откройте Spotify"
-        } else if self.cfg.filter == Filter::Browsers && !self.cfg.web_music {
-            "Подключите браузер"
+            crate::tr!(music_open_spotify)
+        } else if self.cfg.filter == crate::model::Filter::Browsers && !self.cfg.web_music {
+            crate::tr!(music_connect_browser)
         } else if self.cfg.music_selection.is_some_and(|s| s.is_empty()) {
-            "Выберите плеер"
+            crate::tr!(music_pick_player)
         } else {
-            "Включите музыку"
+            crate::tr!(music_play)
         };
         let title = if track.source.is_none() {
             empty
         } else if track.title.is_empty() {
-            "Без названия"
+            crate::tr!(music_untitled)
         } else {
             &track.title
         };
         let artist = if track.source.is_none() {
-            "Настройки в разделе «Источники»"
+            crate::tr!(music_source_help)
         } else if track.artist.is_empty() {
             if track.playing {
-                "Воспроизводится"
+                crate::tr!(music_is_playing)
             } else {
-                "На паузе"
+                crate::tr!(music_is_paused)
             }
         } else {
             &track.artist
@@ -52,9 +97,10 @@ impl Ui {
         {
             p.s.glow(art, data, t.accent, self.cfg.light);
         }
-        self.art(p, art);
+        self.art(p, art, self.cfg.light);
         p.s.left(R(106, 63, 231, 27), title, 17, 650, t.ink);
-        p.s.left(R(106, 91, 231, 22), artist, 14, 500, t.dim);
+        let artist_size = if track.source.is_none() { 13 } else { 14 };
+        p.s.left(R(106, 91, 231, 22), artist, artist_size, 500, t.dim);
         let dy = if let Some(line) = self.timeline {
             let at = self
                 .preview_time
@@ -92,23 +138,39 @@ impl Ui {
         ] {
             p.transport(track, R(x - 20, 131 + dy, 40, 40), a);
         }
+        let copy = Action::CopyTrack(track.revision);
+        if self.can_copy_track() {
+            let r = R(20, 131 + dy, 40, 40);
+            p.bare(r, copy);
+            p.s.mark(
+                r.inset(10),
+                Mark::Copy,
+                if p.hover == Some(copy) {
+                    t.accent
+                } else {
+                    t.muted
+                },
+            );
+        }
         if self.spotify_track() {
             self.star(p, R(296, 131 + dy, 40, 40));
         }
         let note = if !self.status.is_empty() {
             &self.status
+        } else if p.hover == Some(copy) {
+            crate::tr!(music_copy_track)
         } else if self.demo {
-            "Управление в примере отключено"
+            crate::tr!(music_demo)
         } else if self.spotify_track() && !self.cfg.spotify_library {
             if self.checking_liked {
-                "Проверяем избранное…"
+                crate::tr!(music_checking)
             } else if self.favorite == Favorite::Unknown && self.cfg.spotify_shortcut {
-                "Клавиши меняют статус в избранном"
+                crate::tr!(music_shortcut)
             } else {
                 self.favorite.label()
             }
         } else {
-            "Выбор источников"
+            crate::tr!(music_source_choice)
         };
         let can_check = self.spotify_track()
             && !self.cfg.spotify_library

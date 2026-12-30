@@ -3,7 +3,7 @@
 use crate::manifest::{self, INSTALLER_NAME, MANIFEST_NAME, MAX_MANIFEST, Release};
 use barlets::{
     storage::wide,
-    updates::{Check, REPOSITORY, Version},
+    updates::{Check, MAX_DOWNLOAD, REPOSITORY, Version},
 };
 use std::{
     ffi::c_void,
@@ -19,7 +19,62 @@ enum Asset {
     Manifest,
     Installer(Version),
 }
+struct Limits {
+    total: Duration,
+    receive: Duration,
+    exact_size: bool,
+}
+impl Limits {
+    fn check(&self, elapsed: Duration) -> Result<()> {
+        if elapsed >= self.total {
+            return Err(Check::Offline);
+        }
+        Ok(())
+    }
+
+    fn stream(
+        &self,
+        mut sink: Bounded<'_, impl Write>,
+        elapsed: impl Fn() -> Duration,
+        mut read: impl FnMut(&mut [u8]) -> Result<usize>,
+    ) -> Result<()> {
+        let mut bytes = [0u8; 32 * 1024];
+        loop {
+            let before = elapsed();
+            self.check(before)?;
+            let n = read(&mut bytes)?;
+            let after = elapsed();
+            self.check(after)?;
+            if after.saturating_sub(before) >= self.receive {
+                return Err(Check::Offline);
+            }
+            if n == 0 {
+                if self.exact_size && sink.remaining != 0 {
+                    return Err(Check::Offline);
+                }
+                return Ok(());
+            }
+            sink.push(bytes.get(..n).ok_or(Check::Invalid)?)?;
+        }
+    }
+}
 impl Asset {
+    fn limits(self, size: usize) -> Limits {
+        match self {
+            Self::Manifest => Limits {
+                total: Duration::from_secs(20),
+                receive: Duration::from_secs(7),
+                exact_size: false,
+            },
+            Self::Installer(_) => Limits {
+                // Allow a minute for setup/redirects and 8 KiB/s for the
+                // signed size. A trickle of bytes cannot extend the cap.
+                total: Duration::from_secs(60 + size.div_ceil(8 * 1024) as u64).min(MAX_DOWNLOAD),
+                receive: Duration::from_secs(20),
+                exact_size: true,
+            },
+        }
+    }
     fn initial(self) -> (&'static str, String) {
         (
             ORIGIN,
@@ -102,12 +157,9 @@ impl Drop for Handle {
 fn ok(n: i32) -> Result<()> {
     if n == 0 { Err(Check::Offline) } else { Ok(()) }
 }
-fn get(asset: Asset, mut sink: Bounded<'_, impl Write>) -> Result<()> {
-    let deadline = Instant::now()
-        + Duration::from_secs(match asset {
-            Asset::Manifest => 20,
-            _ => 120,
-        });
+fn get(asset: Asset, sink: Bounded<'_, impl Write>) -> Result<()> {
+    let limits = asset.limits(sink.remaining);
+    let start = Instant::now();
     let (mut host, mut path) = asset.initial();
     // Synchronous WinHTTP reads into fixed-size buffers. Only a narrow set of
     // ASCII paths can reach the request. Keep certificate validation enabled.
@@ -119,11 +171,15 @@ fn get(asset: Asset, mut sink: Bounded<'_, impl Write>) -> Result<()> {
             null(),
             0,
         ))?;
-        ok(WinHttpSetTimeouts(session.0, 3000, 4000, 5000, 7000))?;
+        ok(WinHttpSetTimeouts(
+            session.0,
+            3000,
+            4000,
+            5000,
+            limits.receive.as_millis() as i32,
+        ))?;
         for _ in 0..4 {
-            if Instant::now() >= deadline {
-                return Err(Check::Offline);
-            }
+            limits.check(start.elapsed())?;
             let connection = Handle::new(WinHttpConnect(session.0, wide(host).as_ptr(), 443, 0))?;
             let request = Handle::new(WinHttpOpenRequest(
                 connection.0,
@@ -144,7 +200,9 @@ fn get(asset: Asset, mut sink: Bounded<'_, impl Write>) -> Result<()> {
                 size_of::<u32>() as u32,
             ))?;
             ok(WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0))?;
+            limits.check(start.elapsed())?;
             ok(WinHttpReceiveResponse(request.0, null_mut()))?;
+            limits.check(start.elapsed())?;
             let mut http = 0u32;
             let mut size = size_of::<u32>() as u32;
             ok(WinHttpQueryHeaders(
@@ -182,23 +240,24 @@ fn get(asset: Asset, mut sink: Bounded<'_, impl Write>) -> Result<()> {
                 404 => return Err(Check::Invalid),
                 _ => return Err(Check::Offline),
             }
-            let mut bytes = [0u8; 32 * 1024];
-            loop {
-                if Instant::now() >= deadline {
-                    return Err(Check::Offline);
-                }
-                let mut n = 0;
-                ok(WinHttpReadData(
-                    request.0,
-                    bytes.as_mut_ptr().cast(),
-                    bytes.len() as u32,
-                    &mut n,
-                ))?;
-                if n == 0 {
-                    return Ok(());
-                }
-                sink.push(bytes.get(..n as usize).ok_or(Check::Invalid)?)?;
-            }
+            return limits.stream(
+                sink,
+                || start.elapsed(),
+                |bytes| {
+                    // Wait for the next available bytes instead of waiting for
+                    // a full 32 KiB buffer. Only ReadData can confirm EOF.
+                    let mut available = 0;
+                    ok(WinHttpQueryDataAvailable(request.0, &mut available))?;
+                    let mut n = 0;
+                    ok(WinHttpReadData(
+                        request.0,
+                        bytes.as_mut_ptr().cast(),
+                        available.clamp(1, bytes.len() as u32),
+                        &mut n,
+                    ))?;
+                    Ok(n as usize)
+                },
+            );
         }
         Err(Check::Invalid)
     }
@@ -207,8 +266,19 @@ pub fn check(floor: Version) -> Result<Release> {
     let key = manifest::pinned().map_err(|_| Check::Invalid)?;
     let mut bytes = Vec::new();
     get(Asset::Manifest, Bounded::new(&mut bytes, MAX_MANIFEST))?;
-    manifest::verify(&bytes, &key, manifest::now(), floor.max(Version::current()))
-        .map_err(|_| Check::Invalid)
+    verify_offer(&bytes, &key, manifest::now(), floor)
+}
+pub(crate) fn verify_offer(
+    bytes: &[u8],
+    key: &ed25519_dalek::VerifyingKey,
+    now: u64,
+    floor: Version,
+) -> Result<Release> {
+    let current = Version::current();
+    manifest::verify(bytes, key, now, floor.max(current)).map_err(|error| match error {
+        manifest::VerifyError::BelowFloor(v) if floor == current => Check::Ahead(v),
+        _ => Check::Invalid,
+    })
 }
 pub fn download(item: &Release, file: &mut std::fs::File) -> Result<()> {
     get(
@@ -221,6 +291,84 @@ pub fn download(item: &Release, file: &mut std::fs::File) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn short_installer_eof_is_offline_but_a_short_manifest_is_normal() {
+        let body = |asset: Asset, size| {
+            let mut chunks = [2, 0].into_iter();
+            asset.limits(size).stream(
+                Bounded::new(&mut std::io::sink(), size),
+                || Duration::ZERO,
+                |_| Ok(chunks.next().unwrap()),
+            )
+        };
+        let installer = Asset::Installer(Version::current());
+        assert_eq!(body(installer, 3), Err(Check::Offline));
+        assert_eq!(body(installer, 2), Ok(()));
+        assert_eq!(body(installer, 1), Err(Check::Invalid));
+        assert_eq!(body(Asset::Manifest, MAX_MANIFEST), Ok(()));
+    }
+
+    #[test]
+    fn late_bytes_and_late_eof_are_rejected_even_with_progress() {
+        let limits = Limits {
+            total: Duration::from_secs(10),
+            receive: Duration::from_secs(4),
+            exact_size: false,
+        };
+        for (start, wait, bytes) in [(0, 4, 1), (9, 1, 0), (9, 1, 1)] {
+            let elapsed = Cell::new(Duration::from_secs(start));
+            let mut out = Vec::new();
+            let result = limits.stream(
+                Bounded::new(&mut out, 1),
+                || elapsed.get(),
+                |_| {
+                    elapsed.set(elapsed.get() + Duration::from_secs(wait));
+                    Ok(bytes)
+                },
+            );
+            assert_eq!(result, Err(Check::Offline));
+            assert!(out.is_empty());
+        }
+    }
+    #[test]
+    fn slow_installer_can_finish_at_the_observed_rate() {
+        let size = 5_125_120;
+        let limits = Asset::Installer(Version::current()).limits(size);
+        let elapsed = Cell::new(Duration::from_secs(10));
+        let mut delivered = 0;
+        limits
+            .stream(
+                Bounded::new(&mut std::io::sink(), size),
+                || elapsed.get(),
+                |bytes| {
+                    // Replay 1,605,632 bytes in 123 s, then one longer pause.
+                    if delivered == 1_605_632 {
+                        elapsed.set(elapsed.get() + Duration::from_secs(12));
+                    }
+                    let n = (size - delivered).min(bytes.len());
+                    elapsed.set(elapsed.get() + Duration::from_secs(123) * n as u32 / 1_605_632);
+                    delivered += n;
+                    Ok(n)
+                },
+            )
+            .unwrap();
+        assert_eq!(delivered, size);
+        assert!(elapsed.get() > Duration::from_secs(390));
+        assert!(limits.total < MAX_DOWNLOAD);
+    }
+
+    #[test]
+    fn allow_a_short_pause_only_for_the_installer() {
+        let manifest = Asset::Manifest.limits(MAX_MANIFEST);
+        assert_eq!(manifest.total, Duration::from_secs(20));
+        assert_eq!(manifest.receive, Duration::from_secs(7));
+        let installer = Asset::Installer(Version::current()).limits(manifest::MAX_BINARY);
+        assert!(installer.receive > Duration::from_secs(10));
+        assert!(installer.receive <= Duration::from_secs(30));
+        assert_eq!(installer.total, MAX_DOWNLOAD);
+    }
     #[test]
     fn only_a_tag_in_this_repo_then_an_https_asset_host() {
         let latest = Asset::Manifest;

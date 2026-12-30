@@ -37,20 +37,16 @@ pub enum Icon {
     Third,
     Fourth,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+// Caption placement and outline belong to the preset at every density. Old
+// "label" and "border" settings are ignored by serde at both scopes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Label {
-    #[default]
-    Preset,
     Off,
     Right,
     Below,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Border {
-    #[default]
-    Preset,
     Off,
     Circle,
     Frame,
@@ -79,8 +75,6 @@ pub struct Look {
     pub size: Density,
     pub weight: Weight,
     pub icon: Icon,
-    pub label: Label,
-    pub border: Border,
     pub space: Space,
     pub shine: bool,
 }
@@ -91,8 +85,6 @@ impl Default for Look {
             size: Density::default(),
             weight: Weight::default(),
             icon: Icon::default(),
-            label: Label::default(),
-            border: Border::default(),
             space: Space::default(),
             shine: true,
         }
@@ -104,8 +96,6 @@ pub enum Change {
     Size(Density),
     Weight(Weight),
     Icon(Icon),
-    Label(Label),
-    Border(Border),
     Space(Space),
     Shine(bool),
     Reset,
@@ -113,20 +103,13 @@ pub enum Change {
 impl Look {
     pub fn label(self) -> Label {
         use BatteryStyle::*;
-        if self.label != Label::Preset {
-            return self.label;
-        }
         match self.style {
-            Ring if self.size == Density::Mini => Label::Off,
             Number | Bar | Ring => Label::Right,
             Stack => Label::Below,
             _ => Label::Off,
         }
     }
     pub fn border(self) -> Border {
-        if self.border != Border::Preset {
-            return self.border;
-        }
         match self.style {
             BatteryStyle::Contour | BatteryStyle::Ring => Border::Circle,
             BatteryStyle::Frame => Border::Frame,
@@ -136,16 +119,10 @@ impl Look {
     }
     pub fn apply(&mut self, change: Change) {
         match change {
-            Change::Style(v) => {
-                self.style = v;
-                self.label = Label::Preset;
-                self.border = Border::Preset;
-            }
+            Change::Style(v) => self.style = v,
             Change::Size(v) => self.size = v,
             Change::Weight(v) => self.weight = v,
             Change::Icon(v) => self.icon = v,
-            Change::Label(v) => self.label = v,
-            Change::Border(v) => self.border = v,
             Change::Space(v) => self.space = v,
             Change::Shine(v) => self.shine = v,
             Change::Reset => *self = Self::default(),
@@ -165,10 +142,6 @@ struct Local {
     #[serde(skip_serializing_if = "Option::is_none")]
     icon: Option<Icon>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    label: Option<Label>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    border: Option<Border>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     space: Option<Space>,
     #[serde(skip_serializing_if = "Option::is_none")]
     shine: Option<bool>,
@@ -180,32 +153,18 @@ impl Local {
             size: self.size.unwrap_or(base.size),
             weight: self.weight.unwrap_or(base.weight),
             icon: self.icon.unwrap_or(base.icon),
-            label: self.label.unwrap_or(base.label),
-            border: self.border.unwrap_or(base.border),
             space: self.space.unwrap_or(base.space),
             shine: self.shine.unwrap_or(base.shine),
         }
     }
     fn set(&mut self, base: Look, change: Change) {
         match change {
-            Change::Style(v) => {
-                self.style = (v != base.style).then_some(v);
-                // Choosing a preset explicitly selects its own label and edge.
-                // A custom preset on a device survives future edits to Common.
-                self.label =
-                    (v != base.style || base.label != Label::Preset).then_some(Label::Preset);
-                self.border =
-                    (v != base.style || base.border != Border::Preset).then_some(Border::Preset);
-            }
+            // An explicit choice stays pinned even when it matches Common.
+            // «Как у всех» resumes inheritance for the device.
+            Change::Style(v) => self.style = Some(v),
             Change::Size(v) => self.size = (v != base.size).then_some(v),
             Change::Weight(v) => self.weight = (v != base.weight).then_some(v),
             Change::Icon(v) => self.icon = (v != base.icon).then_some(v),
-            Change::Label(v) => {
-                self.label = (self.style.is_some() || v != base.label()).then_some(v)
-            }
-            Change::Border(v) => {
-                self.border = (self.style.is_some() || v != base.border()).then_some(v)
-            }
             Change::Space(v) => self.space = (v != base.space).then_some(v),
             Change::Shine(v) => self.shine = (v != base.shine).then_some(v),
             Change::Reset => *self = Self::default(),
@@ -218,8 +177,6 @@ impl Local {
 pub struct Design {
     weight: Weight,
     icon: Icon,
-    label: Label,
-    border: Border,
     space: Space,
     shine: bool,
     individual: [Local; 4],
@@ -229,8 +186,6 @@ impl Default for Design {
         Self {
             weight: Weight::default(),
             icon: Icon::default(),
-            label: Label::default(),
-            border: Border::default(),
             space: Space::default(),
             shine: true,
             individual: Default::default(),
@@ -253,8 +208,6 @@ impl Settings {
             size: self.density[Widget::Battery as usize],
             weight: c.weight,
             icon: c.icon,
-            label: c.label,
-            border: c.border,
             space: c.space,
             shine: c.shine,
         };
@@ -275,8 +228,6 @@ impl Settings {
         self.density[Widget::Battery as usize] = common.size;
         c.weight = common.weight;
         c.icon = common.icon;
-        c.label = common.label;
-        c.border = common.border;
         c.space = common.space;
         c.shine = common.shine;
     }
@@ -285,7 +236,7 @@ impl Settings {
 mod tests {
     use super::*;
     #[test]
-    fn presets_keep_icons_and_choose_their_own_caption_and_outline() {
+    fn matching_device_preset_stays_pinned_until_reset() {
         let mut cfg = Settings::default();
         let m = Scope::Device(Peripheral::Mouse);
         let h = Scope::Device(Peripheral::Headset);
@@ -293,11 +244,14 @@ mod tests {
         assert_eq!(cfg.look(m).label(), Label::Off);
         assert_eq!(cfg.look(m).border(), Border::Circle);
         cfg.adjust(m, Change::Icon(Icon::Third));
-        cfg.adjust(m, Change::Label(Label::Right));
-        cfg.adjust(m, Change::Border(Border::Arc));
+        cfg.adjust(m, Change::Style(BatteryStyle::Contour));
+        cfg.adjust(Scope::Bluetooth, Change::Style(BatteryStyle::Contour));
+        assert!(cfg.charge.custom(Scope::Bluetooth));
+        cfg = serde_json::from_value(serde_json::to_value(cfg).unwrap()).unwrap();
         cfg.adjust(Scope::Common, Change::Style(BatteryStyle::Frame));
-        assert_eq!(cfg.look(m).border(), Border::Arc);
-        assert_eq!(cfg.look(m).label(), Label::Right);
+        assert_eq!(cfg.look(m).border(), Border::Circle);
+        assert_eq!(cfg.look(m).label(), Label::Off);
+        assert_eq!(cfg.look(Scope::Bluetooth).style, BatteryStyle::Contour);
         assert_eq!(cfg.look(h).border(), Border::Frame);
         assert_eq!(cfg.look(h).label(), Label::Off);
         assert_eq!(cfg.look(h).icon, Icon::Classic);
@@ -305,8 +259,10 @@ mod tests {
         assert_eq!(cfg.look(m).icon, Icon::Third);
         assert_eq!(cfg.look(m).label(), Label::Below);
         assert_eq!(cfg.look(m).border(), Border::Off);
-        cfg.adjust(Scope::Common, Change::Border(Border::Arc));
-        cfg.adjust(Scope::Common, Change::Label(Label::Right));
+        cfg.adjust(Scope::Common, Change::Style(BatteryStyle::Ring));
+        cfg.adjust(Scope::Common, Change::Size(Density::Mini));
+        assert_eq!(cfg.look(h).label(), Label::Right);
+        assert_eq!(cfg.look(h).border(), Border::Circle);
         assert_eq!(cfg.look(m).border(), Border::Off);
         assert_eq!(cfg.look(m).label(), Label::Below);
         cfg.adjust(m, Change::Reset);
@@ -314,20 +270,36 @@ mod tests {
         assert!(!cfg.charge.custom(m));
     }
     #[test]
-    fn legacy_swatches_have_no_effect_but_the_other_preferences_survive() {
-        let c:Design=serde_json::from_str(r#"{"tint":{"fixed":"blue"},"individual":[{"tint":"level","weight":"fine","space":"airy"},{},{},{}]}"#).unwrap();
-        let mut cfg = Settings {
+    fn stale_placement_outline_and_tint_never_override_a_preset() {
+        let c: Design = serde_json::from_value(serde_json::json!({
+            "tint":{"fixed":"blue"}, "label":"below", "border":"arc",
+            "individual":[
+                {"style":"number","tint":"level","label":"off","border":"frame",
+                 "weight":"fine","space":"airy","icon":"second"},
+                {"label":"right","border":"off"}, {}, {}
+            ]
+        }))
+        .unwrap();
+        let cfg = Settings {
             charge: c,
+            style: BatteryStyle::Frame,
             ..Default::default()
         };
+        let k = Scope::Device(Peripheral::Keyboard);
+        assert!(!cfg.charge.custom(k));
+        assert_eq!(cfg.look(k).border(), Border::Frame);
+        assert_eq!(cfg.look(k).label(), Label::Off);
         let m = Scope::Device(Peripheral::Mouse);
         assert_eq!(cfg.look(m).weight, Weight::Fine);
         assert_eq!(cfg.look(m).space, Space::Airy);
-        cfg.adjust(m, Change::Icon(Icon::Second));
-        cfg.adjust(m, Change::Label(Label::Below));
-        cfg.adjust(m, Change::Border(Border::Frame));
-        let encoded = serde_json::to_string(&cfg).unwrap();
-        assert!(!encoded.contains("\"tint\""));
-        assert_eq!(cfg, serde_json::from_str(&encoded).unwrap());
+        assert_eq!(cfg.look(m).icon, Icon::Second);
+        assert_eq!(cfg.look(m).label(), Label::Right);
+        assert_eq!(cfg.look(m).border(), Border::Off);
+        let encoded = serde_json::to_value(cfg.charge).unwrap();
+        for field in ["label", "border", "tint"] {
+            assert!(encoded.get(field).is_none());
+            assert!(encoded["individual"][0].get(field).is_none());
+        }
+        assert_eq!(cfg.charge, serde_json::from_value(encoded).unwrap());
     }
 }
