@@ -1,4 +1,7 @@
-//! A single Spotify command, never a macro or unbounded string.
+//! Single, validated shortcuts for Spotify and microphone mute.
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    VK_BACK, VK_DELETE, VK_F1, VK_F4, VK_F12, VK_F24, VK_NUMPAD0, VK_NUMPAD9,
+};
 /// Observed on the current Spotify track only. Unconfirmed means a command
 /// was attempted and no trustworthy change was visible before the deadline.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,25 +26,88 @@ impl Favorite {
     }
 }
 
-/// Only these explicit opt-in presets may be registered system-wide.
+/// A system-wide opt-in. The inner chord stays private because function
+/// and numpad keys are allowed here but must never be sent to Spotify.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MicKey {
-    #[default]
-    Off,
-    CtrlAltM,
-    CtrlShiftM,
-}
+#[serde(try_from = "String", into = "String")]
+pub struct MicKey(Option<Chord>);
+
+#[allow(non_upper_case_globals)] // Preserve the original public variant names.
 impl MicKey {
+    pub const Off: Self = Self(None);
+    pub const CtrlAltM: Self = Self(Some(Chord {
+        ctrl: true,
+        alt: true,
+        shift: false,
+        key: b'M' as u16,
+    }));
+    pub const CtrlShiftM: Self = Self(Some(Chord {
+        ctrl: true,
+        alt: false,
+        shift: true,
+        key: b'M' as u16,
+    }));
+
+    pub fn capture(ctrl: bool, alt: bool, shift: bool, key: u16) -> Option<Self> {
+        if matches!(key, VK_BACK | VK_DELETE) {
+            (!ctrl && !alt && !shift).then_some(Self::Off)
+        } else {
+            Self::from_parts(ctrl, alt, shift, key)
+        }
+    }
+
+    pub fn from_parts(ctrl: bool, alt: bool, shift: bool, key: u16) -> Option<Self> {
+        let chord = match key {
+            // F12 is reserved for the debugger. Keep window shortcuts available.
+            VK_F12 => return None,
+            VK_F4 if alt || ctrl => return None,
+            VK_NUMPAD0..=VK_NUMPAD9 if !ctrl && !alt => return None,
+            VK_F1..=VK_F24 | VK_NUMPAD0..=VK_NUMPAD9 => Chord {
+                ctrl,
+                alt,
+                shift,
+                key,
+            },
+            _ => Chord::from_parts(ctrl, alt, shift, key)?,
+        };
+        Some(Self(Some(chord)))
+    }
+
+    pub fn parts(self) -> Option<(bool, bool, bool, u16)> {
+        self.0.map(|c| (c.ctrl, c.alt, c.shift, c.key))
+    }
+
     pub fn matches(self, chord: Chord) -> bool {
-        match self {
-            Self::Off => false,
-            Self::CtrlAltM | Self::CtrlShiftM => {
-                chord.ctrl
-                    && chord.key == b'M' as u16
-                    && chord.alt == (self == Self::CtrlAltM)
-                    && chord.shift == (self == Self::CtrlShiftM)
-            }
+        self.0 == Some(chord)
+    }
+
+    pub fn label(self) -> String {
+        self.0
+            .map_or_else(|| crate::tr!(cfg_off).into(), Chord::label)
+    }
+}
+
+impl TryFrom<String> for MicKey {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "off" => Ok(Self::Off),
+            "ctrl_alt_m" => Ok(Self::CtrlAltM),
+            "ctrl_shift_m" => Ok(Self::CtrlShiftM),
+            text => Chord::parse_parts(text)
+                .and_then(|(ctrl, alt, shift, key)| Self::from_parts(ctrl, alt, shift, key))
+                .ok_or("invalid microphone shortcut"),
+        }
+    }
+}
+
+impl From<MicKey> for String {
+    fn from(value: MicKey) -> Self {
+        match value {
+            MicKey::Off => "off".into(),
+            MicKey::CtrlAltM => "ctrl_alt_m".into(),
+            MicKey::CtrlShiftM => "ctrl_shift_m".into(),
+            _ => value.label(),
         }
     }
 }
@@ -63,6 +129,11 @@ impl Chord {
     };
 
     pub fn parse(input: &str) -> Option<Self> {
+        let (ctrl, alt, shift, key) = Self::parse_parts(input)?;
+        Self::from_parts(ctrl, alt, shift, key)
+    }
+
+    fn parse_parts(input: &str) -> Option<(bool, bool, bool, u16)> {
         if input.len() > 90
             || input
                 .chars()
@@ -92,7 +163,7 @@ impl Chord {
                     return None;
                 }
             } else {
-                return Self::from_parts(ctrl, alt, shift, parse_key(part)?);
+                return Some((ctrl, alt, shift, parse_key(part)?));
             }
         }
         None
@@ -123,7 +194,8 @@ impl Chord {
     }
 
     pub fn label(self) -> String {
-        let mut out = String::with_capacity(22);
+        use std::fmt::Write;
+        let mut out = String::with_capacity(26);
         for (on, name) in [
             (self.ctrl, "Ctrl + "),
             (self.alt, "Alt + "),
@@ -133,11 +205,10 @@ impl Chord {
                 out.push_str(name);
             }
         }
-        if let Some(ch) = u8::try_from(self.key)
-            .ok()
-            .filter(u8::is_ascii_alphanumeric)
-        {
-            out.push(ch.to_ascii_uppercase() as char);
+        match self.key {
+            VK_F1..=VK_F24 => write!(out, "F{}", self.key - VK_F1 + 1).unwrap(),
+            VK_NUMPAD0..=VK_NUMPAD9 => write!(out, "Num {}", self.key - VK_NUMPAD0).unwrap(),
+            _ => out.push(self.key as u8 as char),
         }
         out
     }
@@ -156,6 +227,18 @@ fn eq_ci(s: &str, ascii: &str, ru: &str) -> bool {
 }
 
 fn parse_key(token: &str) -> Option<u16> {
+    if let Some(number) = token.strip_prefix("Num ") {
+        let [digit @ b'0'..=b'9'] = number.as_bytes() else {
+            return None;
+        };
+        return Some(VK_NUMPAD0 + u16::from(digit - b'0'));
+    }
+    if let Some(number) = token.strip_prefix(['F', 'f'])
+        && !number.is_empty()
+    {
+        let index = number.parse::<u16>().ok()?;
+        return (!number.starts_with('0') && (1..=24).contains(&index)).then(|| VK_F1 + index - 1);
+    }
     let mut chars = token.chars();
     let ch = chars.next()?;
     if chars.next().is_some() {
@@ -199,7 +282,94 @@ fn parse_key(token: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::Chord;
+    use super::{Chord, MicKey};
+
+    #[test]
+    fn only_a_plain_erase_key_clears_the_microphone_binding() {
+        for key in [super::VK_DELETE, super::VK_BACK] {
+            assert_eq!(MicKey::capture(false, false, false, key), Some(MicKey::Off));
+            for mask in 1..8 {
+                assert_eq!(
+                    MicKey::capture(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, key),
+                    None
+                );
+            }
+        }
+        assert_eq!(
+            MicKey::capture(true, true, false, b'M' as u16),
+            Some(MicKey::CtrlAltM)
+        );
+    }
+
+    #[test]
+    fn microphone_hotkey_records_vk_codes_and_restores_the_same_chord() {
+        for (ctrl, alt, shift, key, label) in [
+            (true, false, false, 0x4b, "Ctrl + K"),
+            (false, true, true, 0x39, "Alt + Shift + 9"),
+            (true, true, true, 0x41, "Ctrl + Alt + Shift + A"),
+            (false, false, false, 0x70, "F1"),
+            (false, false, true, 0x7a, "Shift + F11"),
+            (true, true, false, 0x87, "Ctrl + Alt + F24"),
+            (false, true, false, 0x61, "Alt + Num 1"),
+        ] {
+            let mic = MicKey::from_parts(ctrl, alt, shift, key).unwrap();
+            assert_eq!(mic.label(), label);
+            assert_eq!(mic.parts(), Some((ctrl, alt, shift, key)));
+            let written = serde_json::to_value(mic).unwrap();
+            assert_eq!(written, label);
+            assert_eq!(serde_json::from_value::<MicKey>(written).unwrap(), mic);
+        }
+        assert_eq!(MicKey::Off.parts(), None);
+        assert_eq!(
+            MicKey::from_parts(true, true, false, 0x4d),
+            Some(MicKey::CtrlAltM)
+        );
+        assert_eq!(
+            MicKey::from_parts(true, false, true, 0x4d),
+            Some(MicKey::CtrlShiftM)
+        );
+    }
+
+    #[test]
+    fn microphone_hotkey_rejects_typing_modifiers_reserved_keys_and_shortcut_sequences() {
+        for (ctrl, alt, shift, key) in [
+            (false, false, false, 0x4d),
+            (false, false, true, 0x30),
+            (false, false, false, 0x61),
+            (false, true, false, 0x73),
+            (true, false, false, 0x73),
+            (true, true, false, 0x7b),
+            (true, true, false, 0x2e),
+            (false, true, false, 0x09),
+            (true, false, false, 0x43),
+            (true, true, true, 0x10),
+            (true, true, false, 0x5b),
+            (true, true, true, u16::MAX),
+        ] {
+            assert_eq!(MicKey::from_parts(ctrl, alt, shift, key), None, "{key:#x}");
+        }
+        for text in [
+            "Ctrl + Ctrl + K",
+            "F0",
+            "F12",
+            "F25",
+            "Ctrl + F4",
+            "Alt + Tab",
+            "Win + X",
+            "Ctrl + K, Ctrl + D",
+            "F1\n",
+            "Alt + Shift",
+            "Num 5",
+            "Ctrl + Num 10",
+            "Ctrl + Num 65535",
+            "F0001",
+        ] {
+            assert!(
+                serde_json::from_value::<MicKey>(text.into()).is_err(),
+                "{text:?}"
+            );
+        }
+    }
 
     #[test]
     fn rejects_windows_modifier_only_and_script_text() {

@@ -35,6 +35,7 @@ pub enum Action {
     Tune(crate::charge::Change),
     Microphone,
     MicKey(crate::shortcut::MicKey),
+    RecordMic,
     Open(Page),
     Close,
     Clock,
@@ -135,7 +136,7 @@ pub enum Action {
     Rescan,
 }
 #[derive(Clone, Debug, Default)]
-pub struct Hits(pub Vec<(R, Action)>, Vec<selector::Rail>);
+pub struct Hits(pub Vec<(R, Action)>, Vec<selector::Rail>, Option<u32>);
 impl Hits {
     pub fn hit(&self, x: i32, y: i32) -> Option<Action> {
         self.0.iter().find(|(r, _)| r.hit(x, y)).map(|(_, a)| *a)
@@ -151,6 +152,7 @@ pub struct Ui {
     pub download_editing: bool,
     pub download_panel: downloads::DownloadPanel,
     pub gap_preview: Option<u8>,
+    pub gap_focused: bool,
     pub notice: Option<crate::notice::Notice>,
     pub program: crate::updates::Dashboard,
     pub defer_install: bool,
@@ -158,11 +160,13 @@ pub struct Ui {
     pub detail: Detail,
     pub cfg: Settings,
     pub audio: crate::mixer::Snapshot,
+    pub master_level: Option<u8>,
     pub audio_page: usize,
     pub outputs: Option<OutputMenu>,
     pub loading_audio: bool,
     pub mic_pending: MicPending,
     pub mic_key_unavailable: bool,
+    pub recording_mic: bool,
     pub speed: crate::speed::State,
     pub traffic: Option<crate::traffic::Rates>,
     pub speed_page: usize,
@@ -194,6 +198,7 @@ pub struct Ui {
     pub ambient_frame: u32,
     pub status: String,
     pub refreshing: bool,
+    pub refreshes: refresh::Refreshes,
     pub has_spotify: bool,
     pub connected: bool,
     pub authorizing: bool,
@@ -209,6 +214,9 @@ pub struct Ui {
 mod ambient;
 mod cards;
 mod chrome;
+mod refresh;
+#[cfg(test)]
+mod viewport_tests;
 use chrome::{header_button, window_theme};
 mod downloads;
 pub use downloads::DownloadAction;
@@ -231,6 +239,7 @@ use crate::canvas::{Color, Mark, blend};
 use crate::devices::Battery;
 use crate::quota::{CLIENTS, caption};
 const MAX_BADGES: usize = 4;
+const PROVIDERS_PER_PAGE: usize = 5;
 const OVERFLOW: i32 = 36;
 
 const W: i32 = 356;
@@ -459,8 +468,12 @@ impl Ui {
                             }),
                             ..Sample::status(Connection::Wireless)
                         },
-                        Sample::status(Connection::Usb),
                         Sample {
+                            product: Some(crate::devices::Product::Rainy75),
+                            ..Sample::status(Connection::Usb)
+                        },
+                        Sample {
+                            product: Some(crate::devices::Product::CloudCoreWireless),
                             battery: Some(Battery {
                                 percent: 58,
                                 charging: false,
@@ -534,7 +547,10 @@ impl Ui {
         self.provider_ids().collect()
     }
     pub fn provider_pages(&self) -> usize {
-        self.provider_ids().count().div_ceil(3).max(1)
+        self.provider_ids()
+            .count()
+            .div_ceil(PROVIDERS_PER_PAGE)
+            .max(1)
     }
     fn snapshot(&self, i: usize) -> Option<&Snapshot> {
         self.data.iter().find(|s| s.provider == CLIENTS[i].0)
@@ -591,16 +607,25 @@ impl Ui {
     pub fn widths(&self, dpi: u32) -> Widths {
         self.strip_widths().map(|w| crate::canvas::px(w, dpi))
     }
+    fn icon_strip_width(&self, widget: Widget) -> i32 {
+        if self.cfg.widget_size(widget) == Density::Mini {
+            28
+        } else if widget == Widget::Microphone {
+            34
+        } else {
+            36
+        }
+    }
     pub fn size(&self, page: Option<Page>) -> (i32, i32) {
         match page {
             None => (self.metrics_width().max(1), 40),
             Some(Page::Strip(Widget::Limits)) => (self.ai_width().max(1), 40),
             Some(Page::Strip(Widget::Battery)) => (self.battery_width().max(1), 40),
             Some(Page::Strip(Widget::Player)) => (self.player_geometry().width, 40),
-            Some(Page::Strip(Widget::Mixer)) => (36, 40),
-            Some(Page::Strip(Widget::Microphone)) => (34, 40),
+            Some(Page::Strip(w @ (Widget::Mixer | Widget::Microphone | Widget::Downloads))) => {
+                (self.icon_strip_width(w), 40)
+            }
             Some(Page::Mixer) => (W, self.mixer_height()),
-            Some(Page::Strip(Widget::Downloads)) => (36, 40),
             Some(Page::Downloads) => (W, self.download_height()),
             Some(Page::Strip(Widget::Speed)) => (self.speed_width(), 40),
             Some(Page::Speed) => (W, self.speed_height()),
@@ -616,14 +641,7 @@ impl Ui {
                     492
                 },
             ),
-            Some(Page::Battery) => (
-                W,
-                if self.cfg.bluetooth && self.cfg.battery {
-                    374
-                } else {
-                    344
-                },
-            ),
+            Some(Page::Battery) => (W, self.device_card_height()),
             Some(Page::Settings) => self.settings_size(),
             Some(Page::Notice) => self
                 .notice
@@ -995,6 +1013,130 @@ mod tests {
         }
     }
     #[test]
+    fn actual_devices_only_after_inventory_even_with_cached_levels_and_offline_enabled() {
+        let mut ui = Ui {
+            section: Section::Devices,
+            ..Ui::default()
+        };
+        ui.cfg.show_offline = true;
+        let rows = |ui: &Ui| {
+            let hits = disjoint_controls(ui, 120);
+            assert!(hits.0.iter().any(|e| e.1 == Action::ReadDevices));
+            hits.0
+                .into_iter()
+                .filter_map(|(_, a)| match a {
+                    Action::EditDevice(d) => Some(d),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(rows(&ui).is_empty());
+        ui.devices = crate::devices::DeviceBook::from_history(Ui::demo(NOW).devices.history(), NOW);
+        for connection in [Connection::Absent, Connection::Unavailable] {
+            ui.devices.observe([Sample::status(connection); 3], NOW);
+            assert!(rows(&ui).is_empty());
+            assert_eq!(ui.battery_width(), 0);
+            assert_eq!(ui.device_pages(), 1);
+        }
+        let mut samples = [Sample::default(); 3];
+        samples[1] = Sample::status(Connection::Usb);
+        ui.devices.observe(samples, NOW);
+        assert_eq!(rows(&ui), [Peripheral::Keyboard]);
+        assert_eq!(ui.battery_width(), 0);
+        ui.cfg.enabled_devices[1] = false;
+        assert_eq!(rows(&ui), [Peripheral::Keyboard]);
+        ui.devices.observe([Sample::default(); 3], NOW);
+        assert!(rows(&ui).is_empty());
+    }
+    #[test]
+    fn actual_devices_bluetooth_starts_at_first_card_without_phantom_hid_pages() {
+        let mut ui = Ui::default();
+        for n in 1..=4 {
+            ui.accessories.push(crate::devices::bluetooth::Accessory {
+                key: n,
+                name: format!("BT {n}"),
+                percent: 64,
+            });
+            assert_eq!(ui.device_pages(), if n > 3 { 2 } else { 1 });
+            let (card, hits) = render(&ui, Some(Page::Battery), 96);
+            assert_eq!(hits.0.iter().any(|e| e.1 == Action::NextDevices), n > 3);
+            if n == 1 {
+                assert!(card.size().1 < 300);
+            }
+        }
+        ui.cfg.toggle_bluetooth_device(1);
+        assert_eq!(ui.device_pages(), 1);
+    }
+    #[test]
+    fn disabled_and_hidden_devices_keep_a_path_back_to_their_controls() {
+        let mut ui = Ui {
+            section: Section::Devices,
+            ..Ui::default()
+        };
+        ui.cfg.battery = false;
+        for detail in [Detail::Main, Detail::Bluetooth] {
+            ui.detail = detail;
+            let controls = disjoint_controls(&ui, 144);
+            assert!(
+                controls
+                    .0
+                    .iter()
+                    .any(|e| e.1 == Action::GoTo(Section::Display))
+            );
+        }
+        ui.cfg.battery = true;
+        ui.accessories.push(crate::devices::bluetooth::Accessory {
+            key: 42,
+            name: "Synthetic".into(),
+            percent: 64,
+        });
+        ui.cfg.toggle_bluetooth_device(42);
+        assert!(ui.devices_visible().next().is_none());
+        assert_ne!(ui.inventory_status(), crate::tr!(cfg_no_equipment));
+        let (_, hits) = render(&ui, Some(Page::Battery), 144);
+        assert!(
+            hits.0
+                .iter()
+                .any(|e| e.1 == Action::Detail(Detail::Bluetooth))
+        );
+    }
+    #[test]
+    fn actual_limit_weights_change_the_taskbar_at_every_density() {
+        use crate::charge::{Change, Space, Weight};
+        let mut ui = Ui::demo(NOW);
+        ui.data.truncate(1);
+        ui.data[0].rows.truncate(1);
+        ui.data[0].rows[0].percent = Some(63.);
+        let page = Some(Page::Strip(Widget::Limits));
+        let mut same = Vec::new();
+        for mode in [Density::Full, Density::Mini] {
+            ui.cfg.adjust_limit(None, Change::Size(mode));
+            ui.cfg.adjust_limit(None, Change::Space(Space::Tight));
+            for style in indicators::STYLES {
+                ui.cfg.adjust_limit(None, Change::Style(style));
+                for (dpi, light) in [(96, false), (144, true)] {
+                    ui.light_bar = light;
+                    let mut pixels = |weight| {
+                        ui.cfg.adjust_limit(None, Change::Weight(weight));
+                        render(&ui, page, dpi).0.pixels().to_vec()
+                    };
+                    let (fine, regular, bold) = (
+                        pixels(Weight::Fine),
+                        pixels(Weight::Regular),
+                        pixels(Weight::Bold),
+                    );
+                    if fine == regular || regular == bold || fine == bold {
+                        same.push((style, mode, dpi));
+                    }
+                }
+            }
+        }
+        assert!(
+            same.is_empty(),
+            "indistinguishable taskbar weights: {same:?}"
+        );
+    }
+    #[test]
     fn device_states_never_invent_levels_and_honour_user_switches() {
         let mut ui = Ui::demo(NOW);
         assert_eq!(
@@ -1073,7 +1215,7 @@ mod tests {
     #[test]
     fn switch_motion_is_local_reversible_and_respects_reduced_motion() {
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::General;
+        ui.section = Section::Display;
         let page = Some(Page::Settings);
         for dpi in [96, 120, 144, 192] {
             ui.slide = None;
@@ -1297,22 +1439,33 @@ mod tests {
         let battery = Action::Detail(Detail::Battery(crate::charge::Scope::Common));
         for width in [404, 623, 624, 706] {
             ui.max_width = width;
-            for (section, widget) in [
-                (Section::Player, Widget::Player),
-                (Section::Limits, Widget::Limits),
-            ] {
-                ui.section = section;
-                let targets = disjoint_controls(&ui, 120);
+            ui.section = Section::Display;
+            let targets = disjoint_controls(&ui, 120);
+            for widget in crate::layout::ALL {
                 for size in [Density::Full, Density::Compact, Density::Mini] {
                     assert_eq!(
                         targets
                             .0
                             .iter()
                             .any(|e| e.1 == Action::Density(widget, size)),
-                        widget != Widget::Limits || size != Density::Compact,
+                        size != Density::Compact
+                            || matches!(widget, Widget::Player | Widget::Battery),
                         "{widget:?} {size:?}"
                     );
                 }
+            }
+            for a in [
+                Action::Media,
+                Action::Battery,
+                Action::Ai,
+                Action::Microphone,
+                Action::Mixer,
+                Action::Downloads,
+                Action::Speed,
+                Action::Lock,
+                Action::Detail(Detail::Screens),
+            ] {
+                assert!(targets.0.iter().any(|e| e.1 == a), "{a:?}");
             }
             ui.section = Section::Devices;
             assert!(!disjoint_controls(&ui, 120).0.iter().any(|e| e.1 == battery));
@@ -2070,12 +2223,23 @@ mod tests {
         for width in [404, 706] {
             ui.max_width = width;
             for dpi in [96, 120, 144, 192] {
-                let (_, hits) = render(&ui, Some(Page::Settings), dpi);
                 for key in [MicKey::Off, MicKey::CtrlAltM, MicKey::CtrlShiftM] {
-                    let action = Action::MicKey(key);
-                    let r = hits.0.iter().find(|h| h.1 == action).unwrap().0;
-                    assert_eq!(hits.hit(r.0 + r.2 / 2, r.1 + r.3 / 2), Some(action));
+                    ui.cfg.mic_key = key;
+                    for recording in [false, true] {
+                        ui.recording_mic = recording;
+                        let hits = disjoint_controls(&ui, dpi);
+                        let has = |a| hits.0.iter().any(|e| e.1 == a);
+                        assert!(has(Action::RecordMic));
+                        assert!(!has(Action::Microphone));
+                        assert!(!has(Action::MicKey(MicKey::CtrlAltM)));
+                        assert!(!has(Action::MicKey(MicKey::CtrlShiftM)));
+                        assert_eq!(
+                            has(Action::MicKey(MicKey::Off)),
+                            key != MicKey::Off && !recording
+                        );
+                    }
                 }
+                ui.recording_mic = false;
             }
         }
         ui.mic_pending = MicPending::Shortcut;
@@ -2183,6 +2347,28 @@ mod tests {
         assert!(empty.0.iter().any(|(_, a)| *a == Action::SoundSettings));
     }
     #[test]
+    fn master_level_replaces_the_mixer_icon_without_changing_the_hit_area() {
+        let mut ui = Ui::demo(NOW);
+        let page = Some(Page::Strip(Widget::Mixer));
+        for mode in [Density::Full, Density::Mini] {
+            ui.cfg.set_widget_size(Widget::Mixer, mode);
+            for (dpi, light) in [(96, false), (144, true), (192, false)] {
+                ui.light_bar = light;
+                ui.master_level = None;
+                let (base, hits) = render(&ui, page, dpi);
+                let mut previous = base.pixels().to_vec();
+                for v in [0, 1, 39, 99, 100] {
+                    ui.master_level = Some(v);
+                    let (s, targets) = render(&ui, page, dpi);
+                    assert_eq!(hits.0, targets.0);
+                    assert!(s.pixels() != previous, "{v} {mode:?} {dpi}");
+                    assert!(s.pixels() != base.pixels());
+                    previous = s.pixels().to_vec();
+                }
+            }
+        }
+    }
+    #[test]
     fn mixer_is_lazy_and_limits_app_rows_on_short_monitors() {
         let mut ui = Ui::demo(NOW);
         assert_eq!(ui.widths(96)[Widget::Mixer as usize], 0);
@@ -2193,7 +2379,7 @@ mod tests {
         ui.section = Section::Sound;
         let (_, settings) = render(&ui, Some(Page::Settings), 96);
         for a in [
-            Action::Mixer,
+            Action::RecordMic,
             Action::ActiveOnly,
             Action::AudioStep(2),
             Action::Open(Page::Mixer),
@@ -2528,6 +2714,152 @@ mod tests {
     }
 
     #[test]
+    fn first_update_check_centers_a_single_line_until_a_timestamp_exists() {
+        use crate::updates::Check;
+        let mut ui = Ui::demo(NOW);
+        ui.demo = false;
+        ui.section = Section::App;
+        ui.program.helper = true;
+        ui.program.record.status = Check::Waiting;
+        for installed in [false, true] {
+            ui.program.installed = installed;
+            for last in [None, Some(NOW)] {
+                ui.program.record.last = last;
+                let (s, hits) = render(&ui, Some(Page::Settings), 96);
+                let x = hits
+                    .0
+                    .iter()
+                    .find(|e| e.1 == Action::UpdateChecks)
+                    .unwrap()
+                    .0
+                    .0;
+                let pixel =
+                    |x: i32, y: i32| s.pixels()[y as usize * s.size().0 + x as usize] & 0xffffff;
+                let card = pixel(x + 54, 138);
+                let text = |dy| (x + 60..x + 260).any(|dx| pixel(dx, dy) != card);
+                assert!((115..146).any(text), "update headline is missing");
+                assert_eq!(
+                    (150..168).any(text),
+                    last.is_some(),
+                    "only show real check times"
+                );
+                if last.is_none() {
+                    let mut ink = (100..175).filter(|&dy| text(dy));
+                    let mid = ink.next().unwrap() + ink.next_back().unwrap() + 1;
+                    assert!(
+                        (mid - 2 * 137).abs() <= 5,
+                        "center the headline on its icon"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn release_notes_footer_contains_only_version_navigation() {
+        use crate::updates::Release;
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::App;
+        ui.detail = Detail::Release(Release::ALL[0]);
+        for width in [404, 624, 706] {
+            ui.max_width = width;
+            for light in [false, true] {
+                ui.cfg.light = light;
+                let (s, hits) = render(&ui, Some(Page::Settings), 96);
+                let older = Action::Detail(Detail::Release(Release::ALL[1]));
+                let R(x, y, w, h) = hits
+                    .0
+                    .iter()
+                    .find(|e| e.1 == older)
+                    .expect("previous version")
+                    .0;
+                let right = s.size().0 - 20;
+                let from = (x + w + 6) as usize;
+                assert!(from + 100 < right);
+                for dy in y..y + h {
+                    let start = dy as usize * s.size().0;
+                    let row = &s.pixels()[start + from..start + right];
+                    assert!(
+                        row.iter().all(|pixel| *pixel == row[0]),
+                        "unexpected text to the right of version navigation at {width} DIP"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn release_history_is_offline_and_cannot_install_or_change_the_update_policy() {
+        use crate::updates::{Activity, Check, Release, Version};
+        let releases = Release::ALL;
+        assert_eq!(releases[0].version(), Version::current());
+        for pair in releases.windows(2) {
+            assert!(pair[0].version() > pair[1].version());
+            assert_eq!(pair[0].older(), Some(pair[1]));
+            assert_eq!(pair[1].newer(), Some(pair[0]));
+        }
+        assert_eq!(releases[0].newer(), None);
+        assert_eq!(releases.last().unwrap().older(), None);
+        assert_eq!(Release::V013.published().unwrap().to_string(), "2026-12-29");
+        assert_eq!(
+            Release::V013.url().as_deref(),
+            Some("https://github.com/mikitajr/Barlets/releases/tag/v0.1.3")
+        );
+        for release in releases {
+            assert_eq!(release.url().is_some(), release.published().is_some());
+        }
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::App;
+        for (limit, dpi) in [(404, 96), (624, 120), (706, 192)] {
+            ui.max_width = limit;
+            for (helper, activity, status) in [
+                (false, Activity::Idle, Check::Waiting),
+                (true, Activity::Idle, Check::Offline),
+                (
+                    true,
+                    Activity::Idle,
+                    Check::Release(Version::parse("999.9.9").unwrap()),
+                ),
+                (true, Activity::Downloading, Check::Waiting),
+                (true, Activity::Checking, Check::Waiting),
+            ] {
+                ui.program.helper = helper;
+                ui.program.activity = activity;
+                ui.program.record.status = status;
+                ui.detail = Detail::Main;
+                let list = disjoint_controls(&ui, dpi);
+                for release in releases.into_iter().take(2) {
+                    assert!(
+                        list.0
+                            .iter()
+                            .any(|e| e.1 == Action::Detail(Detail::Release(release)))
+                    );
+                }
+            }
+            for release in releases {
+                ui.detail = Detail::Release(release);
+                assert_eq!(ui.detail.parent(), Detail::Main);
+                let links = disjoint_controls(&ui, dpi);
+                let has = |a| links.0.iter().any(|e| e.1 == a);
+                assert!(has(Action::Detail(Detail::Main)));
+                for other in [release.older(), release.newer()].into_iter().flatten() {
+                    assert!(has(Action::Detail(Detail::Release(other))));
+                }
+                assert_eq!(has(Action::Releases), release.published().is_some());
+                assert!(links.0.iter().all(|e| !matches!(
+                    e.1,
+                    Action::CheckNow
+                        | Action::InstallUpdate
+                        | Action::OpenRelease
+                        | Action::UpdateChecks
+                        | Action::Automatic(_)
+                        | Action::DeferUpdate
+                )));
+            }
+        }
+    }
+
+    #[test]
     fn release_state_glyph_stays_inside_the_status_card() {
         let mut ui = Ui::demo(NOW);
         ui.section = Section::App;
@@ -2727,12 +3059,29 @@ mod tests {
                     }
                     assert_eq!(
                         targets.0.iter().any(|e| e.1 == Action::Mixer),
-                        section == Section::Sound
+                        section == Section::Display
                     );
                     assert_eq!(
                         targets.0.iter().any(|e| e.1 == Action::FitTitle),
                         section == Section::Player
                     );
+                    if section != Section::Display {
+                        assert!(
+                            !targets.0.iter().any(|e| matches!(
+                                e.1,
+                                Action::Media
+                                    | Action::Battery
+                                    | Action::Ai
+                                    | Action::Speed
+                                    | Action::Downloads
+                                    | Action::Microphone
+                                    | Action::Mixer
+                                    | Action::Density(..)
+                                    | Action::Lock
+                            )),
+                            "{section:?}"
+                        );
+                    }
                     for (i, &(r, a)) in targets.0.iter().enumerate() {
                         assert!(
                             r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= w && r.1 + r.3 <= h,
@@ -2784,8 +3133,36 @@ mod tests {
         ] {
             assert!(reachable.contains(&a), "{a:?}");
         }
-        for layout in crate::model::QuotaStyle::ALL {
-            assert!(reachable.contains(&Action::QuotaLayout(layout)));
+        assert!(
+            !reachable
+                .iter()
+                .any(|a| matches!(a, Action::QuotaLayout(_)))
+        );
+    }
+    #[test]
+    fn actual_limits_layout_lives_in_taskbar_gallery_for_all_services_only() {
+        let mut ui = Ui::demo(NOW);
+        for detail in [
+            Detail::Main,
+            Detail::LimitStyle(None),
+            Detail::LimitStyle(Some(0)),
+        ] {
+            ui.section = if detail == Detail::Main {
+                Section::Limits
+            } else {
+                Section::General
+            };
+            ui.detail = detail;
+            for width in [404, 706] {
+                ui.max_width = width;
+                let hits = disjoint_controls(&ui, 144);
+                for layout in crate::model::QuotaStyle::ALL {
+                    assert_eq!(
+                        hits.0.iter().any(|e| e.1 == Action::QuotaLayout(layout)),
+                        detail == Detail::LimitStyle(None)
+                    );
+                }
+            }
         }
     }
     #[test]
@@ -3133,6 +3510,12 @@ mod tests {
                     ("mixer-outputs", Some(Page::Mixer)),
                     ("battery", Some(Page::Battery)),
                     ("settings", Some(Page::Settings)),
+                    ("settings-display", Some(Page::Settings)),
+                    ("settings-display-narrow", Some(Page::Settings)),
+                    ("settings-refresh", Some(Page::Settings)),
+                    ("settings-record", Some(Page::Settings)),
+                    ("meter", Some(Page::Strip(Widget::Mixer))),
+                    ("meter-digit", Some(Page::Strip(Widget::Mixer))),
                     ("settings-sources", Some(Page::Settings)),
                     ("settings-sources-narrow", Some(Page::Settings)),
                     ("settings-browser", Some(Page::Settings)),
@@ -3175,6 +3558,10 @@ mod tests {
                     ("settings-network-history", Some(Page::Settings)),
                     ("settings-alerts", Some(Page::Settings)),
                     ("settings-updates", Some(Page::Settings)),
+                    ("settings-updates-current", Some(Page::Settings)),
+                    ("settings-update-notes", Some(Page::Settings)),
+                    ("settings-update-notes-narrow", Some(Page::Settings)),
+                    ("settings-update-stable", Some(Page::Settings)),
                     ("settings-update-narrow", Some(Page::Settings)),
                     ("settings-update-portable", Some(Page::Settings)),
                     ("settings-update-downloading", Some(Page::Settings)),
@@ -3484,7 +3871,7 @@ mod tests {
                                 ui.cfg.toggle_screen(Widget::Limits, 3, &ui.displays);
                                 ui.cfg.set_notice_on(Some(3), &ui.displays);
                             }
-                            Section::General
+                            Section::Display
                         }
                         "settings-charge" | "settings-charge-narrow" | "settings-charge-device" => {
                             use crate::charge::{Change, Icon, Scope, Weight};
@@ -3518,8 +3905,35 @@ mod tests {
                             ui.device_draft = Some(draft);
                             Section::Devices
                         }
+                        "settings-display" | "settings-display-narrow" => {
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            ui.cfg.mixer = true;
+                            ui.cfg.microphone = true;
+                            ui.cfg.set_widget_size(Widget::Microphone, Density::Mini);
+                            ui.cfg.set_widget_size(Widget::Limits, Density::Mini);
+                            Section::Display
+                        }
+                        "settings-refresh" => {
+                            ui.refreshes.example(Action::Rescan);
+                            Section::Limits
+                        }
+                        "settings-record" => {
+                            ui.recording_mic = true;
+                            Section::Sound
+                        }
+                        "meter" | "meter-digit" => {
+                            ui.master_level = Some(68);
+                            Section::Sound
+                        }
                         "settings-limits" => Section::Limits,
-                        "settings-sound" => Section::Sound,
+                        "settings-sound" => {
+                            ui.cfg.mic_key =
+                                crate::shortcut::MicKey::from_parts(true, false, true, b'K' as u16)
+                                    .unwrap();
+                            Section::Sound
+                        }
                         "settings-sound-narrow" => {
                             ui.max_width = 404;
                             ui.cfg.mic_key = crate::shortcut::MicKey::CtrlAltM;
@@ -3561,6 +3975,20 @@ mod tests {
                             }
                             Section::App
                         }
+                        "settings-updates-current" => Section::App,
+                        "settings-update-notes"
+                        | "settings-update-notes-narrow"
+                        | "settings-update-stable" => {
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            ui.detail = Detail::Release(if name.ends_with("stable") {
+                                crate::updates::Release::V013
+                            } else {
+                                crate::updates::Release::V014
+                            });
+                            Section::App
+                        }
                         "settings-update-portable" | "settings-update-downloading" => {
                             ui.program.installed = false;
                             ui.program.portable = true;
@@ -3582,7 +4010,12 @@ mod tests {
                     };
                     ui.cfg.clock = name == "clock";
                     ui.light_bar = light;
-                    let s = if let Some(number) = name.strip_prefix("identify-") {
+                    let s = if name == "meter" {
+                        let (w, h) = Ui::METER_SIZE;
+                        let mut s = Surface::new(w, h, dpi).unwrap();
+                        ui.draw_master_meter(&mut s, 68);
+                        s
+                    } else if let Some(number) = name.strip_prefix("identify-") {
                         let display = crate::screens::Display {
                             width: 1920,
                             height: 1080,
@@ -3593,30 +4026,14 @@ mod tests {
                     } else {
                         render(&ui, page, dpi).0
                     };
-                    let (w, h) = s.size();
-                    let f = std::fs::File::create(dir.join(format!(
-                        "{name}-{}-{dpi}.png",
-                        if light { "light" } else { "dark" }
-                    )))
-                    .unwrap();
-                    let mut png = png::Encoder::new(f, w as u32, h as u32);
-                    png.set_color(png::ColorType::Rgb);
-                    png.set_depth(png::BitDepth::Eight);
-                    let background = if light { 0xf6f6f6 } else { 0x202020 };
-                    let bytes: Vec<u8> = s
-                        .pixels()
-                        .iter()
-                        .map(|&p| {
-                            let alpha = p >> 24;
-                            let inv = 255 - alpha;
-                            (p & 0xffffff) + blend(0, background, inv as f32 / 255.)
-                        })
-                        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, p as u8])
-                        .collect();
-                    png.write_header()
-                        .unwrap()
-                        .write_image_data(&bytes)
-                        .unwrap();
+                    viewport_tests::save_preview(
+                        &s,
+                        light,
+                        &dir.join(format!(
+                            "{name}-{}-{dpi}.png",
+                            if light { "light" } else { "dark" }
+                        )),
+                    );
                 }
             }
         }

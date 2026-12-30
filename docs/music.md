@@ -30,7 +30,11 @@ While both the player and browser music are enabled, a Rust worker waits on `127
 
 The mixer controls the default multimedia output and the [Windows audio sessions](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audio-sessions) on that output. Some apps publish several sessions. Multiple tabs sharing a session have one slider. The mic control toggles the default capture device without opening an audio stream.
 
-In the 0.1.4 preview, open **Sound** and choose `Ctrl+Alt+M` or `Ctrl+Shift+M` to toggle the microphone from another app. Both are off by default. Barlets asks Windows for the chosen combination and keeps your previous shortcut if Windows reports a conflict. An unavailable shortcut stays off. A short notice shows the confirmed state. If the device changes or Windows cannot confirm the write, the notice reports that instead.
+In the 0.1.4 preview, turn on **Mixer** or **Microphone** independently in **Display**. Click the mixer icon to open the mixer. Scroll over it to adjust the default output in steps of 1, 2, 5 or 10 percentage points. Choose the wheel step in **Sound**.
+
+Drag the icon right for more volume or left for less. Diagonal drags follow the horizontal direction. A vertical drag starts a separate up/down gesture. The icon shows the confirmed level, with a vertical meter above it until 1.3 seconds after release. These controls work with a locked layout. To move the icon itself, unlock the layout and hold Shift while dragging.
+
+In **Sound**, select the microphone shortcut field and press your preferred combination. Press Esc to cancel or use the clear button to remove it. The shortcut is off by default. Windows checks availability before Barlets releases the previous combination. A short notice shows whether the microphone changed state.
 
 The output picker uses a Windows policy interface that can vary between builds. Barlets checks the resulting endpoint and includes a link to Windows Sound settings. Changing the output leaves the microphone alone.
 

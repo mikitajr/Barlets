@@ -147,40 +147,7 @@ impl Ui {
                 if connected { t.muted } else { t.dim },
             );
         }
-        let rows = [
-            (
-                Widget::Player,
-                crate::tr!(screen_player),
-                Mark::Music,
-                c.media,
-            ),
-            (
-                Widget::Limits,
-                crate::tr!(screen_limits),
-                Mark::Limits,
-                c.ai,
-            ),
-            (
-                Widget::Battery,
-                crate::tr!(screen_battery),
-                Mark::Power,
-                c.battery,
-            ),
-            (Widget::Speed, crate::tr!(screen_speed), Mark::Dial, c.speed),
-            (Widget::Mixer, crate::tr!(screen_mixer), Mark::Mix, c.mixer),
-            (
-                Widget::Microphone,
-                crate::tr!(screen_microphone),
-                Mark::Mic,
-                c.microphone,
-            ),
-            (
-                Widget::Downloads,
-                crate::tr!(dl_title),
-                Mark::Download,
-                c.downloads,
-            ),
-        ];
+        let rows = self.widget_rows();
         let label_width = b.w - b.width() - 32;
         for (i, (widget, label, mark, enabled)) in rows.into_iter().enumerate() {
             let y = 155 + 37 * i as i32;

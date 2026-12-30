@@ -2,6 +2,8 @@
 //! Only the helper imports the HTTP and cryptographic implementations.
 use serde::{Deserialize, Serialize};
 use std::{fmt, time::Duration};
+mod notes;
+pub use notes::Release;
 // A distinct reply keeps older installations that return bool out of handoff.
 pub const PORTABLE: usize = 2;
 pub const HEALTH: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 57;

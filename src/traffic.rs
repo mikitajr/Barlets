@@ -36,8 +36,11 @@ pub struct Meter {
 }
 
 impl Meter {
-    /// Call on the worker every 1–3 seconds. A missing or discontinuous
-    /// interval yields None. Only two valid readings can establish idle.
+    /// One cadence for every visible traffic indicator, busy or idle.
+    pub const INTERVAL: Duration = Duration::from_secs(1);
+
+    /// A missing or discontinuous interval yields None. Only two valid
+    /// readings can establish idle.
     pub fn sample(&mut self) -> Option<Rates> {
         let current = read_counters();
         self.observe(Instant::now(), current)
@@ -49,6 +52,7 @@ impl Meter {
         let current = &self.previous.insert((now, current?)).1;
         let (then, previous) = previous?;
         let elapsed = now.checked_duration_since(then)?;
+        // Keep delayed samples accurate but never average across sleep or a long stall.
         if elapsed.is_zero() || elapsed > Duration::from_secs(6) || current.len != previous.len {
             return None;
         }
@@ -218,6 +222,25 @@ mod tests {
             meter.observe(t + Duration::from_secs(3), snapshot(&next)),
             Some(Rates::default())
         );
+    }
+
+    #[test]
+    fn one_second_samples_use_elapsed_time_and_reprime_after_a_long_pause() {
+        assert_eq!(Meter::INTERVAL, Duration::from_secs(1));
+        let mut meter = Meter::default();
+        let t = Instant::now();
+        let mut read = |ms, down, up| {
+            meter.observe(
+                t + Duration::from_millis(ms),
+                snapshot(&[link(1, down, up)]),
+            )
+        };
+        assert_eq!(read(0, 100, 50), None);
+        assert_eq!(read(1_000, 300, 100), Some(Rates { down: 200, up: 50 }));
+        // A delayed wake is still one reading. Divide by the actual 1.25 s.
+        assert_eq!(read(2_250, 400, 125), Some(Rates { down: 80, up: 20 }));
+        assert_eq!(read(12_250, 8_000, 800), None);
+        assert_eq!(read(13_250, 8_000, 800), Some(Rates::default()));
     }
 
     #[test]

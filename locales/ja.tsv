@@ -98,12 +98,35 @@ cfg_audio	サウンド
 cfg_network	通信速度
 cfg_alerts	通知
 cfg_updates	更新
+release_history	更新履歴
+release_notes	新機能
+release_preview	プレビュー版
+release_date	%Y/%m/%d
+release_title_014	ダウンロードとタスクバー設定
+release_title_013	モニターと音楽
+release_014_downloads	リンクを貼り付け、進行状況を確認し、履歴からファイルを開けます。
+release_014_display	表示するウィジェットとサイズ、表示先の画面を個別に選べます。
+release_014_sound	スクロールやドラッグで音量を調整。マイクのショートカットも設定できます。
+release_014_ai	サービスごとに表示を変えることも、一括で統一することもできます。
+release_014_devices	このパソコンで検出したデバイスだけが一覧に表示されます。
+release_013_displays	左右いずれか、または両方のタスクバーに表示できます。
+release_013_music	プレーヤーで操作するアプリや音楽サイトを選べます。
+release_013_battery	12種類の表示から選択し、残量低下の通知位置を設定できます。
+release_013_mixer	アプリごとの音量調整や出力先の切り替えができます。
+release_013_network	必要なときに速度を測定し、履歴で結果を比較できます。
 cfg_size	サイズ
 cfg_full	標準
 cfg_compact	小型
 cfg_mini	ミニ
 cfg_indicators	インジケーター
-cfg_displays	画面
+cfg_display	表示
+cfg_displays	モニター
+cfg_no_equipment	対応するデバイスがありません
+cfg_assign_key	割り当て
+cfg_key_hint	Ctrl または Alt + キー、またはファンクションキー
+cfg_refreshed	更新済み
+cfg_refresh_failed	失敗
+cfg_updating	更新中
 cfg_sources	ソース
 cfg_browser	ブラウザー
 cfg_primary	すべて画面1へ
@@ -134,7 +157,6 @@ cfg_failed	アプリを更新できませんでした
 cfg_no_exe	barlets-update.exeが見つかりません
 cfg_example	サンプルデータ
 cfg_last_check	前回の確認  {time}
-cfg_stable	安定版
 cfg_update	更新
 cfg_release	リリース
 cfg_check_auto	自動で確認
@@ -149,10 +171,6 @@ cfg_verify_now	署名を検証し、Barletsを再起動します。
 cfg_retain_settings	設定は引き継がれます。
 cfg_repair	インストーラーでBarletsを修復するか、
 cfg_extract	アーカイブをすべて展開してください。
-cfg_installed_channel	Windows x64 用の安定版
-cfg_portable_channel	Windows x64 用のポータブル版
-cfg_verify_short	署名と整合性の検証
-cfg_verify_full	リリースの署名とファイルの整合性を検証
 cfg_low_devices	バッテリー残量低下
 cfg_threshold	通知する残量
 cfg_show_time	表示時間
@@ -166,7 +184,6 @@ cfg_bottom_left	左下
 cfg_bottom_right	右下
 cfg_update_notification	Barletsの更新
 cfg_checks_disabled	更新の自動確認はオフです。
-cfg_pin	タスクバーに表示
 cfg_dynamic	幅を自動調整
 cfg_max_width	最大幅
 cfg_width	幅
@@ -215,7 +232,6 @@ cfg_now	たった今
 cfg_minutes_ago	{n}分前
 cfg_waiting	応答待ち
 cfg_no_data	データなし
-cfg_pin_mixer	タスクバーにミキサーを表示
 cfg_wheel	ホイールの刻み
 cfg_active_only	使用中のアプリのみ
 cfg_mic	マイク
@@ -226,7 +242,6 @@ cfg_unmute	ミュート解除
 cfg_mute	ミュート
 cfg_finding_mic	マイクを検索中…
 cfg_missing_mic	既定のマイクを利用できません
-cfg_pin_mic	マイクボタンを個別に表示
 cfg_shortcut	ショートカット
 cfg_busy_shortcut	使用中です。別のキーを選んでください
 cfg_indicator	表示
@@ -235,8 +250,6 @@ cfg_traffic	通信量
 cfg_test_size	測定データ量
 cfg_mb_12	最大12 MB
 cfg_mb_40	最大40 MB
-cfg_traffic_long	PCの1秒あたりの通信量（ローカル通信を含む）
-cfg_traffic_short	毎秒の通信量（ローカル通信を含む）
 cfg_selected	選択中
 cfg_choose	選択
 cfg_keys	ショートカット
@@ -276,6 +289,7 @@ cfg_lock	配置をロック
 cfg_unlock	移動するにはロックを解除してください
 cfg_drag_short	Shiftで自由に移動、Escでキャンセル
 cfg_drag	ドラッグで移動。Shiftを押すとスナップを解除
+cfg_drag_mixer	ドラッグで音量調整、Shift を押しながらミキサーを移動
 cfg_bluetooth	Bluetoothデバイス
 cfg_show_battery	先にバッテリー表示をオンにしてください
 cfg_bt_off	BarletsでのBluetooth表示はオフです
@@ -529,7 +543,7 @@ speed_kbps	kB/s
 speed_mbps	MB/s
 speed_gbps	GB/s
 speed_tbps	TB/s
-speed_history	履歴
+history_title	履歴
 speed_empty_history	測定が完了するとここに表示されます
 speed_range	{first}–{last} / {total}
 speed_time	時刻

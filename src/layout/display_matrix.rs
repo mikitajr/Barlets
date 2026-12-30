@@ -1,0 +1,211 @@
+//! Taskbars use local pixels. The shell rectangles below are independent of Rail's free spans.
+use super::*;
+use crate::{screens::Display, storage::Settings};
+
+const DPIS: [u32; 5] = [96, 120, 144, 168, 192];
+const RESOLUTIONS: [(i32, i32); 10] = [
+    (1080, 1920),
+    (1280, 720),
+    (1366, 768),
+    (1600, 900),
+    (1920, 1080),
+    (2048, 1080),
+    (2560, 1440),
+    (3440, 1440),
+    (3840, 2160),
+    (5120, 1440),
+];
+
+#[test]
+fn taskbar_sizes_preserve_shell_clearance_and_use_available_space() {
+    for (width, height) in RESOLUTIONS {
+        for dpi in DPIS {
+            let scale = |v| px(v, dpi);
+            let center = width / 2;
+            let tray = Span(width - scale(232), width);
+            let task_list = Span(center - scale(268), center + scale(268));
+            for blocked in [
+                vec![Span(0, scale(436)), tray],
+                vec![tray, task_list],
+                // Secondary taskbar with a guarded task list, an overlapping
+                // Start control and two corners. Children can arrive out of order.
+                vec![
+                    Span(width - scale(152), width),
+                    task_list,
+                    Span(0, scale(68)),
+                    Span(center - scale(294), center - scale(200)),
+                ],
+            ] {
+                let rail = Rail::new(width, dpi, GAP.into(), blocked.clone());
+                for dips in [
+                    [311, 154, 126, 164, 36, 34, 36],
+                    [66, 64, 56, 28, 28, 28, 28],
+                    [215, 0, 85, 150, 28, 0, 36],
+                    [0, 136, 84, 0, 36, 34, 28],
+                ] {
+                    check_presets((width, height), dpi, &rail, &blocked, dips.map(scale));
+                }
+            }
+        }
+    }
+}
+
+fn check_presets(
+    (width, height): (i32, i32),
+    dpi: u32,
+    rail: &Rail,
+    blocked: &[Span],
+    widths: Widths,
+) {
+    let margin = px(4, dpi);
+    let clear = |x: i32, w: i32, span: Span| x + w + margin <= span.0 || x >= span.1 + margin;
+    let safe =
+        |x, w| x >= margin && x + w <= width - margin && blocked.iter().all(|&s| clear(x, w, s));
+    let packed = widths.iter().sum::<i32>()
+        + margin * (widths.iter().filter(|&&w| w > 0).count() as i32 - 1);
+    let all_fit = (0..width).any(|x| safe(x, packed));
+    for preset in [
+        Preset::Edges,
+        Preset::MusicAndAi,
+        Preset::Left,
+        Preset::Right,
+    ] {
+        let slots = rail.arrange(widths, preset.anchors());
+        for (i, widget) in ALL.into_iter().enumerate() {
+            let context = || {
+                format!(
+                    "{width}x{height} {dpi} dpi {preset:?} {widget:?} {blocked:?} {widths:?} {slots:?}"
+                )
+            };
+            let w = widths[i];
+            let fits = |x| {
+                safe(x, w)
+                    && slots.iter().enumerate().all(|(j, &position)| {
+                        i == j || position.is_none_or(|y| clear(x, w, Span(y, y + widths[j])))
+                    })
+            };
+            let lane = rail.lane(widget, widths, slots);
+            if let Some(x) = slots[i] {
+                assert!(w > 0 && fits(x), "{}", context());
+                let lane = lane.expect("a placed widget must have a drag lane");
+                for cursor in [-width, width / 2, width * 2] {
+                    assert!(fits(lane.project(cursor, true).x), "{}", context());
+                }
+            } else {
+                assert!(lane.is_none(), "{}", context());
+                // A hidden widget must not fit anywhere between the remaining controls.
+                assert!(
+                    w == 0 || (!all_fit && !(0..width).any(fits)),
+                    "{}",
+                    context()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn one_pixel_short_cannot_borrow_space_from_the_other_side_of_start() {
+    for dpi in DPIS {
+        let margin = px(4, dpi);
+        let small = px(28, dpi);
+        let live = px(150, dpi);
+        let widths = [px(311, dpi), 0, 0, live, 0, small, 0];
+        let right = 1280 - px(180, dpi);
+        let start = px(320, dpi);
+        for shortage in [0, 1] {
+            let rail = Rail::new(
+                1280,
+                dpi,
+                GAP.into(),
+                vec![
+                    Span(0, start - 2 * margin - live + shortage),
+                    Span(start, right - small - 2 * margin),
+                    Span(right, 1280),
+                ],
+            );
+            let slots = rail.arrange(widths, Anchors::default());
+            assert_eq!(
+                slots,
+                [
+                    None,
+                    None,
+                    None,
+                    (shortage == 0).then_some(start - margin - live),
+                    None,
+                    Some(right - margin - small),
+                    None
+                ],
+                "{dpi} dpi, shortage {shortage}"
+            );
+        }
+    }
+}
+
+#[test]
+fn rearranging_monitors_retains_each_drag_offset_and_rescales_the_snapped_pair() {
+    let screens = [
+        (1280, 720, 0),
+        (2048, 1080, -2048),
+        (2560, 1440, 1280),
+        (3840, 2160, -5888),
+    ];
+    let rail = |d: Display| {
+        let side = px(160, d.dpi);
+        Rail::new(
+            d.width,
+            d.dpi,
+            GAP.into(),
+            vec![Span(0, side), Span(d.width - side, d.width)],
+        )
+    };
+    for count in 1..=screens.len() {
+        let mut displays: Vec<_> = screens[..count]
+            .iter()
+            .enumerate()
+            .map(|(i, &(width, height, x))| Display {
+                id: i as u64 + 1,
+                x,
+                width,
+                height,
+                dpi: DPIS[i],
+                taskbar: true,
+                y: 0,
+            })
+            .collect();
+        let mut cfg = Settings::default();
+        for (i, &d) in displays.iter().enumerate() {
+            let bar = rail(d);
+            let widths = [66, 64, 56, 0, 0, 0, 0].map(|w| px(w, d.dpi));
+            let mut anchors = Anchors::default();
+            let slots = bar.arrange(widths, anchors);
+            let player = bar.lane(Widget::Player, widths, slots).unwrap();
+            let cursor = d.x + px(164 + 23 * d.id as i32, d.dpi);
+            anchors = player.finish(anchors, player.project(cursor - d.x, false));
+            let slots = bar.arrange(widths, anchors);
+            let limits = bar.lane(Widget::Limits, widths, slots).unwrap();
+            let near = slots[0].unwrap() + widths[0] + px(8, d.dpi);
+            let moved = limits.finish(anchors, limits.project(near, true));
+            assert_eq!(moved.0[1], Anchor::After(Widget::Player));
+            cfg.place_on(i, &displays, moved);
+        }
+
+        displays.rotate_left(1);
+        let primary = displays[0].x;
+        for d in &mut displays {
+            d.x -= primary;
+            d.dpi += 24;
+        }
+        for (i, &d) in displays.iter().enumerate() {
+            let widths = [271, 125, 92, 0, 0, 0, 0].map(|w| px(w, d.dpi));
+            let slots = rail(d).arrange(widths, cfg.positions_on(i, &displays));
+            let player = d.x + px(164 + 23 * d.id as i32, d.dpi);
+            assert_eq!(slots[0].map(|x| d.x + x), Some(player));
+            assert_eq!(
+                slots[1].map(|x| d.x + x),
+                Some(player + widths[0] + px(4, d.dpi))
+            );
+            assert_eq!(slots[2], Some(d.width - px(164 + 92, d.dpi)));
+        }
+    }
+}

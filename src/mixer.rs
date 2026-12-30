@@ -1,10 +1,12 @@
 //! Audio session identities never leave this process. A change targets an endpoint or
 //! a concrete session instance, never a row number, executable name or recycled PID.
 mod app_icon;
+mod master;
 mod notify;
 mod policy;
 mod wasapi;
 pub(crate) use app_icon::Icon;
+pub use master::MasterVolume;
 use std::borrow::Cow;
 pub use wasapi::Audio;
 

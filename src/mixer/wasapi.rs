@@ -33,11 +33,11 @@ use windows::Win32::{
 };
 use windows_core::{GUID, Interface, PWSTR, Result};
 
-const CONTEXT: GUID = GUID::from_u128(0x6261726c_6574_4d69_9865_724576743031);
+pub(super) const CONTEXT: GUID = GUID::from_u128(0x6261726c_6574_4d69_9865_724576743031);
 
-struct Apartment(PhantomData<Rc<()>>);
+pub(super) struct Apartment(PhantomData<Rc<()>>);
 impl Apartment {
-    fn open() -> Result<(Self, IMMDeviceEnumerator)> {
+    pub(super) fn open() -> Result<(Self, IMMDeviceEnumerator)> {
         // SAFETY: callers own a fresh thread. !Send keeps this guard in the MTA.
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
         let apartment = Self(PhantomData);
@@ -132,7 +132,10 @@ pub struct Audio {
     _apartment: Apartment,
 }
 
-fn default_endpoint(devices: &IMMDeviceEnumerator, flow: EDataFlow) -> Option<(IMMDevice, String)> {
+pub(super) fn default_endpoint(
+    devices: &IMMDeviceEnumerator,
+    flow: EDataFlow,
+) -> Option<(IMMDevice, String)> {
     // SAFETY: device IDs are unique strings owned by the caller.
     unsafe {
         let dev = devices.GetDefaultAudioEndpoint(flow, eMultimedia).ok()?;

@@ -33,7 +33,7 @@ impl Ui {
         let t = p.t;
         let c = &self.cfg;
         let panel = &self.download_panel;
-        p.check(b, 77, crate::tr!(cfg_pin), Action::Downloads, c.downloads);
+        let b = Body { y: b.y - 36, ..b };
 
         let to = R(b.x, b.y + 121, b.w, 65);
         p.s.fill(to, 16, t.surface);
@@ -65,7 +65,7 @@ impl Ui {
             p.head_icon(
                 R(b.x + b.w - 86, to.1 + 15, 36, 36),
                 a(D::DefaultFolder),
-                Mark::Refresh,
+                Mark::Back,
                 17,
             )
         }
@@ -152,11 +152,12 @@ impl Ui {
         }
         p.rule(b.x, b.y + 295, b.w);
         p.small(b, 307, crate::tr!(dl_engines));
-        p.head_icon(
-            R(b.x + b.w - 32, b.y + 302, 32, 32),
+        self.refresh_button(
+            p,
+            R(b.x + b.w - 116, b.y + 302, 116, 32),
             a(D::Tools),
-            Mark::Refresh,
-            15,
+            Some(crate::tr!(cfg_rescan_list)),
+            panel.installing.is_some(),
         );
         for (i, tool) in [Tool::Video, Tool::Gallery].into_iter().enumerate() {
             let y = 337 + i as i32 * 45;
@@ -416,20 +417,12 @@ impl Ui {
         if list.count > 0 && !panel.loading {
             let clear = crate::tr!(dl_history_clear);
             let width = (p.s.text_width(clear, 13, 550) + 34)
-                .min(b.w - if list.pages() > 1 { 184 } else { 54 });
+                .min(b.w - if list.pages() > 1 { 148 } else { 10 });
             let button = R(b.x, b.y + 456, width, 36);
             p.button(button, a(D::ClearHistory), t.surface, 18);
             p.s.center(button, clear, fitted(p.s, clear, width, 13), 550, t.muted);
         }
         if list.pages() > 1 {
-            if !panel.loading {
-                p.head_icon(
-                    R(b.x + b.w - 174, b.y + 456, 36, 36),
-                    a(D::HistoryPage(list.page)),
-                    Mark::Refresh,
-                    17,
-                );
-            }
             let start = b.x + b.w - 136;
             let y = b.y + 457;
             if list.page > 0 {
@@ -455,13 +448,6 @@ impl Ui {
                     18,
                 )
             }
-        } else if !panel.loading {
-            p.head_icon(
-                R(b.x + b.w - 36, b.y + 456, 36, 36),
-                a(D::HistoryPage(0)),
-                Mark::Refresh,
-                17,
-            )
         }
     }
 }
@@ -550,7 +536,7 @@ mod tests {
             }
             for item in [
                 D::HistoryPage(7),
-                D::HistoryPage(8),
+                D::RefreshHistory,
                 D::HistoryPage(9),
                 D::ClearHistory,
                 D::KeepHistory,

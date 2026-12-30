@@ -401,6 +401,8 @@ impl Lane {
     }
 }
 #[cfg(test)]
+mod display_matrix;
+#[cfg(test)]
 mod tests {
     use super::*;
     use Anchor::*;

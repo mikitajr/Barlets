@@ -38,12 +38,15 @@ impl Corner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Charge {
     pub device: Option<Peripheral>,
+    pub product: Option<crate::devices::Product>,
     pub percent: u8,
     pub estimated: bool,
 }
 impl Charge {
     pub fn label(self) -> &'static str {
-        self.device.map(Peripheral::label).unwrap_or("Bluetooth")
+        self.device
+            .map(|d| d.product_name(self.product))
+            .unwrap_or("Bluetooth")
     }
     pub fn value(self) -> String {
         format!("{}{}%", if self.estimated { "≈" } else { "" }, self.percent)
@@ -60,6 +63,7 @@ impl Notice {
         Self::Battery {
             items: vec![Charge {
                 device: Some(Peripheral::Mouse),
+                product: None,
                 percent: 12,
                 estimated: false,
             }],

@@ -42,6 +42,7 @@ pub enum DownloadAction {
     StopInstall(Tool),
     KeepHistory,
     HistoryPage(usize),
+    RefreshHistory,
     ClearHistory,
     ConfirmClear(bool),
     OpenSaved(u64),
@@ -133,7 +134,9 @@ impl Ui {
     pub(super) fn download_strip(&self, p: &mut Paint) {
         let d = &self.download;
         let t = p.t;
-        p.bare(R(0, 0, 36, 40), Action::Open(Page::Downloads));
+        let width = self.icon_strip_width(Widget::Downloads);
+        let cx = width / 2;
+        p.bare(R(0, 0, width, 40), Action::Open(Page::Downloads));
         if d.stage.active() {
             let color = if d.stage == Stage::Paused {
                 t.dim
@@ -141,28 +144,33 @@ impl Ui {
                 t.accent
             };
             let fraction = d.progress.fraction.unwrap_or(0.);
+            let side = (width - 8).max(24);
             p.s.ring(
-                R(4, 6, 28, 28),
+                R(cx - side / 2, 20 - side / 2, side, side),
                 2,
                 fraction,
                 blend(t.dim, t.bg, 0.44),
                 color,
             );
             if d.stage == Stage::Paused {
-                for x in [14, 19] {
+                for x in [cx - 4, cx + 1] {
                     p.s.fill(R(x, 15, 3, 10), 1, color)
                 }
             } else if d.progress.fraction.is_none() {
-                p.s.mark(R(11, 13, 14, 14), Mark::Clock, color);
+                p.s.mark(R(cx - 7, 13, 14, 14), Mark::Clock, color);
             } else {
-                p.s.mark(R(11, 13, 14, 14), Mark::Download, color);
+                p.s.mark(R(cx - 7, 13, 14, 14), Mark::Download, color);
             }
         } else if d.unread && d.stage == Stage::Done {
-            p.s.mark(R(7, 9, 22, 22), Mark::Done, progress_color(self.light_bar));
+            p.s.mark(
+                R(cx - 11, 9, 22, 22),
+                Mark::Done,
+                progress_color(self.light_bar),
+            );
         } else {
-            p.s.mark(R(8, 10, 20, 20), Mark::Download, t.ink);
+            p.s.mark(R(cx - 10, 10, 20, 20), Mark::Download, t.ink);
             if d.unread && matches!(d.stage,Stage::Failed(e) if e!=download::Error::Cancelled) {
-                p.s.fill(R(26, 8, 6, 6), 3, t.warning);
+                p.s.fill(R(width - 10, 8, 6, 6), 3, t.warning);
             }
         }
     }
@@ -491,3 +499,55 @@ impl Ui {
     }
 }
 const BLOCK_SIZE: u64 = 64 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mini_download_keeps_statuses_visible_and_inside_its_click_target() {
+        let mut ui = Ui::demo(1798538400);
+        for dpi in [96, 144, 192] {
+            for light in [false, true] {
+                ui.light_bar = light;
+                for (size, width) in [(Density::Full, 36), (Density::Mini, 28)] {
+                    ui.cfg.set_widget_size(Widget::Downloads, size);
+                    let mut pictures = Vec::new();
+                    for (stage, fraction, unread) in [
+                        (Stage::Idle, None, false),
+                        (Stage::Receiving, Some(0.25), false),
+                        (Stage::Receiving, Some(0.75), false),
+                        (Stage::Receiving, None, false),
+                        (Stage::Paused, Some(0.5), false),
+                        (Stage::Done, None, true),
+                        (Stage::Failed(download::Error::Network), None, true),
+                    ] {
+                        ui.download.stage = stage;
+                        ui.download.progress.fraction = fraction;
+                        ui.download.unread = unread;
+                        // Extra canvas detects drawing that would be clipped on the taskbar.
+                        let mut surface = Surface::new(36, 40, dpi).unwrap();
+                        let hits = ui.draw(
+                            &mut surface,
+                            Some(Page::Strip(Widget::Downloads)),
+                            1798538400,
+                            None,
+                        );
+                        for (x, y) in [(0, 0), (width - 1, 0), (0, 39), (width - 1, 39)] {
+                            assert_eq!(hits.hit(x, y), Some(Action::Open(Page::Downloads)));
+                        }
+                        assert_eq!(hits.hit(width, 20), None, "{size:?} {stage:?}");
+                        let edge = crate::canvas::px(width, dpi) as usize;
+                        for line in surface.pixels().chunks_exact(surface.size().0) {
+                            assert!(line[edge..].iter().all(|&pixel| pixel == 0x01000000));
+                        }
+                        let pixels = surface.pixels().to_vec();
+                        assert!(pixels.iter().filter(|&&pixel| pixel != 0x01000000).count() > 40);
+                        assert!(pictures.iter().all(|previous| previous != &pixels));
+                        pictures.push(pixels);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -98,12 +98,35 @@ cfg_audio	Sound
 cfg_network	Network speed
 cfg_alerts	Notifications
 cfg_updates	Updates
+release_history	Update history
+release_notes	What’s new
+release_preview	Preview build
+release_date	%m/%d/%Y
+release_title_014	Downloads and taskbar controls
+release_title_013	Displays and music
+release_014_downloads	Paste a link, track progress and open files from your download history.
+release_014_display	Choose which widgets appear, their size and which screens they use.
+release_014_sound	Scroll or drag to change volume. Set a custom microphone shortcut.
+release_014_ai	Style all services together or give each its own indicator.
+release_014_devices	The list only shows devices detected on this computer.
+release_013_displays	Place each widget on either taskbar or show it on both.
+release_013_music	Choose the apps and music sites the player controls.
+release_013_battery	Pick one of 12 indicators and choose a corner for low battery alerts.
+release_013_mixer	Adjust volume per app and switch audio outputs.
+release_013_network	Run a speed test on demand and compare results in your history.
 cfg_size	Size
 cfg_full	Full
 cfg_compact	Compact
 cfg_mini	Mini
 cfg_indicators	Indicators
-cfg_displays	Displays
+cfg_display	Display
+cfg_displays	Monitors
+cfg_no_equipment	No compatible devices found
+cfg_assign_key	Set shortcut
+cfg_key_hint	Ctrl or Alt + key, or a function key
+cfg_refreshed	Updated
+cfg_refresh_failed	Failed
+cfg_updating	Updating
 cfg_sources	Sources
 cfg_browser	In the browser
 cfg_primary	All on 1
@@ -134,7 +157,6 @@ cfg_failed	Update failed
 cfg_no_exe	Missing barlets-update.exe
 cfg_example	Sample data
 cfg_last_check	Last checked  {time}
-cfg_stable	Stable channel
 cfg_update	Update
 cfg_release	Release
 cfg_check_auto	Check automatically
@@ -149,10 +171,6 @@ cfg_verify_now	Barlets will verify the signature and restart.
 cfg_retain_settings	Your settings will be kept.
 cfg_repair	Restore Barlets with the installer
 cfg_extract	or extract the entire archive.
-cfg_installed_channel	Stable channel for Windows x64
-cfg_portable_channel	Portable version for Windows x64
-cfg_verify_short	Signature and integrity checks
-cfg_verify_full	Release signature and file integrity checks
 cfg_low_devices	Low battery
 cfg_threshold	Default alert
 cfg_show_time	Duration
@@ -166,7 +184,6 @@ cfg_bottom_left	Bottom left
 cfg_bottom_right	Bottom right
 cfg_update_notification	Barlets update
 cfg_checks_disabled	Automatic update checks are off.
-cfg_pin	Show on taskbar
 cfg_dynamic	Dynamic player width
 cfg_max_width	Max width
 cfg_width	Width
@@ -215,7 +232,6 @@ cfg_now	Now
 cfg_minutes_ago	{n} min ago
 cfg_waiting	Waiting
 cfg_no_data	No data
-cfg_pin_mixer	Show mixer on taskbar
 cfg_wheel	Wheel step
 cfg_active_only	Active apps only
 cfg_mic	Microphone
@@ -226,7 +242,6 @@ cfg_unmute	Unmute
 cfg_mute	Mute
 cfg_finding_mic	Looking for a microphone…
 cfg_missing_mic	No default microphone available
-cfg_pin_mic	Separate microphone button
 cfg_shortcut	Shortcut
 cfg_busy_shortcut	Shortcut in use. Choose another.
 cfg_indicator	Indicator
@@ -235,8 +250,6 @@ cfg_traffic	Traffic
 cfg_test_size	Test size
 cfg_mb_12	Up to 12 MB
 cfg_mb_40	Up to 40 MB
-cfg_traffic_long	Computer traffic per second, including local transfers
-cfg_traffic_short	Traffic per second, including local transfers
 cfg_selected	Selected
 cfg_choose	Select
 cfg_keys	Shortcut
@@ -276,6 +289,7 @@ cfg_lock	Lock layout
 cfg_unlock	Unlock to move widgets
 cfg_drag_short	Shift for free movement, Esc to cancel
 cfg_drag	Drag a widget to move it. Hold Shift to skip snapping.
+cfg_drag_mixer	Drag for volume. Hold Shift to move the mixer.
 cfg_bluetooth	Bluetooth devices
 cfg_show_battery	Enable the battery indicator first
 cfg_bt_off	Bluetooth is disabled in Barlets
@@ -529,7 +543,7 @@ speed_kbps	kB/s
 speed_mbps	MB/s
 speed_gbps	GB/s
 speed_tbps	TB/s
-speed_history	History
+history_title	History
 speed_empty_history	Completed tests will appear here
 speed_range	{first}–{last} of {total}
 speed_time	Time

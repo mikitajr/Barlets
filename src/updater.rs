@@ -1,7 +1,7 @@
 //! Single stable-channel timer. Launch WinHTTP, hashing and installation only
 //! in a short-lived child. An isolated render must never read or write state.
 use super::{
-    Action, Host, Page, Section, now,
+    Action, Detail, Host, Page, Section, now,
     worker::{Relay, Update},
 };
 use barlets::{
@@ -273,6 +273,9 @@ impl Host {
             }
             return;
         }
+        if trigger == Trigger::Manual {
+            self.ui.refreshes.start(Action::CheckNow);
+        }
         let view = &mut self.ui.program;
         view.activity = Activity::Checking;
         view.record.last = clock.last();
@@ -326,6 +329,13 @@ impl Host {
     }
     pub(super) fn release_result(&mut self, task: Task, response: Reply) {
         self.updater.clock.finish();
+        if matches!(task, Task::Check(Trigger::Manual)) {
+            let ok = matches!(
+                response,
+                Reply::State(Check::Release(_) | Check::Ahead(_) | Check::Unpublished)
+            );
+            self.ui.refreshes.finish(Action::CheckNow, ok);
+        }
         let view = &mut self.ui.program;
         view.activity = Activity::Idle;
         let mut notify = None;
@@ -374,15 +384,19 @@ impl Host {
             Action::CheckNow => self.check_release(Trigger::Manual),
             Action::InstallUpdate => self.install_release(false),
             Action::OpenRelease | Action::Releases => {
-                let suffix = if action == Action::OpenRelease {
+                let url = if let Detail::Release(release) = self.ui.detail {
+                    let Some(link) = release.url() else {
+                        return;
+                    };
+                    link
+                } else if action == Action::OpenRelease {
                     let Some(v) = self.ui.program.record.offer() else {
                         return;
                     };
-                    format!("/tag/v{v}")
+                    format!("https://github.com/{REPOSITORY}/releases/tag/v{v}")
                 } else {
-                    String::new()
+                    format!("https://github.com/{REPOSITORY}/releases")
                 };
-                let url = format!("https://github.com/{REPOSITORY}/releases{suffix}");
                 // Only an explicit link click can open this fixed repository.
                 if unsafe {
                     ShellExecuteW(

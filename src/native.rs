@@ -1,5 +1,6 @@
 //! Native resources live on the window thread and are never passed to data providers.
 pub mod clipboard;
+pub(crate) mod placement;
 use barlets::{
     canvas::{PageSlide, Surface, dip, px},
     model::anchor,
@@ -486,18 +487,7 @@ pub fn flyout_position(target: RECT, size: (i32, i32)) -> (POINT, u32) {
         y: (target.bottom + target.top) / 2,
     };
     let (info, dpi) = monitor(mid);
-    let area = info.rcWork;
-    let gap = px(8, dpi);
-    let (w, h) = (px(size.0, dpi), px(size.1, dpi));
-    let x = anchor(mid.x, w, area.left + gap, area.right - gap);
-    let above = target.top - gap - h;
-    let y = if above >= area.top + gap {
-        above
-    } else {
-        target.bottom + gap
-    };
-    let y = y.clamp(area.top + gap, (area.bottom - h - gap).max(area.top + gap));
-    (POINT { x, y }, dpi)
+    placement::place(info.rcWork, dpi, target, size, false)
 }
 pub fn notifications_allowed() -> bool {
     let mut state = 0;

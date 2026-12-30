@@ -236,7 +236,9 @@ fn run() -> Result<()> {
         book.observe(samples, now);
         storage::save("devices", &book.history()).map_err(|_| "Cannot save device status")?;
         for (item, sample) in Peripheral::ALL.iter().zip(samples) {
-            println!("{}: {sample:?}", item.label());
+            if book.0[*item as usize].present() {
+                println!("{}: {sample:?}", sample.label(*item));
+            }
         }
         return Ok(());
     }

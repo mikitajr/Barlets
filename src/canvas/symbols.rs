@@ -55,6 +55,23 @@ impl Surface {
         self.styled_mark(r, mark, ink, 1., None)
     }
 
+    pub(crate) fn turn_refresh(&mut self, r: R, ink: Color, turns: f32) {
+        let Some(tr) = icon_transform(r) else {
+            return;
+        };
+        let (sin, cos) = (turns * std::f32::consts::TAU).sin_cos();
+        // Transform the original vector path about its 24-unit view-box
+        // centre. Rasterising once avoids rotating a pre-rendered bitmap.
+        let a = tr.sx * cos;
+        let b = tr.sx * sin;
+        let x = r.0 as f32 + r.2 as f32 * 0.5;
+        let y = r.1 as f32 + r.3 as f32 * 0.5;
+        let rot = Transform::from_row(a, b, -b, a, x - 12. * (a - b), y - 12. * (a + b));
+        if let Some(path) = icon_path(Mark::Refresh.data(), rot) {
+            self.paint_path(&path, ink, (tr.sx * 1.95).max(1.3), None);
+        }
+    }
+
     pub(crate) fn styled_mark(
         &mut self,
         r: R,

@@ -154,8 +154,6 @@ fn phase_name(phase: Phase) -> &'static str {
     }
 }
 // Decimal bytes are intentionally labelled: the button test uses megabits.
-// Keep a fixed width on the taskbar even as the scale and digit count change.
-const FLOW_CELL: i32 = 82;
 fn per_second(bytes: u64) -> (String, &'static str) {
     let mut value = bytes as f64;
     let mut n = 0;
@@ -179,67 +177,102 @@ fn per_second(bytes: u64) -> (String, &'static str) {
     };
     (label, unit)
 }
-impl Ui {
-    fn speed_pair(&self) -> Option<[(String, i32); 2]> {
-        if self.speed.running.is_some() || self.cfg.live_traffic || !self.cfg.show_rates {
-            return None;
-        }
-        let r = self.speed.history.first()?.report;
-        let [down, up] = [r.down_mbps, r.up_mbps].map(compact);
-        let [a, b] = crate::canvas::label_widths([(&down, 13, 600), (&up, 13, 600)]);
-        Some([(down, (a + 4).clamp(22, 51)), (up, (b + 4).clamp(22, 51))])
+struct SpeedLayout {
+    width: i32,
+    font: i32,
+    inset: i32,
+    result: Option<[(String, i32); 2]>,
+}
+impl SpeedLayout {
+    fn live_labels(&self, x: i32, number_width: i32) -> (R, R) {
+        let start = x + self.inset + 15;
+        let value = R(start, 8, number_width.clamp(8, 33) + 3, 24);
+        let unit_x = start + value.2;
+        let unit = R(unit_x, 9, x + self.width / 2 - unit_x - 1, 23);
+        (value, unit)
     }
-    fn speed_span(&self, pair: Option<&[(String, i32); 2]>) -> i32 {
-        if self.speed.running.is_some() {
-            80
+}
+
+impl Ui {
+    fn speed_layout(&self) -> SpeedLayout {
+        let mini = self.cfg.widget_size(Widget::Speed) == Density::Mini;
+        let font = if mini { 12 } else { 13 };
+        let inset = if mini { 0 } else { 3 };
+        let mut result = None;
+        let width = if self.speed.running.is_some() {
+            if mini { 62 } else { 80 }
         } else if self.cfg.live_traffic {
-            FLOW_CELL * 2
-        } else if let Some([(_, a), (_, b)]) = pair {
-            a + b + 42
+            // Reserve both directions and their units even if the data is missing.
+            if mini { 150 } else { 164 }
+        } else if self.cfg.show_rates
+            && let Some(item) = self.speed.history.first()
+        {
+            let r = item.report;
+            let [down, up] = [r.down_mbps, r.up_mbps].map(compact);
+            let [a, b] =
+                crate::canvas::label_widths([(&down, font, 600), (&up, font, 600)]).map(|w| {
+                    if mini {
+                        (w + 3).clamp(16, 51)
+                    } else {
+                        (w + 4).clamp(22, 51)
+                    }
+                });
+            result = Some([(down, a), (up, b)]);
+            a + b + 2 * (15 + 2 * inset)
         } else {
-            36
+            self.icon_strip_width(Widget::Speed)
+        };
+        SpeedLayout {
+            width,
+            font,
+            inset,
+            result,
         }
     }
     pub(super) fn speed_width(&self) -> i32 {
-        self.speed_span(self.speed_pair().as_ref())
+        self.speed_layout().width
     }
     pub(super) fn speed_strip(&self, p: &mut Paint) {
         let t = p.t;
-        let pair = self.speed_pair();
-        let width = self.speed_span(pair.as_ref());
+        let layout = self.speed_layout();
+        let SpeedLayout {
+            width, font, inset, ..
+        } = layout;
         p.bare(R(0, 0, width, 40), Action::Open(Page::Speed));
         if let Some((_, pct)) = self.speed.running {
-            meter(p, R(7, 9, 22, 22), t.accent);
-            p.s.center(R(33, 8, 47, 24), &format!("{pct}%"), 13, 600, t.accent);
+            let x = 26 + inset * 2;
+            meter(p, R(4 + inset, 9, 22, 22), t.accent);
+            p.s.center(
+                R(x, 8, width - x, 24),
+                &format!("{pct}%"),
+                font,
+                600,
+                t.accent,
+            );
         } else if self.cfg.live_traffic {
             let traffic = self.traffic.map(|r| [r.down, r.up]);
+            let cell = width / 2;
             for i in 0..2 {
-                let x = FLOW_CELL * i as i32;
-                arrow(p, x + 2, 20, i == 1, tones(self.light_bar)[i]);
+                let x = cell * i as i32;
+                arrow(p, x + inset, 20, i == 1, tones(self.light_bar)[i]);
                 if let Some(values) = traffic {
                     let (text, unit) = per_second(values[i]);
-                    let tw = p.s.text_width(&text, 13, 650).clamp(8, 33);
-                    p.s.left(R(x + 18, 8, tw + 3, 24), &text, 13, 650, t.ink);
-                    p.s.left(
-                        R(x + 21 + tw, 9, FLOW_CELL - 22 - tw, 23),
-                        unit,
-                        11,
-                        550,
-                        t.muted,
-                    );
+                    let (number, suffix) = layout.live_labels(x, p.s.text_width(&text, font, 650));
+                    p.s.left(number, &text, font, 650, t.ink);
+                    p.s.left(suffix, unit, 11, 550, t.muted);
                 } else {
-                    p.s.left(R(x + 23, 8, 48, 24), "—", 13, 600, t.dim);
+                    p.s.left(R(x + inset + 20, 8, 48, 24), "—", font, 600, t.dim);
                 }
             }
-        } else if let Some(pair) = pair {
-            let mut x = 3;
+        } else if let Some(pair) = layout.result {
+            let mut x = inset;
             for (i, (value, w)) in pair.into_iter().enumerate() {
                 arrow(p, x, 20, i == 1, tones(self.light_bar)[i]);
-                p.s.left(R(x + 15, 8, w, 24), &value, 13, 600, t.ink);
-                x += 21 + w;
+                p.s.left(R(x + 15, 8, w, 24), &value, font, 600, t.ink);
+                x += 15 + w + 2 * inset;
             }
         } else {
-            meter(p, R(7, 9, 22, 22), t.ink)
+            meter(p, R(width / 2 - 11, 9, 22, 22), t.ink)
         }
     }
     pub(super) fn speed_height(&self) -> i32 {
@@ -288,7 +321,7 @@ impl Ui {
         let end = x + width;
         p.s.left(
             R(x, y, 124, 32),
-            crate::tr!(speed_history),
+            crate::tr!(history_title),
             if prefs { 17 } else { 14 },
             650,
             t.ink,
@@ -703,6 +736,69 @@ mod tests {
         let mut s = Surface::new(W, ui.speed_height(), 96).unwrap();
         ui.draw(&mut s, Some(Page::Speed), NOW, None);
         s
+    }
+
+    #[test]
+    fn mini_speed_keeps_the_meter_progress_and_both_rates_on_one_line() {
+        use crate::storage::SpeedView;
+        let mut ui = Ui::demo(NOW);
+        let page = Some(Page::Strip(Widget::Speed));
+        for mode in [SpeedView::Icon, SpeedView::Result, SpeedView::Live] {
+            ui.cfg.set_speed_view(mode);
+            ui.cfg.set_widget_size(Widget::Speed, Density::Full);
+            let full = ui.size(page).0;
+            ui.cfg.set_widget_size(Widget::Speed, Density::Mini);
+            let (w, h) = ui.size(page);
+            assert!((26..full).contains(&w), "{mode:?} width {w} vs {full}");
+            for dpi in [96, 120, 144, 192] {
+                let mut s = Surface::new(w, h, dpi).unwrap();
+                for rate in [None, Some(0), Some(999_499_999), Some(u64::MAX)] {
+                    ui.traffic = rate.map(|n| crate::traffic::Rates { down: n, up: n });
+                    assert_eq!(ui.size(page), (w, h));
+                    let hits = ui.draw(&mut s, page, NOW, None);
+                    assert_eq!(hits.0, [(R(0, 0, w, h), Action::Open(Page::Speed))]);
+                    let (width, height) = s.size();
+                    let mut visible = [0; 2];
+                    for (i, &px) in s.pixels().iter().enumerate() {
+                        if px >> 24 > 20 {
+                            assert!((height / 5..height - height / 5).contains(&(i / width)));
+                            visible[usize::from(i % width >= width / 2)] += 1;
+                        }
+                    }
+                    assert!(visible.into_iter().all(|count| count > 25));
+                }
+            }
+        }
+        ui.speed.begin();
+        let mini = ui.size(page).0;
+        ui.cfg.set_widget_size(Widget::Speed, Density::Full);
+        assert!(mini < ui.size(page).0);
+    }
+
+    #[test]
+    fn mini_live_speed_leaves_room_for_localized_units_at_each_scale() {
+        use crate::i18n::{Language, language, set_language};
+        let previous = language();
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.set_speed_view(crate::storage::SpeedView::Live);
+        ui.cfg.set_widget_size(Widget::Speed, Density::Mini);
+        let layout = ui.speed_layout();
+        for dpi in [96, 120, 144, 192] {
+            let s = Surface::new(layout.width, 40, dpi).unwrap();
+            for locale in Language::ALL {
+                set_language(locale);
+                for rate in [999, 999_499, 999_499_999, 999_499_999_999, u64::MAX] {
+                    let (value, unit) = per_second(rate);
+                    let text = s.text_width(&value, layout.font, 650);
+                    let (number, suffix) = layout.live_labels(0, text);
+                    assert!(
+                        number.2 >= text && suffix.2 >= s.text_width(unit, 11, 550),
+                        "{locale:?} {dpi}: {value} {unit}"
+                    );
+                }
+            }
+        }
+        set_language(previous);
     }
 
     #[test]

@@ -72,6 +72,17 @@ impl LimitDesign {
     }
 }
 
+impl Local {
+    fn set_limit(&mut self, common: Look, change: Change) {
+        // Devices can pin a matching preset. AI providers inherit it instead.
+        if let Change::Style(style) = change {
+            self.style = (style != common.style).then_some(style);
+        } else {
+            self.set(common, change);
+        }
+    }
+}
+
 impl Settings {
     pub fn limit_look(&self, provider: Option<usize>) -> Look {
         let design = &self.limit_design;
@@ -106,19 +117,24 @@ impl Settings {
         let design = &mut self.limit_design;
         if let Some(i) = provider {
             if let Some(local) = design.providers.get_mut(i) {
-                local.set(common, change);
+                local.set_limit(common, change);
             }
             return;
         }
+        if change == Change::Reset {
+            *design = LimitDesign::default();
+            self.density[LIMITS] = Density::Full;
+            return;
+        }
         common.apply(change);
-        design.style = if change == Change::Reset {
-            BatteryStyle::Number
-        } else {
-            common.style
-        };
+        design.style = common.style;
         self.density[LIMITS] = common.size;
         design.weight = common.weight;
         design.space = common.space;
         design.shine = common.shine;
+        // Reapplying even the active choice in All clears that field alone.
+        for local in &mut design.providers {
+            local.set_limit(common, change);
+        }
     }
 }

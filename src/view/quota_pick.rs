@@ -122,6 +122,8 @@ mod tests {
             .into();
         ui.cfg.toggle_provider("claude");
         assert_eq!(ui.providers(), [0, 2, 3, 4, 12]);
+        assert_eq!(ui.provider_pages(), 1);
+        ui.clients.push("Antigravity");
         assert_eq!(ui.provider_pages(), 2);
         assert_eq!(ui.visible_providers().collect::<Vec<_>>(), [4, 12]);
         assert!(std::ptr::eq(ui.snapshot(4).unwrap(), &ui.data[1]));

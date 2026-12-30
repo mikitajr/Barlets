@@ -61,8 +61,15 @@ impl Profiles {
         self.order
     }
     pub fn label(&self, device: Peripheral) -> &str {
+        self.reported_label(device, super::Sample::default())
+    }
+    pub fn reported_label(&self, device: Peripheral, sample: super::Sample) -> &str {
         let v = &self.aliases[device as usize];
-        if v.is_empty() { device.label() } else { v }
+        if v.is_empty() {
+            sample.label(device)
+        } else {
+            v
+        }
     }
     pub fn threshold(&self, device: Option<Peripheral>, global: u8) -> u8 {
         device

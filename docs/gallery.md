@@ -6,7 +6,13 @@ These previews use the native 0.1.4 renderer with sample tracks, devices, screen
 
 ## Give each screen a job
 
-Keep the player on one taskbar and let AI limits follow you across several. In **Taskbar → Displays**, each row is a control and each column is a screen. Pick any combination, then drag the copies independently. On a two-screen desk there is a shortcut for both.
+In **Display**, choose which controls to show, pick a size for each and lock the layout when everything is in place. The microphone can stay on the taskbar even if the mixer is hidden.
+
+<p align="center">
+  <img src="images/display.png" alt="Seven taskbar controls with independent sizes, visibility and a layout lock" width="706">
+</p>
+
+Keep the player on one taskbar and let AI limits follow you across several. In **Display → Monitors**, each row is a control and each column is a screen. Pick any combination, then drag the copies independently. On a two-screen desk there is a shortcut for both.
 
 <p align="center">
   <img src="images/displays-four.png" alt="Four screens with independent choices for the player, limits, battery, network, audio, downloads and alerts" width="706">
@@ -45,7 +51,7 @@ The download ring stays visible after the card closes. Select the destination fo
 
 ## Taskbar indicators
 
-In **Taskbar**, open **AI limits** or **Battery** to pick a style. Try an outline for Codex and a segmented bar for Antigravity. Use **All** to change the shared look or select a service or device type and choose **Inherit** to remove its overrides.
+In **Taskbar**, open **AI limits** or **Battery** to pick a style. Try an outline for Codex and a segmented bar for Antigravity. In **AI limits**, selecting a value under **All** applies that property to every service. Use **Inherit** to restore all shared settings for one service or device type.
 
 <p align="center">
   <img src="images/indicators.png" alt="Taskbar settings with a color palette and a preview for each indicator group" width="48%">
@@ -63,7 +69,7 @@ Check the time left in each quota window. Run a speed test when you need one and
 
 ## A live view of traffic
 
-Choose between a single icon, the last test in Mbps and current transfers in bytes per second. The live view counts local network transfers too. Switching it on makes no test requests.
+Choose between a single icon, the last test in Mbps and current transfers in bytes per second. The live view reads local network counters once per second. It includes local transfers. Only the button in the test window starts a measurement through Cloudflare.
 
 <p align="center">
   <img src="images/network.png" alt="Network display choices and a history of tests with ping, jitter and trend lines" width="706">
@@ -71,7 +77,11 @@ Choose between a single icon, the last test in Mbps and current transfers in byt
 
 ## Your audio mix
 
-Turn down a game while keeping chat audible. Switch playback to headphones without changing the selected microphone. A [microphone shortcut](music.md#mixer-and-microphone) works even with the mixer closed.
+Turn down a game while keeping chat audible. Scroll over the mixer icon to adjust the main output and see the confirmed volume. In **Sound** you can choose the wheel step and record a [microphone shortcut](music.md#mixer-and-microphone) that works even with the mixer closed.
+
+<p align="center">
+  <img src="images/sound.png" alt="Sound settings with the volume step and a custom microphone shortcut" width="706">
+</p>
 
 <p align="center">
   <img src="images/mixer.png" alt="Volume and mute for the active Windows audio sessions" width="46%">
@@ -97,9 +107,9 @@ Barlets follows your Windows display language by default. Choose English, Russia
 
 ## Updates
 
-The installer and portable build share the same update controls. Choose between reviewing an offer yourself and letting Barlets install and restart automatically. [How updates work](updates.md)
+The installer and portable build share the same update controls. Read [update history](updates.md#update-history) offline. Review an offer yourself or let Barlets install and restart automatically. [How updates work](updates.md)
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
-  <img src="images/updates.png" alt="Check for updates and enable automatic installation" width="55%">
+  <img src="images/updates.png" alt="An available update, the automatic installation controls and two entries in update history" width="55%">
 </p>

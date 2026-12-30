@@ -13,12 +13,10 @@ use windows_sys::Win32::{
 struct Id(u16, u16);
 
 const MOUSE: Id = Id(0x373b, 0x11fe);
-const CANDIDATES: [Id; 4] = [
-    MOUSE,
-    Id(0x320f, 0x5088),
-    Id(0x320f, 0x5055),
-    Id(0x0951, 0x173f),
-];
+const KEY_WIRE: Id = Id(0x320f, 0x5055);
+const KEY_RADIO: Id = Id(0x320f, 0x5088);
+const HYPERX: Id = Id(0x0951, 0x173f);
+const CANDIDATES: [Id; 4] = [MOUSE, KEY_RADIO, KEY_WIRE, HYPERX];
 
 struct Collection {
     id: Id,
@@ -143,7 +141,10 @@ impl Collection {
                 || caps.UsagePage != self.page
                 || caps.Usage != self.usage
             {
-                return Err(io::Error::other("HID identity changed"));
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "HID identity changed",
+                ));
             }
             let mut buf = [0u16; 128];
             if !HidD_GetProductString(raw, buf.as_mut_ptr().cast(), size_of::<[u16; 128]>() as u32)
@@ -257,26 +258,33 @@ impl Receiver {
         if mouse.next().is_some() {
             return Err(io::Error::other("Multiple matching receivers"));
         }
+        let (_, caps, product) = c.open(0)?;
+        Self::validate(&caps, &product)?;
         Ok(Self(c))
     }
 
     pub fn read(&self) -> io::Result<Reading> {
-        Self::read_collection(&self.0)
+        let (file, caps, product) = self.0.open(GENERIC_READ | GENERIC_WRITE)?;
+        Self::validate(&caps, &product)?;
+        Self::read_handle(&file)
     }
 
-    fn read_collection(collection: &Collection) -> io::Result<Reading> {
-        let (file, caps, product) = collection.open(GENERIC_READ | GENERIC_WRITE)?;
+    fn validate(caps: &HIDP_CAPS, product: &str) -> io::Result<()> {
         if caps.InputReportByteLength != 17
             || caps.OutputReportByteLength != 17
             || product != "Wireless mouse 8k NANO dongle-L"
         {
             return Err(io::Error::other("Unexpected receiver or report layout"));
         }
-        let link = request(&file, LINK)?;
+        Ok(())
+    }
+
+    fn read_handle(file: &OwnedHandle) -> io::Result<Reading> {
+        let link = request(file, LINK)?;
         if !online(&link)? {
             return Ok(Reading::NoLink);
         }
-        let reply = request(&file, QUERY)?;
+        let reply = request(file, QUERY)?;
         parse(&reply)
             .map(Reading::Live)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Invalid battery response"))
@@ -379,7 +387,7 @@ pub use low::LowCharge;
 mod history;
 pub use history::{DeviceBook, DeviceState, History, LastReading};
 mod peripherals;
-pub use peripherals::{Connection, Peripheral, Sample, poll_devices};
+pub use peripherals::{Connection, Peripheral, Product, Sample, discover_devices, poll_devices};
 #[cfg(test)]
 use peripherals::{parse_headset, parse_keyboard, voltage_level};
 
@@ -589,7 +597,7 @@ mod peripheral_tests {
     fn read_known_peripherals() {
         let samples = poll_devices([true; 3]);
         for (i, s) in samples.iter().enumerate() {
-            println!("{} {s:?}", Peripheral::ALL[i].label());
+            println!("{} {s:?}", s.label(Peripheral::ALL[i]));
         }
         assert!(
             samples
@@ -625,6 +633,7 @@ mod history_tests {
         let mut input = [Sample::default(); 3];
         input[0] = Sample {
             connection: Connection::Wireless,
+            product: None,
             battery: Some(Battery {
                 percent: 18,
                 charging: true,
@@ -652,6 +661,7 @@ mod history_tests {
         for (now, percent, mv) in [(500, 60, 3838), (600, 101, 3900), (700, 0, 0)] {
             samples[2] = Sample {
                 connection: Connection::Wireless,
+                product: None,
                 battery: Some(Battery {
                     percent,
                     charging: false,
@@ -670,6 +680,7 @@ mod history_tests {
         let mut samples = [Sample::default(); 3];
         samples[2] = Sample {
             connection: Connection::Wireless,
+            product: None,
             battery: Some(Battery {
                 percent: 67,
                 charging: true,
@@ -704,6 +715,7 @@ mod history_tests {
         let mut s = [Sample::default(); 3];
         s[2] = Sample {
             connection: Connection::Wireless,
+            product: None,
             battery: Some(Battery {
                 percent: 58,
                 charging: true,

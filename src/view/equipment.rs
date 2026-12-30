@@ -62,7 +62,7 @@ fn state_label(d: DeviceState, now: i64) -> String {
         Connection::Wireless => crate::tr!(charge_wireless),
         Connection::Absent => crate::tr!(charge_absent),
         Connection::NoLink => crate::tr!(charge_no_link),
-        Connection::Unavailable => crate::tr!(charge_unavailable),
+        Connection::Unavailable | Connection::Detected => crate::tr!(charge_unavailable),
     };
     if let Some(last) = d.last {
         let min = now.saturating_sub(last.seen).max(0) / 60;
@@ -137,16 +137,23 @@ impl Ui {
                 (None, DeviceState { sample, last: None }, a.name.as_str())
             })
     }
-    fn equipment(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
+    /// A profile supplies order and preferences, never evidence of hardware.
+    pub(super) fn detected_devices(&self) -> impl Iterator<Item = Peripheral> + '_ {
         self.cfg
             .profiles
             .order()
             .into_iter()
+            .filter(|&device| self.cfg.battery && self.devices.0[device as usize].present())
+    }
+    fn equipment(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
+        self.detected_devices()
             .map(|d| {
                 (
                     Some(d),
                     self.devices.0[d as usize],
-                    self.cfg.profiles.label(d),
+                    self.cfg
+                        .profiles
+                        .reported_label(d, self.devices.0[d as usize].sample),
                 )
             })
             .chain(self.extra())
@@ -162,7 +169,28 @@ impl Ui {
         })
     }
     pub fn device_pages(&self) -> usize {
-        (3 + self.extra().count()).div_ceil(3)
+        self.equipment().count().div_ceil(3).max(1)
+    }
+    pub(super) fn inventory_status(&self) -> &'static str {
+        if !self.cfg.battery {
+            crate::tr!(cfg_show_battery)
+        } else if self.probing {
+            crate::tr!(cfg_reading)
+        } else if self.cfg.bluetooth && !self.accessories.is_empty() {
+            crate::tr!(cfg_bluetooth)
+        } else {
+            crate::tr!(cfg_no_equipment)
+        }
+    }
+    fn gallery_y(&self) -> i32 {
+        // Keep the frame still when paging through a partially filled last page.
+        64 + self.equipment().count().clamp(1, 3) as i32 * 74
+    }
+    fn bluetooth_footer(&self) -> bool {
+        self.extra().next().is_some()
+    }
+    pub(super) fn device_card_height(&self) -> i32 {
+        self.gallery_y() + if self.bluetooth_footer() { 88 } else { 58 }
     }
     pub(super) fn battery_tiles(
         &self,
@@ -198,21 +226,31 @@ impl Ui {
     pub(super) fn device_card(&self, p: &mut Paint) {
         let mut t = p.t;
         t.accent = self.cfg.accent.rgb(self.cfg.light);
-        p.header(crate::tr!(charge_devices));
-        if self.probing {
-            p.s.mark(R(W - 97, 16, 18, 18), Mark::Clock, t.dim)
-        } else if self.cfg.battery {
-            p.head_icon(
-                R(W - 104, 9, 32, 32),
-                Action::ReadDevices,
-                Mark::Refresh,
-                18,
-            )
-        }
         let pages = self.device_pages();
         let page = self.device_page % pages;
+        let refresh = Action::ReadDevices;
+        let expanded = self.refreshes.showing(refresh);
+        let width = if expanded { 108 } else { 32 };
+        let turn = R(W - 76 - width - 64, 10, 60, 30);
+        let title_width = if pages > 1 {
+            turn.0 - 23
+        } else {
+            W - 100 - width
+        };
+        let title = crate::tr!(charge_devices);
+        p.header("");
+        let size = super::indicators::caption_size(p.s, title, title_width, 19, 700);
+        p.s.left(R(18, 9, title_width, 32), title, size, 700, t.ink);
+        if self.cfg.battery {
+            self.refresh_button(
+                p,
+                R(W - 74 - width, 9, width, 32),
+                refresh,
+                expanded.then_some(crate::tr!(cfg_refresh)),
+                self.probing,
+            );
+        }
         if pages > 1 {
-            let turn = R(159, 12, 70, 30);
             p.button(turn, Action::NextDevices, t.raised, 7);
             p.s.center(
                 turn,
@@ -269,7 +307,26 @@ impl Ui {
                 );
             }
         }
-        let gallery = R(14, 286, W - 28, 38);
+        if self.equipment().next().is_none() {
+            p.rule(18, 51, W - 36);
+            if self.cfg.battery && self.cfg.bluetooth && !self.accessories.is_empty() {
+                p.link(
+                    R(57, 75, W - 114, 36),
+                    Action::Detail(Detail::Bluetooth),
+                    crate::tr!(cfg_bluetooth),
+                    Mark::Right,
+                );
+            } else {
+                p.s.center(
+                    R(15, 62, W - 30, 62),
+                    self.inventory_status(),
+                    13,
+                    550,
+                    t.muted,
+                );
+            }
+        }
+        let gallery = R(14, self.gallery_y(), W - 28, 38);
         p.button(
             gallery,
             Action::Detail(Detail::Battery(Scope::Common)),
@@ -291,16 +348,9 @@ impl Ui {
             t.muted,
         );
         p.s.mark(R(W - 42, gallery.1 + 11, 16, 16), Mark::Right, t.muted);
-        if self.cfg.bluetooth && self.cfg.battery {
-            let n = self.extra().count();
-            let text = if self.probing {
-                crate::tr!(charge_reading).to_owned()
-            } else if n == 0 {
-                crate::tr!(charge_no_data).into()
-            } else {
-                crate::tr!(charge_items, count = n)
-            };
-            p.s.center(R(15, 334, 326, 29), &text, 12, 500, t.dim);
+        if self.bluetooth_footer() {
+            let text = crate::tr!(charge_items, count = self.extra().count());
+            p.s.center(R(15, gallery.1 + 48, 326, 29), &text, 12, 500, t.dim);
         }
     }
 }

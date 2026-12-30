@@ -177,7 +177,14 @@ impl Paint<'_> {
         self.indicator_track(r, &tile, look, pct, color);
         if look.style == BatteryStyle::Fill && pct.is_some() {
             // The multi-colour artwork needs contrast on either side of the fill.
-            let plate = tile.icon.inset(-2);
+            // The exposed band of colour carries the weight.
+            // Keep the logo at its native atlas resolution.
+            let padding = match look.weight {
+                crate::charge::Weight::Fine => 3,
+                crate::charge::Weight::Regular => 2,
+                crate::charge::Weight::Bold => 1,
+            };
+            let plate = tile.icon.inset(-padding);
             self.s.fill(plate, plate.2 / 3, self.t.bg);
         }
         if let Some(i) = provider {

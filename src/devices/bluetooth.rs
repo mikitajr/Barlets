@@ -275,42 +275,47 @@ impl Drop for Permit {
 
 fn read_with(
     scan: impl FnOnce(Instant, &mut dyn FnMut(Accessory) -> bool) + Send + 'static,
-) -> Vec<Accessory> {
+) -> (Vec<Accessory>, bool) {
     if SCANNING.swap(true, Ordering::Acquire) {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let permit = Permit;
     let deadline = Instant::now() + SCAN_LIMIT;
-    let (send, receive) = mpsc::sync_channel(MAX_ACCESSORIES);
+    let (send, receive) = mpsc::sync_channel(MAX_ACCESSORIES + 1);
     let started = thread::Builder::new()
         .name("Bluetooth".into())
         .spawn(move || {
-            let _permit = permit;
             let mut count = 0;
             scan(deadline, &mut |item| {
                 count += 1;
-                Instant::now() < deadline && send.try_send(item).is_ok() && count < MAX_ACCESSORIES
+                Instant::now() < deadline
+                    && send.try_send(Some(item)).is_ok()
+                    && count < MAX_ACCESSORIES
             });
+            // A closed channel alone can also mean a panicked driver wrapper.
+            drop(permit);
+            if Instant::now() < deadline {
+                let _ = send.try_send(None);
+            }
         });
     if started.is_err() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     // Keep devices already read if a later driver stalls. A fresh channel per
     // request prevents late replies from being reused after disabling Bluetooth.
     let mut data = Vec::new();
     while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        let Ok(item) = receive.recv_timeout(left) else {
-            break;
-        };
-        data.push(item);
-        if data.len() == MAX_ACCESSORIES {
-            break;
+        match receive.recv_timeout(left) {
+            Ok(Some(item)) => data.push(item),
+            Ok(None) => return (data, true),
+            Err(_) => break,
         }
     }
-    data
+    (data, false)
 }
 
-pub fn read() -> Vec<Accessory> {
+/// Partial measurements remain usable but must not acknowledge a successful refresh.
+pub fn read() -> (Vec<Accessory>, bool) {
     read_with(scan)
 }
 
@@ -358,7 +363,7 @@ mod tests {
         let (resume, wait) = mpsc::channel();
         let (finished, done) = mpsc::channel();
         let started = Instant::now();
-        let current = read_with(move |_, emit| {
+        let (current, complete) = read_with(move |_, emit| {
             emit(Accessory {
                 key: 1,
                 name: "First".into(),
@@ -373,6 +378,7 @@ mod tests {
             let _ = finished.send(accepted);
         });
         assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(!complete, "a partial result is not a successful refresh");
         assert_eq!(
             current,
             [Accessory {
@@ -381,7 +387,7 @@ mod tests {
                 percent: 0
             }]
         );
-        let duplicate = read_with(|_, emit| {
+        let (duplicate, complete) = read_with(|_, emit| {
             emit(Accessory {
                 key: 3,
                 name: "Duplicate".into(),
@@ -389,6 +395,7 @@ mod tests {
             });
         });
         assert!(duplicate.is_empty());
+        assert!(!complete, "a skipped request is not a successful refresh");
         resume.send(()).unwrap();
         assert!(!done.recv_timeout(Duration::from_secs(2)).unwrap());
 
@@ -398,7 +405,7 @@ mod tests {
             assert!(finished.elapsed() < Duration::from_secs(2));
             thread::yield_now();
         }
-        let recovered = read_with(|_, emit| {
+        let (recovered, complete) = read_with(|_, emit| {
             for percent in 1..=12 {
                 if !emit(Accessory {
                     key: percent.into(),
@@ -409,6 +416,8 @@ mod tests {
                 }
             }
         });
+        assert!(complete);
+        assert!(read_with(|_, _| {}).1, "an empty scan can still succeed");
         assert_eq!(
             recovered.iter().map(|a| a.percent).collect::<Vec<_>>(),
             [1, 2, 3, 4, 5, 6, 7, 8]
@@ -485,9 +494,9 @@ mod tests {
     #[ignore = "read the current Windows device properties once"]
     fn read_bluetooth_counts_only() {
         let start = std::time::Instant::now();
-        let data = read();
+        let (data, complete) = read();
         eprintln!(
-            "Windows Bluetooth devices with a reported charge = {}, took {:?}",
+            "Windows Bluetooth devices with a reported charge = {}, completed = {complete}, took {:?}",
             data.len(),
             start.elapsed()
         );

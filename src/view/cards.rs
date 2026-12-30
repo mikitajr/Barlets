@@ -176,21 +176,34 @@ impl Ui {
             && !self.cfg.spotify_library
             && !self.demo
             && !self.saving
-            && !self.checking_liked
             && self.status.is_empty();
+        let expanded = self.refreshes.showing(Action::CheckLiked);
         p.s.left(
-            R(18, 180 + dy, if can_check { 279 } else { 323 }, 22),
+            R(
+                18,
+                180 + dy,
+                if can_check && expanded {
+                    198
+                } else if can_check {
+                    279
+                } else {
+                    323
+                },
+                22,
+            ),
             note,
             12,
             500,
             t.dim,
         );
         if can_check {
-            p.head_icon(
-                R(302, 177 + dy, 28, 28),
+            let width = if expanded { 110 } else { 28 };
+            self.refresh_button(
+                p,
+                R(330 - width, 177 + dy, width, 28),
                 Action::CheckLiked,
-                Mark::Refresh,
-                16,
+                expanded.then_some(crate::tr!(cfg_check)),
+                self.checking_liked,
             );
         }
         self.music_picker(p, R(16, 210 + dy, 324, 36));

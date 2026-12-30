@@ -323,6 +323,7 @@ impl Dispatch {
 }
 impl Host {
     pub(super) fn invalidate_favorite(&mut self) {
+        self.ui.refreshes.cancel(Action::CheckLiked);
         self.liked.advance();
         self.ui.checking_liked = false;
         self.ui.favorite = Favorite::Unknown;
@@ -389,6 +390,12 @@ impl Host {
         self.ui.checking_liked = false;
         self.ui.saving = false;
         self.ui.favorite = reply.outcome.after(reply.task, self.ui.favorite);
+        if reply.task == Task::Inspect {
+            self.ui.refreshes.finish(
+                Action::CheckLiked,
+                matches!(reply.outcome, Outcome::Observed(_) | Outcome::Changed(_)),
+            );
+        }
         if reply.task == Task::BeforeKey {
             if let Some((id, _, _, _)) = self.shortcut {
                 if !matches!(reply.outcome, Outcome::Mismatch | Outcome::Cancelled)
@@ -413,7 +420,7 @@ impl Host {
         if !self.ui.detecting_shortcut && !self.ui.recording_shortcut {
             self.ui.spotify_notice = note.into();
         }
-        if self.page == Some(Page::Media) && reply.task != Task::Read {
+        if self.page == Some(Page::Media) && !matches!(reply.task, Task::Read | Task::Inspect) {
             self.message(note);
         }
         if matches!(reply.task, Task::Set(_))

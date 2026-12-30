@@ -8,6 +8,9 @@ impl Host {
             return;
         }
         if let Action::EditDevice(d) = a {
+            if !self.ui.devices.0[d as usize].present() {
+                return;
+            }
             self.ui.status.clear();
             if self.ui.device_draft.as_ref().is_some_and(|p| p.device == d) {
                 self.ui.device_draft = None;

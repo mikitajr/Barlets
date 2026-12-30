@@ -152,6 +152,7 @@ impl Host {
         let panel = &mut self.ui.download_panel;
         match event {
             Message::Tools(tools) => {
+                self.ui.refreshes.finish(Action::Download(D::Tools), true);
                 self.transfer.scan = false;
                 panel.tools = Some(tools);
                 panel.tool_error = panel
@@ -177,6 +178,9 @@ impl Host {
                 }
             }
             Message::History(list, failed) => {
+                self.ui
+                    .refreshes
+                    .finish(Action::Download(D::RefreshHistory), !failed);
                 self.transfer.clearing = false;
                 panel.loading = false;
                 if self.in_download_history() {
@@ -204,6 +208,16 @@ impl Host {
         if self.in_download_history() {
             let panel = &mut self.ui.download_panel;
             match action {
+                D::RefreshHistory if !panel.confirming && !panel.loading => {
+                    let page = panel.history.page;
+                    let a = Action::Download(action);
+                    self.ui.refreshes.start(a);
+                    self.history_request(page, false);
+                    if !self.ui.download_panel.loading {
+                        self.ui.refreshes.finish(a, self.mode.isolated());
+                    }
+                    self.fly.repaint();
+                }
                 D::HistoryPage(n) if !panel.confirming => self.history_request(n, false),
                 D::ClearHistory if !panel.loading && panel.history.count > 0 => {
                     panel.confirming = true;
@@ -223,7 +237,15 @@ impl Host {
             D::EditProxy | D::ApplyProxy | D::PasteProxy | D::ClearProxy => {
                 self.proxy_action(action)
             }
-            D::Tools => self.discover_tools(),
+            D::Tools if self.transfer.installing.is_none() => {
+                let a = Action::Download(action);
+                self.ui.refreshes.start(a);
+                self.discover_tools();
+                if !self.transfer.scan {
+                    self.ui.refreshes.finish(a, self.mode.isolated());
+                }
+                self.fly.repaint();
+            }
             D::Install(tool) => self.install_tool(tool),
             D::StopInstall(tool) => {
                 if let Some((t, _)) = self.ui.download_panel.installing

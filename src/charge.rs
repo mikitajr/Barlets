@@ -203,6 +203,14 @@ impl Design {
 }
 
 impl Settings {
+    /// Display applies a single size to all devices, including hidden ones.
+    pub(crate) fn set_battery_size(&mut self, size: Density) {
+        self.density[Widget::Battery as usize] = size;
+        for local in &mut self.charge.individual {
+            local.size = None;
+        }
+    }
+
     pub fn look(&self, scope: Scope) -> Look {
         let c = &self.charge;
         let base = Look {

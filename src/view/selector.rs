@@ -157,6 +157,41 @@ impl Paint<'_> {
     fn choice_glyph(&mut self, slot: R, (text, action): (&str, Action), font: i32, ink: Color) {
         match action {
             Action::Theme(choice) => self.s.theme_glyph(slot, choice, ink),
+            Action::QuotaLayout(style) => {
+                use crate::model::QuotaStyle::*;
+                let (x, y) = (slot.0 + slot.2 / 2 - 10, slot.1 + slot.3 / 2 - 8);
+                let mut bar =
+                    |dx, dy, width, height| self.s.fill(R(x + dx, y + dy, width, height), 1, ink);
+                match style {
+                    Ink => {
+                        for n in [0, 6, 12] {
+                            bar(0, n + 1, 3, 3);
+                            bar(5, n + 1, 15, 2);
+                        }
+                    }
+                    Slate => {
+                        for n in [0, 9] {
+                            bar(0, n, 8, 2);
+                            bar(0, n + 4, 20, 3);
+                        }
+                    }
+                    Grid => {
+                        for row in [1, 9] {
+                            for col in [0, 6, 12, 18] {
+                                bar(col, row, 3, 6);
+                            }
+                        }
+                    }
+                    Pairs => {
+                        for row in [1, 9] {
+                            for col in [0, 11] {
+                                bar(col, row, 9, 6);
+                            }
+                        }
+                    }
+                    Paper => self.s.center(slot, "12", 13, 700, ink),
+                }
+            }
             Action::Tune(crate::charge::Change::Icon(icon)) => {
                 let area = R(slot.0 + slot.2 / 2 - 10, slot.1 + slot.3 / 2 - 10, 20, 20);
                 self.s

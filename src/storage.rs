@@ -1,3 +1,4 @@
+use crate::layout::Widget;
 use crate::model::{Accent, Appearance, BatteryStyle, Density, Effect, Filter, Priority};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -12,6 +13,13 @@ pub struct Settings {
     pub locked: bool,
     #[serde(deserialize_with = "read_density")]
     pub density: [Density; 3],
+    // Keep density at three entries for readers that expect a fixed-length array.
+    #[serde(
+        default,
+        deserialize_with = "read_mini_widgets",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub mini_widgets: Vec<Widget>,
     pub fit_title: bool,
     pub control_gap: u8,
     pub title_limit: u16,
@@ -108,6 +116,29 @@ pub enum SpeedView {
     Live,
 }
 impl Settings {
+    pub fn widget_size(&self, widget: Widget) -> Density {
+        match widget {
+            Widget::Player | Widget::Battery => self.density[widget as usize],
+            Widget::Limits => self.limit_look(None).size,
+            _ if self.mini_widgets.contains(&widget) => Density::Mini,
+            _ => Density::Full,
+        }
+    }
+    pub fn set_widget_size(&mut self, widget: Widget, size: Density) {
+        use crate::charge::Change;
+        match widget {
+            Widget::Player => self.density[widget as usize] = size,
+            Widget::Battery => self.set_battery_size(size),
+            Widget::Limits => self.adjust_limit(None, Change::Size(size)),
+            Widget::Speed | Widget::Mixer | Widget::Microphone | Widget::Downloads => match size {
+                Density::Mini if !self.mini_widgets.contains(&widget) => {
+                    self.mini_widgets.push(widget)
+                }
+                Density::Full => self.mini_widgets.retain(|&w| w != widget),
+                _ => {}
+            },
+        }
+    }
     pub fn speed_view(&self) -> SpeedView {
         if self.live_traffic {
             SpeedView::Live
@@ -182,6 +213,7 @@ impl Default for Settings {
             screens: Default::default(),
             locked: false,
             density: [Density::Full; 3],
+            mini_widgets: Vec::new(),
             fit_title: true,
             control_gap: 0,
             title_limit: 144,
@@ -342,6 +374,19 @@ where
 {
     Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
+fn read_mini_widgets<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Widget>, D::Error> {
+    let raw = serde_json::Value::deserialize(d)?;
+    let mut widgets = Vec::new();
+    for item in raw.as_array().into_iter().flatten() {
+        if let Ok(w @ (Widget::Speed | Widget::Mixer | Widget::Microphone | Widget::Downloads)) =
+            Widget::deserialize(item)
+            && !widgets.contains(&w)
+        {
+            widgets.push(w);
+        }
+    }
+    Ok(widgets)
+}
 fn read_density<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Density; 3], D::Error> {
     // A future size for one indicator must not discard the entire profile.
     let raw = serde_json::Value::deserialize(d)?;
@@ -456,6 +501,58 @@ mod tests {
         );
         assert_eq!(conflict.mic_key, MicKey::Off);
         assert!(conflict.spotify_shortcut);
+    }
+    #[test]
+    fn microphone_hotkey_roundtrips_custom_keys_and_preserves_old_settings() {
+        use crate::shortcut::MicKey;
+        for saved in [
+            "ctrl_alt_m",
+            "ctrl_shift_m",
+            "Ctrl + Alt + K",
+            "Shift + F8",
+            "F24",
+        ] {
+            let cfg = decode_settings(serde_json::json!({"mic_key":saved, "light":true}));
+            assert_ne!(cfg.mic_key, MicKey::Off, "{saved}");
+            assert!(cfg.light);
+            let written = serde_json::to_value(&cfg).unwrap();
+            assert_eq!(written["mic_key"], saved);
+            assert_eq!(decode_settings(written), cfg);
+        }
+    }
+
+    #[test]
+    fn microphone_hotkey_never_shadows_a_saved_or_default_spotify_command() {
+        use crate::shortcut::MicKey;
+        for value in [
+            serde_json::json!({"mic_key":"Ctrl + Alt + K","spotify_key":"alt+ctrl+k"}),
+            serde_json::json!({"mic_key":"Alt + Shift + B"}),
+        ] {
+            assert_eq!(decode_settings(value).mic_key, MicKey::Off);
+        }
+        let cfg = decode_settings(serde_json::json!({
+            "mic_key":"Ctrl + Alt + K", "spotify_key":"Ctrl+Shift+K"
+        }));
+        assert_ne!(cfg.mic_key, MicKey::Off);
+        assert!(!cfg.mic_key.matches(cfg.chord()));
+    }
+
+    #[test]
+    fn microphone_hotkey_invalid_setting_only_disables_the_shortcut() {
+        use crate::shortcut::MicKey;
+        for value in [
+            "K",
+            "Shift + K",
+            "Win + L",
+            "Alt + F4",
+            "F12",
+            "Ctrl + F25",
+            "Ctrl + C",
+        ] {
+            let cfg = decode_settings(serde_json::json!({"mic_key":value, "light":true}));
+            assert_eq!(cfg.mic_key, MicKey::Off, "{value}");
+            assert!(cfg.light);
+        }
     }
     #[test]
     fn old_network_settings_never_start_the_local_meter() {
@@ -658,6 +755,82 @@ mod tests {
     }
 
     #[test]
+    fn mini_widgets_keep_valid_choices_and_leave_legacy_density_intact() {
+        let cfg = decode_settings(serde_json::json!({
+            "density":["compact", "full", "mini"], "audio_step":5,
+            "mini_widgets":["speed", null, "future", "microphone", "speed", "player"]
+        }));
+        let saved = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(
+            saved["mini_widgets"],
+            serde_json::json!(["speed", "microphone"])
+        );
+        assert_eq!(
+            saved["density"],
+            serde_json::json!(["compact", "full", "mini"])
+        );
+        assert_eq!(cfg.audio_step, 5);
+        assert_eq!(decode_settings(saved), cfg);
+        let bad = decode_settings(serde_json::json!({"audio_step":5, "mini_widgets":true}));
+        assert_eq!(bad.audio_step, 5);
+        assert!(
+            serde_json::to_value(&bad)
+                .unwrap()
+                .get("mini_widgets")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn widget_sizes_roundtrip_independently_and_reject_unsupported_compact() {
+        use crate::layout::{ALL, Widget::*};
+        let mut cfg = decode_settings(serde_json::json!({"density":["compact", "full", "mini"]}));
+        for w in [Speed, Mixer, Microphone, Downloads] {
+            assert_eq!(cfg.widget_size(w), Density::Full);
+            cfg.set_widget_size(w, Density::Mini);
+        }
+        cfg.set_widget_size(Limits, Density::Mini);
+        for w in ALL {
+            cfg.set_widget_size(w, Density::Compact);
+        }
+        cfg.set_widget_size(Mixer, Density::Full);
+        let cfg = decode_settings(serde_json::to_value(&cfg).unwrap());
+        assert_eq!(
+            cfg.density,
+            [Density::Compact, Density::Mini, Density::Compact]
+        );
+        for w in ALL {
+            let expected = match w {
+                Player | Battery => Density::Compact,
+                Mixer => Density::Full,
+                _ => Density::Mini,
+            };
+            assert_eq!(cfg.widget_size(w), expected, "{w:?}");
+        }
+    }
+
+    #[test]
+    fn reapplying_widget_size_releases_only_local_size_overrides() {
+        use crate::charge::{Change, Scope};
+        use crate::devices::Peripheral;
+        use crate::layout::Widget;
+        let mut cfg = Settings::default();
+        let mouse = Scope::Device(Peripheral::Mouse);
+        cfg.adjust(mouse, Change::Size(Density::Mini));
+        cfg.adjust(mouse, Change::Style(BatteryStyle::Ring));
+        cfg.adjust(Scope::Bluetooth, Change::Size(Density::Mini));
+        cfg.adjust_limit(Some(0), Change::Size(Density::Mini));
+        cfg.adjust_limit(Some(0), Change::Style(BatteryStyle::Arc));
+        cfg.set_widget_size(Widget::Battery, Density::Full);
+        cfg.set_widget_size(Widget::Limits, Density::Full);
+        assert_eq!(cfg.look(mouse).size, Density::Full);
+        assert_eq!(cfg.look(mouse).style, BatteryStyle::Ring);
+        assert!(!cfg.charge.custom(Scope::Bluetooth));
+        assert_eq!(cfg.limit_look(Some(0)).size, Density::Full);
+        assert_eq!(cfg.limit_look(Some(0)).style, BatteryStyle::Arc);
+    }
+
+    #[test]
     fn limit_design_migrates_density_once_without_changing_other_widgets() {
         for (old, size, style) in [
             ("full", Density::Full, "number"),
@@ -727,47 +900,106 @@ mod tests {
     }
 
     #[test]
-    fn limit_design_inherits_each_field_and_pins_matching_styles_until_reset() {
-        use crate::charge::{Change, Look, Space, Weight};
+    fn limit_design_all_reapplies_the_active_field_to_every_provider() {
+        use crate::charge::{Change, Space, Weight};
         let mut cfg = Settings::default();
-        let original = Look {
-            style: BatteryStyle::Number,
-            ..Look::default()
-        };
-        assert_eq!(cfg.limit_look(None), original);
-        let provider = Some(0);
-        cfg.adjust_limit(provider, Change::Style(BatteryStyle::Number));
-        assert!(cfg.custom_limit(0));
-        cfg.adjust_limit(None, Change::Size(Density::Mini));
-        cfg.adjust_limit(None, Change::Weight(Weight::Bold));
-        cfg.adjust_limit(None, Change::Space(Space::Airy));
-        cfg.adjust_limit(None, Change::Shine(false));
-        cfg.adjust_limit(provider, Change::Size(Density::Full));
-        cfg.adjust_limit(provider, Change::Weight(Weight::Fine));
-        cfg.adjust_limit(provider, Change::Space(Space::Tight));
-        cfg.adjust_limit(provider, Change::Space(Space::Airy));
-        cfg.adjust_limit(provider, Change::Shine(true));
+        cfg.toggle_provider(CLIENTS[0].0);
+        for i in 0..CLIENTS.len() {
+            cfg.adjust_limit(Some(i), Change::Style(BatteryStyle::Ring));
+            cfg.adjust_limit(Some(i), Change::Size(Density::Mini));
+            cfg.adjust_limit(Some(i), Change::Weight(Weight::Fine));
+            cfg.adjust_limit(Some(i), Change::Space(Space::Tight));
+            cfg.adjust_limit(Some(i), Change::Shine(false));
+        }
+        let common = cfg.limit_look(None);
+        let mut expected = cfg.limit_look(Some(0));
+        for change in [
+            Change::Style(BatteryStyle::Number),
+            Change::Size(Density::Full),
+            Change::Weight(Weight::Regular),
+            Change::Space(Space::Normal),
+            Change::Shine(true),
+        ] {
+            cfg.adjust_limit(None, change);
+            expected.apply(change);
+            cfg = decode_settings(serde_json::to_value(&cfg).unwrap());
+            assert_eq!(cfg.limit_look(None), common);
+            for i in 0..CLIENTS.len() {
+                assert_eq!(cfg.limit_look(Some(i)), expected, "{i} after {change:?}");
+                assert_eq!(cfg.custom_limit(i), expected != common);
+            }
+        }
+        assert!(!cfg.provider_visible(CLIENTS[0].0));
+    }
 
-        let mut restored = decode_settings(serde_json::to_value(&cfg).unwrap());
+    #[test]
+    fn limit_design_all_changes_saved_styles_without_clearing_other_fields() {
+        use crate::charge::Change;
+        let mut cfg = decode_settings(serde_json::json!({
+            "limit_design":{"style":"number", "providers":{
+                "codex":{"style":"arc","space":"tight","shine":false},
+                "claude":{"style":"ring","weight":"bold","size":"mini"},
+                "grok":{"style":"number"}
+            }}
+        }));
+        cfg.adjust_limit(None, Change::Style(BatteryStyle::Frame));
+        for i in 0..CLIENTS.len() {
+            assert_eq!(cfg.limit_look(Some(i)).style, BatteryStyle::Frame);
+        }
+        let saved = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(
+            saved["limit_design"]["providers"],
+            serde_json::json!({
+                "codex":{"space":"tight","shine":false},
+                "claude":{"weight":"bold","size":"mini"}
+            })
+        );
+        assert_eq!(decode_settings(saved), cfg);
+    }
+
+    #[test]
+    fn limit_design_matching_style_removes_only_the_local_style() {
+        use crate::charge::{Change, Weight};
+        let mut cfg = Settings::default();
+        cfg.adjust_limit(None, Change::Size(Density::Mini));
+        cfg.adjust_limit(Some(1), Change::Weight(Weight::Bold));
+        for i in [0, 1] {
+            cfg.adjust_limit(Some(i), Change::Style(BatteryStyle::Contour));
+            assert!(cfg.custom_limit(i));
+            cfg.adjust_limit(Some(i), Change::Style(BatteryStyle::Number));
+        }
+        assert!(!cfg.custom_limit(0) && cfg.custom_limit(1));
+        let saved = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(
+            saved["limit_design"]["providers"],
+            serde_json::json!({
+                (CLIENTS[1].0):{"weight":"bold"}
+            })
+        );
+        let mut restored = decode_settings(saved);
         assert_eq!(restored, cfg);
         assert_eq!(restored.limit_look(None).style, BatteryStyle::Number);
         assert_eq!(restored.limit_look(None).size, Density::Mini);
-        restored.adjust_limit(None, Change::Style(BatteryStyle::Frame));
+        restored.adjust_limit(Some(1), Change::Reset);
+        assert!(!restored.custom_limit(1));
         assert_eq!(restored.limit_look(Some(1)), restored.limit_look(None));
-        let local = restored.limit_look(provider);
-        assert_eq!(local.style, BatteryStyle::Number);
-        assert_eq!(local.size, Density::Full);
-        assert_eq!(local.weight, Weight::Fine);
-        assert_eq!(local.space, Space::Airy);
-        assert!(local.shine);
-        restored.adjust_limit(None, Change::Reset);
-        assert_eq!(restored.limit_look(None), original);
-        assert!(restored.custom_limit(0));
-        assert_eq!(restored.limit_look(provider).weight, Weight::Fine);
-        assert_eq!(restored.limit_look(provider).space, Space::Normal);
-        restored.adjust_limit(provider, Change::Reset);
-        assert!(!restored.custom_limit(0));
-        assert_eq!(restored, Settings::default());
+    }
+
+    #[test]
+    fn limit_design_reset_all_clears_common_and_local_preferences_only_for_limits() {
+        use crate::charge::{Change, Scope, Space, Weight};
+        let mut original = Settings::default();
+        original.adjust(Scope::Common, Change::Size(Density::Compact));
+        original.adjust(Scope::Bluetooth, Change::Style(BatteryStyle::Frame));
+        original.toggle_provider("grok");
+        let mut cfg = original.clone();
+        cfg.adjust_limit(None, Change::Size(Density::Mini));
+        cfg.adjust_limit(None, Change::Style(BatteryStyle::Stack));
+        cfg.adjust_limit(None, Change::Space(Space::Airy));
+        cfg.adjust_limit(Some(0), Change::Weight(Weight::Bold));
+        cfg.adjust_limit(Some(1), Change::Shine(false));
+        cfg.adjust_limit(None, Change::Reset);
+        assert_eq!(cfg, original);
     }
 
     #[test]

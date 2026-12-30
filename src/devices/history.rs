@@ -30,7 +30,10 @@ impl DeviceState {
         }
     }
     pub fn present(&self) -> bool {
-        self.sample.connection != Connection::Absent
+        matches!(
+            self.sample.connection,
+            Connection::Usb | Connection::Wireless | Connection::NoLink | Connection::Detected
+        )
     }
 }
 #[derive(Clone, Copy, Debug, Default)]
@@ -63,5 +66,35 @@ impl DeviceBook {
     }
     pub fn history(&self) -> History {
         self.0.map(|state| state.last)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn neither_cached_levels_nor_driver_failures_establish_presence() {
+        let last = LastReading {
+            percent: 35,
+            mv: None,
+            seen: 100,
+        };
+        let mut book = DeviceBook::from_history([Some(last); 3], 101);
+        assert!(book.0.iter().all(|d| !d.present()));
+        for connection in [
+            Connection::Usb,
+            Connection::Wireless,
+            Connection::NoLink,
+            Connection::Detected,
+        ] {
+            book.observe([Sample::status(connection); 3], 102);
+            assert!(book.0.iter().all(DeviceState::present));
+        }
+        for connection in [Connection::Unavailable, Connection::Absent] {
+            book.observe([Sample::status(connection); 3], 103);
+            assert!(book.0.iter().all(|d| !d.present()), "{connection:?}");
+            assert_eq!(book.history(), [Some(last); 3]);
+        }
     }
 }

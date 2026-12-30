@@ -1,0 +1,47 @@
+//! Release dates refer to published tags, never to the user's install date.
+//! This catalog travels with the binary and does not participate in update selection.
+use super::{REPOSITORY, Version};
+use chrono::NaiveDate;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Release {
+    V014,
+    V013,
+}
+impl Release {
+    pub const ALL: [Self; 2] = [Self::V014, Self::V013];
+    pub fn version(self) -> Version {
+        match self {
+            Self::V014 => Version([0, 1, 4]),
+            Self::V013 => Version([0, 1, 3]),
+        }
+    }
+
+    pub fn published(self) -> Option<NaiveDate> {
+        match self {
+            Self::V014 => None,
+            Self::V013 => NaiveDate::from_ymd_opt(2026, 12, 29),
+        }
+    }
+
+    pub fn url(self) -> Option<String> {
+        self.published()?;
+        Some(format!(
+            "https://github.com/{REPOSITORY}/releases/tag/v{}",
+            self.version()
+        ))
+    }
+
+    pub fn newer(self) -> Option<Self> {
+        Self::ALL
+            .windows(2)
+            .find(|pair| pair[1] == self)
+            .map(|p| p[0])
+    }
+    pub fn older(self) -> Option<Self> {
+        Self::ALL
+            .windows(2)
+            .find(|pair| pair[0] == self)
+            .map(|p| p[1])
+    }
+}

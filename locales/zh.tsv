@@ -98,12 +98,35 @@ cfg_audio	声音
 cfg_network	网速
 cfg_alerts	通知
 cfg_updates	更新
+release_history	更新历史
+release_notes	更新内容
+release_preview	预览版
+release_date	%Y/%m/%d
+release_title_014	下载与任务栏设置
+release_title_013	显示器与音乐
+release_014_downloads	粘贴链接即可查看下载进度，并从历史记录打开文件。
+release_014_display	单独设置各个组件的大小、可见性和显示屏幕。
+release_014_sound	滚动或拖动即可调节音量，还可以自定义麦克风快捷键。
+release_014_ai	可以统一设置所有服务的样式，也可以分别设置。
+release_014_devices	列表只显示此电脑上检测到的设备。
+release_013_displays	可以将组件放在任一任务栏上，或同时显示在两个任务栏上。
+release_013_music	选择要用播放器控制的应用和音乐网站。
+release_013_battery	提供 12 种电量样式，并可选择低电量提醒的位置。
+release_013_mixer	按应用调节音量并切换音频输出设备。
+release_013_network	随时手动测速，在历史记录中对比结果。
 cfg_size	尺寸
 cfg_full	标准
 cfg_compact	紧凑
 cfg_mini	迷你
 cfg_indicators	指示器
+cfg_display	显示
 cfg_displays	显示器
+cfg_no_equipment	未发现兼容设备
+cfg_assign_key	设置快捷键
+cfg_key_hint	Ctrl 或 Alt + 按键，或功能键
+cfg_refreshed	已更新
+cfg_refresh_failed	失败
+cfg_updating	更新中
 cfg_sources	来源
 cfg_browser	浏览器
 cfg_primary	全移至屏幕 1
@@ -134,7 +157,6 @@ cfg_failed	更新失败
 cfg_no_exe	缺少 barlets-update.exe
 cfg_example	示例数据
 cfg_last_check	上次检查  {time}
-cfg_stable	稳定通道
 cfg_update	更新
 cfg_release	查看发布页
 cfg_check_auto	自动检查更新
@@ -149,10 +171,6 @@ cfg_verify_now	Barlets 将验证签名并重启。
 cfg_retain_settings	将保留你的设置。
 cfg_repair	请用安装程序修复 Barlets
 cfg_extract	或将压缩包完整解压。
-cfg_installed_channel	Windows x64 稳定通道
-cfg_portable_channel	Windows x64 便携版
-cfg_verify_short	验证签名和完整性
-cfg_verify_full	验证版本签名和文件完整性
 cfg_low_devices	设备电量低
 cfg_threshold	默认提醒阈值
 cfg_show_time	显示时长
@@ -166,7 +184,6 @@ cfg_bottom_left	左下
 cfg_bottom_right	右下
 cfg_update_notification	Barlets 更新
 cfg_checks_disabled	已关闭自动检查更新。
-cfg_pin	在任务栏上显示
 cfg_dynamic	自动调整播放器宽度
 cfg_max_width	最大宽度
 cfg_width	宽度
@@ -215,7 +232,6 @@ cfg_now	刚刚
 cfg_minutes_ago	{n} 分钟前
 cfg_waiting	等待响应
 cfg_no_data	暂无数据
-cfg_pin_mixer	在任务栏上显示混音器
 cfg_wheel	滚轮步长
 cfg_active_only	仅显示活跃应用
 cfg_mic	麦克风
@@ -226,7 +242,6 @@ cfg_unmute	取消静音
 cfg_mute	静音
 cfg_finding_mic	正在查找麦克风…
 cfg_missing_mic	默认麦克风不可用
-cfg_pin_mic	单独显示麦克风按钮
 cfg_shortcut	快捷键
 cfg_busy_shortcut	快捷键已被占用，请换一个
 cfg_indicator	指示器
@@ -235,8 +250,6 @@ cfg_traffic	实时
 cfg_test_size	测速流量上限
 cfg_mb_12	最多 12 MB
 cfg_mb_40	最多 40 MB
-cfg_traffic_long	本机每秒流量，含局域网传输
-cfg_traffic_short	每秒流量，含局域网传输
 cfg_selected	已选
 cfg_choose	选择
 cfg_keys	快捷键
@@ -276,6 +289,7 @@ cfg_lock	锁定布局
 cfg_unlock	解锁后即可移动小组件
 cfg_drag_short	按住 Shift 自由移动，按 Esc 取消
 cfg_drag	拖动小组件即可移动。按住 Shift 暂停吸附，按 Esc 取消。
+cfg_drag_mixer	拖动调节音量，按住 Shift 拖动可移动混音器。
 cfg_bluetooth	Bluetooth 设备
 cfg_show_battery	请先启用电量指示器
 cfg_bt_off	Barlets 已关闭 Bluetooth 功能
@@ -529,7 +543,7 @@ speed_kbps	kB/s
 speed_mbps	MB/s
 speed_gbps	GB/s
 speed_tbps	TB/s
-speed_history	历史记录
+history_title	历史记录
 speed_empty_history	完成测速后，结果会显示在这里
 speed_range	{first}–{last} / {total}
 speed_time	时间

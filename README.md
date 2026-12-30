@@ -22,7 +22,7 @@
 >
 > The download links install 0.1.3. The screenshots use sample data from the upcoming version, including Downloads, more display options and eleven interface languages.
 
-Drag controls along the taskbar. Keep the player on your second screen, move the batteries beside the clock and show AI limits on both. Each screen remembers its own layout. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
+Use **Display** to pick the controls, set their sizes and lock the layout. Drag the player to the left, keep batteries beside the clock or put AI limits on both screens. Each screen remembers its own layout. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
 
 ### Follow a download without keeping a window open
 
@@ -38,7 +38,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 **Music** follows the [players you choose](docs/music.md). Pause, skip, seek or copy the track and artist. Enable YouTube Music in your browser while leaving regular YouTube out.
 
-**Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Pin the microphone or assign a shortcut.
+**Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Scroll or drag across the mixer to adjust output volume. Give your microphone a taskbar button or record your own shortcut.
 
 <p align="center">
   <img src="docs/images/player.png" alt="Now playing with album art and playback controls" width="38%">

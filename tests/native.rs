@@ -234,6 +234,180 @@ impl Panel {
 }
 #[test]
 #[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
+    use barlets::updates::Release;
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let app = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::App);
+    let anchor = position(fly);
+    let select = |release| Action::Detail(Detail::Release(release));
+    app.click(select(Release::V014));
+    sleep(Duration::from_millis(330));
+    let notes = Panel::settings(fly, Section::App, Detail::Release(Release::V014));
+    notes.click(select(Release::V013));
+    sleep(Duration::from_millis(240));
+    assert_eq!(position(fly), anchor);
+    key(fly, VK_ESCAPE);
+    sleep(Duration::from_millis(330));
+    assert!(visible(fly), "escape should return to updates");
+    app.click(select(Release::V013));
+    sleep(Duration::from_millis(330));
+    Panel::settings(fly, Section::App, Detail::Release(Release::V013))
+        .click(Action::Detail(Detail::Main));
+    sleep(Duration::from_millis(330));
+    assert_eq!(position(fly), anchor);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn mixer_drag_stays_in_place_shows_the_meter_until_release_and_respects_layout_lock() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let display = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Display);
+    display.click(Action::Mixer);
+    let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
+    wait(|| visible(mixer));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    let origin = position(mixer);
+    let at = |x, y| point(scale(mixer, 12 + x), scale(mixer, 18 + y));
+    let meter = || owned_window(null_mut(), "Barlets.Smoke.v1.Volume", &owned.0);
+    send(mixer, WM_LBUTTONDOWN, 1, at(0, 0));
+    send(mixer, WM_MOUSEMOVE, 1, at(1, 1));
+    sleep(Duration::from_millis(100));
+    assert!(meter().is_none());
+    send(mixer, WM_MOUSEMOVE, 1, at(-45, -45));
+    wait(|| meter().is_some_and(visible));
+    sleep(Duration::from_millis(1450));
+    assert!(meter().is_some_and(visible), "keep feedback while held");
+    send(mixer, WM_MOUSEMOVE, 1, at(30, 30));
+    send(mixer, WM_MOUSEMOVE, 1, at(0, 0));
+    send(mixer, WM_LBUTTONUP, 0, at(0, 0));
+    sleep(Duration::from_millis(100));
+    assert!(meter().is_some_and(visible));
+    assert!(!visible(fly));
+    assert_eq!(position(mixer), origin);
+    wait(|| meter().is_none());
+    // Shift temporarily chooses placement. Cancelling leaves the indicator
+    // where it started without a volume command or a mixer click.
+    send(mixer, WM_LBUTTONDOWN, 1 | 4, at(0, 0));
+    send(mixer, WM_MOUSEMOVE, 1 | 4, at(-340, 0));
+    sleep(Duration::from_millis(120));
+    if position(mixer) == origin {
+        send(mixer, WM_MOUSEMOVE, 1 | 4, at(340, 0));
+    }
+    wait(|| position(mixer) != origin);
+    assert!(meter().is_none());
+    send(mixer, WM_CANCELMODE, 0, 0);
+    wait(|| position(mixer) == origin);
+    send(mixer, WM_RBUTTONUP, 0, 0);
+    Panel::settings(fly, Section::Sound, Detail::Main)
+        .tab(Section::Display)
+        .click(Action::Lock);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    send(mixer, WM_LBUTTONDOWN, 1, at(0, 0));
+    send(mixer, WM_MOUSEMOVE, 1, at(48, 0));
+    wait(|| meter().is_some_and(visible));
+    assert_eq!(position(mixer), origin);
+    send(mixer, WM_CANCELMODE, 0, 0);
+    send(mixer, WM_LBUTTONUP, 0, at(0, 0));
+    wait(|| meter().is_none());
+    assert!(!visible(fly));
+    // The last sample may be delivered by button-up alone.
+    send(mixer, WM_LBUTTONDOWN, 1, at(0, 0));
+    send(mixer, WM_LBUTTONUP, 0, at(-54, 25));
+    wait(|| meter().is_some_and(visible));
+    assert_eq!(position(mixer), origin);
+    assert!(!visible(fly));
+    click(mixer, 12, 18);
+    Panel::page(fly, Page::Mixer);
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn mixer_wheel_is_scoped_and_expires_without_opening_a_card() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let display = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Display);
+    display.click(Action::Mixer);
+    let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
+    wait(|| visible(mixer));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    let r = rect(mixer);
+    let at = point((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    let overlay = || owned_window(null_mut(), "Barlets.Smoke.v1.Volume", &owned.0);
+    let turn = |delta: i16, pos| send(mixer, WM_MOUSEWHEEL, (delta as u16 as usize) << 16, pos);
+    // An out-of-bounds wheel event belongs to our own popup. Do not
+    // let DefWindowProc forward a synthetic event to Explorer.
+    send(
+        fly,
+        WM_MOUSEWHEEL,
+        120 << 16,
+        point(r.left - 10, r.top - 10),
+    );
+    turn(60, at);
+    sleep(Duration::from_millis(150));
+    assert!(overlay().is_none());
+    turn(60, at);
+    wait(|| overlay().is_some_and(visible));
+    let meter = overlay().unwrap();
+    let flags = unsafe { GetWindowLongW(meter, GWL_EXSTYLE) } as u32;
+    assert_ne!(flags & WS_EX_NOACTIVATE, 0);
+    assert_ne!(flags & WS_EX_TRANSPARENT, 0);
+    assert_eq!(width(meter), scale(meter, Ui::METER_SIZE.0));
+    let m = rect(meter);
+    assert_eq!(m.bottom - m.top, scale(meter, Ui::METER_SIZE.1));
+    assert!(m.bottom <= r.top || m.top >= r.bottom);
+    assert!(!visible(fly));
+    sleep(Duration::from_millis(720));
+    turn(-120, at);
+    sleep(Duration::from_millis(720));
+    assert_eq!(overlay(), Some(meter), "the second notch extends the hold");
+    wait(|| overlay().is_none());
+    assert!(!visible(fly));
+    click(mixer, 16, 20);
+    Panel::page(fly, Page::Mixer);
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn microphone_key_recorder_consumes_escape_and_accepts_a_function_key() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let sound = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Sound);
+    let anchor = position(fly);
+    sound.click(Action::RecordMic);
+    key(fly, VK_ESCAPE);
+    send(fly, WM_KEYDOWN, VK_ESCAPE as usize, 1 << 30);
+    sleep(Duration::from_millis(150));
+    assert!(visible(fly));
+    assert_eq!(position(fly), anchor);
+    sound.click(Action::RecordMic);
+    key(fly, VK_F8);
+    sleep(Duration::from_millis(150));
+    assert!(visible(fly));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
 fn charge_windows_keep_their_origin_while_the_strip_resizes() {
     let (_guard, owned) = synthetic();
     let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
@@ -301,7 +475,7 @@ fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() 
     let battery_before = (position(battery), width(battery));
     click(strip, 16, 20);
     Panel::page(fly, Page::Limits).click(Action::Open(Page::Settings));
-    let limits = Panel::settings(fly, Section::Limits, Detail::Main);
+    let limits = Panel::settings(fly, Section::Limits, Detail::Main).tab(Section::Display);
     let fixed = position(fly);
     limits.click(Action::Density(Widget::Limits, Density::Mini));
     wait(|| width(strip) < initial);
@@ -329,9 +503,10 @@ fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() 
     gallery.click(Action::Detail(Detail::LimitStyle(Some(0))));
     tune(Change::Style(BatteryStyle::Number));
     wait(|| width(strip) > contour && width(strip) < initial);
-    tune(Change::Reset);
-    wait(|| width(strip) == contour);
     gallery.click(Action::Detail(common));
+    // Re-select the active common style with Codex still customized.
+    tune(Change::Style(BatteryStyle::Contour));
+    wait(|| width(strip) == contour);
     tune(Change::Reset);
     wait(|| width(strip) == initial);
     assert_eq!(rect(strip).right, edge);
@@ -358,8 +533,7 @@ fn bluetooth_switches_share_the_same_battery_card_setting() {
     let devices = Panel::settings(fly, Section::Devices, Detail::Main);
     devices.click(Action::Bluetooth);
     devices.click(Action::Open(Page::Battery));
-    // No real radio access in --smoke. The extra status row is the observable
-    // change even when no synthetic Bluetooth peripherals are connected.
+    // No real Bluetooth radio access in --smoke.
     let off = Panel::prepared(fly, Page::Battery, |ui| ui.cfg.bluetooth = false);
     off.click(Action::Open(Page::Settings));
     Panel::settings(fly, Section::Devices, Detail::Main).click(Action::Detail(Detail::Bluetooth));
@@ -475,12 +649,20 @@ fn player_control_gap_previews_until_release_and_accepts_keyboard_adjustments() 
     send(fly, WM_MOUSEMOVE, 1, at(x + w / 2));
     send(fly, WM_LBUTTONUP, 0, end);
     wait(|| expected(32));
+    // Capture release can generate a hover change even when no new control
+    // has been selected. The keyboard still belongs to the edited slider.
+    send(fly, WM_MOUSEMOVE, 0, point(4, 4));
+    send(fly, 0x02a3, 0, 0); // WM_MOUSELEAVE
     key(fly, VK_HOME);
     wait(|| expected(0));
     key(fly, VK_RIGHT);
     key(fly, VK_RIGHT);
     key(fly, VK_RIGHT);
     wait(|| expected(3));
+    key(fly, VK_TAB);
+    key(fly, VK_END);
+    sleep(Duration::from_millis(150));
+    assert!(expected(3), "Tab must release the slider's keyboard focus");
     key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
 }
@@ -555,11 +737,11 @@ fn identify_every_monitor_without_stealing_focus() {
     wait(|| visible(player));
     send(player, WM_RBUTTONUP, 0, 0);
     Panel::settings(fly, Section::Player, Detail::Main)
-        .tab(Section::General)
+        .tab(Section::Display)
         .click(Action::Detail(Detail::Screens));
     let controls = Panel::prepared(fly, Page::Settings, |ui| {
         ui.detail = Detail::Screens;
-        ui.section = Section::General;
+        ui.section = Section::Display;
         ui.displays.push(barlets::screens::Display {
             id: 1,
             width: 1920,
@@ -630,12 +812,14 @@ fn dual_taskbars_route_mirror_and_drag_independently() {
     let home = position(fly);
     // Keep room for the second strip and its drag lane even on a short rail.
     let full = width(player);
-    music.click(Action::Density(Widget::Player, Density::Mini));
+    music
+        .tab(Section::Display)
+        .click(Action::Density(Widget::Player, Density::Mini));
     wait(|| width(player) < full);
     music
-        .tab(Section::General)
+        .tab(Section::Display)
         .click(Action::Detail(Detail::Screens));
-    let screens = Panel::settings(fly, Section::General, Detail::Screens);
+    let screens = Panel::settings(fly, Section::Display, Detail::Screens);
     screens.click(Action::Route(Widget::Player, Route::Secondary));
     let other = find("Barlets.Smoke.v1.Second.Player", &owned.0);
     wait(|| visible(other) && !visible(player));
@@ -675,9 +859,9 @@ fn dual_taskbars_route_mirror_and_drag_independently() {
     let fixed = position(fly);
     // Recompute the hit regions on the other monitor (possibly a different DPI).
     Panel::settings(fly, Section::Player, Detail::Main)
-        .tab(Section::General)
+        .tab(Section::Display)
         .click(Action::Detail(Detail::Screens));
-    let screens = Panel::settings(fly, Section::General, Detail::Screens);
+    let screens = Panel::settings(fly, Section::Display, Detail::Screens);
     screens.click(Action::NoticeScreen(NoticeScreen::Secondary));
     screens.click(Action::AllPrimary);
     wait(|| visible(player) && !visible(other) && !visible(copy));
@@ -883,16 +1067,15 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     media.drag(Action::Seek(demo.track.revision));
     key(fly, VK_LEFT);
     media.click(Action::Open(Page::Settings));
-    let ai = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Limits);
+    let ai = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Display);
     ai.click(Action::Ai);
     wait(|| !visible(strip));
     ai.click(Action::Ai);
     wait(|| visible(strip));
     // These optional strips only interact with synthetic sessions.
-    ai.tab(Section::Network).click(Action::Speed);
-    let sound = ai.tab(Section::Sound);
-    sound.click(Action::Mixer);
-    sound.click(Action::Microphone);
+    ai.click(Action::Speed);
+    ai.click(Action::Mixer);
+    ai.click(Action::Microphone);
     let speed = find("Barlets.Smoke.v1.Speed", &owned.0);
     let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
     let mic = find("Barlets.Smoke.v1.Microphone", &owned.0);
@@ -1106,7 +1289,7 @@ fn downloads_field_edits_a_link_and_opens_its_settings() {
     click(fly, 264, 83);
     click(fly, 301, 25);
     wait(|| width(fly) > scale(fly, 360));
-    let settings = Panel::settings(fly, Section::Downloads, Detail::Main);
+    let settings = Panel::settings(fly, Section::Downloads, Detail::Main).tab(Section::Display);
     settings.click(Action::Downloads);
     wait(|| !visible(icon));
     settings.click(Action::Downloads);

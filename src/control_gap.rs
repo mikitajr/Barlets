@@ -63,6 +63,7 @@ impl Gap {
 
 impl Host {
     pub(super) fn cancel_gap(&mut self) {
+        self.ui.gap_focused = false;
         if self.gap.take().is_none() {
             return;
         }
@@ -83,6 +84,9 @@ impl Host {
         if value != self.ui.cfg.control_gap {
             self.action(action);
         }
+        // ReleaseCapture can immediately send mouse-move and leave messages.
+        // Hover may change while this control still owns keyboard input.
+        self.ui.gap_focused = true;
     }
 
     pub(super) fn gap_keys(&mut self, key: u16) -> bool {
@@ -100,7 +104,17 @@ impl Host {
             }
             return true;
         }
-        if !matches!(self.fly.focus, Some(Action::ControlGap(_))) {
+        if self.ui.gap_focused && matches!(key, VK_TAB | VK_PRIOR | VK_NEXT) {
+            self.ui.gap_focused = false;
+            self.fly.focus = self
+                .fly
+                .hits
+                .0
+                .iter()
+                .find_map(|&(_, a)| matches!(a, Action::ControlGap(_)).then_some(a));
+            return false;
+        }
+        if !self.ui.gap_focused && !matches!(self.fly.focus, Some(Action::ControlGap(_))) {
             return false;
         }
         // Enter and Space must not replay a stale painted value.
@@ -126,6 +140,15 @@ impl Host {
     }
 
     pub(super) fn gap_event(&mut self, msg: u32, l: LPARAM) -> bool {
+        if self.ui.gap_focused
+            && matches!(
+                msg,
+                WM_LBUTTONDOWN | WM_KILLFOCUS | WM_CANCELMODE | WM_MOUSEWHEEL
+            )
+        {
+            self.ui.gap_focused = false;
+            self.fly.repaint();
+        }
         if msg == WM_LBUTTONDOWN && self.gap.is_none() {
             if !matches!(self.fly.hit(l), Some(Action::ControlGap(_))) {
                 return false;

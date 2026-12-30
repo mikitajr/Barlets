@@ -1,0 +1,318 @@
+//! Off-screen Windows UI verification. No display mode changes or screen captures.
+use super::*;
+use crate::{
+    canvas::{dip, px},
+    i18n::{self, Language},
+};
+
+const NOW: i64 = 1_798_538_400;
+
+fn settings_pages() -> impl Iterator<Item = (Section, Detail)> {
+    Section::ALL
+        .into_iter()
+        .map(|section| (section, Detail::Main))
+        .chain([
+            (Section::Display, Detail::Screens),
+            (
+                Section::General,
+                Detail::Battery(crate::charge::Scope::Common),
+            ),
+            (Section::General, Detail::LimitStyle(None)),
+            (Section::Devices, Detail::Bluetooth),
+            (Section::Player, Detail::Music),
+            (Section::Downloads, Detail::History),
+        ])
+        .chain(crate::updates::Release::ALL.map(|r| (Section::App, Detail::Release(r))))
+}
+
+#[test]
+#[ignore = "DirectWrite width audit for every translation and sidebar layout"]
+fn translated_control_widths() {
+    let previous = i18n::language();
+    let mut violations = std::collections::BTreeSet::new();
+    let mut draws = 0;
+    for language in Language::ALL {
+        if language == Language::System {
+            continue;
+        }
+        i18n::set_language(language);
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.mixer = true;
+        for (limit, dpi) in [(404, 96), (624, 120), (706, 144)] {
+            ui.max_width = limit;
+            let (w, h) = ui.size(Some(Page::Settings));
+            let mut s = Surface::new(w, h, dpi).unwrap();
+            s.overflow = Some(Vec::new());
+            for (section, detail) in settings_pages() {
+                ui.section = section;
+                ui.detail = detail;
+                ui.draw(&mut s, Some(Page::Settings), NOW, None);
+                draws += 1;
+                for (rect, label, actual) in s.overflow.as_mut().unwrap().drain(..) {
+                    violations.insert(format!(
+                        "{section:?}/{detail:?} {language:?} at {limit}, {:?} {actual}/{} {label}",
+                        (rect.0, rect.1),
+                        rect.2
+                    ));
+                }
+            }
+        }
+    }
+    i18n::set_language(previous);
+    let count = violations.len();
+    let report = violations.into_iter().collect::<Vec<_>>().join("\n");
+    eprintln!("{draws} layouts. {count} lines wider than their slots.\n{report}");
+    assert_eq!(count, 0);
+}
+
+/// Check actual DirectWrite ink, including fractional scale and localized dates.
+fn history_alignment(ui: &Ui, dpi: u32) -> (f64, f64) {
+    use crate::updates::Release;
+    let page = Some(Page::Settings);
+    let (w, h) = ui.size(page);
+    let mut surface = Surface::new(w, h, dpi).unwrap();
+    let hits = ui.draw(&mut surface, page, NOW, None);
+    let row = |release| {
+        hits.0
+            .iter()
+            .find(|e| e.1 == Action::Detail(Detail::Release(release)))
+            .unwrap()
+            .0
+    };
+    let at = |v| px(v, dpi);
+    let pixel =
+        |x: i32, y: i32| surface.pixels()[y as usize * surface.size().0 + x as usize] & 0xffffff;
+    let R(x, y, w, h) = row(Release::ALL[0]);
+    let center = y + h / 2;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            assert_eq!(
+                pixel(at(x + 24 + dx), at(center + dy)),
+                0xffffff,
+                "white star"
+            );
+        }
+    }
+    let bg = pixel(at(x + 3), at(center));
+    for dy in at(y + 6)..at(y + 22) {
+        assert!(
+            (at(x + 154)..at(x + w - 118)).all(|dx| pixel(dx, dy) == bg),
+            "badge"
+        );
+    }
+    let R(x, y, w, h) = row(Release::ALL[1]);
+    let card = pixel(at(x + 3), at(y + h / 2));
+    let ink_center = |left, right| {
+        let mut ink = (at(y + 4)..at(y + h - 4))
+            .filter(|&dy| (at(x + w - left)..at(x + w - right)).any(|dx| pixel(dx, dy) != card));
+        let first = ink.next().expect("publication date or arrow is missing");
+        let last = ink.next_back().unwrap();
+        f64::from(first + last + 1) / 2.
+    };
+    let date = ink_center(86, 38);
+    let arrow = ink_center(28, 12);
+    let pane = pixel(at(x + 5), at(y + h + 8));
+    for dy in at(y + h + 6)..at(y + h + 32) {
+        assert!(
+            (at(x + 2)..at(x + w - 2)).all(|dx| pixel(dx, dy) == pane),
+            "channel footer"
+        );
+    }
+    let dip = |offset: f64| offset.abs() * 96. / f64::from(dpi);
+    let row_offset = dip(date - f64::from(at(y + h / 2)));
+    let arrow_offset = dip(date - arrow);
+    assert!(
+        row_offset <= 2. && arrow_offset <= 2.,
+        "date at {date}, arrow at {arrow}, {dpi} DPI"
+    );
+    (row_offset, arrow_offset)
+}
+
+#[test]
+fn release_history_uses_a_white_star_centered_dates_and_no_channel_footer() {
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::App;
+    for width in [404, 706] {
+        ui.max_width = width;
+        for light in [false, true] {
+            ui.cfg.light = light;
+            history_alignment(&ui, 96);
+        }
+    }
+}
+
+#[test]
+#[ignore = "renders the update history across locales and fractional scales"]
+fn localized_history_alignment() {
+    let previous = i18n::language();
+    let (mut count, mut row, mut arrow) = (0, 0_f64, 0_f64);
+    for language in Language::ALL {
+        if language == Language::System {
+            continue;
+        }
+        i18n::set_language(language);
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::App;
+        for dpi in [96, 108, 120, 132, 144, 168, 192, 216, 240, 288] {
+            for width in [404, 624, 706] {
+                ui.max_width = width;
+                for light in [false, true] {
+                    ui.cfg.light = light;
+                    let (a, b) = history_alignment(&ui, dpi);
+                    count += 1;
+                    row = row.max(a);
+                    arrow = arrow.max(b);
+                }
+            }
+        }
+    }
+    i18n::set_language(previous);
+    eprintln!(
+        "{count} layouts. Date offset from row {row:.2} DIP max, from arrow {arrow:.2} DIP max."
+    );
+}
+
+fn check_targets(ui: &mut Ui, surface: &mut Surface, dpi: u32) -> usize {
+    let page = Some(Page::Settings);
+    let (width, height) = ui.size(page);
+    let mut missing = Vec::new();
+    let mut count = 0;
+    for scroll in (0..ui.max_scroll())
+        .step_by((height - 88) as usize)
+        .chain([ui.max_scroll()])
+    {
+        ui.scroll = scroll;
+        let hits = ui.draw(surface, page, NOW, None);
+        if count == 0 {
+            missing.extend(hits.0.iter().map(|&(_, a)| a));
+            count = missing.len();
+        }
+        for &(r, action) in &hits.0 {
+            if r.1 < 0 || r.1 + r.3 > height {
+                continue;
+            }
+            assert!(r.0 >= 0 && r.0 + r.2 <= width, "{action:?} {r:?} {width}");
+            let scaled = r.scaled(dpi);
+            let x = dip((scaled.left + scaled.right) / 2, dpi);
+            let y = dip((scaled.top + scaled.bottom) / 2, dpi);
+            assert_eq!(hits.hit(x, y), Some(action), "{dpi} dpi {r:?}");
+            missing.retain(|a| *a != action);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "{:?} {:?} {width}x{height} {dpi} dpi {missing:?}",
+        ui.section,
+        ui.detail
+    );
+    count
+}
+
+fn desktop(ui: &mut Ui, width: i32, height: i32, dpi: u32) -> Surface {
+    let work = height - px(48, dpi);
+    ui.max_width = dip(width, dpi) - 24;
+    ui.max_height = dip(work, dpi) - 24;
+    let (w, h) = ui.size(Some(Page::Settings));
+    assert!(px(w, dpi) <= width && px(h, dpi) <= work);
+    Surface::new(w, h, dpi).unwrap()
+}
+
+#[test]
+fn settings_controls_are_reachable_across_scaled_desktops() {
+    let mut ui = Ui::demo(NOW);
+    for &(width, height, dpi) in &[
+        (1366, 768, 144),
+        (1920, 1080, 120),
+        (2560, 1440, 144),
+        (3840, 2160, 192),
+    ] {
+        let mut surface = desktop(&mut ui, width, height, dpi);
+        ui.section = Section::Display;
+        assert!(check_targets(&mut ui, &mut surface, dpi) >= 32);
+    }
+}
+
+#[test]
+#[ignore = "renders sample Display panels in target/scaled and exercises every settings section"]
+fn export_scaled_desktops() {
+    let previous = i18n::language();
+    i18n::set_language(Language::Ru);
+    let dir = std::path::Path::new("target/scaled");
+    std::fs::create_dir_all(dir).unwrap();
+    let mut report =
+        String::from("width,height,dpi,window_width,window_height,scroll_dip,targets_per_theme\n");
+    for (width, height, dpi) in [
+        (1280, 720, 96),
+        (1366, 768, 144),
+        (1920, 1080, 120),
+        (1920, 1080, 192),
+        (2048, 1080, 96),
+        (2560, 1440, 120),
+        (2560, 1440, 144),
+        (2560, 1600, 168),
+        (3440, 1440, 144),
+        (3840, 2160, 192),
+        (1080, 1920, 192),
+        (5120, 2880, 240),
+    ] {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.speed = true;
+        ui.cfg.microphone = true;
+        ui.cfg.mixer = true;
+        ui.cfg.set_widget_size(Widget::Microphone, Density::Mini);
+        ui.cfg.set_widget_size(Widget::Limits, Density::Mini);
+        let mut surface = desktop(&mut ui, width, height, dpi);
+        for light in [false, true] {
+            ui.cfg.light = light;
+            let mut count = 0;
+            for (section, detail) in settings_pages() {
+                ui.section = section;
+                ui.detail = detail;
+                count += check_targets(&mut ui, &mut surface, dpi);
+                if section == Section::Display && detail == Detail::Main {
+                    let theme = if light { "light" } else { "dark" };
+                    let filename = format!("{width}x{height}-{dpi}-{theme}");
+                    if ui.max_scroll() > 0 {
+                        save_preview(&surface, light, &dir.join(format!("{filename}-end.png")));
+                        ui.scroll = 0;
+                        ui.draw(&mut surface, Some(Page::Settings), NOW, None);
+                    }
+                    save_preview(&surface, light, &dir.join(format!("{filename}.png")));
+                }
+            }
+            if !light {
+                let (w, h) = surface.size();
+                report.push_str(&format!(
+                    "{width},{height},{dpi},{w},{h},{},{count}\n",
+                    ui.max_scroll()
+                ));
+            }
+        }
+    }
+    i18n::set_language(previous);
+    std::fs::write(dir.join("matrix.csv"), &report).unwrap();
+    eprintln!("{report}");
+}
+
+pub(super) fn save_preview(s: &Surface, light: bool, path: &std::path::Path) {
+    let (w, h) = s.size();
+    let f = std::fs::File::create(path).unwrap();
+    let mut png = png::Encoder::new(f, w as u32, h as u32);
+    png.set_color(png::ColorType::Rgb);
+    png.set_depth(png::BitDepth::Eight);
+    let background = if light { 0xf6f6f6 } else { 0x202020 };
+    let bytes: Vec<u8> = s
+        .pixels()
+        .iter()
+        .map(|&p| {
+            let alpha = p >> 24;
+            let inv = 255 - alpha;
+            (p & 0xffffff) + blend(0, background, inv as f32 / 255.)
+        })
+        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, p as u8])
+        .collect();
+    png.write_header()
+        .unwrap()
+        .write_image_data(&bytes)
+        .unwrap();
+}

@@ -98,12 +98,35 @@ cfg_audio	Sonido
 cfg_network	Velocidad de red
 cfg_alerts	Notificaciones
 cfg_updates	Actualizaciones
+release_history	Historial de actualizaciones
+release_notes	Novedades
+release_preview	Versión preliminar
+release_date	%d/%m/%Y
+release_title_014	Descargas y barra de tareas
+release_title_013	Pantallas y música
+release_014_downloads	Pega un enlace, sigue el progreso y abre archivos desde el historial.
+release_014_display	Elige el tamaño, la visibilidad y las pantallas de cada widget.
+release_014_sound	Ajusta el volumen con la rueda o arrastrando. Asigna un atajo al micrófono.
+release_014_ai	Usa un diseño común o personaliza el indicador de cada servicio.
+release_014_devices	La lista solo muestra los dispositivos detectados en este equipo.
+release_013_displays	Muestra cada widget en una barra de tareas o en ambas.
+release_013_music	Elige las apps y los sitios de música que controla el reproductor.
+release_013_battery	Elige entre 12 indicadores y ubica los avisos de batería baja.
+release_013_mixer	Ajusta el volumen de cada aplicación y cambia la salida de audio.
+release_013_network	Mide la velocidad cuando quieras y compara los resultados en el historial.
 cfg_size	Tamaño
 cfg_full	Normal
 cfg_compact	Compacto
 cfg_mini	Mini
 cfg_indicators	Indicadores
-cfg_displays	Pantallas
+cfg_display	Vista
+cfg_displays	Monitores
+cfg_no_equipment	No se encontraron dispositivos compatibles
+cfg_assign_key	Asignar
+cfg_key_hint	Ctrl o Alt + tecla, o una tecla F
+cfg_refreshed	Actualizado
+cfg_refresh_failed	Error
+cfg_updating	Actualizando
 cfg_sources	Fuentes
 cfg_browser	En el navegador
 cfg_primary	Todo en 1
@@ -134,7 +157,6 @@ cfg_failed	Error al actualizar Barlets
 cfg_no_exe	Falta barlets-update.exe
 cfg_example	Datos de ejemplo
 cfg_last_check	Última consulta  {time}
-cfg_stable	Canal estable
 cfg_update	Actualizar
 cfg_release	Ver versión
 cfg_check_auto	Buscar automáticamente
@@ -149,10 +171,6 @@ cfg_verify_now	Barlets verificará la firma y se reiniciará.
 cfg_retain_settings	Se conservarán tus ajustes.
 cfg_repair	Repara Barlets con el instalador
 cfg_extract	o extrae el archivo completo.
-cfg_installed_channel	Canal estable para Windows x64
-cfg_portable_channel	Versión portátil para Windows x64
-cfg_verify_short	Verificación de firma e integridad
-cfg_verify_full	Verificación de firma e integridad de los archivos
 cfg_low_devices	Batería baja
 cfg_threshold	Umbral general
 cfg_show_time	Duración
@@ -166,7 +184,6 @@ cfg_bottom_left	Abajo izq.
 cfg_bottom_right	Abajo der.
 cfg_update_notification	Actualización de Barlets
 cfg_checks_disabled	La búsqueda automática está desactivada.
-cfg_pin	Mostrar en la barra de tareas
 cfg_dynamic	Ancho dinámico del reproductor
 cfg_max_width	Ancho máx.
 cfg_width	Ancho
@@ -215,7 +232,6 @@ cfg_now	Ahora
 cfg_minutes_ago	Hace {n} min
 cfg_waiting	En espera
 cfg_no_data	Sin datos
-cfg_pin_mixer	Mezclador en la barra de tareas
 cfg_wheel	Paso de rueda
 cfg_active_only	Solo aplicaciones activas
 cfg_mic	Micrófono
@@ -226,7 +242,6 @@ cfg_unmute	Activar
 cfg_mute	Silenciar
 cfg_finding_mic	Buscando micrófono…
 cfg_missing_mic	Sin micrófono predeterminado
-cfg_pin_mic	Botón de micrófono independiente
 cfg_shortcut	Atajo
 cfg_busy_shortcut	Atajo en uso. Elige otro.
 cfg_indicator	Indicador
@@ -235,8 +250,6 @@ cfg_traffic	Tráfico
 cfg_test_size	Tamaño del test
 cfg_mb_12	Hasta 12 MB
 cfg_mb_40	Hasta 40 MB
-cfg_traffic_long	Tráfico del equipo por segundo, incluida la red local
-cfg_traffic_short	Tráfico por segundo, incluida la red local
 cfg_selected	Elegido
 cfg_choose	Elegir
 cfg_keys	Atajo
@@ -276,6 +289,7 @@ cfg_lock	Bloquear posición
 cfg_unlock	Desbloquea para mover los widgets
 cfg_drag_short	Shift para mover sin ajuste, Esc para cancelar
 cfg_drag	Arrastra los widgets. Mantén Shift para evitar el ajuste.
+cfg_drag_mixer	Arrastra para el volumen. Shift mueve el mezclador.
 cfg_bluetooth	Dispositivos Bluetooth
 cfg_show_battery	Activa primero el indicador de batería
 cfg_bt_off	Bluetooth desactivado en Barlets
@@ -529,7 +543,7 @@ speed_kbps	kB/s
 speed_mbps	MB/s
 speed_gbps	GB/s
 speed_tbps	TB/s
-speed_history	Historial
+history_title	Historial
 speed_empty_history	Aquí verás las pruebas completadas
 speed_range	{first}–{last} de {total}
 speed_time	Hora
@@ -628,7 +642,7 @@ dl_busy	Termina primero la descarga actual
 dl_expired	Obtén un nuevo enlace de descarga
 dl_speed	{rate}/s
 dl_filter	Elegir archivos
-dl_all	Todos los archivos
+dl_all	Todos
 dl_first	Primer archivo
 dl_partial	Se guardaron algunos archivos
 dl_stop	Detener

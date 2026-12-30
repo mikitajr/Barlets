@@ -110,7 +110,7 @@ impl Ui {
         let page = self.music_page.min(pages - 1);
         let end = b.x + b.w;
         let top = b.y + 78;
-        let master = R(b.x, top, b.w - if pages > 1 { 144 } else { 42 }, 38);
+        let master = R(b.x, top, b.w - if pages > 1 { 110 } else { 0 }, 38);
         let state = if self.cfg.all_sources() {
             Check::On
         } else if active == 0 {
@@ -144,16 +144,16 @@ impl Ui {
         }
         if pages > 1 {
             p.s.center(
-                R(end - 107, top, 37, 38),
+                R(end - 73, top, 37, 38),
                 &format!("{} / {}", page + 1, pages),
                 12,
                 580,
                 t.muted,
             );
             for (x, icon, to) in [
-                (end - 138, Mark::Back, page.checked_sub(1)),
+                (end - 104, Mark::Back, page.checked_sub(1)),
                 (
-                    end - 69,
+                    end - 35,
                     Mark::Right,
                     (page + 1 < pages).then_some(page + 1),
                 ),
@@ -166,12 +166,6 @@ impl Ui {
                 }
             }
         }
-        p.head_icon(
-            R(end - 34, top + 2, 34, 34),
-            Action::RefreshMusic,
-            Mark::Refresh,
-            17,
-        );
         if count == 0 {
             p.s.mark(R(b.x + b.w / 2 - 15, b.y + 196, 30, 30), Mark::Music, t.dim);
             p.s.center(

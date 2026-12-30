@@ -4,9 +4,15 @@
 
 The resident Windows process uses Rust, Win32 child windows, DirectWrite for text and tiny-skia for vector drawing. It sleeps between messages. Only visible indicators need animation frames. Battery and AI highlights reuse the existing pixels. Windows reduced motion turns off decorative effects.
 
-The player subscribes to media changes. Native position updates stop when the player card closes. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
+The player subscribes to media changes. Native position updates stop when the player card closes. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling or dragging the mixer starts a short-lived volume worker. It shares one COM connection across the gesture and checks the current output before applying a change. The worker exits after 500 ms without input. The volume meter closes 1.3 seconds after the last wheel step or pointer release. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
 
 The 0.1.4 preview reuses cropped DirectWrite text masks for unchanged labels. Each drawing surface keeps at most 96 KiB of mask pixels. Text, language, font, layout and DPI changes invalidate the affected masks. Changing only a color reuses them. The animation updates a list of highlighted pixels without laying out text or allocating memory for each frame.
+
+## Display checks
+
+Run `cargo test --locked --bin barlets cards_fit_scaled_desktops` for window placement, including screens to the left and above the primary display. Run `cargo test --locked --lib layout::` for taskbar spacing and blocked regions. The calculations use synthetic work areas and leave Windows display settings unchanged.
+
+Run `cargo test --locked --lib viewport_tests -- --ignored --nocapture --test-threads=1` to exercise the Windows renderer without changing the desktop. It measures translated labels, checks control targets and saves sample panels and a CSV in `target/scaled`. The update history test measures the vertical centers of the rendered date, row and arrow across 11 languages, three window widths, two themes and ten scales from 100% to 300%. A separate interactive desktop test covers integration with Explorer.
 
 ## Measured on Windows 11 x64
 
@@ -16,6 +22,9 @@ The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-u
 
 | Build and activity | Duration | Private p95 | Total p95 | Commit p95 | CPU time | Machine CPU |
 |:--|--:|--:|--:|--:|--:|--:|
+| 0.1.4 preview, seven widgets after the history redesign | 600 s | 5.25 MiB | 34.51 MiB | 7.53 MiB | 1.703 s | 0.0237% |
+| 0.1.4 preview, seven widgets with update history | 600 s | 5.63 MiB | 35.01 MiB | 8.18 MiB | 1.234 s | 0.0171% |
+| 0.1.4 preview, seven widgets and live traffic | 600 s | 5.01 MiB | 35.46 MiB | 7.14 MiB | 1.406 s | 0.0195% |
 | 0.1.4 preview, indicator galleries | 600 s | 4.61 MiB | 33.86 MiB | 6.69 MiB | 1.438 s | 0.0200% |
 | 0.1.4 preview, before galleries | 600 s | 5.96 MiB | 40.11 MiB | 8.77 MiB | 0.906 s | 0.0126% |
 | 0.1.4 preview, final layout | 600 s | 4.40 MiB | 33.46 MiB | 6.42 MiB | 0.078 s | 0.0011% |
@@ -24,11 +33,19 @@ The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-u
 | 0.1.3, same process later | 600 s | 5.10 MiB | 34.06 MiB | 9.44 MiB | 0.188 s | 0.0026% |
 | 0.1.2, live taskbar | 600 s | 6.02 MiB | 34.90 MiB | 8.02 MiB | 0.516 s | 0.0072% |
 
+The three seven-widget runs used two 1920 × 1080 monitors at 100%, 12 logical processors and a locked primary taskbar. All seven widgets were visible, including the microphone, battery and live network rates. The traffic meter reads local counters once per second. No Cloudflare test ran during the measurements. The last run preceded a label change on the first update check. These samples cover the resident process with diagnostics and builds running separately.
+
 The indicator gallery run started with a fresh process, two AI readings in **Full** size and no active wireless battery reading. The previous run used a long-running process with the old **Compact** size. The PC had 12 logical processors. Device connectivity and time since launch differed, so the two live runs cannot isolate the cost of the new controls. Both rows describe the resident Barlets process. Other test and build processes ran separately.
 
 The 0.1.4 first run and final layout measurements cover the change to the Displays settings page. Both ran on two 1080p displays at 100% scale with 12 logical processors. Music, AI limits, network speed, mixer, microphone and Downloads were visible on the primary taskbar. Wireless devices had no current reading, the wired keyboard stayed in the device list and no transfer was running. The browser adapter and live rates were off. These controls and idle conditions differ from earlier measurements.
 
 The two earlier 0.1.3 runs used the same resident process on a PC with 12 logical processors and two 1080p displays at 100% scale. The controls were on the primary taskbar. Animation was enabled. The music filter selected Spotify. The browser adapter and mixer were off. Device connectivity, artwork, open windows and Windows memory management all affect the result.
+
+## Update history rendering
+
+A separate Windows test alternated between the update list and both release notes, switching light and dark themes on each pass. It rendered a 706 × 536 logical window at 150% with the real release renderer, a synthetic update state and a counting Rust allocator. The test excluded network activity and the desktop compositor.
+
+After 120 warm-up frames, the test recorded one sample every 450 frames for 9,000 redraws. All 21 checkpoints held 195,408 bytes across 91 live Rust allocations, six GDI objects and one USER object. Private commit for the entire test process varied from 8.93 to 10.74 MiB while the surface was open. After the test dropped the surface, private commit fell to 6.07 MiB. The Rust allocator only tracks memory requested through it. Windows bitmaps and DirectWrite use additional memory.
 
 ## Repainting AI indicators
 
@@ -77,7 +94,7 @@ The 0.1.4 taskbar can show an icon, the last successful measurement in Mbps, or 
 
 Live rates use the [Windows interface counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2ex) for active hardware Ethernet, Wi-Fi and cellular adapters. The meter includes LAN transfers and skips virtual interfaces to avoid double counting. It reads no packets and sends no traffic. A dash means there is no reliable sample yet.
 
-In the 0.1.4 preview a single worker serves every display. It samples about once per second during transfers and every two seconds on a quiet link. It stops while all traffic indicators are hidden or a speed test is running. A separate 45-second live traffic sample used 4.86 MiB private at p95 and 0.041% of the machine's CPU.
+In the 0.1.4 preview a single worker serves every display. It samples every second and calculates the rate from the actual elapsed time. It stops while all traffic indicators are hidden or a speed test is running. An earlier 45-second sample with the adaptive traffic interval used 4.86 MiB private at p95 and 0.041% of the machine's CPU.
 
 ## Repeat a measurement
 

@@ -5,35 +5,44 @@ use barlets::{notice::Notice, shortcut::MicKey};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Key {
-    id: i32,
+    vk: u32,
     modifiers: u32,
 }
 impl Key {
     fn from_choice(choice: MicKey) -> Option<Self> {
-        let (id, extra) = match choice {
-            MicKey::Off => return None,
-            MicKey::CtrlAltM => (0x341, MOD_ALT),
-            MicKey::CtrlShiftM => (0x342, MOD_SHIFT),
-        };
+        let (ctrl, alt, shift, key) = choice.parts()?;
+        let modifiers = (u32::from(ctrl) * MOD_CONTROL)
+            | (u32::from(alt) * MOD_ALT)
+            | (u32::from(shift) * MOD_SHIFT);
         Some(Self {
-            id,
-            modifiers: MOD_CONTROL | extra,
+            vk: u32::from(key),
+            modifiers,
         })
     }
-    fn matches(self, w: WPARAM, l: LPARAM) -> bool {
-        w == self.id as usize
-            && (l as u32 & !MOD_NOREPEAT) == ((u32::from(b'M') << 16) | self.modifiers)
+    fn matches(self, id: i32, w: WPARAM, l: LPARAM) -> bool {
+        w == id as usize
+            && (l & !(MOD_NOREPEAT as LPARAM)) == ((self.vk << 16) | self.modifiers) as LPARAM
     }
 }
+
+fn next_id() -> i32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    // Stay in the application's 0..=0xbfff range. A fresh ID rejects queued
+    // events even when the previous chord is cleared and then re-selected.
+    static SERIAL: AtomicU32 = AtomicU32::new(0);
+    0x1000 + (SERIAL.fetch_add(1, Ordering::Relaxed) % 0x8000) as i32
+}
+
 pub(super) struct Registration {
     hwnd: HWND,
+    id: i32,
     key: Key,
 }
 impl Drop for Registration {
     fn drop(&mut self) {
         // Owned by the UI thread, released before the message window is destroyed.
         unsafe {
-            UnregisterHotKey(self.hwnd, self.key.id);
+            UnregisterHotKey(self.hwnd, self.id);
         }
     }
 }
@@ -66,30 +75,36 @@ impl Host {
         }
         let hwnd = self.control.raw;
         replace(&mut self.controls.key, key, |key| {
+            let id = next_id();
             // MOD_NOREPEAT makes a held chord a single action.
-            let ok = unsafe {
-                RegisterHotKey(hwnd, key.id, key.modifiers | MOD_NOREPEAT, u32::from(b'M'))
-            };
-            (ok != 0).then(|| Registration { hwnd, key })
+            let ok = unsafe { RegisterHotKey(hwnd, id, key.modifiers | MOD_NOREPEAT, key.vk) };
+            (ok != 0).then(|| Registration { hwnd, id, key })
         })
     }
 
     pub(crate) fn mic_key_event(&mut self, w: WPARAM, l: LPARAM) {
         if self.mode.isolated()
-            || self.ui.mic_busy()
             || !self
                 .controls
                 .key
                 .as_ref()
-                .is_some_and(|reg| reg.key.matches(w, l))
+                .is_some_and(|reg| reg.key.matches(reg.id, w, l))
         {
+            return;
+        }
+        // An already registered chord goes to WM_HOTKEY instead of WM_KEYDOWN.
+        // Accepting the current assignment must never toggle the microphone.
+        if self.ui.recording_mic {
+            self.ui.recording_mic = false;
+            self.ui.status.clear();
+            self.fly.repaint();
             return;
         }
         if self.ui.recording_shortcut {
             self.message(barlets::tr!(audio_key_reserved));
             return;
         }
-        if !self.ui.mic_pending.begin(MicPending::Shortcut) {
+        if self.ui.mic_busy() || !self.ui.mic_pending.begin(MicPending::Shortcut) {
             return;
         }
         // Reuse a live binding. Keep its exact endpoint ID and toggle from
@@ -166,23 +181,35 @@ mod tests {
     use super::*;
     #[test]
     fn microphone_registration_cannot_mistake_another_chord_or_stale_id() {
-        let a = Key::from_choice(MicKey::CtrlAltM).unwrap();
-        let b = Key::from_choice(MicKey::CtrlShiftM).unwrap();
-        let code = |key: Key| ((u32::from(b'M') << 16) | key.modifiers) as LPARAM;
         assert!(Key::from_choice(MicKey::Off).is_none());
-        for key in [a, b] {
-            assert!(key.matches(key.id as usize, code(key)));
-            assert!(!key.matches(key.id as usize, code(key) + (1 << 16)));
-            assert!(!key.matches(1, code(key)));
+        for (choice, code) in [
+            (MicKey::CtrlAltM, 0x004d_0003),
+            (MicKey::CtrlShiftM, 0x004d_0006),
+            (
+                MicKey::from_parts(false, false, false, VK_F8).unwrap(),
+                0x0077_0000,
+            ),
+            (
+                MicKey::from_parts(true, true, true, VK_K).unwrap(),
+                0x004b_0007,
+            ),
+        ] {
+            let key = Key::from_choice(choice).unwrap();
+            let old = next_id();
+            let id = next_id();
+            assert!((0..=0xbfff).contains(&id));
+            assert!(key.matches(id, id as usize, code));
+            assert!(key.matches(id, id as usize, code | MOD_NOREPEAT as LPARAM));
+            assert!(!key.matches(id, id as usize, code ^ (1 << 16)));
+            assert!(!key.matches(id, id as usize, code ^ 1));
+            assert!(!key.matches(id, old as usize, code));
         }
-        assert!(!b.matches(a.id as usize, code(a)));
-        assert!(!a.matches(a.id as usize, code(b)));
     }
     #[test]
     fn microphone_registration_failure_retains_the_original_key() {
         let mut current = Key::from_choice(MicKey::CtrlShiftM);
         let old = current;
-        let next = Key::from_choice(MicKey::CtrlAltM);
+        let next = Key::from_choice(MicKey::from_parts(true, false, false, VK_F9).unwrap());
         assert!(!replace(&mut current, next, |_| None));
         assert_eq!(current, old);
         assert!(replace(&mut current, next, Some));

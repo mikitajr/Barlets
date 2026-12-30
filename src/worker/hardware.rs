@@ -1,7 +1,7 @@
 //! Bound the whole HID pass as well as each transfer. Device enumeration and
 //! driver cancellation are synchronous even with overlapped ReadFile.
 use super::*;
-use barlets::devices::Connection;
+use barlets::devices::{Connection, discover_devices};
 use std::time::Instant;
 
 static READING: AtomicBool = AtomicBool::new(false);
@@ -18,8 +18,14 @@ pub(super) struct Pending {
     receiver: Option<Rx<[Sample; 3]>>,
 }
 impl Pending {
-    pub(super) fn start(mask: [bool; 3]) -> Self {
-        Self::begin(mask, &READING, Duration::from_millis(1500), poll_devices)
+    pub(super) fn start(query: [bool; 3]) -> Self {
+        Self::discover(query, [false; 3])
+    }
+    pub(super) fn discover(query: [bool; 3], identify_only: [bool; 3]) -> Self {
+        let mask = std::array::from_fn(|i| query[i] || identify_only[i]);
+        Self::begin(mask, &READING, Duration::from_millis(1500), move |_| {
+            discover_devices(query, identify_only)
+        })
     }
     fn begin(
         mask: [bool; 3],
@@ -86,6 +92,9 @@ mod tests {
         let result = pending.finish();
         assert_eq!(result[0].connection, Connection::Unavailable);
         assert_eq!(result[1], Sample::default());
+        let mut book = DeviceBook::default();
+        book.observe(result, 1);
+        assert!(book.0.iter().all(|d| !d.present()));
         let next = Pending::begin([true; 3], &BUSY, Duration::from_millis(5), |_| {
             panic!("duplicate probe")
         });

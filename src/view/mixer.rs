@@ -74,7 +74,7 @@ impl Ui {
         self.mic_pending != MicPending::Idle
     }
     pub(super) fn microphone_strip(&self, p: &mut Paint) {
-        let r = R(0, 0, 34, 40);
+        let r = R(0, 0, self.icon_strip_width(Widget::Microphone), 40);
         let (mark, ink) = if self.mic_busy() || self.loading_audio {
             (Mark::Clock, p.t.dim)
         } else if let Some(mic) = &self.audio.mic {
@@ -88,11 +88,46 @@ impl Ui {
             p.bare(r, Action::Open(Page::Mixer));
             (Mark::Mic, p.t.dim)
         };
-        p.s.mark(R(7, 10, 20, 20), mark, ink);
+        p.s.mark(R(r.2 / 2 - 10, 10, 20, 20), mark, ink);
     }
     pub(super) fn mixer_strip(&self, p: &mut Paint) {
-        p.bare(R(0, 0, 36, 40), Action::Open(Page::Mixer));
-        p.s.mark(R(8, 10, 20, 20), Mark::Mix, p.t.ink);
+        let r = R(0, 0, self.icon_strip_width(Widget::Mixer), 40);
+        p.bare(r, Action::Open(Page::Mixer));
+        if let Some(level) = self.master_level {
+            let digits = level.min(100).to_string();
+            let size = if level >= 100 && r.2 <= 28 { 13 } else { 15 };
+            p.s.center(r, &digits, size, 700, p.t.ink);
+        } else {
+            p.s.mark(R(r.2 / 2 - 10, 10, 20, 20), Mark::Mix, p.t.ink);
+        }
+    }
+
+    pub const METER_SIZE: (i32, i32) = (32, 124);
+    /// A short-lived, click-through volume meter above the mixer.
+    pub fn draw_master_meter(&self, surface: &mut Surface, level: u8) {
+        let t = window_theme(self.light_bar);
+        let (w, h) = Self::METER_SIZE;
+        surface.clear(0);
+        let frame = R(0, 0, w, h);
+        surface.fill(frame, 16, t.edge);
+        surface.fill(frame.inset(1), 15, t.bg);
+        let track = R(9, 10, w - 18, h - 20);
+        let split = (track.1 + track.3) as f32 - track.3 as f32 * f32::from(level.min(100)) / 100.;
+        let color = self.cfg.accent.rgb(self.light_bar);
+        surface.tank(track, 7, blend(t.bg, t.ink, 0.16), Some((split, color)));
+        for i in 1..4 {
+            let y = track.1 + i * track.3 / 4;
+            surface.fill(
+                R(13, y, 6, 1),
+                1,
+                if (y as f32) >= split {
+                    blend(color, t.bg, 0.46)
+                } else {
+                    t.dim
+                },
+            );
+        }
+        surface.finish();
     }
     fn channels(&self) -> impl Iterator<Item = &Channel> {
         self.audio
@@ -410,6 +445,75 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vertical_master_meter_fills_from_the_bottom_in_both_themes() {
+        for light in [false, true] {
+            let ui = Ui {
+                light_bar: light,
+                ..Ui::default()
+            };
+            for dpi in [96, 144, 192] {
+                let (w, h) = Ui::METER_SIZE;
+                let mut s = Surface::new(w, h, dpi).unwrap();
+                let mut lane = |level| {
+                    ui.draw_master_meter(&mut s, level);
+                    let width = s.size().0;
+                    s.pixels()
+                        .chunks_exact(width)
+                        .map(|p| p[width / 2])
+                        .collect::<Vec<_>>()
+                };
+                let empty = lane(0);
+                let full = lane(100);
+                assert_ne!(full, empty);
+                for level in [1, 25, 50, 75, 99] {
+                    let actual = lane(level);
+                    let top = (114. - 104. * level as f32 / 100.) * dpi as f32 / 96.;
+                    for (y, &pixel) in actual.iter().enumerate() {
+                        if (y as f32 - top).abs() > 2. {
+                            let expected = if (y as f32) < top { &empty } else { &full };
+                            assert_eq!(pixel, expected[y], "level {level}, y {y}, dpi {dpi}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mini_audio_icons_stay_centered_and_clickable_to_the_edge() {
+        let mut ui = Ui::demo(0);
+        let mute = Action::Mute(ui.audio.mic.as_ref().unwrap().id);
+        for (widget, action) in [
+            (Widget::Mixer, Action::Open(Page::Mixer)),
+            (Widget::Microphone, mute),
+        ] {
+            let page = Some(Page::Strip(widget));
+            let full = ui.size(page).0;
+            ui.cfg.set_widget_size(widget, Density::Mini);
+            let (w, h) = ui.size(page);
+            assert!((26..full).contains(&w));
+            for dpi in [96, 144, 192] {
+                let mut s = Surface::new(w, h, dpi).unwrap();
+                let hits = ui.draw(&mut s, page, 0, None);
+                assert_eq!(hits.0, [(R(0, 0, w, h), action)]);
+                let width = s.size().0;
+                let columns = s
+                    .pixels()
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, px)| px >> 24 > 30)
+                    .map(|(i, _)| i % width);
+                let left = columns.clone().min().unwrap();
+                let right = width - 1 - columns.max().unwrap();
+                assert!(
+                    left > 0 && right > 0 && left.abs_diff(right) <= 3,
+                    "{widget:?} at {dpi} dpi: left={left}, right={right}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn failed_initial_binding_ends_output_loading_and_forced_readback() {
         let mut ui = Ui::demo(0);

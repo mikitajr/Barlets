@@ -180,7 +180,7 @@ impl Gauge {
             Some(R(cx - width / 2, y + 30, width, track_h))
         } else if side {
             let length = [24, 20, 18][i];
-            let thickness = track_h.min(4);
+            let thickness = track_h;
             Some(R(x + w - 2 - thickness, cy - length / 2, thickness, length))
         } else {
             None
@@ -284,7 +284,9 @@ impl Paint<'_> {
                     }
                     BatteryStyle::Dots => {
                         let step = (width + 2) / 5;
-                        let dot = height.min(step - 1);
+                        // Preserve the bold diameter and a gap in Mini.
+                        let step = step.max(height + 1).min((w - height) / 4);
+                        let dot = height.min(step);
                         let cx = left + width / 2;
                         for j in 0..5 {
                             let amount = (i32::from(v) * 5 - j * 100).clamp(0, 100);

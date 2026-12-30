@@ -68,14 +68,107 @@ impl Ui {
             }
         }
         self.indicator_links(p, b, selected);
-        p.rule(b.x, b.y + 389, b.w);
-        p.check(b, 405, crate::tr!(cfg_lock), Action::Lock, c.locked);
+    }
+    // Both pages share widget order, names, icons and settings.
+    pub(super) fn widget_rows(&self) -> [(Widget, &'static str, Mark, bool); 7] {
+        let c = &self.cfg;
+        [
+            (
+                Widget::Player,
+                crate::tr!(screen_player),
+                Mark::Music,
+                c.media,
+            ),
+            (
+                Widget::Limits,
+                crate::tr!(screen_limits),
+                Mark::Limits,
+                c.ai,
+            ),
+            (
+                Widget::Battery,
+                crate::tr!(screen_battery),
+                Mark::Power,
+                c.battery,
+            ),
+            (Widget::Speed, crate::tr!(screen_speed), Mark::Dial, c.speed),
+            (Widget::Mixer, crate::tr!(screen_mixer), Mark::Mix, c.mixer),
+            (
+                Widget::Microphone,
+                crate::tr!(screen_microphone),
+                Mark::Mic,
+                c.microphone,
+            ),
+            (
+                Widget::Downloads,
+                crate::tr!(dl_title),
+                Mark::Download,
+                c.downloads,
+            ),
+        ]
+    }
+    pub(super) fn display_options(&self, p: &mut Paint, b: Body) {
+        let c = &self.cfg;
+        let t = p.t;
+        // Keep a single leading column for all rows, including long labels.
+        let indent = if b.w >= 380 { 31 } else { 0 };
+        let width = (b.w - 164 - indent).clamp(159, 225);
+        for (i, (widget, label, mark, enabled)) in self.widget_rows().into_iter().enumerate() {
+            let action = match widget {
+                Widget::Player => Action::Media,
+                Widget::Limits => Action::Ai,
+                Widget::Battery => Action::Battery,
+                Widget::Mixer => Action::Mixer,
+                Widget::Microphone => Action::Microphone,
+                Widget::Speed => Action::Speed,
+                Widget::Downloads => Action::Downloads,
+            };
+            let y = 81 + i as i32 * 48;
+            let row = b.row(y);
+            let ink = if enabled { t.ink } else { t.muted };
+            let text_area = b.w - width - 60;
+            if indent > 0 {
+                p.s.mark(R(row.0 + 1, row.1 + 8, 20, 20), mark, ink);
+            }
+            let font = indicators::caption_size(p.s, label, text_area - indent, 14, 550);
+            p.s.left(
+                R(row.0 + indent, row.1, text_area - indent, 36),
+                label,
+                font,
+                550,
+                ink,
+            );
+            let choices = [
+                (crate::tr!(cfg_full), Action::Density(widget, Density::Full)),
+                (
+                    crate::tr!(cfg_compact),
+                    Action::Density(widget, Density::Compact),
+                ),
+                (crate::tr!(cfg_mini), Action::Density(widget, Density::Mini)),
+            ];
+            let two = [choices[0], choices[2]];
+            let list: &[_] = if matches!(widget, Widget::Player | Widget::Battery) {
+                &choices
+            } else {
+                &two
+            };
+            p.choices(
+                R(row.0 + b.w - width - 56, row.1 + 1, width, 34),
+                list,
+                Some(Action::Density(widget, c.widget_size(widget))),
+            );
+            p.switch(b.end(y, 42), action, enabled);
+        }
+        p.rule(b.x, b.y + 423, b.w);
+        p.check(b, 435, crate::tr!(cfg_lock), Action::Lock, c.locked);
         if self.status.is_empty() {
             p.small(
                 b,
-                446,
+                476,
                 if c.locked {
                     crate::tr!(cfg_unlock)
+                } else if c.mixer {
+                    crate::tr!(cfg_drag_mixer)
                 } else if p.s.text_width(crate::tr!(cfg_drag), 12, 500) > b.w - 4 {
                     crate::tr!(cfg_drag_short)
                 } else {
@@ -155,6 +248,16 @@ impl Ui {
             p.s.fill(target, 18, t.surface);
         }
         p.s.mark(R(b.x + 3, r.1 + 8, 20, 20), Mark::Bluetooth, t.ink);
+        if c.bluetooth && !self.accessories.is_empty() {
+            let count = self.accessories.iter().filter(|a| a.percent <= 100).count();
+            p.s.right(
+                R(b.x + b.w - 128, r.1, 43, 36),
+                &count.to_string(),
+                13,
+                600,
+                t.muted,
+            );
+        }
         p.s.left(
             R(b.x + 33, r.1, b.w - 128, 36),
             crate::tr!(cfg_bluetooth),
@@ -164,6 +267,15 @@ impl Ui {
         );
         p.s.mark(R(b.x + b.w - 77, r.1 + 10, 16, 16), Mark::Right, t.dim);
         p.switch(b.end(243, 42), Action::Bluetooth, c.bluetooth);
+    }
+
+    pub(super) fn display_link(&self, p: &mut Paint, b: Body, y: i32) {
+        p.link(
+            R(b.x + (b.w - 176) / 2, b.y + y, 176, 36),
+            Action::GoTo(Section::Display),
+            crate::tr!(cfg_display),
+            Mark::Right,
+        );
     }
 
     pub(super) fn bluetooth_options(&self, p: &mut Paint, b: Body) {
@@ -191,13 +303,10 @@ impl Ui {
                 Mark::Bluetooth,
                 t.dim,
             );
-            p.s.center(b.row(264), text, 14, 550, t.muted);
-            if self.cfg.bluetooth && self.cfg.battery && !self.probing {
-                p.text_button(
-                    R(b.x + b.w / 2 - 73, b.y + 310, 146, 36),
-                    Action::ReadDevices,
-                    crate::tr!(cfg_check),
-                );
+            let font = indicators::caption_size(p.s, text, b.w, 14, 550);
+            p.s.center(b.row(264), text, font, 550, t.muted);
+            if !self.cfg.battery {
+                self.display_link(p, b, 314);
             }
             return;
         }

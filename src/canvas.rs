@@ -91,6 +91,8 @@ pub struct Surface {
     pub dpi: u32,
     fonts: BTreeMap<(i32, i32, bool), HFONT>,
     labels: labels::Labels,
+    #[cfg(test)]
+    pub(crate) overflow: Option<Vec<(R, String, i32)>>,
     mask: Option<Box<Surface>>,
     text_engine: typeface::Fonts,
     effect: Option<effect::Layer>,
@@ -148,6 +150,8 @@ impl Surface {
                 dpi,
                 fonts: BTreeMap::new(),
                 labels: Default::default(),
+                #[cfg(test)]
+                overflow: None,
                 mask: None,
                 text_engine: typeface::Fonts::new(),
                 effect: None,
@@ -497,6 +501,15 @@ impl Surface {
             .unwrap_or_else(|| text.chars().count() as i32 * (size + 2) / 2)
     }
     fn text(&mut self, r: R, s: &str, size: i32, weight: i32, c: Color, align: u32) {
+        #[cfg(test)]
+        if weight > 0 && self.overflow.is_some() {
+            let width = self.text_width(s, size, weight);
+            if width > r.2
+                && let Some(lines) = self.overflow.as_mut()
+            {
+                lines.push((r, s.to_owned(), width));
+            }
+        }
         self.labels.push(r, s, size, weight, c, align);
     }
     pub fn left(&mut self, r: R, s: &str, size: i32, weight: i32, c: Color) {

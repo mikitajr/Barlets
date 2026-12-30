@@ -98,12 +98,35 @@ cfg_audio	Звук
 cfg_network	Скорость сети
 cfg_alerts	Уведомления
 cfg_updates	Обновления
+release_history	История обновлений
+release_notes	Что нового
+release_preview	Предварительная версия
+release_date	%d.%m.%Y
+release_title_014	Загрузки и настройка панели
+release_title_013	Мониторы и музыка
+release_014_downloads	Вставьте ссылку, следите за загрузкой и открывайте файлы из истории.
+release_014_display	Выберите размер, видимость и экраны для каждого виджета.
+release_014_sound	Меняйте громкость мышью. Назначьте сочетание клавиш для микрофона.
+release_014_ai	Настройте индикаторы для всех сервисов сразу или для каждого отдельно.
+release_014_devices	В списке видны только устройства, найденные на этом ПК.
+release_013_displays	Показывайте виджеты на одном или на обоих мониторах.
+release_013_music	Выбирайте приложения и музыкальные сайты, которыми управляет плеер.
+release_013_battery	Выберите один из 12 индикаторов заряда и угол для уведомлений.
+release_013_mixer	Настраивайте громкость приложений и переключайте аудиовыход.
+release_013_network	Запускайте замер вручную и сравнивайте результаты в истории.
 cfg_size	Размер
 cfg_full	Полный
 cfg_compact	Плотный
 cfg_mini	Мини
 cfg_indicators	Индикаторы
-cfg_displays	Экраны
+cfg_display	Отображение
+cfg_displays	Мониторы
+cfg_no_equipment	Нет совместимых устройств
+cfg_assign_key	Назначить
+cfg_key_hint	Ctrl или Alt + клавиша либо клавиша F1–F24
+cfg_refreshed	Обновлено
+cfg_refresh_failed	Ошибка
+cfg_updating	Обновляю
 cfg_sources	Источники
 cfg_browser	В браузере
 cfg_primary	Всё на 1
@@ -134,7 +157,6 @@ cfg_failed	Не удалось обновить Barlets
 cfg_no_exe	Нет файла barlets-update.exe
 cfg_example	Пример данных
 cfg_last_check	Проверка  {time}
-cfg_stable	Стабильный канал
 cfg_update	Обновить
 cfg_release	К выпуску
 cfg_check_auto	Проверять автоматически
@@ -149,10 +171,6 @@ cfg_verify_now	Проверим подпись и перезапустим Barle
 cfg_retain_settings	Настройки сохранятся.
 cfg_repair	Восстановите Barlets из установщика
 cfg_extract	или распакуйте архив полностью.
-cfg_installed_channel	Стабильный канал для Windows x64
-cfg_portable_channel	Переносная версия для Windows x64
-cfg_verify_short	Проверка подписи и целостности
-cfg_verify_full	Проверка подписи выпуска и целостности файлов
 cfg_low_devices	Низкий заряд устройств
 cfg_threshold	Общий порог
 cfg_show_time	Время показа
@@ -166,7 +184,6 @@ cfg_bottom_left	Слева внизу
 cfg_bottom_right	Справа внизу
 cfg_update_notification	Обновление Barlets
 cfg_checks_disabled	Автопроверка обновлений выключена.
-cfg_pin	Показывать на панели
 cfg_dynamic	Динамическая длина компонента
 cfg_max_width	Макс. ширина
 cfg_width	Ширина
@@ -215,7 +232,6 @@ cfg_now	Сейчас
 cfg_minutes_ago	{n} мин назад
 cfg_waiting	Ждём ответ
 cfg_no_data	Нет данных
-cfg_pin_mixer	Микшер на панели задач
 cfg_wheel	Шаг колеса
 cfg_active_only	Только активные приложения
 cfg_mic	Микрофон
@@ -226,7 +242,6 @@ cfg_unmute	Включить
 cfg_mute	Выключить
 cfg_finding_mic	Ищем микрофон…
 cfg_missing_mic	Микрофон по умолчанию недоступен
-cfg_pin_mic	Отдельная кнопка микрофона
 cfg_shortcut	Горячая клавиша
 cfg_busy_shortcut	Сочетание занято. Выберите другое.
 cfg_indicator	Индикатор
@@ -235,8 +250,6 @@ cfg_traffic	Трафик
 cfg_test_size	Объём теста
 cfg_mb_12	До 12 МБ
 cfg_mb_40	До 40 МБ
-cfg_traffic_long	Трафик компьютера за секунду, включая локальную сеть
-cfg_traffic_short	Трафик за секунду, включая локальную сеть
 cfg_selected	Выбрано
 cfg_choose	Выбрать
 cfg_keys	Клавиши
@@ -276,6 +289,7 @@ cfg_lock	Закрепить расположение
 cfg_unlock	Снимите блокировку для перетаскивания
 cfg_drag_short	Shift без привязки, Esc для отмены
 cfg_drag	Перетаскивайте виджеты на панели. Shift без привязки, Esc для отмены
+cfg_drag_mixer	Тяните для громкости, Shift для переноса микшера
 cfg_bluetooth	Устройства Bluetooth
 cfg_show_battery	Включите показ заряда на панели
 cfg_bt_off	Bluetooth выключен в Barlets
@@ -529,7 +543,7 @@ speed_kbps	КБ/с
 speed_mbps	МБ/с
 speed_gbps	ГБ/с
 speed_tbps	ТБ/с
-speed_history	История
+history_title	История
 speed_empty_history	Здесь появятся завершённые замеры
 speed_range	{first}–{last} из {total}
 speed_time	Время

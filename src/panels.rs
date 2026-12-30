@@ -130,6 +130,7 @@ impl Host {
         if self.page.is_some() {
             self.place_card(false)
         }
+        self.place_volume();
         if self.ui.notice.is_some() {
             self.place_notice()
         }
@@ -181,37 +182,19 @@ impl Host {
             x: (target.left + target.right) / 2,
             y: (target.top + target.bottom) / 2,
         });
-        self.ui.max_height = barlets::canvas::dip(info.rcWork.bottom - info.rcWork.top, scale) - 24;
-        self.ui.max_width = barlets::canvas::dip(info.rcWork.right - info.rcWork.left, scale) - 24;
-        self.ui.scroll = self.ui.scroll.clamp(0, self.ui.max_scroll());
+        native::placement::constrain(&mut self.ui, info.rcWork, scale);
         let size = self.ui.size(self.page);
-        let (point, dpi) = if pinned {
-            let r = target;
-            let dpi = scale;
-            let mut point = POINT::default();
-            let gap = barlets::canvas::px(8, dpi);
-            let area = info.rcWork;
-            point.x = r.left.clamp(
-                area.left + gap,
-                (area.right - gap - barlets::canvas::px(size.0, dpi)).max(area.left + gap),
-            );
-            point.y = r.top.clamp(
-                area.top + gap,
-                (area.bottom - gap - barlets::canvas::px(size.1, dpi)).max(area.top + gap),
-            );
-            if point.x == r.left
-                && point.y == r.top
-                && dpi == self.fly.dpi
-                && r.right - r.left == barlets::canvas::px(size.0, dpi)
-                && r.bottom - r.top == barlets::canvas::px(size.1, dpi)
-            {
-                self.fly.repaint();
-                return;
-            }
-            (point, dpi)
-        } else {
-            native::flyout_position(target, size)
-        };
+        let (point, dpi) = native::placement::place(info.rcWork, scale, target, size, pinned);
+        if pinned
+            && point.x == target.left
+            && point.y == target.top
+            && dpi == self.fly.dpi
+            && target.right - target.left == barlets::canvas::px(size.0, dpi)
+            && target.bottom - target.top == barlets::canvas::px(size.1, dpi)
+        {
+            self.fly.repaint();
+            return;
+        }
         self.fly.show(
             point,
             size,

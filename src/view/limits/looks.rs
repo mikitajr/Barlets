@@ -145,7 +145,9 @@ impl Ui {
             700,
             t.ink,
         );
-        let clock = R(w - 218, cy - 15, 108, 30);
+        let master = Action::Refresh(usize::MAX);
+        let expanded = self.refreshes.showing(master);
+        let clock = R(w - 218, cy - 15, if expanded { 30 } else { 108 }, 30);
         p.target(clock, Action::Clock);
         let subtle = blend(t.bg, t.ink, 0.76);
         if p.hover == Some(Action::Clock) {
@@ -160,30 +162,27 @@ impl Ui {
             },
             subtle,
         );
-        p.s.left(
-            R(clock.0 + 28, cy - 12, 80, 24),
-            if self.cfg.clock {
-                crate::tr!(quota_reset_at)
-            } else {
-                crate::tr!(quota_reset_in)
-            },
-            12,
-            550,
-            subtle,
-        );
-        if self.refreshing {
-            p.s.mark(R(w - 97, cy - 9, 18, 18), Mark::Clock, subtle);
-        } else {
-            header_button(
-                p,
-                R(w - 104, cy - 16, 32, 32),
-                Action::Refresh(usize::MAX),
-                Mark::Refresh,
-                t.ink,
-                t.bg,
-                18,
+        if !expanded {
+            p.s.left(
+                R(clock.0 + 28, cy - 12, 80, 24),
+                if self.cfg.clock {
+                    crate::tr!(quota_reset_at)
+                } else {
+                    crate::tr!(quota_reset_in)
+                },
+                12,
+                550,
+                subtle,
             );
         }
+        let width = if expanded { 110 } else { 32 };
+        self.refresh_button(
+            p,
+            R(w - 74 - width, cy - 16, width, 32),
+            master,
+            expanded.then_some(crate::tr!(cfg_refresh)),
+            self.refreshing,
+        );
         header_button(
             p,
             R(w - 72, cy - 16, 32, 32),
@@ -250,26 +249,29 @@ impl Ui {
                 650,
                 t.ink,
             );
-            p.s.right(
-                R(w - 179, center - 12, if can { 130 } else { 160 }, 24),
-                &note,
-                12,
-                500,
-                if age.is_some() && !fresh {
-                    t.warning
-                } else {
-                    t.dim
-                },
-            );
-            if can && !self.refreshing {
-                header_button(
+            let refresh = Action::Refresh(provider);
+            let expanded = self.refreshes.showing(refresh);
+            if !expanded {
+                p.s.right(
+                    R(w - 179, center - 12, if can { 130 } else { 160 }, 24),
+                    &note,
+                    12,
+                    500,
+                    if age.is_some() && !fresh {
+                        t.warning
+                    } else {
+                        t.dim
+                    },
+                );
+            }
+            if can || expanded {
+                let width = if expanded { 112 } else { 30 };
+                self.refresh_button(
                     p,
-                    R(w - 43, center - 15, 30, 30),
-                    Action::Refresh(provider),
-                    Mark::Refresh,
-                    t.dim,
-                    t.bg,
-                    15,
+                    R(w - 13 - width, center - 15, width, 30),
+                    refresh,
+                    expanded.then_some(crate::tr!(cfg_refresh)),
+                    self.refreshing,
                 );
             }
             let rows = self.ordered(provider);

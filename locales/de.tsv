@@ -98,12 +98,35 @@ cfg_audio	Sound
 cfg_network	Netzwerk
 cfg_alerts	Mitteilungen
 cfg_updates	Updates
+release_history	Updateverlauf
+release_notes	Neuerungen
+release_preview	Vorschauversion
+release_date	%d.%m.%Y
+release_title_014	Downloads und Taskleiste
+release_title_013	Monitore und Musik
+release_014_downloads	Link einfügen, Fortschritt verfolgen und Dateien aus dem Verlauf öffnen.
+release_014_display	Sichtbarkeit, Größe und Bildschirme für jedes Widget festlegen.
+release_014_sound	Lautstärke per Mausrad oder Ziehen ändern und eigene Mikrofontasten festlegen.
+release_014_ai	Ein Design für alle Dienste oder eigene Anzeigen je Dienst wählen.
+release_014_devices	Die Liste zeigt nur Geräte, die auf diesem PC erkannt wurden.
+release_013_displays	Jedes Widget auf einer oder auf beiden Taskleisten anzeigen.
+release_013_music	Apps und Musikseiten für die Wiedergabesteuerung auswählen.
+release_013_battery	Aus 12 Anzeigen wählen und die Ecke für Akkuwarnungen festlegen.
+release_013_mixer	Lautstärke je App regeln und Audioausgabe wechseln.
+release_013_network	Bei Bedarf die Geschwindigkeit messen und die Ergebnisse vergleichen.
 cfg_size	Größe
 cfg_full	Groß
 cfg_compact	Kompakt
 cfg_mini	Mini
 cfg_indicators	Anzeigen
-cfg_displays	Bildschirme
+cfg_display	Anzeige
+cfg_displays	Monitore
+cfg_no_equipment	Keine kompatiblen Geräte gefunden
+cfg_assign_key	Zuweisen
+cfg_key_hint	Strg oder Alt + Taste oder F-Taste
+cfg_refreshed	Aktualisiert
+cfg_refresh_failed	Fehler
+cfg_updating	Aktualisiere
 cfg_sources	Quellen
 cfg_browser	Im Browser
 cfg_primary	Alle auf 1
@@ -134,7 +157,6 @@ cfg_failed	Update fehlgeschlagen
 cfg_no_exe	barlets-update.exe fehlt
 cfg_example	Beispieldaten
 cfg_last_check	Zuletzt geprüft  {time}
-cfg_stable	Stabiler Kanal
 cfg_update	Aktualisieren
 cfg_release	Zum Release
 cfg_check_auto	Automatisch prüfen
@@ -149,10 +171,6 @@ cfg_verify_now	Barlets prüft die Signatur und startet neu.
 cfg_retain_settings	Ihre Einstellungen bleiben erhalten.
 cfg_repair	Barlets per Installer wiederherstellen
 cfg_extract	oder das ganze Archiv entpacken.
-cfg_installed_channel	Stabiler Kanal für Windows x64
-cfg_portable_channel	Portable Version für Windows x64
-cfg_verify_short	Signatur- und Integritätsprüfung
-cfg_verify_full	Prüfung der Signatur und Dateiintegrität
 cfg_low_devices	Niedriger Akkustand
 cfg_threshold	Warnschwelle
 cfg_show_time	Anzeigedauer
@@ -166,7 +184,6 @@ cfg_bottom_left	Unten links
 cfg_bottom_right	Unten rechts
 cfg_update_notification	Barlets-Update
 cfg_checks_disabled	Automatische Update-Suche deaktiviert.
-cfg_pin	In der Taskleiste anzeigen
 cfg_dynamic	Flexible Playerbreite
 cfg_max_width	Max. Breite
 cfg_width	Breite
@@ -215,7 +232,6 @@ cfg_now	Jetzt
 cfg_minutes_ago	Vor {n} min
 cfg_waiting	Wartet…
 cfg_no_data	Keine Daten
-cfg_pin_mixer	Mixer in der Taskleiste
 cfg_wheel	Mausradschritt
 cfg_active_only	Nur aktive Apps
 cfg_mic	Mikrofon
@@ -226,7 +242,6 @@ cfg_unmute	Einschalten
 cfg_mute	Stummschalten
 cfg_finding_mic	Mikrofon wird gesucht…
 cfg_missing_mic	Kein Standardmikrofon verfügbar
-cfg_pin_mic	Eigene Mikrofontaste
 cfg_shortcut	Tastenkürzel
 cfg_busy_shortcut	Kürzel belegt. Anderes wählen.
 cfg_indicator	Anzeige
@@ -235,8 +250,6 @@ cfg_traffic	Datenrate
 cfg_test_size	Daten je Test
 cfg_mb_12	Bis 12 MB
 cfg_mb_40	Bis 40 MB
-cfg_traffic_long	Datenverkehr am PC pro Sekunde, auch im lokalen Netz
-cfg_traffic_short	Datenverkehr pro Sekunde, auch im lokalen Netz
 cfg_selected	Gewählt
 cfg_choose	Wählen
 cfg_keys	Kürzel
@@ -276,6 +289,7 @@ cfg_lock	Anordnung sperren
 cfg_unlock	Zum Verschieben entsperren
 cfg_drag_short	Mit Shift frei bewegen, mit Esc abbrechen
 cfg_drag	Widgets ziehen. Shift zum freien Bewegen, Esc zum Abbrechen.
+cfg_drag_mixer	Ziehen regelt den Ton. Shift bewegt den Mixer.
 cfg_bluetooth	Bluetooth-Geräte
 cfg_show_battery	Zuerst die Akkuanzeige aktivieren
 cfg_bt_off	Bluetooth ist in Barlets deaktiviert
@@ -529,7 +543,7 @@ speed_kbps	kB/s
 speed_mbps	MB/s
 speed_gbps	GB/s
 speed_tbps	TB/s
-speed_history	Verlauf
+history_title	Verlauf
 speed_empty_history	Hier erscheinen abgeschlossene Tests
 speed_range	{first}–{last} von {total}
 speed_time	Zeit

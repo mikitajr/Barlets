@@ -5,8 +5,10 @@ mod control_gap;
 mod device_edit;
 mod download_control;
 mod drag;
+mod master;
 mod motion;
 mod panels;
+mod refresh_control;
 use motion::{T_EXPOSURE, T_SELECTOR, VISIBILITY};
 mod native;
 mod scrub;
@@ -191,6 +193,7 @@ struct Host {
     scrub: Option<scrub::Scrub>,
     gap: Option<control_gap::Gap>,
     controls: audio_control::Controls,
+    master: master::Master,
     speed: Option<worker::SpeedJob>,
     traffic: Option<worker::Traffic>,
     traffic_view: motion::TrafficView,
@@ -215,7 +218,7 @@ struct Host {
     readings: u32,
     low_charge: barlets::devices::LowCharge,
     attempts: [i64; 2],
-    report_refresh: bool,
+    scans: refresh_control::Scans,
     transfer: download_control::Transfer,
     shortcut: Option<(u64, HWND, std::time::Instant, barlets::shortcut::Chord)>,
     delivery: Option<spotify::Dispatch>,
@@ -333,6 +336,7 @@ impl Host {
             scrub: None,
             gap: None,
             controls: Default::default(),
+            master: Default::default(),
             speed: None,
             traffic: None,
             traffic_view: Default::default(),
@@ -357,7 +361,7 @@ impl Host {
             readings: 0,
             low_charge,
             attempts: [0; 2],
-            report_refresh: false,
+            scans: Default::default(),
             transfer: Default::default(),
             shortcut: None,
             delivery: None,
@@ -368,7 +372,7 @@ impl Host {
     }
     fn start(&mut self) {
         if self.ui.cfg.ai && !self.mode.demo {
-            self.tx.discover();
+            self.discover_ai();
         }
         self.sync_workers();
         self.ui.mic_key_unavailable = !self.set_mic_key(self.ui.cfg.mic_key);
@@ -392,10 +396,18 @@ impl Host {
         if !enabled.bluetooth || !self.ui.cfg.battery {
             self.ui.accessories.clear();
         }
-        if self.ui.cfg.battery && (enabled.bluetooth || enabled.hid.into_iter().any(|e| e)) {
+        if self.ui.cfg.battery {
             for (state, active) in self.ui.devices.0.iter_mut().zip(enabled.hid) {
-                if !active {
-                    state.sample = Sample::default();
+                if !active && state.present() {
+                    let product = state.sample.product;
+                    state.sample = Sample::status(
+                        if state.sample.connection == barlets::devices::Connection::Usb {
+                            barlets::devices::Connection::Usb
+                        } else {
+                            barlets::devices::Connection::Detected
+                        },
+                    );
+                    state.sample.product = product;
                 }
             }
             if let Some(h) = &mut self.hardware {
@@ -411,6 +423,7 @@ impl Host {
             }
         } else {
             self.hardware = None;
+            self.ui.refreshes.cancel(Action::ReadDevices);
             self.ui.probing = false;
             for state in &mut self.ui.devices.0 {
                 state.sample = Sample::default();
@@ -456,6 +469,7 @@ impl Host {
         self.ui.device_draft = None;
         self.ui.detail = Detail::Main;
         self.ui.recording_shortcut = false;
+        self.ui.recording_mic = false;
         self.cancel_scrub();
         self.down = None;
         self.ui.status.clear();
@@ -480,7 +494,7 @@ impl Host {
             media.show_timeline(page == Page::Media);
         }
         if !self.mode.isolated() && page == Page::Settings && self.ui.section == Section::Player {
-            self.tx.discover_players();
+            self.discover_music();
         }
         self.sync_audio();
         if !self.mode.smoke && self.mode.sample.is_none() {
@@ -544,11 +558,13 @@ impl Host {
         self.ui.device_draft = None;
         self.ui.detail = Detail::Main;
         self.ui.recording_shortcut = false;
+        self.ui.recording_mic = false;
         self.cancel_scrub();
         unsafe {
             KillTimer(self.control.raw, T_OUTSIDE);
         }
         self.page = None;
+        self.refresh_clock();
         if let Some(media) = &mut self.media {
             media.show_timeline(false);
         }
@@ -587,6 +603,7 @@ impl Host {
             && !self.ui.saving
             && !self.ui.authorizing
             && !self.ui.recording_shortcut
+            && !self.ui.recording_mic
             && self.ui.device_draft.is_none()
             && self.ui.download_panel.proxy.is_none()
     }
@@ -689,11 +706,16 @@ impl Host {
         let mut changed = false;
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                Update::Devices(binding, samples, accessories)
+                Update::Devices(binding, samples, accessories, bluetooth_complete)
                     if self.ui.cfg.battery
                         && self.hardware.as_ref().is_some_and(|h| h.binding == binding) =>
                 {
                     self.readings += 1;
+                    let scanned = bluetooth_complete
+                        && !samples
+                            .iter()
+                            .any(|s| s.connection == barlets::devices::Connection::Unavailable);
+                    self.ui.refreshes.finish(Action::ReadDevices, scanned);
                     let time = now();
                     if !self.mode.isolated() && self.ui.cfg.low_notice {
                         let before = self.low_charge;
@@ -719,20 +741,36 @@ impl Host {
                         }
                     }
                     let width = self.ui.battery_width();
+                    let old_height =
+                        (self.page == Some(Page::Battery)).then(|| self.ui.size(self.page).1);
                     let dirty = self.ui.devices.observe(samples, time)
                         || self.ui.probing
                         || self.ui.accessories != accessories;
                     self.ui.accessories = accessories;
                     self.ui.device_page %= self.ui.device_pages();
+                    if self
+                        .ui
+                        .device_draft
+                        .as_ref()
+                        .is_some_and(|d| !self.ui.devices.0[d.device as usize].present())
+                    {
+                        self.ui.device_draft = None;
+                        self.fly.focus = Some(Action::ReadDevices);
+                    }
                     self.ui.probing = false;
                     if dirty {
-                        if self.ui.battery_width() != width {
+                        if self.ui.battery_width() != width
+                            || old_height.is_some_and(|h| h != self.ui.size(self.page).1)
+                        {
                             changed = true
                         } else {
                             self.repaint_widget(Widget::Battery);
                             if self.page == Some(Page::Battery)
                                 || self.page == Some(Page::Settings)
-                                    && self.ui.section == Section::Devices
+                                    && matches!(
+                                        self.ui.section,
+                                        Section::Devices | Section::General
+                                    )
                             {
                                 self.fly.repaint();
                             }
@@ -769,6 +807,8 @@ impl Host {
                     }
                 }
                 Update::Inventory(list) => {
+                    self.scans.music = false;
+                    self.ui.refreshes.finish(Action::RefreshMusic, true);
                     self.ui.inventory = list;
                     if self.page == Some(Page::Settings) {
                         self.fly.repaint();
@@ -810,6 +850,7 @@ impl Host {
                     self.output_update(epoch, ticket, list, result)
                 }
                 Update::MicResult(muted) => self.mic_result(muted),
+                Update::Master(serial, level) => self.master_result(serial, level),
                 Update::Mixer(epoch, serial, snapshot, ok) => {
                     self.audio_update(epoch, serial, snapshot, ok)
                 }
@@ -946,6 +987,9 @@ impl Host {
                     changed = true;
                 }
                 Update::Discovered(clients, commands) => {
+                    self.scans.ai = false;
+                    self.ui.refreshes.finish(Action::Rescan, true);
+                    self.reload();
                     self.ui.clients = clients;
                     self.ui.commands = commands;
                     changed = true;
@@ -959,12 +1003,8 @@ impl Host {
                 Update::Refreshed(ok) => {
                     self.ui.refreshing = false;
                     self.reload();
-                    if self.report_refresh && self.page == Some(Page::Limits) {
-                        self.message(if ok {
-                            barlets::tr!(app_refreshed)
-                        } else {
-                            barlets::tr!(app_refresh_failed)
-                        });
+                    if let Some(i) = self.scans.quota.take() {
+                        self.ui.refreshes.finish(Action::Refresh(i), ok);
                     }
                     changed = true;
                 }
@@ -975,42 +1015,10 @@ impl Host {
             self.arrange();
         }
     }
-    fn refresh(&mut self, manual: Option<usize>) {
-        if self.mode.isolated() {
-            self.message(barlets::tr!(app_demo_offline));
-            return;
-        }
-        if self.ui.refreshing {
-            return;
-        }
-        let epoch = now();
-        let due = self.ui.refresh_delays(epoch, self.attempts);
-        let mut list = Vec::new();
-        for (i, &(id, name)) in CLIENTS.iter().take(2).enumerate() {
-            let run = if let Some(provider) = manual {
-                self.ui.commands[i]
-                    && self.ui.clients.contains(&name)
-                    && (i == provider
-                        || (provider == usize::MAX && self.ui.cfg.provider_visible(id)))
-            } else {
-                due[i] == Some(0)
-            };
-            if run {
-                self.attempts[i] = epoch;
-                list.push(id);
-            }
-        }
-        if list.is_empty() {
-            if manual.is_some() {
-                self.message(barlets::tr!(app_app_managed))
-            }
-        } else {
-            self.report_refresh = manual.is_some();
-            self.ui.refreshing = true;
-            self.tx.refresh(list);
-        }
-    }
     fn action(&mut self, a: Action) {
+        if self.ui.refreshes.busy(a) {
+            return;
+        }
         self.cancel_gap();
         if self.ui.language_menu && !matches!(a, Action::Language(_) | Action::LanguageMenu) {
             self.ui.language_menu = false;
@@ -1028,6 +1036,9 @@ impl Host {
             return;
         }
         self.start_slide(a);
+        if !matches!(a, Action::RecordMic | Action::MicKey(_)) {
+            self.ui.recording_mic = false;
+        }
         if a != Action::RecordShortcut {
             self.ui.recording_shortcut = false;
         }
@@ -1046,7 +1057,7 @@ impl Host {
                     self.discover_tools();
                 }
                 if section == Section::Player && !self.mode.isolated() {
-                    self.tx.discover_players();
+                    self.discover_music();
                 }
                 self.ui.detail = Detail::Main;
                 self.ui.scroll = 0;
@@ -1086,6 +1097,15 @@ impl Host {
                 self.download_action(d);
                 return;
             }
+            Action::RecordMic => {
+                if self.page == Some(Page::Settings) && self.ui.section == Section::Sound {
+                    self.ui.recording_mic = !self.ui.recording_mic;
+                    self.ui.status.clear();
+                    self.fly.focus = Some(Action::RecordMic);
+                    self.fly.repaint();
+                }
+                return;
+            }
             Action::MicKey(choice) => {
                 if self.page != Some(Page::Settings)
                     || self.ui.section != Section::Sound
@@ -1103,6 +1123,8 @@ impl Host {
                     return;
                 }
                 self.ui.status.clear();
+                self.ui.recording_mic = false;
+                self.fly.focus = Some(Action::RecordMic);
                 self.ui.mic_key_unavailable = false;
                 self.ui.cfg.mic_key = choice;
             }
@@ -1242,7 +1264,15 @@ impl Host {
             Action::CheckLiked => {
                 if matches!(self.page, Some(Page::Media | Page::Spotify)) {
                     self.ui.status.clear();
+                    if self.ui.checking_liked {
+                        return;
+                    }
+                    self.ui.refreshes.start(a);
                     self.refresh_liked(spotify::local::Task::Inspect);
+                    if !self.ui.checking_liked {
+                        self.ui.refreshes.finish(a, false);
+                        self.fly.repaint();
+                    }
                 }
                 return;
             }
@@ -1406,11 +1436,8 @@ impl Host {
                 }
             }
             Action::RefreshMusic => {
-                if !self.mode.isolated() {
-                    self.tx.discover_players();
-                }
                 self.ui.music_page = 0;
-                self.fly.repaint();
+                self.refresh_list(a);
                 return;
             }
             Action::MusicPage(n) => {
@@ -1466,16 +1493,18 @@ impl Host {
             }
             Action::Detail(detail) => {
                 let origin = self.ui.detail.indicator_link();
+                let from = self.ui.detail;
                 self.leave_download_options();
                 match detail {
                     Detail::History => self.ui.section = Section::Downloads,
+                    Detail::Release(_) => self.ui.section = Section::App,
                     Detail::Bluetooth => self.ui.section = Section::Devices,
                     Detail::Battery(_) | Detail::LimitStyle(_) => {
                         self.ui.section = Section::General
                     }
                     Detail::Screens => {
                         self.ui.screen_page = 0;
-                        self.ui.section = Section::General;
+                        self.ui.section = Section::Display;
                     }
                     Detail::Music | Detail::Sites => {
                         self.ui.section = Section::Player;
@@ -1486,7 +1515,7 @@ impl Host {
                             && self.page == Some(Page::Settings)
                             && detail == Detail::Music
                         {
-                            self.tx.discover_players();
+                            self.discover_music();
                         }
                     }
                     Detail::Main => {}
@@ -1512,7 +1541,15 @@ impl Host {
                         barlets::charge::Change::Style(self.ui.limit_style(provider)),
                     )),
                     Detail::Main => {
-                        if let Some((link, row)) = origin {
+                        if let Detail::Release(v) = from {
+                            let anchor = if v == barlets::updates::Release::ALL[0] {
+                                v
+                            } else {
+                                barlets::updates::Release::ALL[1]
+                            };
+                            self.ui.scroll = self.ui.max_scroll();
+                            Some(Action::Detail(Detail::Release(anchor)))
+                        } else if let Some((link, row)) = origin {
                             let height = self.ui.size(Some(Page::Settings)).1;
                             self.ui.scroll = (row.end + 10 - height).clamp(0, self.ui.max_scroll());
                             Some(Action::Detail(link))
@@ -1520,6 +1557,7 @@ impl Host {
                             Some(Action::Tab(self.ui.section))
                         }
                     }
+                    Detail::Release(_) => Some(Action::Detail(Detail::Main)),
                     Detail::Bluetooth | Detail::Music | Detail::History => None,
                     Detail::Sites => None,
                     Detail::Screens => None,
@@ -1661,12 +1699,8 @@ impl Host {
             }
             Action::Offline => cfg.show_offline = !cfg.show_offline,
             Action::ReadDevices => {
-                if !self.ui.probing
-                    && let Some(h) = &self.hardware
-                {
-                    self.ui.probing = true;
-                    h.refresh();
-                }
+                self.refresh_list(a);
+                return;
             }
             Action::Media => cfg.media = !cfg.media,
             Action::Ai => cfg.ai = !cfg.ai,
@@ -1682,10 +1716,7 @@ impl Host {
             Action::Simple => cfg.simple_controls = !cfg.simple_controls,
             Action::Artwork => cfg.artwork_colors = !cfg.artwork_colors,
             Action::Accent(v) => cfg.accent = v,
-            Action::Density(Widget::Limits, v) => {
-                cfg.adjust_limit(None, barlets::charge::Change::Size(v))
-            }
-            Action::Density(widget, v) => cfg.density[widget as usize] = v,
+            Action::Density(widget, v) => cfg.set_widget_size(widget, v),
             Action::Route(w, r) => cfg.route_on(w, r, &self.ui.displays),
             Action::ToggleScreen(w, index) => {
                 if index >= self.ui.displays.len() {
@@ -1728,15 +1759,8 @@ impl Host {
             Action::Lock => cfg.locked = !cfg.locked,
             Action::RefreshInterval(v) => cfg.refresh_mins = v,
             Action::Rescan => {
-                if !self.mode.isolated() {
-                    self.tx.discover();
-                    if let Some(h) = &self.hardware {
-                        h.refresh();
-                    }
-                    self.reload();
-                }
-                self.layout();
-                self.message(barlets::tr!(app_rescanned));
+                self.ui.provider_page = 0;
+                self.refresh_list(a);
                 return;
             }
         }
@@ -1793,7 +1817,7 @@ impl Host {
             }
             if old.ai != self.ui.cfg.ai {
                 if self.ui.cfg.ai && !self.mode.demo {
-                    self.tx.discover();
+                    self.discover_ai();
                 }
                 self.reload()
             }
@@ -1822,6 +1846,8 @@ impl Host {
             }
             toast::T_NOTICE => self.tick_notice(),
             T_IDENTIFY => self.labels.clear(),
+            master::T_VOLUME => self.expire_volume(),
+            refresh_control::T_REFRESH => self.fly.repaint(),
             spotify::T_SHORTCUT => self.advance_shortcut(),
             T_EXPOSURE => self.exposure_changed(),
             updater::T_UPDATE => self.release_tick(),
@@ -1902,6 +1928,22 @@ impl Host {
         ) {
             return;
         }
+        if self.ui.recording_mic {
+            use barlets::shortcut::MicKey;
+            let down = |v: u16| unsafe { GetKeyState(v as i32) < 0 };
+            if key == VK_ESCAPE {
+                self.action(Action::RecordMic);
+            } else if !down(VK_LWIN)
+                && !down(VK_RWIN)
+                && let Some(combo) =
+                    MicKey::capture(down(VK_CONTROL), down(VK_MENU), down(VK_SHIFT), key)
+            {
+                self.action(Action::MicKey(combo));
+            } else {
+                self.message(barlets::tr!(cfg_key_hint));
+            }
+            return;
+        }
         if key == VK_ESCAPE {
             self.ui.recording_shortcut = false;
             self.ui.status.clear();
@@ -1929,10 +1971,10 @@ impl Host {
             return;
         }
         if self.page == Some(Page::Settings)
-            && (0x31..0x31 + Section::ALL.len() as u32).contains(&key)
+            && (0x30..=0x39).contains(&key)
             && unsafe { GetKeyState(VK_CONTROL as i32) } < 0
         {
-            self.action(Action::Tab(Section::ALL[(key - 0x31) as usize]));
+            self.action(Action::Tab(Section::ALL[((key - 0x30 + 9) % 10) as usize]));
             return;
         }
         if self.page == Some(Page::Media)
@@ -2035,6 +2077,7 @@ impl Host {
                     idx.map_or(0, |i| (i + 1) % n)
                 };
                 self.fly.focus = Some(hits[next].1);
+                self.ui.gap_focused = matches!(hits[next].1, Action::ControlGap(_));
                 if self.page == Some(Page::Downloads) {
                     self.ui.download_editing =
                         self.fly.focus == Some(Action::Download(DownloadAction::Field));
@@ -2058,6 +2101,9 @@ impl Host {
         }
         if self.toast.window.as_ref().is_some_and(|t| t.raw == hwnd) {
             return self.toast_event(msg, w, l);
+        }
+        if msg == WM_MOUSEWHEEL && self.wheel_over_mixer(w, l) {
+            return Some(0);
         }
         let card = hwnd == self.fly.raw;
         if msg == self.created && msg != 0 && hwnd == self.control.raw {
@@ -2098,17 +2144,23 @@ impl Host {
                     self.end_drag(false);
                     return Some(0);
                 }
-                WM_MOUSEMOVE if part.is_some() => {
-                    let x = if self.mode.smoke {
-                        self.widget_at(screen, part.unwrap()).rect().left + l as i16 as i32
-                    } else {
-                        native::cursor().x
-                    };
-                    self.move_to(x);
-                    return Some(0);
-                }
-                WM_LBUTTONUP if part.is_some() => {
-                    if self.end_drag(true) {
+                WM_MOUSEMOVE | WM_LBUTTONUP if part.is_some() => {
+                    // For a quick volume slide, button-up can contain the only
+                    // movement sample. Placement moves its own coordinate origin.
+                    if msg == WM_MOUSEMOVE || self.drag.as_ref().is_some_and(drag::Drag::is_volume)
+                    {
+                        let at = if self.mode.smoke || msg == WM_LBUTTONUP {
+                            let r = self.widget_at(screen, part.unwrap()).rect();
+                            POINT {
+                                x: r.left + l as i16 as i32,
+                                y: r.top + (l >> 16) as i16 as i32,
+                            }
+                        } else {
+                            native::cursor()
+                        };
+                        self.move_to(at);
+                    }
+                    if msg == WM_MOUSEMOVE || self.end_drag(true) {
                         return Some(0);
                     }
                 }
@@ -2159,6 +2211,9 @@ impl Host {
                 } else {
                     self.strip_paints += 1;
                 }
+                if part == Some(Widget::Mixer) {
+                    self.ui.master_level = self.master.level(screen);
+                }
                 win.paint(
                     &self.ui,
                     if card {
@@ -2168,6 +2223,10 @@ impl Host {
                     },
                     now(),
                 );
+                self.ui.master_level = None;
+                if card {
+                    self.refresh_clock();
+                }
                 if matches!(part, Some(Widget::Battery | Widget::Limits)) {
                     self.motion();
                 }
@@ -2180,7 +2239,7 @@ impl Host {
                     watch_leave(hwnd);
                 }
                 if let Some(item) = part {
-                    self.press(screen, item, l as i16 as i32);
+                    self.press(screen, item, w, l);
                 }
             }
             WM_LBUTTONUP => {
@@ -2263,8 +2322,15 @@ impl Host {
             }
             WM_MOUSEWHEEL if card && self.page == Some(Page::Mixer) => self.mixer_wheel(w, l),
             WM_MOUSEWHEEL if card => self.scroll_by(-((w >> 16) as i16 as i32) * 84 / 120, true),
+            // The first Escape may cancel a recorder or dismiss a menu.
+            // A held key must not also close the surrounding settings window.
+            WM_KEYDOWN if card && w == VK_ESCAPE as usize && l & (1 << 30) != 0 => return Some(0),
             WM_KEYDOWN | WM_SYSKEYDOWN
-                if card && self.page == Some(Page::Spotify) && self.ui.recording_shortcut =>
+                if card
+                    && ((self.page == Some(Page::Spotify) && self.ui.recording_shortcut)
+                        || (self.page == Some(Page::Settings)
+                            && self.ui.section == Section::Sound
+                            && self.ui.recording_mic)) =>
             {
                 if l & (1 << 30) == 0 {
                     self.record_key(w as u16);
@@ -2329,6 +2395,7 @@ impl Host {
                             && self.ui.program.activity == barlets::updates::Activity::Idle
                             && self.ui.device_draft.is_none()
                             && !self.ui.recording_shortcut
+                            && !self.ui.recording_mic
                             && !self.ui.authorizing
                             && !self.ui.mic_busy()
                             && !self.ui.saving
@@ -2396,9 +2463,9 @@ impl Host {
                             PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND | PBT_APMRESUMECRITICAL
                         );
                     if (resumed || msg == WM_DEVICECHANGE)
-                        && let Some(m) = &self.hardware
+                        && let Some(m) = &mut self.hardware
                     {
-                        m.refresh()
+                        m.refresh();
                     }
                     if msg == WM_TIMECHANGE || resumed {
                         self.release_timer(true);

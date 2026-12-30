@@ -75,6 +75,7 @@ impl LowCharge {
                 self.held[i] = Some(Episode { at: now, threshold });
                 items.push(Charge {
                     device: Peripheral::ALL.get(i).copied(),
+                    product: samples.get(i).and_then(|s| s.product),
                     percent: pct,
                     estimated: approx,
                 });
@@ -117,6 +118,7 @@ mod tests {
                 charging: false,
             }),
             mv: None,
+            product: None,
         }
     }
     #[test]
@@ -216,7 +218,14 @@ mod tests {
     #[test]
     fn a_personal_threshold_only_affects_the_chosen_physical_device() {
         let mut a = LowCharge::default();
-        let samples = [low(19), Sample::default(), low(23)];
+        let samples = [
+            low(19),
+            Sample::default(),
+            Sample {
+                product: Some(crate::devices::Product::CloudCoreWireless),
+                ..low(23)
+            },
+        ];
         assert_eq!(
             a.observe([10, 20, 30, 20], &samples, &[])
                 .as_deref()
@@ -315,6 +324,7 @@ mod tests {
         };
         let headset = Sample {
             mv: Some(3560),
+            product: Some(crate::devices::Product::CloudCoreWireless),
             ..low(15)
         };
         let devices = [low(7), cable, headset];

@@ -13,6 +13,16 @@ Periodic checks are enabled by default and run every 30 minutes. Manual checks w
 - **Manual install** shows the available version and an Update button. Checking alone leaves the running version in place.
 - **Automatic install** is opt-in. Enabling it also enables scheduled checks. An update found by either kind of check downloads, verifies, installs and restarts Barlets. Pending edits, a speed test or a command in progress can defer the restart. Disabling checks turns off automatic installation.
 
+### Update history
+
+In the 0.1.4 preview, **Updates** lists the two most recent versions included in the running build. Select a row to read the highlights in your interface language. Use the version arrows to browse older and newer notes. Esc returns to the list.
+
+A white star marks the running version. Dates refer to publication on GitHub. Preview builds have no release date. These notes work offline and describe changes across releases. They cannot start an update. A published version has a direct link to its GitHub release.
+
+<p align="center">
+  <img src="images/update-notes.png" alt="Five changes in the Barlets 0.1.4 preview and a button to read the 0.1.3 notes" width="706">
+</p>
+
 ### Update changes in the 0.1.4 preview
 
 You can defer installation while an update is downloading. The transfer may finish, but Barlets stays open. A manual offer remains available. Automatic installation waits for a new check.
@@ -42,7 +52,7 @@ Local packages go to `dist/local`. They require no publisher key. The bundle tes
 
 ### Release check for maintainers
 
-Set matching versions in all three manifests and lockfiles. On the publisher machine, use the existing signing identity. Replacing it breaks trust for installed clients.
+Set matching versions in all three manifests and lockfiles. Add the version to the [release catalog](../src/updates/notes.rs), provide the [localized highlights](../src/view/settings/releases.rs) and record the publication date in UTC when preparing the stable tag. Leave the date empty for a preview. On the publisher machine, use the existing signing identity. Replacing it breaks trust for installed clients.
 
 ```powershell
 pwsh -File ./tools/package.ps1 -SignManifest

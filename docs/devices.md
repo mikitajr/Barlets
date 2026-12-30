@@ -2,11 +2,17 @@
 
 # A battery indicator per device
 
-In the 0.1.4 preview, open **Taskbar → Battery** to choose from twelve indicator styles. Each style determines where the percentage appears, if shown. Adjust the icon, size, weight, spacing and shimmer. Each device type inherits any settings you leave untouched. Select its tab and choose **Inherit** to restore the shared look. Use **Devices** for visibility, names and alerts.
+In the 0.1.4 preview, open **Taskbar → Battery** to choose from twelve indicator styles. Each style determines where the percentage appears, if shown. Adjust the icon, size, weight, spacing and shimmer. Each device type inherits any settings you leave untouched. Select its tab and choose **Inherit** to restore the shared look. In **Display**, enable the battery indicator and choose its shared size. Use **Devices** to rename or hide individual devices and set their alert thresholds.
 
 ![Animated battery layout examples](images/styles.gif)
 
 The taskbar shows wireless devices. Wired devices stay in the list. A USB radio receiver can still report a wireless device. A missing reading stays unknown, and `≈` marks an estimate. A disconnected device can show its last reading and age for up to seven days. Only the latest reading is kept.
+
+## What appears after installation
+
+Barlets starts with an empty inventory. It checks the current PC when the indicator starts, after a device change and when you select **Refresh** in **Devices**. A saved name, old reading or supported model cannot add a device to the list on its own. A receiver can be present while the wireless device is asleep. In that case the card shows the connection state separately from its last known level.
+
+The 0.1.3 device list could show three preset names on a PC with no matching hardware. The 0.1.4 preview checks the connected hardware before displaying a name. A generic keyboard descriptor gets a generic label. No personal device list is distributed with the installer.
 
 ## Hardware
 

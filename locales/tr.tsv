@@ -98,12 +98,35 @@ cfg_audio	Ses
 cfg_network	Ağ hızı
 cfg_alerts	Bildirimler
 cfg_updates	Güncellemeler
+release_history	Güncelleme geçmişi
+release_notes	Yenilikler
+release_preview	Önizleme sürümü
+release_date	%d.%m.%Y
+release_title_014	İndirmeler ve görev çubuğu
+release_title_013	Ekranlar ve müzik
+release_014_downloads	Bağlantı yapıştırın, ilerlemeyi izleyin ve dosyaları geçmişten açın.
+release_014_display	Her aracın boyutunu, görünürlüğünü ve ekranlarını seçin.
+release_014_sound	Ses için kaydırın veya sürükleyin. Mikrofona kısayol atayın.
+release_014_ai	Tüm hizmetlere aynı stili verin veya her göstergeyi ayrı ayarlayın.
+release_014_devices	Listede yalnızca bu bilgisayarda algılanan cihazlar yer alır.
+release_013_displays	Her aracı bir veya iki görev çubuğunda birden gösterin.
+release_013_music	Oynatıcının yöneteceği uygulamaları ve müzik sitelerini seçin.
+release_013_battery	12 göstergeden birini ve düşük pil uyarılarının köşesini seçin.
+release_013_mixer	Uygulamaların sesini ayrı ayarlayın ve ses çıkışını değiştirin.
+release_013_network	Hızı istediğiniz zaman ölçün ve sonuçları geçmişte karşılaştırın.
 cfg_size	Boyut
 cfg_full	Tam
 cfg_compact	Kompakt
 cfg_mini	Mini
 cfg_indicators	Göstergeler
-cfg_displays	Ekranlar
+cfg_display	Görünüm
+cfg_displays	Monitörler
+cfg_no_equipment	Uyumlu cihaz bulunamadı
+cfg_assign_key	Ata
+cfg_key_hint	Ctrl veya Alt + tuş ya da bir işlev tuşu
+cfg_refreshed	Güncellendi
+cfg_refresh_failed	Hata
+cfg_updating	Yenileniyor
 cfg_sources	Kaynaklar
 cfg_browser	Tarayıcıda
 cfg_primary	Tümü 1’de
@@ -134,7 +157,6 @@ cfg_failed	Güncelleme başarısız
 cfg_no_exe	barlets-update.exe eksik
 cfg_example	Örnek veriler
 cfg_last_check	Son denetim  {time}
-cfg_stable	Kararlı kanal
 cfg_update	Güncelle
 cfg_release	Sürüme git
 cfg_check_auto	Otomatik denetle
@@ -149,10 +171,6 @@ cfg_verify_now	Barlets imzayı doğrulayıp yeniden başlar.
 cfg_retain_settings	Ayarlarınız korunur.
 cfg_repair	Yükleyiciyle Barlets’i onarın
 cfg_extract	veya arşivin tamamını çıkarın.
-cfg_installed_channel	Windows x64 için kararlı kanal
-cfg_portable_channel	Windows x64 için taşınabilir sürüm
-cfg_verify_short	İmza ve bütünlük denetimi
-cfg_verify_full	Sürüm imzası ve dosya bütünlüğü denetimi
 cfg_low_devices	Düşük pil
 cfg_threshold	Uyarı eşiği
 cfg_show_time	Süre
@@ -166,7 +184,6 @@ cfg_bottom_left	Sol alt
 cfg_bottom_right	Sağ alt
 cfg_update_notification	Barlets güncellemesi
 cfg_checks_disabled	Otomatik güncelleme denetimi kapalı.
-cfg_pin	Görev çubuğunda göster
 cfg_dynamic	Dinamik oynatıcı genişliği
 cfg_max_width	Maks. genişlik
 cfg_width	Genişlik
@@ -215,7 +232,6 @@ cfg_now	Şimdi
 cfg_minutes_ago	{n} dk önce
 cfg_waiting	Bekleniyor
 cfg_no_data	Veri yok
-cfg_pin_mixer	Görev çubuğunda mikser
 cfg_wheel	Tekerlek adımı
 cfg_active_only	Yalnızca etkin uygulamalar
 cfg_mic	Mikrofon
@@ -226,7 +242,6 @@ cfg_unmute	Aç
 cfg_mute	Kapat
 cfg_finding_mic	Mikrofon aranıyor…
 cfg_missing_mic	Varsayılan mikrofon kullanılamıyor
-cfg_pin_mic	Ayrı mikrofon düğmesi
 cfg_shortcut	Kısayol
 cfg_busy_shortcut	Kısayol kullanımda. Başka birini seçin.
 cfg_indicator	Gösterge
@@ -235,8 +250,6 @@ cfg_traffic	Trafik
 cfg_test_size	Test boyutu
 cfg_mb_12	En çok 12 MB
 cfg_mb_40	En çok 40 MB
-cfg_traffic_long	Yerel ağ dâhil bilgisayarın saniyelik ağ trafiği
-cfg_traffic_short	Yerel ağ dâhil saniyelik trafik
 cfg_selected	Seçili
 cfg_choose	Seç
 cfg_keys	Kısayol
@@ -276,6 +289,7 @@ cfg_lock	Düzeni kilitle
 cfg_unlock	Taşımak için kilidi açın
 cfg_drag_short	Serbest taşıma için Shift, iptal için Esc
 cfg_drag	Bileşeni sürükleyin. Serbest taşıma için Shift, iptal için Esc.
+cfg_drag_mixer	Sesi ayarlamak için sürükleyin. Shift ile mikseri taşıyın.
 cfg_bluetooth	Bluetooth cihazları
 cfg_show_battery	Önce pil göstergesini açın
 cfg_bt_off	Barlets’te Bluetooth kapalı
@@ -529,7 +543,7 @@ speed_kbps	kB/s
 speed_mbps	MB/s
 speed_gbps	GB/s
 speed_tbps	TB/s
-speed_history	Geçmiş
+history_title	Geçmiş
 speed_empty_history	Tamamlanan testler burada görünür
 speed_range	{first}–{last} / {total}
 speed_time	Zaman

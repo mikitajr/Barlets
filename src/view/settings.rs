@@ -8,6 +8,7 @@ mod downloads;
 mod flags;
 mod gallery;
 mod music;
+mod releases;
 mod screens;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Detail {
@@ -18,6 +19,7 @@ pub enum Detail {
     LimitStyle(Option<usize>),
     Bluetooth,
     History,
+    Release(crate::updates::Release),
     Music,
     Sites,
 }
@@ -48,6 +50,7 @@ const NARROW: i32 = 62;
 pub enum Section {
     #[default]
     General,
+    Display,
     Player,
     Devices,
     Limits,
@@ -58,8 +61,9 @@ pub enum Section {
     App,
 }
 impl Section {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::General,
+        Self::Display,
         Self::Player,
         Self::Devices,
         Self::Limits,
@@ -96,6 +100,7 @@ impl Section {
     fn info(self) -> (&'static str, Mark, Option<Page>) {
         match self {
             Self::General => (crate::tr!(cfg_taskbar), Mark::Layout, None),
+            Self::Display => (crate::tr!(cfg_display), Mark::App, None),
             Self::Player => (crate::tr!(cfg_player), Mark::Music, Some(Page::Media)),
             Self::Devices => (crate::tr!(cfg_devices), Mark::Power, Some(Page::Battery)),
             Self::Limits => (crate::tr!(cfg_limits), Mark::Limits, Some(Page::Limits)),
@@ -145,7 +150,7 @@ impl Body {
     fn device_fields(self, s: &Surface, y: i32, name: &str, value: &str) -> (R, i32, R) {
         let narrow = self.w < 380;
         let x = self.x + if narrow { 29 } else { 33 };
-        let right = self.x + self.w - if narrow { 81 } else { 93 };
+        let right = self.x + self.w - if narrow { 78 } else { 93 };
         let width = (s.text_width(value, 13, 600) + 1).clamp(23, 72);
         let level = R(right - width, y, width, 36);
         let label = R(x, y, (level.0 - x - 6).max(0), 36);
@@ -196,22 +201,6 @@ impl Paint<'_> {
     fn row(&mut self, b: Body, y: i32, label: &str, entries: &[(&str, Action)], active: Action) {
         self.label(b, y, label);
         self.choices(b.end(y, b.width()), entries, Some(active))
-    }
-    fn density(&mut self, b: Body, y: i32, w: Widget, active: Density) {
-        self.row(
-            b,
-            y,
-            crate::tr!(cfg_size),
-            &[
-                (crate::tr!(cfg_full), Action::Density(w, Density::Full)),
-                (
-                    crate::tr!(cfg_compact),
-                    Action::Density(w, Density::Compact),
-                ),
-                (crate::tr!(cfg_mini), Action::Density(w, Density::Mini)),
-            ],
-            Action::Density(w, active),
-        );
     }
     fn text_button(&mut self, r: R, a: Action, label: &str) {
         self.button(r, a, self.t.surface, r.3 / 2);
@@ -276,7 +265,7 @@ impl Ui {
         let edge = if compact { 10 } else { 13 };
         for section in Section::ALL {
             let (title, icon, _) = section.info();
-            let (top, step) = if compact { (62, 37) } else { (72, 42) };
+            let (top, step) = if compact { (62, 34) } else { (68, 38) };
             let y = offset + top + section as i32 * step;
             let rect = R(edge, y, side - edge * 2, step - 2);
             let action = Action::Tab(section);
@@ -308,7 +297,7 @@ impl Ui {
             );
             if !compact {
                 p.s.left(
-                    R(57, y, 119, 40),
+                    R(57, y, 119, rect.3),
                     title,
                     14,
                     if chosen { 650 } else { 500 },
@@ -365,11 +354,34 @@ impl Ui {
                 Detail::Screens => crate::tr!(cfg_displays),
                 Detail::Music => crate::tr!(cfg_sources),
                 Detail::History => crate::tr!(dl_history),
+                Detail::Release(_) => crate::tr!(release_notes),
                 Detail::Sites => crate::tr!(cfg_browser),
                 Detail::Main => unreachable!(),
             };
+            let refresh = match self.detail {
+                Detail::Music => Some((Action::RefreshMusic, false)),
+                Detail::Bluetooth if self.cfg.battery && self.cfg.bluetooth => {
+                    Some((Action::ReadDevices, self.probing))
+                }
+                Detail::History if !self.download_panel.confirming => Some((
+                    Action::Download(DownloadAction::RefreshHistory),
+                    self.download_panel.loading,
+                )),
+                _ => None,
+            };
+            if let Some((action, blocked)) = refresh {
+                self.refresh_button(
+                    p,
+                    R(close.0 - 128, offset + 20, 118, 32),
+                    action,
+                    Some(crate::tr!(cfg_rescan_list)),
+                    blocked,
+                );
+            }
             let title_w = b.w
-                - if matches!(
+                - if refresh.is_some() {
+                    200
+                } else if matches!(
                     self.detail,
                     Detail::Battery(_) | Detail::LimitStyle(_) | Detail::Screens
                 ) {
@@ -377,12 +389,14 @@ impl Ui {
                 } else {
                     72
                 };
-            let mut font = if b.w < 360 { 18 } else { 22 };
-            if title_w < 200 {
-                while font > 15 && p.s.text_width(name, font, 700) >= title_w {
-                    font -= 1;
-                }
-            }
+            let name = if self.detail == Detail::History && p.s.text_width(name, 16, 700) > title_w
+            {
+                crate::tr!(history_title)
+            } else {
+                name
+            };
+            let font =
+                indicators::caption_size(p.s, name, title_w, if b.w < 360 { 18 } else { 22 }, 700);
             p.s.left(
                 R(b.x + 34, offset + 16, title_w, 40),
                 name,
@@ -419,7 +433,7 @@ impl Ui {
                     b.x,
                     offset + 16,
                     b.w - if self.section == Section::Devices {
-                        184
+                        if b.w < 405 { 188 } else { 264 }
                     } else {
                         144
                     },
@@ -430,7 +444,7 @@ impl Ui {
                 700,
                 t.ink,
             );
-            if self.section == Section::General {
+            if self.section == Section::Display {
                 p.link(
                     R(close.0 - 117, offset + 20, 105, 32),
                     Action::Detail(Detail::Screens),
@@ -444,30 +458,37 @@ impl Ui {
                     Page::Speed => (crate::tr!(cfg_test), 87),
                     _ => (crate::tr!(cfg_open), 103),
                 };
+                let compact_open = page == Page::Battery && b.w < 405;
+                let width = if compact_open { 32 } else { ww };
                 if page == Page::Battery && self.cfg.battery {
-                    let r = R(close.0 - ww - 52, offset + 20, 32, 32);
-                    if self.probing {
-                        p.s.mark(r.inset(7), Mark::Clock, t.dim);
-                    } else {
-                        p.head_icon(r, Action::ReadDevices, Mark::Refresh, 18);
-                    }
+                    self.refresh_button(
+                        p,
+                        R(close.0 - width - 137, offset + 20, 118, 32),
+                        Action::ReadDevices,
+                        Some(crate::tr!(cfg_rescan_list)),
+                        self.probing,
+                    );
                 }
-                p.link(
-                    R(close.0 - ww - 12, offset + 20, ww, 32),
-                    Action::Open(page),
-                    caption,
-                    Mark::Open,
-                );
+                let r = R(close.0 - width - 12, offset + 20, width, 32);
+                if compact_open {
+                    p.head_icon(r, Action::Open(page), Mark::Open, 17);
+                } else {
+                    p.link(r, Action::Open(page), caption, Mark::Open);
+                }
             }
             if self.section == Section::App
                 && self.program.helper
-                && self.program.activity == crate::updates::Activity::Idle
+                && matches!(
+                    self.program.activity,
+                    crate::updates::Activity::Idle | crate::updates::Activity::Checking
+                )
             {
-                p.link(
+                self.refresh_button(
+                    p,
                     R(close.0 - 130, offset + 20, 118, 32),
                     Action::CheckNow,
-                    crate::tr!(cfg_check),
-                    Mark::Refresh,
+                    Some(crate::tr!(cfg_check)),
+                    self.program.activity != crate::updates::Activity::Idle,
                 );
             }
             if self.section == Section::Alerts {
@@ -491,10 +512,12 @@ impl Ui {
             Detail::Sites => self.site_help(p, b),
             Detail::Bluetooth => self.bluetooth_options(p, b),
             Detail::History => self.download_history(p, b),
+            Detail::Release(release) => self.release_details(p, b, release),
             Detail::Main => match self.section {
                 Section::General => self.layout_options(p, b),
                 Section::Player => self.media_options(p, b),
                 Section::Limits => self.ai_options(p, b),
+                Section::Display => self.display_options(p, b),
                 Section::Devices => self.device_options(p, b),
                 Section::Sound => self.mixer_options(p, b),
                 Section::Network => self.speed_options(p, b),
@@ -537,7 +560,7 @@ impl Ui {
         }
     }
     fn app_options(&self, p: &mut Paint, b: Body) {
-        use crate::updates::{Activity, Check, Version};
+        use crate::updates::{Activity, Check};
         let u = self.program;
         let t = p.t;
         let x = b.x;
@@ -572,13 +595,35 @@ impl Ui {
             (_, _, Check::Failed) => (Mark::Refresh, crate::tr!(cfg_failed).into(), true),
         };
         let row = if slim && offer.is_some() { 129 } else { 100 };
+        let icon_y = y + if row > 100 { 112 } else { 122 };
         p.s.fill(R(x, y + 88, w, row), 16, t.surface);
         p.s.mark(
-            R(x + 17, y + 88 + if row > 100 { 24 } else { 34 }, 30, 30),
+            R(x + 17, icon_y, 30, 30),
             mark,
             if alert { t.warning } else { t.ink },
         );
-        let ty = y + if row > 100 { 103 } else { 112 };
+        let stamp = if !u.helper {
+            Some(crate::tr!(cfg_no_exe).into())
+        } else if self.demo {
+            Some(crate::tr!(cfg_example).into())
+        } else {
+            u.record
+                .last
+                .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+                .map(|time| {
+                    crate::tr!(
+                        cfg_last_check,
+                        time = time
+                            .with_timezone(&chrono::Local)
+                            .format(crate::tr!(cfg_check_date))
+                    )
+                })
+        };
+        let ty = if stamp.is_none() {
+            icon_y + 1
+        } else {
+            y + if row > 100 { 103 } else { 112 }
+        };
         let avail = w - if !slim && offer.is_some() { 200 } else { 76 };
         p.s.left(
             R(x + 61, ty, avail, 28),
@@ -587,25 +632,9 @@ impl Ui {
             660,
             t.ink,
         );
-        let stamp = if !u.helper {
-            crate::tr!(cfg_no_exe).into()
-        } else if self.demo {
-            crate::tr!(cfg_example).into()
-        } else if let Some(time) = u
-            .record
-            .last
-            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
-        {
-            crate::tr!(
-                cfg_last_check,
-                time = time
-                    .with_timezone(&chrono::Local)
-                    .format(crate::tr!(cfg_check_date))
-            )
-        } else {
-            crate::tr!(cfg_stable).into()
-        };
-        p.s.left(R(x + 61, ty + 28, avail, 20), &stamp, 12, 520, t.dim);
+        if let Some(stamp) = stamp {
+            p.s.left(R(x + 61, ty + 28, avail, 20), &stamp, 12, 520, t.dim);
+        }
         if offer.is_some() {
             let (action, label) = if u.managed() {
                 (Action::InstallUpdate, crate::tr!(cfg_update))
@@ -668,41 +697,7 @@ impl Ui {
             p.small(b, base, crate::tr!(cfg_repair));
             p.small(b, base + 24, crate::tr!(cfg_extract));
         }
-        p.rule(x, y + 360, w);
-        p.s.left(
-            R(x, y + 377, w - 110, 29),
-            &format!("Barlets {}", Version::current()),
-            17,
-            670,
-            t.ink,
-        );
-        p.link(
-            R(x + w - 96, y + 377, 96, 32),
-            Action::Releases,
-            "GitHub",
-            Mark::Open,
-        );
-        p.small(
-            b,
-            406,
-            if u.installed {
-                crate::tr!(cfg_installed_channel)
-            } else {
-                crate::tr!(cfg_portable_channel)
-            },
-        );
-        p.s.mark(R(x, y + 453, 19, 19), Mark::Shield, t.muted);
-        p.s.left(
-            R(x + 28, y + 445, w - 28, 35),
-            if slim {
-                crate::tr!(cfg_verify_short)
-            } else {
-                crate::tr!(cfg_verify_full)
-            },
-            12,
-            520,
-            t.muted,
-        );
+        self.release_history(p, b, base + 100);
     }
     fn alert_options(&self, p: &mut Paint, b: Body) {
         use crate::notice::Corner;
@@ -821,10 +816,8 @@ impl Ui {
     }
     fn media_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
-        p.check(b, 80, crate::tr!(cfg_pin), Action::Media, c.media);
-        self.music_picker(p, b.row(122));
-        p.density(b, 165, Widget::Player, c.density[0]);
-        let mut y = 207;
+        self.music_picker(p, b.row(84));
+        let mut y = 139;
         if c.density[0] != Density::Mini {
             p.check(b, y, crate::tr!(cfg_dynamic), Action::FitTitle, c.fit_title);
             y += 42;
@@ -859,7 +852,8 @@ impl Ui {
                 if pos > 0 {
                     p.s.fill(R(track.0 + 8, r.1 + 16, pos, 4), 2, t.ink);
                 }
-                let active = self.gap_preview.is_some() || p.hover == Some(action);
+                let active =
+                    self.gap_focused || self.gap_preview.is_some() || p.hover == Some(action);
                 p.s.fill(
                     R(knob - 8, r.1 + 10, 16, 16),
                     8,
@@ -980,7 +974,9 @@ impl Ui {
         if shown.is_empty() {
             p.s.left(
                 R(field.0 + 5, y, field.2 - 5, 38),
-                draft.device.label(),
+                self.devices.0[draft.device as usize]
+                    .sample
+                    .label(draft.device),
                 size,
                 500,
                 t.dim,
@@ -1007,17 +1003,26 @@ impl Ui {
                 crate::tr!(cfg_reset_name)
             },
         );
-        p.row(
-            b,
-            353,
-            crate::tr!(cfg_position),
-            &[
-                ("1", Action::Rank(0)),
-                ("2", Action::Rank(1)),
-                ("3", Action::Rank(2)),
-            ],
-            Action::Rank(draft.rank),
-        );
+        let mut positions = [("", Action::Rank(0)); 3];
+        let mut count = 0;
+        for (index, device) in self.cfg.profiles.order().into_iter().enumerate() {
+            if self.devices.0[device as usize].present() {
+                positions[count] = (["1", "2", "3"][count], Action::Rank(index));
+                count += 1;
+            }
+        }
+        let mut b = b;
+        if count > 1 {
+            p.row(
+                b,
+                353,
+                crate::tr!(cfg_position),
+                &positions[..count],
+                Action::Rank(draft.rank),
+            );
+        } else {
+            b.y -= 46;
+        }
         p.row(
             b,
             399,
@@ -1068,10 +1073,11 @@ impl Ui {
     fn device_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
         let c = &self.cfg;
-        p.check(b, 80, crate::tr!(cfg_pin), Action::Battery, c.battery);
-        for (rank, device) in c.profiles.order().into_iter().enumerate() {
+        let mut rows = 0;
+        for (rank, device) in self.detected_devices().enumerate() {
+            rows += 1;
             let i = device as usize;
-            let row = b.row(123 + rank as i32 * 39);
+            let row = b.row(82 + rank as i32 * 44);
             let d = self.devices.0[i];
             let enabled = c.enabled_devices[i];
             let ink = if enabled { t.ink } else { t.dim };
@@ -1112,7 +1118,7 @@ impl Ui {
                 ),
                 ink,
             );
-            let label = c.profiles.label(device);
+            let label = c.profiles.reported_label(device, d.sample);
             let level = if enabled { &value } else { crate::tr!(cfg_off) };
             let (name_rect, pt, level_rect) = b.device_fields(p.s, row.1, label, level);
             p.s.left(name_rect, label, pt, 500, ink);
@@ -1128,11 +1134,25 @@ impl Ui {
                 },
             );
             p.switch(
-                b.end(123 + rank as i32 * 39, 42),
+                b.end(82 + rank as i32 * 44, 42),
                 Action::Device(device),
                 enabled,
             );
         }
+        if !c.battery {
+            let text = self.inventory_status();
+            let font = indicators::caption_size(p.s, text, b.w, 14, 550);
+            p.s.center(b.row(82), text, font, 550, t.muted);
+            self.display_link(p, b, 126);
+            rows = 2;
+        } else if rows == 0 && self.accessories.is_empty() {
+            p.s.left(b.row(82), self.inventory_status(), 13, 500, t.muted);
+            rows += 1;
+        }
+        let b = Body {
+            y: b.y + 82 + rows * 44 - 243,
+            ..b
+        };
         self.bluetooth_link(p, b);
         p.rule(b.x, b.y + 292, b.w);
         if let Some(draft) = &self.device_draft {
@@ -1165,13 +1185,11 @@ impl Ui {
         );
     }
     fn ai_options(&self, p: &mut Paint, b: Body) {
-        use QuotaStyle::*;
         let t = p.t;
         let c = &self.cfg;
-        p.check(b, 80, crate::tr!(cfg_pin), Action::Ai, c.ai);
         p.row(
             b,
-            125,
+            83,
             crate::tr!(cfg_remaining),
             &[
                 (
@@ -1191,23 +1209,7 @@ impl Ui {
         );
         p.row(
             b,
-            170,
-            crate::tr!(cfg_size),
-            &[
-                (
-                    crate::tr!(cfg_full),
-                    Action::Density(Widget::Limits, Density::Full),
-                ),
-                (
-                    crate::tr!(cfg_mini),
-                    Action::Density(Widget::Limits, Density::Mini),
-                ),
-            ],
-            Action::Density(Widget::Limits, c.limit_look(None).size),
-        );
-        p.row(
-            b,
-            215,
+            136,
             crate::tr!(cfg_refresh),
             &[
                 (crate::tr!(cfg_manual), Action::RefreshInterval(0)),
@@ -1216,52 +1218,45 @@ impl Ui {
             ],
             Action::RefreshInterval(c.refresh_mins),
         );
-        p.s.left(b.row(258), crate::tr!(cfg_layout), b.text(), 500, t.ink);
-        p.choices(
-            b.row(296),
-            &[
-                (crate::tr!(cfg_rows), Ink),
-                (crate::tr!(cfg_lines), Slate),
-                (crate::tr!(cfg_cells), Grid),
-                (crate::tr!(cfg_pairs), Pairs),
-                (crate::tr!(cfg_numbers), Paper),
-            ]
-            .map(|(label, v)| (label, Action::QuotaLayout(v))),
-            Some(Action::QuotaLayout(c.quota_style)),
-        );
-        p.rule(b.x, b.y + 349, b.w);
+        p.rule(b.x, b.y + 192, b.w);
         let providers = self.providers();
-        let pages = providers.len().div_ceil(3).max(1);
+        let pages = providers.len().div_ceil(PROVIDERS_PER_PAGE).max(1);
         let page = self.provider_page % pages;
         p.s.left(
-            R(b.x, b.y + 357, b.w - 175, 36),
+            R(b.x, b.y + 204, b.w - 175, 36),
             crate::tr!(cfg_sources),
             15,
             650,
             t.ink,
         );
         if pages > 1 {
-            let turn = b.end(357, 195);
+            let turn = b.end(204, 195);
             p.text_button(
                 R(turn.0, turn.1, 69, 32),
                 Action::NextProviders,
                 &format!("{} / {}  ›", page + 1, pages),
             );
         }
-        p.link(
-            b.end(357, 116),
+        self.refresh_button(
+            p,
+            b.end(204, 116),
             Action::Rescan,
-            crate::tr!(cfg_rescan_list),
-            Mark::Refresh,
+            Some(crate::tr!(cfg_rescan_list)),
+            false,
         );
         if providers.is_empty() {
-            p.small(b, 416, crate::tr!(cfg_no_clients));
-            p.small(b, 441, crate::tr!(cfg_rescan));
+            p.small(b, 263, crate::tr!(cfg_no_clients));
+            p.small(b, 288, crate::tr!(cfg_rescan));
         }
-        for (row, i) in providers.into_iter().skip(page * 3).take(3).enumerate() {
+        for (row, i) in providers
+            .into_iter()
+            .skip(page * PROVIDERS_PER_PAGE)
+            .take(PROVIDERS_PER_PAGE)
+            .enumerate()
+        {
             let (id, name) = CLIENTS[i];
             let on = c.provider_visible(id);
-            let r = b.row(396 + 36 * row as i32);
+            let r = b.row(252 + 47 * row as i32);
             p.s.brand(R(r.0, r.1 + 8, 20, 20), id, c.light);
             p.s.left(
                 R(r.0 + 31, r.1, r.2 - 193, 36),
@@ -1286,10 +1281,9 @@ impl Ui {
     fn mixer_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         let t = p.t;
-        p.check(b, 85, crate::tr!(cfg_pin_mixer), Action::Mixer, c.mixer);
         p.row(
             b,
-            136,
+            86,
             crate::tr!(cfg_wheel),
             &[
                 ("1%", Action::AudioStep(1)),
@@ -1301,14 +1295,14 @@ impl Ui {
         );
         p.check(
             b,
-            187,
+            143,
             crate::tr!(cfg_active_only),
             Action::ActiveOnly,
             c.active_only,
         );
-        p.rule(b.x, b.y + 245, b.w);
-        p.s.left(b.row(261), crate::tr!(cfg_mic), 18, 650, t.ink);
-        let y = b.y + 310;
+        p.rule(b.x, b.y + 202, b.w);
+        p.s.left(b.row(222), crate::tr!(cfg_mic), 18, 650, t.ink);
+        let y = b.y + 274;
         if let Some(mic) = &self.audio.mic {
             let tone = if mic.muted { t.warning } else { t.ink };
             p.s.mark(
@@ -1334,7 +1328,7 @@ impl Ui {
                 500,
                 tone,
             );
-            let r = b.end(315, 116);
+            let r = b.end(279, 116);
             if self.mic_busy() {
                 p.s.center(r, crate::tr!(cfg_checking_mic), 13, 500, t.muted);
             } else {
@@ -1375,41 +1369,81 @@ impl Ui {
                 t.dim,
             );
         }
-        p.check(
-            b,
-            379,
-            crate::tr!(cfg_pin_mic),
-            Action::Microphone,
-            c.microphone,
-        );
         use crate::shortcut::MicKey;
-        let keys = [
-            (crate::tr!(cfg_off), Action::MicKey(MicKey::Off)),
-            ("Ctrl+Alt+M", Action::MicKey(MicKey::CtrlAltM)),
-            ("Ctrl+Shift+M", Action::MicKey(MicKey::CtrlShiftM)),
-        ];
-        let active = Action::MicKey(if self.mic_key_unavailable {
-            MicKey::Off
-        } else {
-            c.mic_key
-        });
-        if b.w < 390 {
-            p.s.left(b.row(419), crate::tr!(cfg_shortcut), 13, 500, t.ink);
-            p.choices(b.row(454), &keys, Some(active));
-        } else {
-            p.row(b, 430, crate::tr!(cfg_shortcut), &keys, active);
+        let has_key = c.mic_key != MicKey::Off;
+        p.s.left(b.row(350), crate::tr!(cfg_shortcut), b.text(), 550, t.ink);
+        let recording = self.recording_mic;
+        let clear = has_key && !recording;
+        let r = R(b.x, b.y + 392, b.w - if clear { 54 } else { 0 }, 50);
+        let ink = if recording { t.contrast } else { t.ink };
+        p.button(
+            r,
+            Action::RecordMic,
+            if recording { t.accent } else { t.surface },
+            15,
+        );
+        p.s.mark(R(r.0 + 15, r.1 + 15, 20, 20), Mark::Keyboard, ink);
+        if clear {
+            p.head_icon(
+                R(b.x + b.w - 44, r.1 + 3, 44, 44),
+                Action::MicKey(MicKey::Off),
+                Mark::Close,
+                17,
+            );
         }
-        if self.mic_key_unavailable && self.status.is_empty() {
-            p.small(b, 497, crate::tr!(cfg_busy_shortcut));
+        let label = R(r.0 + 46, r.1, r.2 - 85, 50);
+        if recording {
+            let text = crate::tr!(cfg_record);
+            p.s.left(
+                R(label.0, label.1, r.2 - 56, 50),
+                text,
+                if p.s.text_width(text, 13, 600) > r.2 - 59 {
+                    11
+                } else {
+                    13
+                },
+                600,
+                ink,
+            );
+        } else {
+            if has_key {
+                let key = c.mic_key.label();
+                let mut x = label.0;
+                let fit = |font, pad| {
+                    key.split('+')
+                        .map(|s| p.s.text_width(s.trim(), font, 650) + pad + 4)
+                        .sum::<i32>()
+                        <= label.2 + 4
+                };
+                let (font, pad) = if fit(13, 16) {
+                    (13, 16)
+                } else if fit(12, 10) {
+                    (12, 10)
+                } else {
+                    (11, 6)
+                };
+                for symbol in key.split('+').map(str::trim) {
+                    let w = p.s.text_width(symbol, font, 650) + pad;
+                    let cap = R(x, r.1 + 11, w, 28);
+                    p.s.fill(cap, 7, blend(t.surface, t.ink, 0.11));
+                    p.s.center(cap, symbol, font, 650, ink);
+                    x += w + 4;
+                }
+            } else {
+                p.s.left(label, crate::tr!(cfg_assign_key), 14, 600, ink);
+            }
+            p.s.mark(R(r.0 + r.2 - 32, r.1 + 17, 16, 16), Mark::Edit, t.muted);
+        }
+        if self.mic_key_unavailable && !recording && self.status.is_empty() {
+            p.small(b, 453, crate::tr!(cfg_busy_shortcut));
         }
     }
     fn speed_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
-        p.check(b, 85, crate::tr!(cfg_pin), Action::Speed, c.speed);
         use crate::storage::SpeedView::{Icon, Live, Result};
         p.row(
             b,
-            136,
+            86,
             crate::tr!(cfg_indicator),
             &[
                 (crate::tr!(cfg_icon), Action::SpeedView(Icon)),
@@ -1420,7 +1454,7 @@ impl Ui {
         );
         p.row(
             b,
-            187,
+            145,
             crate::tr!(cfg_test_size),
             &[
                 (crate::tr!(cfg_mb_12), Action::Extended(false)),
@@ -1428,19 +1462,8 @@ impl Ui {
             ],
             Action::Extended(c.extended),
         );
-        p.rule(b.x, b.y + 238, b.w);
-        self.history_table(p, Page::Settings, b.row(252));
-        if c.live_traffic && self.status.is_empty() {
-            p.small(
-                b,
-                502,
-                if b.w >= 380 {
-                    crate::tr!(cfg_traffic_long)
-                } else {
-                    crate::tr!(cfg_traffic_short)
-                },
-            );
-        }
+        p.rule(b.x, b.y + 205, b.w);
+        self.history_table(p, Page::Settings, b.row(224));
     }
     pub(super) fn spotify_options(&self, p: &mut Paint) {
         let t = p.t;
@@ -1560,11 +1583,13 @@ impl Ui {
                     t.muted
                 },
             );
-            if self.spotify_track() && !busy && !self.checking_liked && !library {
-                p.text_button(
-                    R(229, 155, 99, 30),
+            if self.spotify_track() && !busy && !library {
+                self.refresh_button(
+                    p,
+                    R(220, 155, 108, 30),
                     Action::CheckLiked,
-                    crate::tr!(cfg_check),
+                    Some(crate::tr!(cfg_check)),
+                    self.checking_liked,
                 );
             }
         }

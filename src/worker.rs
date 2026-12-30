@@ -1,10 +1,11 @@
 //! Blocking sources and explicit imports, never run in a window callback.
 mod browser;
 mod hardware;
+pub(crate) mod master;
 mod mixer;
 mod traffic;
 use barlets::{
-    devices::{DeviceBook, History, Sample, poll_devices},
+    devices::{DeviceBook, History, Sample},
     media::{Selection, Timeline, Track, Transport, Watch},
     music::{self, Policy, web::Link},
 };
@@ -32,6 +33,7 @@ pub enum Update {
         HardwareBinding,
         [Sample; 3],
         Vec<barlets::devices::bluetooth::Accessory>,
+        bool,
     ),
     Speed(barlets::speed::Event),
     Download(usize, barlets::download::Event),
@@ -43,6 +45,7 @@ pub enum Update {
     Traffic(usize, Option<barlets::traffic::Rates>),
     Mixer(usize, u64, barlets::mixer::Snapshot, bool),
     MicResult(Option<bool>),
+    Master(u64, Option<u8>),
     Outputs(
         usize,
         u64,
@@ -78,13 +81,14 @@ impl Relay {
         // Only a wake-up crosses the window boundary. No memory address is sent to Win32.
         self.tx.send(event).is_ok() && unsafe { PostMessageW(self.hwnd as _, WAKE, 0, 0) != 0 }
     }
-    pub fn discover_players(&self) {
+    pub fn discover_players(&self) -> bool {
         let relay = self.clone();
-        let _ = thread::Builder::new()
+        thread::Builder::new()
             .name("music-list".into())
             .spawn(move || {
                 relay.post(Update::Inventory(music::detect()));
-            });
+            })
+            .is_ok()
     }
     pub fn detect_spotify_key(&self, epoch: usize) {
         let relay = self.clone();
@@ -141,37 +145,43 @@ impl Relay {
             relay.post(Update::Favorite(request, code));
         });
     }
-    pub fn discover(&self) {
+    pub fn discover(&self) -> bool {
         let relay = self.clone();
-        thread::spawn(move || {
-            relay.post(Update::Discovered(
-                barlets::sources::detect(),
-                barlets::sources::automatic(),
-            ));
-        });
+        thread::Builder::new()
+            .name("ai-list".into())
+            .spawn(move || {
+                relay.post(Update::Discovered(
+                    barlets::sources::detect(),
+                    barlets::sources::automatic(),
+                ));
+            })
+            .is_ok()
     }
-    pub fn refresh(&self, providers: Vec<&'static str>) {
+    pub fn refresh(&self, providers: Vec<&'static str>) -> bool {
         let relay = self.clone();
-        thread::spawn(move || {
-            // Sequential helpers keep the CLI memory peaks from overlapping.
-            let mut ok = true;
-            for provider in providers {
-                ok &= std::env::current_exe()
-                    .ok()
-                    .and_then(|path| {
-                        Command::new(path.with_file_name("barlets-feed.exe"))
-                            .args(["--refresh", provider])
-                            .stdin(Stdio::null())
-                            .stdout(Stdio::null())
-                            .stderr(Stdio::null())
-                            .creation_flags(CREATE_NO_WINDOW)
-                            .status()
-                            .ok()
-                    })
-                    .is_some_and(|s| s.success());
-            }
-            relay.post(Update::Refreshed(ok));
-        });
+        thread::Builder::new()
+            .name("quota-read".into())
+            .spawn(move || {
+                // Sequential helpers keep the CLI memory peaks from overlapping.
+                let mut ok = true;
+                for provider in providers {
+                    ok &= std::env::current_exe()
+                        .ok()
+                        .and_then(|path| {
+                            Command::new(path.with_file_name("barlets-feed.exe"))
+                                .args(["--refresh", provider])
+                                .stdin(Stdio::null())
+                                .stdout(Stdio::null())
+                                .stderr(Stdio::null())
+                                .creation_flags(CREATE_NO_WINDOW)
+                                .status()
+                                .ok()
+                        })
+                        .is_some_and(|s| s.success());
+                }
+                relay.post(Update::Refreshed(ok));
+            })
+            .is_ok()
     }
 }
 fn save_song(request: &Selection) -> Option<i32> {
@@ -563,6 +573,12 @@ pub struct Probes {
     pub bluetooth: bool,
 }
 impl Probes {
+    fn idle(self) -> bool {
+        !self.bluetooth && !self.hid.contains(&true)
+    }
+    fn identify_only(self, inventory: bool) -> [bool; 3] {
+        self.hid.map(|active| inventory && !active)
+    }
     pub fn from_settings(cfg: &barlets::storage::Settings) -> Self {
         Self {
             hid: cfg.enabled_devices,
@@ -587,7 +603,7 @@ impl HardwareBinding {
 }
 
 enum HardwareRequest {
-    Refresh,
+    Refresh(HardwareBinding),
     Configure(HardwareBinding),
 }
 pub struct Hardware {
@@ -604,6 +620,7 @@ impl Hardware {
             let mut enabled = initial;
             let mut missed: Option<Instant> = None;
             let mut allow_burst = true;
+            let mut inventory = true;
             let mut written = book.history();
             'poll: loop {
                 let mask = poll_mask(
@@ -613,17 +630,24 @@ impl Hardware {
                 let burst = allow_burst
                     || book.0[1].sample.connection != barlets::devices::Connection::NoLink;
                 allow_burst = false;
-                let pending_hid = hardware::Pending::start(mask);
-                let mut accessories = if enabled.bluetooth {
+                let identify = enabled.identify_only(inventory);
+                inventory = false;
+                let pending_hid = hardware::Pending::discover(mask, identify);
+                let (mut accessories, bluetooth_complete) = if enabled.bluetooth {
                     barlets::devices::bluetooth::read()
                 } else {
-                    Vec::new()
+                    (Vec::new(), true)
                 };
                 let mut samples = pending_hid.finish();
                 if mask[1] {
                     missed = pause_keyboard(samples[1]).then(Instant::now);
-                } else if enabled.hid[1] {
-                    samples[1] = book.0[1].sample;
+                }
+                // A scheduled telemetry pass leaves muted devices and a
+                // keyboard in backoff alone. An inventory pass replaces them.
+                for i in 0..samples.len() {
+                    if !mask[i] && !identify[i] {
+                        samples[i] = book.0[i].sample;
+                    }
                 }
                 let mut publish = true;
                 let mut retry = 0;
@@ -648,8 +672,15 @@ impl Hardware {
                             } else {
                                 std::mem::take(&mut accessories)
                             },
+                            bluetooth_complete,
                         )) {
                             return;
+                        }
+                    }
+                    if enabled.idle() {
+                        match rx.recv() {
+                            Ok(req) => break req,
+                            Err(_) => return,
                         }
                     }
                     match rx.recv_timeout(delay.unwrap_or(Duration::from_secs(60))) {
@@ -668,10 +699,12 @@ impl Hardware {
                 };
                 // Coalesce bursts of USB plug and power notifications. Only actual refreshes
                 // clear the failure backoff. A change to the mouse alone must not wake the keyboard.
+                inventory = true;
                 let deadline = Instant::now() + Duration::from_millis(650);
                 loop {
                     match pending {
-                        HardwareRequest::Refresh => {
+                        HardwareRequest::Refresh(next) => {
+                            current = next;
                             missed = None;
                             allow_burst = true;
                         }
@@ -707,8 +740,14 @@ impl Hardware {
             .send(HardwareRequest::Configure(self.binding))
             .is_ok()
     }
-    pub fn refresh(&self) {
-        let _ = self.cmd.send(HardwareRequest::Refresh);
+    pub fn refresh(&mut self) -> bool {
+        // A delayed periodic pass must not acknowledge a newer manual scan.
+        let next = HardwareBinding::new(self.binding.probes);
+        if self.cmd.send(HardwareRequest::Refresh(next)).is_err() {
+            return false;
+        }
+        self.binding = next;
+        true
     }
 }
 fn now() -> i64 {
@@ -818,6 +857,22 @@ mod tests {
     use barlets::model::Filter;
 
     #[test]
+    fn disabled_hardware_is_identified_without_being_polled() {
+        let probes = Probes {
+            hid: [false, true, false],
+            bluetooth: false,
+        };
+        assert_eq!(probes.identify_only(true), [true, false, true]);
+        assert_eq!(probes.identify_only(false), [false; 3]);
+        assert!(!probes.idle());
+        let off = Probes {
+            hid: [false; 3],
+            bluetooth: false,
+        };
+        assert!(off.idle());
+        assert_eq!(off.identify_only(true), [true; 3]);
+    }
+    #[test]
     fn delayed_hardware_reply_cannot_match_a_restored_selection() {
         let a = Probes {
             hid: [true; 3],
@@ -837,6 +892,9 @@ mod tests {
         assert!(h.configure(b));
         assert!(h.configure(a));
         assert_ne!(h.binding, initial);
+        let last = h.binding;
+        assert!(h.refresh());
+        assert_ne!(last, h.binding);
     }
     #[test]
     fn unavailable_windows_media_does_not_disable_browser_playback() {

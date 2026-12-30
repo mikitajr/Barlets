@@ -179,17 +179,20 @@ impl Ui {
     }
 
     pub(super) fn indicator_links(&self, p: &mut Paint, b: Body, accent: Accent) {
-        use crate::charge::Scope::Device;
         let mut providers = self
             .provider_ids()
             .filter(|&i| self.cfg.provider_visible(CLIENTS[i].0));
-        let ai = std::array::from_fn(|_| {
+        let ai: [_; 3] = std::array::from_fn(|_| {
             providers
                 .next()
                 .map(|i| self.limit_subject(i).sample(self.cfg.limit_look(Some(i))))
         });
-        let devices = Peripheral::ALL
-            .map(|d| Some(Subject::Device(Some(d)).sample(self.cfg.look(Device(d)))));
+        let mut battery = self.devices_visible();
+        let devices = std::array::from_fn(|_| {
+            battery
+                .next()
+                .map(|(d, _, _)| Subject::Device(d).sample(self.cfg.look(Scope::from_device(d))))
+        });
         for (title, action, style, examples) in [
             (
                 crate::tr!(cfg_limits),
@@ -262,8 +265,27 @@ impl Ui {
                 t.surface
             };
             preview_theme(p, accent, self.cfg.light, bg);
+            let mut readings = self.devices_visible();
             for (i, sample) in examples.into_iter().flatten().take(count).enumerate() {
-                sample.draw(p, x, area.1 + 16, self.cfg.light, [86, 54, 72][i], 0);
+                if let Subject::Device(device) = sample.subject
+                    && let Some((_, state, _)) = readings.next()
+                {
+                    let color = equipment::charge_color(
+                        p.t,
+                        state,
+                        self.cfg.profiles.threshold(device, self.cfg.low_level),
+                        self.cfg.light,
+                    );
+                    p.device_tile(
+                        R(x, area.1 + 16, sample.width(), 40),
+                        device,
+                        state,
+                        sample.gauge.look,
+                        color,
+                    );
+                } else {
+                    sample.draw(p, x, area.1 + 16, self.cfg.light, [86, 54, 72][i], 0);
+                }
                 x += sample.width();
             }
             p.t = t;
@@ -451,6 +473,7 @@ impl Ui {
             };
         let rows = match gallery {
             Gallery::Battery(_) => [381, 417, 453, 490],
+            Gallery::Limits(None) => [344, 381, 418, 455],
             _ if matches!(subjects[0], Subject::Amount(..)) => [305, 356, 407, 458],
             _ => [354, 396, 438, 481],
         };
@@ -518,6 +541,33 @@ impl Ui {
             Action::Tune(Change::Shine(!look.shine)),
             look.shine,
         );
+        if let Gallery::Limits(None) = gallery {
+            use QuotaStyle::*;
+            let styles = [
+                (crate::tr!(cfg_rows), Ink),
+                (crate::tr!(cfg_lines), Slate),
+                (crate::tr!(cfg_cells), Grid),
+                (crate::tr!(cfg_pairs), Pairs),
+                (crate::tr!(cfg_numbers), Paper),
+            ];
+            let label = styles
+                .iter()
+                .find(|(_, style)| p.hover == Some(Action::QuotaLayout(*style)))
+                .map_or(crate::tr!(cfg_layout), |(title, _)| *title);
+            let area = b.end(492, (b.w - 130).min(282));
+            p.s.left(
+                R(b.x, area.1, b.w - area.2 - 4, 32),
+                label,
+                indicators::caption_size(p.s, label, b.w - area.2 - 4, b.text(), 500),
+                500,
+                t.ink,
+            );
+            p.choices(
+                R(area.0, area.1, area.2, 32),
+                &styles.map(|(_, style)| ("", Action::QuotaLayout(style))),
+                Some(Action::QuotaLayout(self.cfg.quota_style)),
+            );
+        }
     }
 
     fn indicator_preview(
