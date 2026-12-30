@@ -245,7 +245,7 @@ fn charge_windows_keep_their_origin_while_the_strip_resizes() {
     let card = Panel::page(fly, Page::Battery);
     let common = Detail::Battery(Scope::Common);
     card.click(Action::Detail(common));
-    let gallery = Panel::settings(fly, Section::Devices, common);
+    let gallery = Panel::settings(fly, Section::General, common);
     let fixed = position(fly);
     let tune = |change| gallery.click(Action::Tune(change));
 
@@ -278,11 +278,69 @@ fn charge_windows_keep_their_origin_while_the_strip_resizes() {
     tune(Change::Style(BatteryStyle::Number));
     wait(|| width(battery) == numeric);
     key(fly, VK_ESCAPE);
-    let devices = Panel::settings(fly, Section::Devices, Detail::Main);
-    devices.click(Action::Detail(common));
+    let taskbar = Panel::settings(fly, Section::General, Detail::Main);
+    taskbar.click(Action::Detail(common));
     tune(Change::Style(BatteryStyle::Under));
     wait(|| width(battery) == initial);
-    assert_eq!(position(fly), fixed, "gallery reopened through Devices");
+    assert_eq!(position(fly), fixed, "gallery reopened through Taskbar");
+    key(fly, VK_ESCAPE);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() {
+    let (_guard, owned) = synthetic();
+    let strip = find("Barlets.Smoke.v1.Metrics", &owned.0);
+    let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(strip) && visible(battery));
+    let initial = width(strip);
+    let edge = rect(strip).right;
+    let battery_before = (position(battery), width(battery));
+    click(strip, 16, 20);
+    Panel::page(fly, Page::Limits).click(Action::Open(Page::Settings));
+    let limits = Panel::settings(fly, Section::Limits, Detail::Main);
+    let fixed = position(fly);
+    limits.click(Action::Density(Widget::Limits, Density::Mini));
+    wait(|| width(strip) < initial);
+    limits.click(Action::Density(Widget::Limits, Density::Full));
+    wait(|| width(strip) == initial);
+    let main = limits.tab(Section::General);
+    let common = Detail::LimitStyle(None);
+    main.click(Action::Detail(common));
+    let gallery = Panel::settings(fly, Section::General, common);
+    let tune = |change| gallery.click(Action::Tune(change));
+    sleep(Duration::from_millis(150));
+    key(fly, VK_UP);
+    key(fly, VK_RETURN);
+    wait(|| width(strip) < initial);
+    key(fly, VK_DOWN);
+    key(fly, VK_RETURN);
+    wait(|| width(strip) == initial);
+    tune(Change::Style(BatteryStyle::Contour));
+    wait(|| width(strip) < initial);
+    let contour = width(strip);
+    tune(Change::Size(Density::Mini));
+    wait(|| width(strip) < contour);
+    tune(Change::Size(Density::Full));
+    wait(|| width(strip) == contour);
+    gallery.click(Action::Detail(Detail::LimitStyle(Some(0))));
+    tune(Change::Style(BatteryStyle::Number));
+    wait(|| width(strip) > contour && width(strip) < initial);
+    tune(Change::Reset);
+    wait(|| width(strip) == contour);
+    gallery.click(Action::Detail(common));
+    tune(Change::Reset);
+    wait(|| width(strip) == initial);
+    assert_eq!(rect(strip).right, edge);
+    assert_eq!(position(fly), fixed);
+    assert_eq!((position(battery), width(battery)), battery_before);
+    key(fly, VK_ESCAPE);
+    key(fly, VK_RETURN);
+    tune(Change::Style(BatteryStyle::Dots));
+    wait(|| width(strip) < initial);
     key(fly, VK_ESCAPE);
     key(fly, VK_ESCAPE);
     wait(|| !visible(fly));

@@ -6,6 +6,14 @@ Barlets displays the remaining quota for a real usage window. Pick a short windo
 
 A detected app alone never creates a percentage. A stale report keeps its age, and reaching the reset time does not create a full quota. A zero balance is different from missing data.
 
+## Choose a taskbar style
+
+In the 0.1.4 preview, open **Taskbar → AI limits**. Choose **All** for a shared design or select a service to give it a different style. Hover over a preset to preview it. Select it to apply the change. **Inherit** clears just that service’s overrides.
+
+Use **Full** or **Mini**, then adjust the stroke weight, spacing and shimmer. A percentage can appear in any of the twelve styles. For a balance or request count, choose **Number** beside the logo or **Stacked** underneath. Both show the actual value without assuming a maximum.
+
+**AI limits → Size** also changes the shared size. Services with their own size keep it. Use this section to choose a usage window, refresh interval and layout for the details card.
+
 ## Automatic sources
 
 - **Codex** uses `account/rateLimits/read` from the local [app server](https://developers.openai.com/codex/app-server/).

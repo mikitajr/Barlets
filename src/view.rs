@@ -212,11 +212,14 @@ mod chrome;
 use chrome::{header_button, window_theme};
 mod downloads;
 pub use downloads::DownloadAction;
+mod badges;
 mod equipment;
+mod indicators;
 mod limits;
 mod mixer;
 pub use mixer::{MicPending, OutputMenu};
 mod notice;
+mod quota_pick;
 pub mod sample;
 mod selector;
 pub use selector::Slide;
@@ -518,21 +521,20 @@ impl Ui {
             }))
         })
     }
-    pub fn providers(&self) -> Vec<usize> {
-        let mut ids = Vec::new();
-        for (i, &(id, name)) in CLIENTS.iter().enumerate() {
-            if (i < 6 && self.clients.contains(&name))
+    fn provider_ids(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..CLIENTS.len()).filter(|&i| {
+            let (id, name) = CLIENTS[i];
+            (i < 6 && self.clients.contains(&name))
                 || (id == "kimi" && self.clients.contains(&"Kimi Code"))
                 || (id == "grok" && self.clients.contains(&"Grok Build"))
-                || self.data.iter().any(|s| s.provider == id)
-            {
-                ids.push(i);
-            }
-        }
-        ids
+                || self.snapshot(i).is_some()
+        })
+    }
+    pub fn providers(&self) -> Vec<usize> {
+        self.provider_ids().collect()
     }
     pub fn provider_pages(&self) -> usize {
-        self.providers().len().div_ceil(3).max(1)
+        self.provider_ids().count().div_ceil(3).max(1)
     }
     fn snapshot(&self, i: usize) -> Option<&Snapshot> {
         self.data.iter().find(|s| s.provider == CLIENTS[i].0)
@@ -542,59 +544,29 @@ impl Ui {
             .snapshot(i)
             .map(|s| s.rows.iter().collect())
             .unwrap_or_default();
-        rows.sort_by_key(|r| match r.label.as_str() {
-            "5 часов" | "gemini-5h" => 0,
-            "Неделя" | "gemini-weekly" => 1,
-            _ => 2,
-        });
+        rows.sort_by_key(|row| quota_pick::period_rank(row));
         rows
     }
+    #[cfg(test)]
     fn badge(&self, provider: usize, now: i64) -> Option<&Quota> {
-        let rows = self.ordered(provider);
-        let available = rows.into_iter().filter(|q| q.reset.is_none_or(|t| t > now));
-        let first = available.clone().next();
-        match self.cfg.priority {
-            Priority::Short => first,
-            Priority::Weekly => available
-                .clone()
-                .find(|q| q.label.contains("Неделя") || q.label.ends_with("-weekly"))
-                .or(first),
-            Priority::Lowest => available
-                .filter(|q| q.percent.is_some())
-                .min_by(|a, b| {
-                    a.percent
-                        .unwrap_or_default()
-                        .total_cmp(&b.percent.unwrap_or_default())
-                })
-                .or(first),
-        }
+        quota_pick::badge(self.snapshot(provider)?, self.cfg.priority, now)
     }
+    fn visible_snapshots(&self) -> impl Iterator<Item = (usize, &Snapshot)> + '_ {
+        // Every snapshot qualifies for discovery. Stop once all have been
+        // found, even when some are hidden on the strip.
+        (0..CLIENTS.len())
+            .filter_map(|i| self.snapshot(i).map(|s| (i, s)))
+            .take(self.data.len())
+            .filter(|&(i, _)| self.cfg.provider_visible(CLIENTS[i].0))
+    }
+    #[cfg(test)]
     fn visible_providers(&self) -> impl Iterator<Item = usize> + '_ {
-        self.providers()
-            .into_iter()
-            .filter(|&i| self.cfg.provider_visible(CLIENTS[i].0) && self.snapshot(i).is_some())
+        self.visible_snapshots().map(|(i, _)| i)
     }
     pub fn metrics_width(&self) -> i32 {
         self.ai_width()
             + if self.cfg.battery {
                 self.battery_width()
-            } else {
-                0
-            }
-    }
-    fn ai_width(&self) -> i32 {
-        if !self.cfg.ai {
-            return 0;
-        }
-        let mut providers = self.visible_providers();
-        let width: i32 = providers
-            .by_ref()
-            .take(MAX_BADGES)
-            .map(|i| self.badge_width(i))
-            .sum();
-        width
-            + if providers.next().is_some() {
-                OVERFLOW
             } else {
                 0
             }
@@ -700,10 +672,12 @@ impl Ui {
         };
         match page {
             None => {
-                self.badges(&mut p);
-                self.charge(&mut p, self.ai_width());
+                let x = self.badges(&mut p, false);
+                self.charge(&mut p, x);
             }
-            Some(Page::Strip(Widget::Limits)) => self.badges(&mut p),
+            Some(Page::Strip(Widget::Limits)) => {
+                self.badges(&mut p, true);
+            }
             Some(Page::Strip(Widget::Battery)) => self.charge(&mut p, 0),
             Some(Page::Strip(Widget::Player)) => self.now_playing(&mut p),
             Some(Page::Strip(Widget::Mixer)) => self.mixer_strip(&mut p),
@@ -725,7 +699,7 @@ impl Ui {
             self.player_effect(p.s, t);
         }
         if let Some(Page::Strip(part @ (Widget::Battery | Widget::Limits))) = page {
-            self.decorate(p.s, part, t, now);
+            self.decorate(p.s, part, t);
         }
         p.hits
     }
@@ -985,7 +959,7 @@ mod tests {
         }
     }
     #[test]
-    fn every_density_shrinks_each_widget_but_keeps_details_and_controls() {
+    fn every_supported_size_shrinks_its_widget_but_keeps_details_and_controls() {
         let mut ui = Ui::demo(NOW);
         ui.cfg.fit_title = false;
         let mut prev = [i32::MAX; crate::layout::N];
@@ -993,7 +967,12 @@ mod tests {
             ui.cfg.density = [size; 3];
             let widths = ui.widths(96);
             for (i, w) in crate::layout::ALL.into_iter().take(3).enumerate() {
-                assert!(widths[i] < prev[i]);
+                if w == Widget::Limits && size == Density::Compact {
+                    // A legacy or injected Compact is displayed as Full.
+                    assert_eq!(widths[i], prev[i]);
+                } else {
+                    assert!(widths[i] < prev[i], "{w:?} {size:?}");
+                }
                 let (_, hits) = render(&ui, Some(Page::Strip(w)), 96);
                 assert_eq!(
                     hits.hit(14, 18),
@@ -1313,10 +1292,271 @@ mod tests {
         assert_eq!(all, ui.music_sources().iter().collect::<Vec<_>>());
     }
     #[test]
+    fn taskbar_owns_the_two_indicator_galleries_and_only_ai_loses_compact() {
+        let mut ui = Ui::demo(NOW);
+        let battery = Action::Detail(Detail::Battery(crate::charge::Scope::Common));
+        for width in [404, 623, 624, 706] {
+            ui.max_width = width;
+            for (section, widget) in [
+                (Section::Player, Widget::Player),
+                (Section::Limits, Widget::Limits),
+            ] {
+                ui.section = section;
+                let targets = disjoint_controls(&ui, 120);
+                for size in [Density::Full, Density::Compact, Density::Mini] {
+                    assert_eq!(
+                        targets
+                            .0
+                            .iter()
+                            .any(|e| e.1 == Action::Density(widget, size)),
+                        widget != Widget::Limits || size != Density::Compact,
+                        "{widget:?} {size:?}"
+                    );
+                }
+            }
+            ui.section = Section::Devices;
+            assert!(!disjoint_controls(&ui, 120).0.iter().any(|e| e.1 == battery));
+            ui.section = Section::General;
+            let controls = disjoint_controls(&ui, 120);
+            assert!(controls.0.iter().any(|e| e.1 == battery));
+            assert!(
+                controls
+                    .0
+                    .iter()
+                    .any(|e| e.1 == Action::Detail(Detail::LimitStyle(None)))
+            );
+        }
+    }
+    #[test]
+    fn limits_gallery_has_independent_scopes_live_previews_and_no_compact() {
+        use crate::charge::{Change, Space, Weight};
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::General;
+        for width in [404, 474, 623, 624, 706] {
+            ui.max_width = width;
+            for scope in [None, Some(0), Some(2)] {
+                ui.detail = Detail::LimitStyle(scope);
+                for dpi in [96, 144] {
+                    let targets = disjoint_controls(&ui, dpi);
+                    let has = |a| targets.0.iter().any(|e| e.1 == a);
+                    for s in indicators::STYLES {
+                        assert!(has(Action::Tune(Change::Style(s))));
+                    }
+                    for ch in [
+                        Change::Size(Density::Full),
+                        Change::Size(Density::Mini),
+                        Change::Weight(Weight::Fine),
+                        Change::Space(Space::Airy),
+                        Change::Shine(false),
+                        Change::Reset,
+                    ] {
+                        assert!(has(Action::Tune(ch)), "{scope:?} {ch:?}");
+                    }
+                    assert!(!has(Action::Tune(Change::Size(Density::Compact))));
+                    assert!(has(Action::Detail(Detail::Main)));
+                    for i in [None, Some(0), Some(1), Some(2)] {
+                        assert!(has(Action::Detail(Detail::LimitStyle(i))));
+                    }
+                    assert!(!has(Action::Detail(Detail::LimitStyle(Some(3)))));
+                }
+            }
+        }
+        let before = ui.cfg.clone();
+        let page = Some(Page::Settings);
+        let (mut preview, _) = render(&ui, page, 96);
+        let w = preview.size().0;
+        let old = preview.pixels()[w * 104..w * 149].to_vec();
+        ui.draw(
+            &mut preview,
+            page,
+            NOW,
+            Some(Action::Tune(Change::Style(BatteryStyle::Dots))),
+        );
+        assert_ne!(preview.pixels()[w * 104..w * 149], old);
+        assert_eq!(ui.cfg, before);
+    }
+    #[test]
+    fn hovering_icon_only_sources_previews_names_and_preserves_every_hit_region() {
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::General;
+        ui.detail = Detail::LimitStyle(None);
+        ui.max_width = 404;
+        ui.clients.push("DeepSeek");
+        let page = Some(Page::Settings);
+        let before = ui.cfg.clone();
+        let (mut preview, original) = render(&ui, page, 96);
+        let w = preview.size().0;
+        let old = preview.pixels()[w * 104..w * 149].to_vec();
+        for provider in [1, 5] {
+            let hover = Action::Detail(Detail::LimitStyle(Some(provider)));
+            let hits = ui.draw(&mut preview, page, NOW, Some(hover));
+            assert!(preview.pixels()[w * 104..w * 149] != old);
+            assert_eq!(hits.0, original.0);
+            assert_eq!(ui.cfg, before);
+        }
+    }
+    #[test]
+    fn limit_styles_keep_stale_zero_and_remaining_visually_distinct() {
+        use crate::charge::{Change, Space};
+        let mut ui = Ui::demo(NOW);
+        ui.data.truncate(1);
+        ui.data[0].rows.truncate(1);
+        let page = Some(Page::Strip(Widget::Limits));
+        for mode in [Density::Full, Density::Mini] {
+            ui.cfg.adjust_limit(None, Change::Size(mode));
+            ui.cfg.adjust_limit(None, Change::Space(Space::Tight));
+            for style in indicators::STYLES {
+                ui.cfg.adjust_limit(None, Change::Style(style));
+                let base = ui.ai_width();
+                for (dpi, light) in [(96, false), (144, true)] {
+                    ui.light_bar = light;
+                    ui.data[0].captured = NOW;
+                    ui.data[0].rows[0].percent = Some(68.);
+                    let (live, hits) = render(&ui, page, dpi);
+                    assert!(live.has_sheen(), "{style:?} {mode:?} {dpi}");
+                    assert_eq!(hits.hit(base - 1, 20), Some(Action::Open(Page::Limits)));
+                    ui.data[0].rows[0].percent = Some(0.);
+                    let (zero, _) = render(&ui, page, dpi);
+                    assert!(zero.pixels() != live.pixels(), "{style:?} {mode:?}");
+                    ui.data[0].captured = NOW - 3601;
+                    let (expired, _) = render(&ui, page, dpi);
+                    assert!(!expired.has_sheen());
+                    assert!(expired.pixels() != zero.pixels(), "{style:?} {mode:?}");
+                    assert_eq!(ui.ai_width(), base);
+                }
+            }
+        }
+        ui.data[0].captured = NOW;
+        ui.data[0].rows[0].percent = Some(100.);
+        ui.cfg.adjust_limit(None, Change::Shine(false));
+        assert!(!render(&ui, page, 120).0.has_sheen());
+        ui.cfg.adjust_limit(None, Change::Shine(true));
+        ui.reduced = true;
+        assert!(!render(&ui, page, 120).0.has_sheen());
+    }
+    #[test]
+    fn only_numeric_indicator_presets_are_offered_for_counts_and_balances() {
+        use crate::charge::Change;
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::General;
+        ui.cfg
+            .adjust_limit(None, Change::Style(BatteryStyle::Contour));
+        for (i, sample) in [(0, "358"), (5, "41.02 USD")] {
+            ui.data[0].provider = CLIENTS[i].0.into();
+            ui.data[0].rows.truncate(1);
+            ui.data[0].rows[0].percent = None;
+            ui.data[0].rows[0].amount = Some(sample.into());
+            ui.detail = Detail::LimitStyle(Some(i));
+            for max in [404, 706] {
+                ui.max_width = max;
+                let styles: Vec<_> = disjoint_controls(&ui, 144)
+                    .0
+                    .into_iter()
+                    .filter_map(|(_, a)| match a {
+                        Action::Tune(Change::Style(style)) => Some(style),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(styles, [BatteryStyle::Number, BatteryStyle::Stack]);
+            }
+        }
+        // All edits remain possible for the general preset, including offline.
+        ui.clients.clear();
+        ui.data.clear();
+        ui.detail = Detail::LimitStyle(None);
+        let all = disjoint_controls(&ui, 96).0;
+        assert_eq!(
+            all.iter()
+                .filter(|e| matches!(e.1, Action::Tune(Change::Style(_))))
+                .count(),
+            12
+        );
+        assert!(
+            all.iter()
+                .all(|e| !matches!(e.1, Action::Detail(Detail::LimitStyle(Some(_)))))
+        );
+    }
+    #[test]
+    fn limit_gallery_reaches_every_available_client_by_controls_alone() {
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::General;
+        ui.max_width = 404;
+        for &(id, _) in &CLIENTS[3..] {
+            let mut s = ui.data[0].clone();
+            s.provider = id.into();
+            ui.data.push(s);
+        }
+        ui.detail = Detail::LimitStyle(None);
+        let mut seen = [false; CLIENTS.len()];
+        for _ in 0..CLIENTS.len() {
+            let controls = disjoint_controls(&ui, 120);
+            let mut next = None;
+            for (_, action) in controls.0 {
+                if let Action::Detail(Detail::LimitStyle(Some(i))) = action {
+                    seen[i] = true;
+                    next = Some(next.unwrap_or(0).max(i));
+                }
+            }
+            if seen.iter().all(|b| *b) {
+                break;
+            }
+            ui.detail = Detail::LimitStyle(next);
+        }
+        assert!(seen.iter().all(|b| *b), "{seen:?}");
+    }
+    #[test]
+    fn both_galleries_follow_columns_with_the_arrow_keys() {
+        use crate::charge::{Change, Scope};
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::General;
+        for detail in [Detail::LimitStyle(None), Detail::Battery(Scope::Common)] {
+            ui.detail = detail;
+            ui.max_width = 404;
+            let controls = disjoint_controls(&ui, 120);
+            let index = |style| {
+                controls
+                    .0
+                    .iter()
+                    .position(|e| e.1 == Action::Tune(Change::Style(style)))
+                    .unwrap()
+            };
+            for pair in indicators::STYLES.windows(5) {
+                let top = index(pair[0]);
+                let bottom = index(pair[4]);
+                assert_eq!(controls.adjacent_style(top, true), Some(bottom));
+                assert_eq!(controls.adjacent_style(bottom, false), Some(top));
+            }
+        }
+    }
+    #[test]
+    fn numeric_quotas_never_get_a_fictional_progress_scale() {
+        use crate::charge::Change;
+        let mut ui = Ui::demo(NOW);
+        ui.data.truncate(1);
+        ui.data[0].rows.truncate(1);
+        let page = Some(Page::Strip(Widget::Limits));
+        let q = &mut ui.data[0].rows[0];
+        q.percent = None;
+        q.amount = Some("12.34 EUR".into());
+        ui.cfg.adjust_limit(None, Change::Size(Density::Mini));
+        ui.cfg
+            .adjust_limit(None, Change::Style(BatteryStyle::Contour));
+        let (money, _) = render(&ui, page, 120);
+        let width = ui.ai_width();
+        ui.cfg
+            .adjust_limit(None, Change::Style(BatteryStyle::Number));
+        assert_eq!(ui.ai_width(), width);
+        assert!(money.pixels() == render(&ui, page, 120).0.pixels());
+        ui.data[0].rows[0].amount = Some("00.00 EUR".into());
+        assert!(money.pixels() != render(&ui, page, 120).0.pixels());
+        ui.data[0].captured = NOW - 3601;
+        assert_eq!(ui.ai_width(), width);
+    }
+    #[test]
     fn charge_gallery_has_all_variants_reachable_and_hover_preserves_configuration() {
         use crate::charge::{Change, Icon, Scope, Space, Weight};
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::Devices;
+        ui.section = Section::General;
         for page in [Page::Battery, Page::Settings] {
             assert!(
                 render(&ui, Some(page), 96)
@@ -1339,7 +1579,7 @@ mod tests {
                 for dpi in [96, 144] {
                     let targets = disjoint_controls(&ui, dpi);
                     let has = |a| targets.0.iter().any(|e| e.1 == a);
-                    for s in equipment::STYLES {
+                    for s in indicators::STYLES {
                         assert!(has(Action::Tune(Change::Style(s))))
                     }
                     for ch in [
@@ -1427,7 +1667,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(equipment::STYLES.len(), 12);
+        assert_eq!(indicators::STYLES.len(), 12);
     }
     #[test]
     fn mixed_widget_widths_and_effects_follow_the_device_not_its_slot() {
@@ -1482,7 +1722,7 @@ mod tests {
             let scope = Scope::Device(device);
             let strip = Some(Page::Strip(Widget::Battery));
             for dpi in [96, 144, 192] {
-                for style in equipment::STYLES {
+                for style in indicators::STYLES {
                     ui.cfg.adjust(scope, Change::Style(style));
                     let mut variants = Vec::new();
                     for icon in [Icon::Classic, Icon::Second, Icon::Third, Icon::Fourth] {
@@ -1507,7 +1747,7 @@ mod tests {
             for density in [Density::Full, Density::Compact, Density::Mini] {
                 ui.cfg.density[2] = density;
                 let mut images = Vec::new();
-                for style in equipment::STYLES {
+                for style in indicators::STYLES {
                     ui.cfg.style = style;
                     let (s, h) = render(&ui, Some(Page::Strip(Widget::Battery)), dpi);
                     assert_eq!(h.hit(10, 12), Some(Action::Open(Page::Battery)));
@@ -2596,7 +2836,7 @@ mod tests {
         let page = Some(Page::Strip(Widget::Battery));
         for light in [false, true] {
             ui.light_bar = light;
-            for style in equipment::STYLES {
+            for style in indicators::STYLES {
                 ui.cfg.style = style;
                 let (mut original, _) = render(&ui, page, 96);
                 let before = original.pixels().to_vec();
@@ -2622,7 +2862,7 @@ mod tests {
     fn gentle_effects_reuse_the_mask_and_respect_reduced_motion() {
         let mut ui = Ui::demo(NOW);
         for dpi in [96, 120, 144, 192] {
-            for style in equipment::STYLES {
+            for style in indicators::STYLES {
                 ui.cfg.style = style;
                 for part in [Widget::Battery, Widget::Limits] {
                     let page = Some(Page::Strip(part));
@@ -2900,6 +3140,14 @@ mod tests {
                     ("settings-player", Some(Page::Settings)),
                     ("settings-player-narrow", Some(Page::Settings)),
                     ("settings-devices", Some(Page::Settings)),
+                    ("settings-ai-balance", Some(Page::Settings)),
+                    ("settings-ai-offline", Some(Page::Settings)),
+                    ("settings-taskbar-narrow", Some(Page::Settings)),
+                    ("settings-ai-style", Some(Page::Settings)),
+                    ("settings-ai-style-provider", Some(Page::Settings)),
+                    ("settings-ai-style-narrow", Some(Page::Settings)),
+                    ("settings-ai-style-many", Some(Page::Settings)),
+                    ("strip-ai", Some(Page::Strip(Widget::Limits))),
                     ("settings-charge", Some(Page::Settings)),
                     ("identify-1", None),
                     ("identify-2", None),
@@ -3045,7 +3293,69 @@ mod tests {
                             ui.language_menu = true;
                             Section::General
                         }
+                        "settings-ai-balance" => {
+                            ui.clients.push("DeepSeek");
+                            ui.detail = Detail::LimitStyle(Some(5));
+                            Section::General
+                        }
+                        "settings-ai-offline" => {
+                            ui.clients.clear();
+                            ui.data.clear();
+                            ui.detail = Detail::LimitStyle(None);
+                            Section::General
+                        }
+                        "settings-taskbar-narrow" => {
+                            ui.max_width = 404;
+                            Section::General
+                        }
+                        "settings-ai-style"
+                        | "settings-ai-style-narrow"
+                        | "settings-ai-style-many"
+                        | "settings-ai-style-provider" => {
+                            use crate::charge::Change;
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            if name.ends_with("many") {
+                                for &(id, _) in &CLIENTS[3..] {
+                                    let mut snapshot = ui.data[0].clone();
+                                    snapshot.provider = id.into();
+                                    ui.data.push(snapshot);
+                                }
+                            }
+                            let provider = if name.ends_with("many") {
+                                Some(6)
+                            } else if name.ends_with("provider") {
+                                Some(1)
+                            } else {
+                                None
+                            };
+                            ui.detail = Detail::LimitStyle(provider);
+                            ui.cfg
+                                .adjust_limit(None, Change::Style(BatteryStyle::Contour));
+                            if provider.is_some() {
+                                ui.cfg.accent = crate::model::Accent::Lilac;
+                                ui.cfg
+                                    .adjust_limit(provider, Change::Style(BatteryStyle::Cells));
+                                ui.cfg.adjust_limit(provider, Change::Size(Density::Mini));
+                            }
+                            Section::General
+                        }
+                        "strip-ai" => {
+                            use crate::charge::Change;
+                            ui.cfg
+                                .adjust_limit(Some(0), Change::Style(BatteryStyle::Contour));
+                            ui.cfg
+                                .adjust_limit(Some(1), Change::Style(BatteryStyle::Cells));
+                            ui.cfg
+                                .adjust_limit(Some(2), Change::Style(BatteryStyle::Stack));
+                            Section::General
+                        }
                         "settings-accent" => {
+                            ui.cfg.adjust_limit(
+                                None,
+                                crate::charge::Change::Style(BatteryStyle::Ring),
+                            );
                             ui.cfg.accent = crate::model::Accent::Lilac;
                             ui.cfg.style = BatteryStyle::Contour;
                             Section::General
@@ -3194,7 +3504,7 @@ mod tests {
                                 ui.cfg.adjust(scope, Change::Weight(Weight::Fine));
                                 ui.cfg.adjust(scope, Change::Icon(Icon::Third));
                             }
-                            Section::Devices
+                            Section::General
                         }
                         "settings-devices" => Section::Devices,
                         "settings-edit" | "settings-edit-narrow" => {

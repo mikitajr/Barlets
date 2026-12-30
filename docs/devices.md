@@ -2,7 +2,7 @@
 
 # A battery indicator per device
 
-In the 0.1.4 preview, choose one of twelve indicators. Its design determines where the percentage appears, if shown. Adjust the icon, size, weight and spacing. Each device inherits the options you leave untouched. Reset a device to restore the shared look.
+In the 0.1.4 preview, open **Taskbar → Battery** to choose from twelve indicator styles. Each style determines where the percentage appears, if shown. Adjust the icon, size, weight, spacing and shimmer. Each device type inherits any settings you leave untouched. Select its tab and choose **Inherit** to restore the shared look. Use **Devices** for visibility, names and alerts.
 
 ![Animated battery layout examples](images/styles.gif)
 

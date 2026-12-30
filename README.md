@@ -48,7 +48,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Check usage and network speed
 
-**AI limits** show remaining usage across five-hour and weekly windows. Switch between a countdown and the local reset time. [Supported providers](docs/providers.md)
+**AI limits** show remaining usage across five-hour and weekly windows. Switch between a countdown and the local reset time. In the 0.1.4 preview, [choose a taskbar style for each service](docs/gallery.md#taskbar-indicators). [Supported providers](docs/providers.md)
 
 **Network** shows live transfers in one line. Start a Cloudflare test on demand and compare download, upload, ping and jitter across previous runs.
 

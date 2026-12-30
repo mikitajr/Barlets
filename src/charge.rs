@@ -1,5 +1,5 @@
-//! Per-device preferences override only the fields the user changed. Physical
-//! indices never follow the display order. Bluetooth shares a single anonymous slot.
+//! Per-device and AI provider preferences override only the fields the user changed.
+//! Physical indices never follow display order. Bluetooth shares a single anonymous slot.
 use crate::{
     devices::Peripheral,
     layout::Widget,
@@ -7,6 +7,8 @@ use crate::{
     storage::Settings,
 };
 use serde::{Deserialize, Serialize};
+mod limits;
+pub use limits::LimitDesign;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Scope {

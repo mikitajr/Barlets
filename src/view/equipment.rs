@@ -1,39 +1,14 @@
+use super::indicators::{Gauge, style_title};
+#[cfg(test)]
+use super::indicators::{STYLES, caption_size};
 use super::*;
+#[cfg(test)]
+use crate::charge::{Label, Space};
 use crate::{
-    canvas::Profile,
-    charge::{Border, Icon, Label, Look, Scope, Space, Weight},
+    charge::{Border, Icon, Look, Scope, Weight},
     devices::DeviceState,
 };
-pub(super) const STYLES: [BatteryStyle; 12] = [
-    BatteryStyle::Contour,
-    BatteryStyle::Frame,
-    BatteryStyle::Arc,
-    BatteryStyle::Fill,
-    BatteryStyle::Under,
-    BatteryStyle::Cells,
-    BatteryStyle::Dots,
-    BatteryStyle::Side,
-    BatteryStyle::Number,
-    BatteryStyle::Stack,
-    BatteryStyle::Bar,
-    BatteryStyle::Ring,
-];
-pub(super) fn style_title(style: BatteryStyle) -> &'static str {
-    match style {
-        BatteryStyle::Contour => crate::tr!(charge_contour),
-        BatteryStyle::Frame => crate::tr!(charge_frame),
-        BatteryStyle::Arc => crate::tr!(charge_arc),
-        BatteryStyle::Fill => crate::tr!(charge_fill),
-        BatteryStyle::Under => crate::tr!(charge_under),
-        BatteryStyle::Cells => crate::tr!(charge_cells),
-        BatteryStyle::Dots => crate::tr!(charge_dots),
-        BatteryStyle::Side => crate::tr!(charge_side),
-        BatteryStyle::Number => crate::tr!(charge_number),
-        BatteryStyle::Stack => crate::tr!(charge_stack),
-        BatteryStyle::Bar => crate::tr!(charge_bar),
-        BatteryStyle::Ring => crate::tr!(charge_ring),
-    }
-}
+
 pub(super) fn level(d: DeviceState) -> (String, Option<u8>, bool) {
     match d.display() {
         Display::Live(b) => {
@@ -104,36 +79,8 @@ fn state_label(d: DeviceState, now: i64) -> String {
         status.into()
     }
 }
-// The same geometry drives paint, hit testing and the optional sheen. Keep
-// the symbol, gap and text slot fixed when adjusting space between devices.
-fn inline_parts(look: Look) -> (i32, i32, i32) {
-    let i = look.size as usize;
-    let (diameter, gap) = if look.style == BatteryStyle::Ring {
-        ([26, 24, 22][i], 3)
-    } else {
-        ([18, 16, 14][i], 1)
-    };
-    // Reserve room for «≈100%» even with the bold face and tight spacing.
-    (diameter, gap, [37, 33, 33][i])
-}
 pub(super) fn unit(look: Look) -> i32 {
-    let i = look.size as usize;
-    use BatteryStyle::*;
-    let (base, tight) = match look.style {
-        Number | Bar | Ring => {
-            let (symbol, gap, value) = inline_parts(look);
-            let width = symbol + gap + value;
-            (width + 6, width + 2)
-        }
-        Stack => ([54, 48, 44][i], [50, 44, 42][i]),
-        Under | Cells | Dots => ([42, 34, 28][i], [32, 28, 24][i]),
-        _ => ([42, 34, 28][i], [36, 30, 26][i]),
-    };
-    match look.space {
-        Space::Tight => tight,
-        Space::Normal => base,
-        Space::Airy => base + 8,
-    }
+    Gauge::device(look).width()
 }
 
 pub(super) fn icon_mark(device: Option<Peripheral>, icon: Icon) -> Mark {
@@ -156,91 +103,6 @@ pub(super) fn icon_mark(device: Option<Peripheral>, icon: Icon) -> Mark {
     choices[icon as usize]
 }
 
-fn centered(cx: i32, cy: i32, s: i32) -> R {
-    R(cx - s / 2, cy - s / 2, s, s)
-}
-pub(super) struct Tile {
-    pub icon: R,
-    pub rim: R,
-    pub rail: Option<R>,
-    pub value: Option<(R, i32)>,
-}
-impl Tile {
-    pub fn new(r: R, look: Look) -> Self {
-        use BatteryStyle::*;
-        let R(x, y, w, _) = r;
-        let i = look.size as usize;
-        let side = look.style == Side;
-        let fill = look.style == Fill;
-        let edge = look.border() != Border::Off;
-        let below = look.label() == Label::Below;
-        let right = look.label() == Label::Right;
-        let line = matches!(look.style, Under | Cells | Dots | Bar);
-        let track_h = match look.weight {
-            Weight::Fine => [3, 2, 2][i],
-            Weight::Regular => [4, 3, 3][i],
-            Weight::Bold => [5, 4, 4][i],
-        };
-        if right {
-            let (diameter, gap, width) = inline_parts(look);
-            let pad = (w - diameter - gap - width) / 2;
-            let cy = y + if line { 16 } else { 20 };
-            let rim = centered(x + pad + diameter / 2, cy, diameter);
-            let icon = if edge {
-                rim.inset(4 + i32::from(look.weight == Weight::Bold))
-            } else {
-                rim
-            };
-            let start = rim.0 + diameter + gap;
-            return Self {
-                icon,
-                rim,
-                rail: line.then_some(R(x + pad, y + 30, w - 2 * pad, track_h)),
-                value: Some((R(start, cy - 11, width, 22), [13, 12, 11][i])),
-            };
-        }
-        let cx = x + w / 2;
-        let cy = y + if below {
-            12
-        } else if line {
-            16
-        } else {
-            20
-        };
-        let limit = w - if side { 7 } else { 2 };
-        let diameter = [32, 28, 24][i].min(limit).min(if below { 20 } else { 38 });
-        let mx = cx - if side { 3 } else { 0 };
-        let rim = centered(mx, cy, diameter);
-        let mut size = if edge || fill {
-            (diameter
-                - (diameter / 3).clamp(6, 12)
-                - i32::from(edge && look.weight == Weight::Bold))
-            .clamp(10, 21)
-        } else if below {
-            [18, 16, 14][i]
-        } else {
-            [21, 18, 16][i]
-        };
-        size = size.min(limit);
-        let rail = if line {
-            let width = [28, 24, 20][i].min(w - 4);
-            Some(R(cx - width / 2, y + 30, width, track_h))
-        } else if side {
-            let length = [24, 20, 18][i];
-            let thickness = track_h.min(4);
-            Some(R(x + w - 2 - thickness, cy - length / 2, thickness, length))
-        } else {
-            None
-        };
-        let value = below.then_some((R(x, y + 23, w, 16), [12, 11, 10][i]));
-        Self {
-            icon: centered(mx, cy, size),
-            rim,
-            rail,
-            value,
-        }
-    }
-}
 pub(super) fn charge_color(t: Theme, d: DeviceState, low: u8, light: bool) -> Color {
     match d.sample.battery {
         Some(b) if b.charging => {
@@ -254,16 +116,6 @@ pub(super) fn charge_color(t: Theme, d: DeviceState, low: u8, light: bool) -> Co
         Some(_) => t.accent,
         None => t.dim,
     }
-}
-fn caption_size(s: &Surface, text: &str, width: i32, mut size: i32, weight: i32) -> i32 {
-    // Two digits and '%' fit every slot. Longer values can include ≈ or ~.
-    // Measure those with the actual face and reserve a pixel for DPI rounding.
-    if text.len() >= 4 {
-        while size > 9 && s.text_width(text, size, weight) >= width {
-            size -= 1;
-        }
-    }
-    size
 }
 impl Ui {
     fn extra(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
@@ -453,25 +305,6 @@ impl Ui {
     }
 }
 impl Paint<'_> {
-    pub(super) fn meter(&mut self, r: R, pct: u8, ink: Color, cells: bool) {
-        let R(x, y, w, h) = r;
-        let n = if cells { 5 } else { 1 };
-        let bg = blend(self.t.bg, self.t.ink, 0.21);
-        let width = if pct == 0 {
-            0
-        } else {
-            (i32::from(pct) * w / 100).max(2)
-        };
-        for j in 0..n {
-            let start = (w + 1) * j / n;
-            let end = (w + 1) * (j + 1) / n - 1;
-            self.s.fill(R(x + start, y, end - start, h), 2, bg);
-            if width > start {
-                self.s
-                    .fill(R(x + start, y, (width.min(end) - start).max(0), h), 2, ink)
-            }
-        }
-    }
     pub(super) fn device_tile(
         &mut self,
         r: R,
@@ -488,85 +321,27 @@ impl Paint<'_> {
             Display::Unknown => (None, false),
         };
         let icon = if live { t.ink } else { t.dim };
-        let track = blend(t.bg, t.ink, 0.22);
         let charging = d.sample.battery.is_some_and(|b| b.charging);
-        let (stroke, factor, weight) = match look.weight {
-            Weight::Fine => (1.45, 0.86, 500),
-            Weight::Regular => (2.1, 1., 600),
-            Weight::Bold => (3., 1.24, 730),
+        let factor = match look.weight {
+            Weight::Fine => 0.86,
+            Weight::Regular => 1.,
+            Weight::Bold => 1.24,
         };
-        let sym = icon_mark(device, look.icon);
-        let tile = Tile::new(r, look);
-        let edge = match look.border() {
-            Border::Circle => Some(Profile::Circle),
-            Border::Arc => Some(Profile::Open),
-            Border::Frame => Some(Profile::Rounded),
-            _ => None,
-        };
-        let fill = look.style == BatteryStyle::Fill;
-        let mut lower = None;
-        if let Some(v) = pct {
-            if fill {
-                let box_area = tile.rim;
-                let at = box_area.1 as f32 + box_area.3 as f32 * (1. - f32::from(v) / 100.);
-                self.s
-                    .tank(box_area, box_area.2 / 3, track, Some((at, color)));
-                let luma =
-                    ((color >> 16) & 255) * 299 + ((color >> 8) & 255) * 587 + (color & 255) * 114;
-                let inverse = if luma > 142_000 { 0x101013 } else { 0xffffff };
-                lower = Some((at, inverse));
-            }
-            if let Some(profile) = edge {
-                self.s.perimeter(tile.rim, stroke, profile, v, track, color);
-            }
-            if let Some(rail) = tile.rail {
-                let R(left, top, width, height) = rail;
-                match look.style {
-                    BatteryStyle::Side => {
-                        let at = top as f32 + height as f32 * (1. - f32::from(v) / 100.);
-                        self.s.tank(rail, width, track, Some((at, color)));
-                    }
-                    BatteryStyle::Dots => {
-                        let step = (width + 2) / 5;
-                        let dot = height.min(step - 1);
-                        let cx = left + width / 2;
-                        for j in 0..5 {
-                            let amount = (i32::from(v) * 5 - j * 100).clamp(0, 100);
-                            let shade = if amount == 0 {
-                                track
-                            } else {
-                                blend(track, color, (amount as f32 / 100.).max(0.35))
-                            };
-                            self.s.fill(
-                                R(cx + step * (j - 2) - dot / 2, top, dot, dot),
-                                dot,
-                                shade,
-                            );
-                        }
-                    }
-                    _ => self.meter(rail, v, color, look.style == BatteryStyle::Cells),
-                }
-            }
-        } else if tile.value.is_none() {
-            // An unknown reading is never drawn as an empty battery.
-            self.s.fill(R(x + w / 2 - 4, y + 32, 8, 2), 1, t.dim);
-        }
-        self.s.styled_mark(tile.icon, sym, icon, factor, lower);
-        if let Some((area, size)) = tile.value {
+        let tile = Gauge::device(look).tile(r);
+        let lower = self.indicator_track(r, &tile, look, pct, color);
+        self.s
+            .styled_mark(tile.icon, icon_mark(device, look.icon), icon, factor, lower);
+        if tile.value.is_some() {
             let ink = if live
-                && (charging || color == t.warning || (edge.is_none() && tile.rail.is_none()))
+                && (charging
+                    || color == t.warning
+                    || (look.border() == Border::Off && tile.rail.is_none()))
             {
                 color
             } else {
                 icon
             };
-            let caption = level(d).0;
-            let size = caption_size(self.s, &caption, area.2, size, weight);
-            if look.label() == Label::Right {
-                self.s.left(area, &caption, size, weight, ink);
-            } else {
-                self.s.center(area, &caption, size, weight, ink);
-            }
+            self.indicator_caption(&tile, look, &level(d).0, ink);
         }
         if charging && tile.value.is_none() {
             let mx = x + w - 6;
@@ -605,7 +380,7 @@ mod customization_tests {
                             ..Look::default()
                         };
                         let w = unit(look);
-                        let tile = Tile::new(R(10, 20, w, 40), look);
+                        let tile = Gauge::device(look).tile(R(10, 20, w, 40));
                         let inside = |R(x, y, width, height)| {
                             width > 0
                                 && height > 0
@@ -654,7 +429,7 @@ mod customization_tests {
                         space: Space::Tight,
                         ..Look::default()
                     };
-                    let tile = Tile::new(R(0, 0, unit(look), 40), look);
+                    let tile = Gauge::device(look).tile(R(0, 0, unit(look), 40));
                     let (r, pt) = tile.value.unwrap();
                     for text in ["0%", "88%", "100%", "~100%", "≈100%"] {
                         for weight in [500, 600, 730] {
@@ -686,7 +461,8 @@ mod customization_tests {
                     let look = ui.cfg.look(Scope::Common);
                     let (w, h) = ui.size(page);
                     let mut surface = Surface::new(w, h, dpi).unwrap();
-                    let split = Tile::new(R(0, 0, w, h), look)
+                    let split = Gauge::device(look)
+                        .tile(R(0, 0, w, h))
                         .value
                         .unwrap()
                         .0

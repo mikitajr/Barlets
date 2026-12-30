@@ -3,10 +3,10 @@
 use super::*;
 use crate::model::{Accent, QuotaStyle};
 
-mod charge;
 mod display;
 mod downloads;
 mod flags;
+mod gallery;
 mod music;
 mod screens;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -15,6 +15,7 @@ pub enum Detail {
     Main,
     Screens,
     Battery(crate::charge::Scope),
+    LimitStyle(Option<usize>),
     Bluetooth,
     History,
     Music,
@@ -358,7 +359,8 @@ impl Ui {
                 20,
             );
             let name = match self.detail {
-                Detail::Battery(_) => crate::tr!(cfg_indicators),
+                Detail::Battery(_) => crate::tr!(charge_gallery),
+                Detail::LimitStyle(_) => crate::tr!(cfg_limits),
                 Detail::Bluetooth => "Bluetooth",
                 Detail::Screens => crate::tr!(cfg_displays),
                 Detail::Music => crate::tr!(cfg_sources),
@@ -366,19 +368,25 @@ impl Ui {
                 Detail::Sites => crate::tr!(cfg_browser),
                 Detail::Main => unreachable!(),
             };
+            let title_w = b.w
+                - if matches!(
+                    self.detail,
+                    Detail::Battery(_) | Detail::LimitStyle(_) | Detail::Screens
+                ) {
+                    180
+                } else {
+                    72
+                };
+            let mut font = if b.w < 360 { 18 } else { 22 };
+            if title_w < 200 {
+                while font > 15 && p.s.text_width(name, font, 700) >= title_w {
+                    font -= 1;
+                }
+            }
             p.s.left(
-                R(
-                    b.x + 34,
-                    offset + 16,
-                    b.w - if matches!(self.detail, Detail::Battery(_) | Detail::Screens) {
-                        180
-                    } else {
-                        72
-                    },
-                    40,
-                ),
+                R(b.x + 34, offset + 16, title_w, 40),
                 name,
-                if b.w < 360 { 18 } else { 22 },
+                font,
                 700,
                 t.ink,
             );
@@ -389,8 +397,11 @@ impl Ui {
                     crate::tr!(cfg_primary),
                 );
             }
-            if let Detail::Battery(scope) = self.detail {
-                let button = if scope == crate::charge::Scope::Common {
+            if matches!(self.detail, Detail::Battery(_) | Detail::LimitStyle(_)) {
+                let button = if matches!(
+                    self.detail,
+                    Detail::Battery(crate::charge::Scope::Common) | Detail::LimitStyle(None)
+                ) {
                     crate::tr!(cfg_reset)
                 } else {
                     crate::tr!(cfg_inherit)
@@ -469,26 +480,30 @@ impl Ui {
             }
         }
         p.head_icon(close, Action::Close, Mark::Close, 19);
-        if !matches!(self.detail, Detail::Battery(_)) {
+        if !matches!(self.detail, Detail::Battery(_) | Detail::LimitStyle(_)) {
             p.rule(b.x, offset + 68, b.w);
         }
-        match self.section {
-            Section::General if self.detail == Detail::Screens => self.screen_options(p, b),
-            Section::General => self.layout_options(p, b),
-            Section::Player if self.detail == Detail::Music => self.music_options(p, b),
-            Section::Player if self.detail == Detail::Sites => self.site_help(p, b),
-            Section::Player => self.media_options(p, b),
-            Section::Limits => self.ai_options(p, b),
-            Section::Devices if self.detail == Detail::Bluetooth => self.bluetooth_options(p, b),
-            Section::Devices => self.device_options(p, b),
-            Section::Sound => self.mixer_options(p, b),
-            Section::Network => self.speed_options(p, b),
-            Section::Downloads if self.detail == Detail::History => self.download_history(p, b),
-            Section::Downloads => self.download_options(p, b),
-            Section::Alerts => self.alert_options(p, b),
-            Section::App => self.app_options(p, b),
+        match self.detail {
+            Detail::Battery(scope) => self.charge_options(p, b, scope),
+            Detail::LimitStyle(provider) => self.limit_options(p, b, provider),
+            Detail::Screens => self.screen_options(p, b),
+            Detail::Music => self.music_options(p, b),
+            Detail::Sites => self.site_help(p, b),
+            Detail::Bluetooth => self.bluetooth_options(p, b),
+            Detail::History => self.download_history(p, b),
+            Detail::Main => match self.section {
+                Section::General => self.layout_options(p, b),
+                Section::Player => self.media_options(p, b),
+                Section::Limits => self.ai_options(p, b),
+                Section::Devices => self.device_options(p, b),
+                Section::Sound => self.mixer_options(p, b),
+                Section::Network => self.speed_options(p, b),
+                Section::Downloads => self.download_options(p, b),
+                Section::Alerts => self.alert_options(p, b),
+                Section::App => self.app_options(p, b),
+            },
         }
-        if !self.status.is_empty() {
+        if !self.status.is_empty() && self.detail.indicator_link().is_none() {
             p.s.left(
                 R(b.x, offset + 501, b.w, 25),
                 &self.status,
@@ -1051,10 +1066,6 @@ impl Ui {
         p.s.center(apply, crate::tr!(cfg_done), 14, 650, t.contrast);
     }
     fn device_options(&self, p: &mut Paint, b: Body) {
-        if let Detail::Battery(scope) = self.detail {
-            self.charge_options(p, b, scope);
-            return;
-        }
         let t = p.t;
         let c = &self.cfg;
         p.check(b, 80, crate::tr!(cfg_pin), Action::Battery, c.battery);
@@ -1128,16 +1139,15 @@ impl Ui {
             self.profile_controls(p, b, draft);
             return;
         }
-        self.gallery_link(p, b);
         p.s.left(
-            R(b.x, b.y + 407, b.w - 124, 36),
+            R(b.x, b.y + 312, b.w - 124, 36),
             crate::tr!(cfg_alerts),
             b.text(),
             500,
             t.ink,
         );
         p.link(
-            b.end(407, 120),
+            b.end(312, 120),
             Action::GoTo(Section::Alerts),
             if c.low_notice {
                 crate::tr!(cfg_enabled)
@@ -1148,7 +1158,7 @@ impl Ui {
         );
         p.check(
             b,
-            452,
+            360,
             crate::tr!(cfg_show_disconnected),
             Action::Offline,
             c.show_offline,
@@ -1179,7 +1189,22 @@ impl Ui {
             ],
             Action::SelectPriority(c.priority),
         );
-        p.density(b, 170, Widget::Limits, c.density[1]);
+        p.row(
+            b,
+            170,
+            crate::tr!(cfg_size),
+            &[
+                (
+                    crate::tr!(cfg_full),
+                    Action::Density(Widget::Limits, Density::Full),
+                ),
+                (
+                    crate::tr!(cfg_mini),
+                    Action::Density(Widget::Limits, Density::Mini),
+                ),
+            ],
+            Action::Density(Widget::Limits, c.limit_look(None).size),
+        );
         p.row(
             b,
             215,

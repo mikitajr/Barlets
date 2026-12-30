@@ -10,6 +10,7 @@ pub struct Settings {
     #[serde(default, deserialize_with = "soft_setting")]
     pub screens: crate::screens::Screens,
     pub locked: bool,
+    #[serde(deserialize_with = "read_density")]
     pub density: [Density; 3],
     pub fit_title: bool,
     pub control_gap: u8,
@@ -96,6 +97,8 @@ pub struct Settings {
     pub clock: bool,
     pub priority: Priority,
     pub quota_style: crate::model::QuotaStyle,
+    #[serde(default, deserialize_with = "crate::charge::LimitDesign::read")]
+    pub limit_design: crate::charge::LimitDesign,
     pub hidden_providers: Vec<String>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -230,6 +233,7 @@ impl Default for Settings {
             clock: false,
             priority: Priority::default(),
             quota_style: Default::default(),
+            limit_design: Default::default(),
             hidden_providers: Vec::new(),
         }
     }
@@ -338,6 +342,16 @@ where
 {
     Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).unwrap_or_default())
 }
+fn read_density<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Density; 3], D::Error> {
+    // A future size for one indicator must not discard the entire profile.
+    let raw = serde_json::Value::deserialize(d)?;
+    let mut density = std::array::from_fn(|i| Density::deserialize(&raw[i]).unwrap_or_default());
+    let limits = &mut density[crate::layout::Widget::Limits as usize];
+    if *limits == Density::Compact {
+        *limits = Density::Full;
+    }
+    Ok(density)
+}
 fn decode_settings(mut value: serde_json::Value) -> Settings {
     if let Some(fields) = value.as_object_mut()
         && fields.contains_key("battery_style")
@@ -345,10 +359,16 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
         fields.remove("style");
     }
     let legacy = value.get("enabled_devices").is_none() && value.get("battery_style").is_none();
+    let legacy_limits = value.get("limit_design").is_none();
     // Preserve a previously chosen combination. Unconfigured desktop clients
     // use their native Liked Songs button, independent of keyboard layout.
     let keep_key = value.get("spotify_shortcut").is_none();
     let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
+    // Mini used to be a ring around the logo. Once a design has been saved,
+    // size and preset are independent, including Mini with an explicit number.
+    if legacy_limits && cfg.density[crate::layout::Widget::Limits as usize] == Density::Mini {
+        cfg.adjust_limit(None, crate::charge::Change::Style(BatteryStyle::Contour));
+    }
     if keep_key && crate::shortcut::Chord::parse(&cfg.spotify_key).is_some() {
         cfg.spotify_shortcut = true;
     }
@@ -635,6 +655,136 @@ mod tests {
         let cfg = decode_settings(serde_json::json!({"positions":custom, "bluetooth":false}));
         assert_eq!(cfg.positions, custom);
         assert!(!cfg.bluetooth);
+    }
+
+    #[test]
+    fn limit_design_migrates_density_once_without_changing_other_widgets() {
+        for (old, size, style) in [
+            ("full", Density::Full, "number"),
+            ("compact", Density::Full, "number"),
+            ("mini", Density::Mini, "contour"),
+        ] {
+            let cfg = decode_settings(serde_json::json!({
+                "density":["compact", old, "compact"], "quota_style":"grid",
+                "hidden_providers":["grok"], "priority":"weekly", "ai":false
+            }));
+            assert_eq!(cfg.density, [Density::Compact, size, Density::Compact]);
+            assert_eq!(cfg.quota_style, crate::model::QuotaStyle::Grid);
+            assert_eq!(cfg.priority, Priority::Weekly);
+            assert!(!cfg.ai && !cfg.provider_visible("grok"));
+            let saved = serde_json::to_value(&cfg).unwrap();
+            assert_eq!(saved["limit_design"]["style"], style);
+            assert_eq!(decode_settings(saved), cfg);
+        }
+    }
+
+    #[test]
+    fn limit_design_unknown_density_keeps_valid_appearance_and_other_settings() {
+        let cfg = decode_settings(serde_json::json!({
+            "density":["compact", "unknown", "mini"], "filter":"spotify",
+            "limit_design":{"style":"bar", "providers":false}
+        }));
+        assert_eq!(
+            cfg.density,
+            [Density::Compact, Density::Full, Density::Mini]
+        );
+        assert_eq!(cfg.limit_look(None).style, BatteryStyle::Bar);
+        assert_eq!(cfg.filter, Filter::Spotify);
+    }
+
+    #[test]
+    fn limit_design_discards_only_invalid_fields_and_unknown_providers() {
+        let cfg = decode_settings(serde_json::json!({
+            "density":["mini","mini","compact"], "battery_style":"fill", "media":false,
+            "limit_design":{
+                "style":"future", "size":"full", "icon":"second", "weight":"fine",
+                "space": true, "shine":42,
+                "providers":{
+                    "codex":{"style":"arc","size":"compact","weight":"future","shine":false},
+                    "claude":{"style":"future","size":"full","space":"airy"},
+                    "cursor":{"icon":"third"}, "grok":5, "0":{"style":"bar"},
+                    "unknown":{"style":"ring"}
+                }
+            }
+        }));
+        assert_eq!(
+            cfg.density,
+            [Density::Mini, Density::Mini, Density::Compact]
+        );
+        assert_eq!(cfg.style, BatteryStyle::Fill);
+        assert!(!cfg.media);
+        let saved = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(
+            saved["limit_design"],
+            serde_json::json!({
+                "style":"number", "weight":"fine", "space":"normal", "shine":true,
+                "providers":{
+                    "codex":{"style":"arc","shine":false}, "claude":{"size":"full","space":"airy"}
+                }
+            })
+        );
+        assert_eq!(decode_settings(saved), cfg);
+    }
+
+    #[test]
+    fn limit_design_inherits_each_field_and_pins_matching_styles_until_reset() {
+        use crate::charge::{Change, Look, Space, Weight};
+        let mut cfg = Settings::default();
+        let original = Look {
+            style: BatteryStyle::Number,
+            ..Look::default()
+        };
+        assert_eq!(cfg.limit_look(None), original);
+        let provider = Some(0);
+        cfg.adjust_limit(provider, Change::Style(BatteryStyle::Number));
+        assert!(cfg.custom_limit(0));
+        cfg.adjust_limit(None, Change::Size(Density::Mini));
+        cfg.adjust_limit(None, Change::Weight(Weight::Bold));
+        cfg.adjust_limit(None, Change::Space(Space::Airy));
+        cfg.adjust_limit(None, Change::Shine(false));
+        cfg.adjust_limit(provider, Change::Size(Density::Full));
+        cfg.adjust_limit(provider, Change::Weight(Weight::Fine));
+        cfg.adjust_limit(provider, Change::Space(Space::Tight));
+        cfg.adjust_limit(provider, Change::Space(Space::Airy));
+        cfg.adjust_limit(provider, Change::Shine(true));
+
+        let mut restored = decode_settings(serde_json::to_value(&cfg).unwrap());
+        assert_eq!(restored, cfg);
+        assert_eq!(restored.limit_look(None).style, BatteryStyle::Number);
+        assert_eq!(restored.limit_look(None).size, Density::Mini);
+        restored.adjust_limit(None, Change::Style(BatteryStyle::Frame));
+        assert_eq!(restored.limit_look(Some(1)), restored.limit_look(None));
+        let local = restored.limit_look(provider);
+        assert_eq!(local.style, BatteryStyle::Number);
+        assert_eq!(local.size, Density::Full);
+        assert_eq!(local.weight, Weight::Fine);
+        assert_eq!(local.space, Space::Airy);
+        assert!(local.shine);
+        restored.adjust_limit(None, Change::Reset);
+        assert_eq!(restored.limit_look(None), original);
+        assert!(restored.custom_limit(0));
+        assert_eq!(restored.limit_look(provider).weight, Weight::Fine);
+        assert_eq!(restored.limit_look(provider).space, Space::Normal);
+        restored.adjust_limit(provider, Change::Reset);
+        assert!(!restored.custom_limit(0));
+        assert_eq!(restored, Settings::default());
+    }
+
+    #[test]
+    fn limit_design_ignores_icons_compact_and_unknown_provider_indices() {
+        use crate::charge::{Change, Icon, Scope};
+        let mut cfg = Settings::default();
+        cfg.adjust(Scope::Common, Change::Size(Density::Compact));
+        cfg.adjust_limit(None, Change::Size(Density::Mini));
+        let before = cfg.clone();
+        for target in [None, Some(0), Some(usize::MAX)] {
+            cfg.adjust_limit(target, Change::Icon(Icon::Third));
+            cfg.adjust_limit(target, Change::Size(Density::Compact));
+        }
+        cfg.adjust_limit(Some(usize::MAX), Change::Reset);
+        assert_eq!(cfg.limit_look(Some(usize::MAX)), cfg.limit_look(None));
+        assert!(!cfg.custom_limit(usize::MAX));
+        assert_eq!(cfg, before);
     }
 
     #[test]

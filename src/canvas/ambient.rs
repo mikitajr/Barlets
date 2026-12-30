@@ -8,11 +8,43 @@ pub(super) struct Sheen {
     turn: u8,
 }
 
+// A surface has at most 16 million pixels. Store the phase in the low
+// byte of its position, leaving 24 bits for the index and no struct padding.
+const _: () = assert!(super::MAX_SURFACE_PIXELS <= 1 << 24);
 struct Point {
-    index: u32,
+    position: u32,
     base: u32,
     lit: u32,
-    delay: u8,
+}
+
+impl Point {
+    fn new(index: usize, base: u32, lit: u32, delay: u8) -> Self {
+        debug_assert!(index < super::MAX_SURFACE_PIXELS as usize);
+        Self {
+            position: (index as u32) << 8 | u32::from(delay),
+            base,
+            lit,
+        }
+    }
+
+    fn index(&self) -> usize {
+        (self.position >> 8) as usize
+    }
+
+    fn color(&self, turn: u8) -> u32 {
+        let phase = turn.wrapping_sub(self.position as u8) & 63;
+        let k = u64::from(GLOW[phase as usize]);
+        // Separate B, R and G into 16-bit lanes. Their weights sum to
+        // 256, so even 255 * 256 + 128 cannot carry into the next lane.
+        const LANES: u64 = 0xff_00ff_00ff;
+        let spread = |rgb: u32| {
+            let v = u64::from(rgb);
+            (v | (v << 24)) & LANES
+        };
+        let sum = spread(self.base) * (256 - k) + spread(self.lit) * k + 0x80_0080_0080;
+        let rgb = (sum >> 8) & LANES;
+        (self.base & 0xff00_0000) | (rgb | (rgb >> 24)) as u32
+    }
 }
 
 const fn curve() -> [u8; 64] {
@@ -136,12 +168,9 @@ impl Surface {
                 if (base & 0xffffff) == (lit & 0xffffff) {
                     continue;
                 }
-                layer.points.push(Point {
-                    index: i as u32,
-                    base,
-                    lit,
-                    delay: delay.wrapping_add(offset),
-                });
+                layer
+                    .points
+                    .push(Point::new(i, base, lit, delay.wrapping_add(offset)));
             }
         }
         self.sheen = layer;
@@ -157,18 +186,63 @@ impl Surface {
         let pixels = self.buf();
         let mut dirty = false;
         for pt in &layer.points {
-            let k = GLOW[(turn.wrapping_sub(pt.delay) & 63) as usize] as u32;
-            let a = pt.base;
-            let b = pt.lit;
-            // Keep the original alpha and bounded premultiplied components.
-            let rb = (((a & 0xff00ff) * (256 - k) + (b & 0xff00ff) * k + 0x800080) >> 8) & 0xff00ff;
-            let g = (((a & 0x00ff00) * (256 - k) + (b & 0x00ff00) * k + 0x8000) >> 8) & 0x00ff00;
-            let next = (a & 0xff000000) | rb | g;
-            let pixel = &mut pixels[pt.index as usize];
+            let next = pt.color(turn);
+            let pixel = &mut pixels[pt.index()];
             dirty |= *pixel != next;
             *pixel = next;
         }
         self.sheen = layer;
         dirty
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn packed_points_match_the_scalar_blend_for_every_phase() {
+        assert_eq!(std::mem::size_of::<Point>(), 12);
+        let mut seed = 0x2744_8a61u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed
+        };
+        for index in [
+            0,
+            1,
+            255,
+            256,
+            65_536,
+            super::super::MAX_SURFACE_PIXELS as usize - 1,
+        ] {
+            for delay in 0..=u8::MAX {
+                let (base, lit) = match delay {
+                    0 => (0, 0xffff_ffff),
+                    1 => (0xffff_ffff, 0),
+                    2 => (0xffff_00ff, 0x0000_ff00),
+                    3 => (0xffff_ffff, 0xffff_ffff),
+                    _ => (next(), next()),
+                };
+                let point = Point::new(index, base, lit, delay);
+                assert_eq!(point.index(), index);
+                for turn in 0..64u8 {
+                    let k = u32::from(GLOW[(turn.wrapping_sub(delay) & 63) as usize]);
+                    let mut expected = base & 0xff00_0000;
+                    for shift in [0, 8, 16] {
+                        let a = (base >> shift) & 255;
+                        let b = (lit >> shift) & 255;
+                        expected |= ((a * (256 - k) + b * k + 128) >> 8) << shift;
+                    }
+                    assert_eq!(point.color(turn), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_surfaces_that_exceed_the_pixel_budget_after_scaling() {
+        assert!(Surface::new(8192, 8192, 768).is_none());
+        assert!(Surface::new(4001, 4000, 96).is_none());
     }
 }

@@ -43,6 +43,15 @@ The download ring stays visible after the card closes. Select the destination fo
   <img src="images/download-history.png" alt="Saved and deleted files in Download history" width="60%">
 </p>
 
+## Taskbar indicators
+
+In **Taskbar**, open **AI limits** or **Battery** to pick a style. Try an outline for Codex and a segmented bar for Antigravity. Use **All** to change the shared look or select a service or device type and choose **Inherit** to remove its overrides.
+
+<p align="center">
+  <img src="images/indicators.png" alt="Taskbar settings with a color palette and a preview for each indicator group" width="48%">
+  <img src="images/ai-indicators.png" alt="Twelve AI indicator styles and a Mini segmented bar for Antigravity" width="48%">
+</p>
+
 ## Usage and speed
 
 Check the time left in each quota window. Run a speed test when you need one and compare earlier results in the same card.

@@ -1,28 +1,13 @@
 //! Taskbar appearance, language list and accessory selection.
 use super::*;
-use crate::{charge::Scope, devices::DeviceState, i18n::Language};
-
-fn sample(percent: u8) -> DeviceState {
-    let mut sample = Sample::status(Connection::Wireless);
-    sample.battery = Some(Battery {
-        percent,
-        charging: false,
-    });
-    DeviceState { sample, last: None }
-}
-fn palette(accent: Accent, light: bool) -> Theme {
-    Theme {
-        accent: accent.rgb(light),
-        ..theme(light)
-    }
-}
+use crate::i18n::Language;
 
 impl Ui {
     pub(super) fn layout_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         let t = p.t;
         let choice = c.language;
-        let r = b.end(92, (b.w - 100).min(246));
+        let r = b.end(87, (b.w - 100).min(246));
         p.s.left(
             R(b.x, r.1, b.w - r.2 - 6, r.3),
             crate::tr!(system_choose),
@@ -48,14 +33,14 @@ impl Ui {
             },
             t.muted,
         );
-        p.rule(b.x, b.y + 152, b.w);
+        p.rule(b.x, b.y + 141, b.w);
         let selected = if let Some(Action::Accent(color)) = p.hover {
             color
         } else {
             c.accent
         };
         let gap = ((b.w - 105) / 6).clamp(30, 42);
-        let y = b.y + 195;
+        let y = b.y + 176;
         p.s.left(
             R(b.x, y - 18, b.w - gap * 6 - 4, 36),
             if b.w < 389 {
@@ -82,55 +67,13 @@ impl Ui {
                 p.s.mark(R(x - 7, y - 7, 14, 14), Mark::Check, t.contrast);
             }
         }
-        // Use the effective window theme, including the live Windows preference.
-        {
-            let light = c.light;
-            p.t = palette(selected, light);
-            let area = R(b.x, b.y + 231, b.w, 80);
-            p.t.bg = t.surface;
-            p.s.fill(area, 18, p.t.bg);
-            let y = area.1 + 20;
-            let looks = Peripheral::ALL.map(|d| c.look(Scope::Device(d)));
-            let width = looks.map(equipment::unit).iter().sum::<i32>();
-            let count = if width + 170 <= b.w {
-                2
-            } else if width + 90 <= b.w {
-                1
-            } else {
-                0
-            };
-            let mut x = b.x + (b.w - width - count * 68 - if count > 0 { 18 } else { 0 }) / 2;
-            for (id, value) in [("codex", "86%"), ("claude", "48%")]
-                .into_iter()
-                .take(count as usize)
-            {
-                p.s.brand(R(x, y + 11, 18, 18), id, light);
-                p.s.left(R(x + 23, y + 8, 43, 24), value, 13, 600, p.t.accent);
-                x += 68;
-            }
-            if count > 0 {
-                p.s.fill(R(x + 3, y + 10, 1, 20), 0, p.t.edge);
-                x += 18;
-            }
-            for (i, d) in Peripheral::ALL.into_iter().enumerate() {
-                let w = equipment::unit(looks[i]);
-                p.device_tile(
-                    R(x, y, w, 40),
-                    Some(d),
-                    sample([73, 92, 55][i]),
-                    looks[i],
-                    p.t.accent,
-                );
-                x += w;
-            }
-        }
-        p.t = t;
-        p.rule(b.x, b.y + 342, b.w);
-        p.check(b, 368, crate::tr!(cfg_lock), Action::Lock, c.locked);
+        self.indicator_links(p, b, selected);
+        p.rule(b.x, b.y + 389, b.w);
+        p.check(b, 405, crate::tr!(cfg_lock), Action::Lock, c.locked);
         if self.status.is_empty() {
             p.small(
                 b,
-                410,
+                446,
                 if c.locked {
                     crate::tr!(cfg_unlock)
                 } else if p.s.text_width(crate::tr!(cfg_drag), 12, 500) > b.w - 4 {
@@ -157,7 +100,7 @@ impl Ui {
         };
         let height = rows * step + 12;
         let x = (b.x + b.w - width).max(10).min(w - width - 10);
-        let y = (b.y + 134).min(h - height - 6).max(6);
+        let y = (b.y + 129).min(h - height - 6).max(6);
         let menu = R(x, y, width, height);
         p.s.fill(menu, 17, blend(t.bg, t.ink, 0.25));
         p.s.fill(menu.inset(1), 16, t.bg);
@@ -280,65 +223,5 @@ impl Ui {
             );
             p.switch(b.end(y, 42), Action::BluetoothDevice(d.key), on);
         }
-    }
-    pub(super) fn gallery_link(&self, p: &mut Paint, b: Body) {
-        let t = p.t;
-        let area = R(b.x, b.y + 308, b.w, 79);
-        let action = Action::Detail(Detail::Battery(Scope::Common));
-        p.button(area, action, t.surface, 19);
-        p.s.mark(
-            R(area.0 + area.2 - 31, area.1 + 31, 17, 17),
-            Mark::Right,
-            t.muted,
-        );
-        let looks = Peripheral::ALL.map(|d| self.cfg.look(Scope::Device(d)));
-        let total = looks.map(equipment::unit).iter().sum::<i32>();
-        let count = if total + 193 <= b.w {
-            3
-        } else if equipment::unit(looks[0]) + equipment::unit(looks[1]) + 180 <= b.w {
-            2
-        } else {
-            1
-        };
-        let mut x = b.x + b.w
-            - 43
-            - looks
-                .iter()
-                .take(count)
-                .map(|look| equipment::unit(*look))
-                .sum::<i32>();
-        let caption_width = x - b.x - 18;
-        p.s.left(
-            R(b.x + 15, area.1 + 14, caption_width, 26),
-            crate::tr!(cfg_indicators),
-            16,
-            650,
-            t.ink,
-        );
-        p.s.left(
-            R(b.x + 15, area.1 + 40, caption_width, 23),
-            crate::tr!(cfg_gallery),
-            13,
-            500,
-            t.muted,
-        );
-        p.t = palette(self.cfg.accent, self.cfg.light);
-        p.t.bg = if p.hover == Some(action) {
-            blend(t.surface, t.ink, 0.12)
-        } else {
-            t.surface
-        };
-        for (i, d) in Peripheral::ALL.into_iter().take(count).enumerate() {
-            let w = equipment::unit(looks[i]);
-            p.device_tile(
-                R(x, area.1 + 20, w, 40),
-                Some(d),
-                sample([82, 55, 70][i]),
-                looks[i],
-                p.t.accent,
-            );
-            x += w;
-        }
-        p.t = t;
     }
 }

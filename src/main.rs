@@ -1465,10 +1465,14 @@ impl Host {
                 return;
             }
             Action::Detail(detail) => {
+                let origin = self.ui.detail.indicator_link();
                 self.leave_download_options();
                 match detail {
                     Detail::History => self.ui.section = Section::Downloads,
-                    Detail::Battery(_) | Detail::Bluetooth => self.ui.section = Section::Devices,
+                    Detail::Bluetooth => self.ui.section = Section::Devices,
+                    Detail::Battery(_) | Detail::LimitStyle(_) => {
+                        self.ui.section = Section::General
+                    }
                     Detail::Screens => {
                         self.ui.screen_page = 0;
                         self.ui.section = Section::General;
@@ -1504,7 +1508,18 @@ impl Host {
                     Detail::Battery(scope) => Some(Action::Tune(barlets::charge::Change::Style(
                         self.ui.cfg.look(scope).style,
                     ))),
-                    Detail::Main => Some(Action::Tab(self.ui.section)),
+                    Detail::LimitStyle(provider) => Some(Action::Tune(
+                        barlets::charge::Change::Style(self.ui.limit_style(provider)),
+                    )),
+                    Detail::Main => {
+                        if let Some((link, row)) = origin {
+                            let height = self.ui.size(Some(Page::Settings)).1;
+                            self.ui.scroll = (row.end + 10 - height).clamp(0, self.ui.max_scroll());
+                            Some(Action::Detail(link))
+                        } else {
+                            Some(Action::Tab(self.ui.section))
+                        }
+                    }
                     Detail::Bluetooth | Detail::Music | Detail::History => None,
                     Detail::Sites => None,
                     Detail::Screens => None,
@@ -1513,11 +1528,13 @@ impl Host {
                 return;
             }
             Action::Tune(change) => {
-                if let Detail::Battery(scope) = self.ui.detail {
-                    cfg.adjust(scope, change);
-                    if let barlets::charge::Change::Shine(old) = change {
-                        self.fly.focus = Some(Action::Tune(barlets::charge::Change::Shine(!old)));
-                    }
+                match self.ui.detail {
+                    Detail::Battery(scope) => cfg.adjust(scope, change),
+                    Detail::LimitStyle(provider) => cfg.adjust_limit(provider, change),
+                    _ => return,
+                }
+                if let barlets::charge::Change::Shine(old) = change {
+                    self.fly.focus = Some(Action::Tune(barlets::charge::Change::Shine(!old)));
                 }
             }
             Action::LanguageMenu => {
@@ -1665,6 +1682,9 @@ impl Host {
             Action::Simple => cfg.simple_controls = !cfg.simple_controls,
             Action::Artwork => cfg.artwork_colors = !cfg.artwork_colors,
             Action::Accent(v) => cfg.accent = v,
+            Action::Density(Widget::Limits, v) => {
+                cfg.adjust_limit(None, barlets::charge::Change::Size(v))
+            }
             Action::Density(widget, v) => cfg.density[widget as usize] = v,
             Action::Route(w, r) => cfg.route_on(w, r, &self.ui.displays),
             Action::ToggleScreen(w, index) => {
@@ -2004,7 +2024,12 @@ impl Host {
                 let back = matches!(key as u16, VK_LEFT | VK_UP)
                     || (key as u16 == VK_TAB && unsafe { GetKeyState(VK_SHIFT as i32) } < 0);
                 let idx = hits.iter().position(|(_, a)| Some(*a) == self.fly.focus);
-                let next = if back {
+                let vertical = idx
+                    .filter(|_| matches!(key as u16, VK_UP | VK_DOWN))
+                    .and_then(|i| self.fly.hits.adjacent_style(i, !back));
+                let next = if let Some(i) = vertical {
+                    i
+                } else if back {
                     (idx.unwrap_or(0) + n - 1) % n
                 } else {
                     idx.map_or(0, |i| (i + 1) % n)

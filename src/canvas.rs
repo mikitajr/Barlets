@@ -5,6 +5,7 @@ use crate::storage::wide;
 mod ambient;
 mod effect;
 mod gauge;
+mod labels;
 mod selector;
 mod slide;
 pub(crate) use gauge::Profile;
@@ -78,6 +79,8 @@ struct Label {
 fn cover_radius(rect: R) -> f32 {
     (rect.2.min(rect.3) as f32 * 0.225).clamp(4.0, 14.0)
 }
+const MAX_SURFACE_PIXELS: i32 = 16_000_000;
+
 pub struct Surface {
     dc: HDC,
     bitmap: HBITMAP,
@@ -87,7 +90,7 @@ pub struct Surface {
     h: usize,
     pub dpi: u32,
     fonts: BTreeMap<(i32, i32, bool), HFONT>,
-    labels: Vec<Label>,
+    labels: labels::Labels,
     mask: Option<Box<Surface>>,
     text_engine: typeface::Fonts,
     effect: Option<effect::Layer>,
@@ -100,7 +103,7 @@ impl Surface {
             return None;
         }
         let (w, h) = (px(w, dpi), px(h, dpi));
-        if w * h > 16_000_000 {
+        if w.checked_mul(h)? > MAX_SURFACE_PIXELS {
             return None;
         }
         let info = BITMAPINFO {
@@ -144,7 +147,7 @@ impl Surface {
                 h: h as usize,
                 dpi,
                 fonts: BTreeMap::new(),
-                labels: Vec::new(),
+                labels: Default::default(),
                 mask: None,
                 text_engine: typeface::Fonts::new(),
                 effect: None,
@@ -171,7 +174,10 @@ impl Surface {
         };
         let rect = r.scaled(self.dpi);
         let side = (rect.right - rect.left).max(1) as usize;
-        let n = *SIZES.iter().min_by_key(|s| s.abs_diff(side)).unwrap();
+        let n = *SIZES
+            .iter()
+            .min_by_key(|&&s| (s.abs_diff(side), s < side))
+            .unwrap();
         const OFFSETS: [[usize; 2]; crate::providers::CATALOG.len()] =
             include!(concat!(env!("OUT_DIR"), "/marks_index.rs"));
         let offset = OFFSETS[index][usize::from(light)]
@@ -180,7 +186,42 @@ impl Surface {
                 .take_while(|&&s| s < n)
                 .map(|s| s * s)
                 .sum::<usize>();
-        self.premultiplied(r, n as u32, &DATA[offset * 4..(offset + n * n) * 4]);
+        let glyph = &DATA[offset * 4..(offset + n * n) * 4];
+        if side == n
+            && rect.bottom - rect.top == n as i32
+            && rect.left >= 0
+            && rect.top >= 0
+            && rect.right <= self.w as i32
+            && rect.bottom <= self.h as i32
+        {
+            // The prefiltered atlas already contains premultiplied BGRA.
+            // Avoid constructing a resampling pipeline for a one-to-one blit.
+            let stride = self.w;
+            let at = rect.top as usize * stride + rect.left as usize;
+            let pixels = self.buf();
+            for (row, src) in glyph.chunks_exact(n * 4).enumerate() {
+                let start = at + row * stride;
+                for (pixel, bytes) in pixels[start..start + n].iter_mut().zip(src.chunks_exact(4)) {
+                    let alpha = bytes[3] as u32;
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let source = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                    if alpha == 255 {
+                        *pixel = source;
+                    } else {
+                        let mut out = source;
+                        for shift in [0, 8, 16, 24] {
+                            let d = (*pixel >> shift) & 255;
+                            out += ((d * (255 - alpha) + 127) / 255) << shift;
+                        }
+                        *pixel = out;
+                    }
+                }
+            }
+        } else {
+            self.premultiplied(r, n as u32, glyph);
+        }
     }
     /// Both WIC and the SVG atlas use premultiplied BGRA, matching the top-down DIB.
     pub(crate) fn premultiplied(&mut self, r: R, side: u32, bgra: &[u8]) {
@@ -231,7 +272,7 @@ impl Surface {
         self.effect = None;
         self.pill = None;
         self.reset_sheen();
-        self.labels.clear();
+        self.labels.clear(self.dpi);
         self.buf().fill(c)
     }
     fn path(&mut self, builder: PathBuilder, c: Color, stroke: f32) {
@@ -456,15 +497,7 @@ impl Surface {
             .unwrap_or_else(|| text.chars().count() as i32 * (size + 2) / 2)
     }
     fn text(&mut self, r: R, s: &str, size: i32, weight: i32, c: Color, align: u32) {
-        self.labels.push(Label {
-            rect: r,
-            text: s.into(),
-            size,
-            weight,
-            color: c,
-            align,
-            icon: weight == 0,
-        });
+        self.labels.push(r, s, size, weight, c, align);
     }
     pub fn left(&mut self, r: R, s: &str, size: i32, weight: i32, c: Color) {
         self.text(r, s, size, weight, c, DT_LEFT)
@@ -479,7 +512,7 @@ impl Surface {
         self.text(r, &glyph.to_string(), size, 0, c, DT_CENTER)
     }
     pub fn finish(&mut self) {
-        if self.labels.is_empty() {
+        if self.labels.pending().is_empty() {
             return;
         }
         // DirectWrite supplies grayscale coverage at device resolution, without ClearType
@@ -489,8 +522,8 @@ impl Surface {
         } else {
             1
         };
-        let needed = self.labels.iter().fold((1, 1), |(w, h), l| {
-            let r = l.rect.scaled(self.dpi);
+        let needed = self.labels.pending().iter().fold((1, 1), |(w, h), run| {
+            let r = run.label.rect.scaled(self.dpi);
             (w.max(r.right - r.left), h.max(r.bottom - r.top))
         });
         let (mw, mh) = (needed.0 * scale, needed.1 * scale);
@@ -507,14 +540,21 @@ impl Surface {
         unsafe {
             let dst = std::slice::from_raw_parts_mut(self.bits, self.w * self.h);
             SetTextColor(mask.dc, 0xFFFFFF);
-            for label in self.labels.drain(..) {
+            let (runs, bytes) = self.labels.flush();
+            for run in runs {
+                let label = &run.label;
                 let r = label.rect.scaled(self.dpi);
+                if let Some(ink) = &run.ink {
+                    ink.paint(dst, self.w, r.left, r.top, label.color);
+                    continue;
+                }
                 let (w, h) = (r.right - r.left, r.bottom - r.top);
                 if w <= 0 || h <= 0 {
                     continue;
                 }
                 let stride = mask.w;
-                let scale = if self.text_engine.mask(mask, &label, self.dpi) {
+                let scale = if self.text_engine.mask(mask, label, self.dpi) {
+                    run.ink = labels::Ink::capture(mask, w, h, bytes);
                     1
                 } else {
                     let mut rect = RECT {
@@ -737,6 +777,33 @@ mod tests {
     }
 
     #[test]
+    fn native_provider_blit_matches_a_cropped_reference_across_backgrounds() {
+        // For the cropped glyph the generic rasterizer sees the same samples.
+        // Its fixed-point rounding may differ by one level per channel.
+        let mut straight = Surface::new(32, 32, 96).unwrap();
+        let mut crop = Surface::new(32, 32, 96).unwrap();
+        for bg in [0x01000000, 0xff19191b, 0xfffefdfc] {
+            for id in ["codex", "antigravity", "claude", "grok", "deepseek"] {
+                for side in [16, 20, 24, 28, 32] {
+                    straight.clear(bg);
+                    crop.clear(bg);
+                    straight.brand(R(0, 0, side, side), id, false);
+                    crop.brand(R(-1, -1, side, side), id, false);
+                    for y in 1..side as usize {
+                        for x in 1..side as usize {
+                            let a = straight.pixels()[y * 32 + x].to_le_bytes();
+                            let b = crop.pixels()[(y - 1) * 32 + x - 1].to_le_bytes();
+                            assert!(
+                                a.into_iter().zip(b).all(|(m, n)| m.abs_diff(n) <= 1),
+                                "{id} {side} {x} {y} {a:?} {b:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
     fn brand_masks_are_distinct_and_smooth_at_native_dpi() {
         let mut s = Surface::new(72, 40, 96).unwrap();
         let mut icons = Vec::new();
@@ -821,6 +888,55 @@ mod tests {
                 .iter()
                 .any(|&v| (1..=254).contains(&(v & 255)))
         );
+    }
+    #[test]
+    fn label_masks_survive_recoloring_but_never_reuse_the_wrong_glyphs() {
+        use crate::i18n::{self, Language};
+        let previous = i18n::language();
+        for dpi in [96, 120, 144, 192] {
+            let paint = |surface: &mut Surface, frame: usize| {
+                surface.clear(if frame % 2 == 0 {
+                    0x01000000
+                } else {
+                    0xff224466
+                });
+                let title = if frame < 3 {
+                    "Лимиты AI"
+                } else {
+                    "AI limits"
+                };
+                let color = if frame == 0 { 0xffffff } else { 0xef7348 };
+                let offset = if frame == 2 { -7 } else { 4 };
+                surface.left(R(offset, -3, 92, 26), title, 13, 600, color);
+                surface.finish();
+                if frame % 3 == 2 {
+                    surface.right(R(107, 15, 44, 26), "100%", 14, 700, color);
+                } else {
+                    surface.center(R(101, 14, 46, 26), "0%", 13, 600, color);
+                }
+                surface.finish();
+                surface.finish();
+            };
+            let mut s = Surface::new(148, 32, dpi).unwrap();
+            for frame in 0..7 {
+                i18n::set_language(if frame < 4 {
+                    Language::Ru
+                } else {
+                    Language::En
+                });
+                paint(&mut s, frame);
+                let mut fresh = Surface::new(148, 32, dpi).unwrap();
+                paint(&mut fresh, frame);
+                assert!(s.pixels() == fresh.pixels(), "frame {frame}, dpi {dpi}");
+                if frame == 1 {
+                    assert_eq!(s.labels.hits(), 2);
+                }
+                if frame == 4 {
+                    assert_eq!(s.labels.hits(), 0);
+                }
+            }
+        }
+        i18n::set_language(previous);
     }
     #[test]
     fn directwrite_shapes_a_small_semibold_caption() {
