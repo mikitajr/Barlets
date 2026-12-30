@@ -837,6 +837,11 @@ impl Ui {
 
     fn player_display_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
+        use crate::music::{Player, Source};
+        let favorite = self.spotify_installed() && c.music().allows(Source::app(Player::Spotify));
+        let buttons = c.player_buttons();
+        let has_buttons =
+            buttons.previous || buttons.play || buttons.next || (favorite && buttons.favorite);
         let mut y = 139;
         if c.density[0] != Density::Mini {
             p.check(b, y, crate::tr!(cfg_dynamic), Action::FitTitle, c.fit_title);
@@ -857,7 +862,7 @@ impl Ui {
                 Action::TitleLimit(c.title_limit),
             );
             y += 42;
-            if c.fit_title {
+            if c.fit_title && has_buttons {
                 let t = p.t;
                 let v = self.gap_preview.unwrap_or(c.control_gap).min(32);
                 p.label(b, y, crate::tr!(cfg_gap));
@@ -886,7 +891,7 @@ impl Ui {
                 y += 42;
             }
         }
-        self.button_options(p, b, y);
+        self.button_options(p, b, y, favorite);
         y += 42;
         let choices = [
             (crate::tr!(cfg_off), Action::Motion(None)),
@@ -916,11 +921,8 @@ impl Ui {
             c.artwork_colors,
         );
     }
-    fn button_options(&self, p: &mut Paint, b: Body, y: i32) {
-        use crate::music::{Player, Source};
+    fn button_options(&self, p: &mut Paint, b: Body, y: i32, available: bool) {
         use crate::storage::MediaButton::{Favorite, Next, Play, Previous};
-        let available =
-            self.spotify_installed() && self.cfg.music().allows(Source::app(Player::Spotify));
         let options = self.cfg.player_buttons();
         let count = if available { 4 } else { 3 };
         let rail = b.end(y, b.width());

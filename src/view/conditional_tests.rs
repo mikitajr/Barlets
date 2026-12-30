@@ -223,6 +223,31 @@ fn active_player_keeps_its_static_cover_setting_and_dynamic_dependencies() {
 }
 
 #[test]
+fn gap_needs_at_least_one_available_button() {
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::Player;
+    ui.cfg.fit_title = true;
+    ui.cfg.density[0] = Density::Full;
+    let has_gap = |ui: &Ui| {
+        options(ui)
+            .iter()
+            .any(|a| matches!(a, Action::ControlGap(_)))
+    };
+    ui.cfg.buttons.regular = crate::storage::PlayerButtons::PLAY_ONLY;
+    assert!(has_gap(&ui));
+    ui.cfg.buttons.regular.play = false;
+    assert!(!has_gap(&ui));
+    ui.cfg.buttons.regular.favorite = true;
+    assert!(has_gap(&ui));
+    ui.inventory.installed = crate::music::Sources::default();
+    ui.sessions = crate::music::Sources::default();
+    ui.track = Default::default();
+    assert!(!has_gap(&ui));
+    ui.cfg.buttons.regular.next = true;
+    assert!(has_gap(&ui));
+}
+
+#[test]
 fn turning_checks_back_on_never_rearms_installation_but_remembers_notices() {
     let ui = Ui::demo(NOW);
     let mut prefs = ui.cfg;
