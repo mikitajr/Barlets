@@ -621,3 +621,5 @@ dl_on_device	在此电脑上
 dl_select	选择
 dl_system_path	已安装
 dl_service	服务
+setup_privacy	隐私
+setup_usage	发送使用统计数据

@@ -8,7 +8,16 @@ target/
 *.msi
 *.zip
 
+# Workers build products and account-specific configuration
+/analytics/build/
+/analytics/build-*/
+/analytics/.wrangler/
+/analytics/wrangler.local.*
+/analytics/.dev.vars*
+/analytics/node_modules/
+
 # Local state and signing material
+usage-v1.json
 /local/
 /private/
 /captures/

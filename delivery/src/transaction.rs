@@ -13,12 +13,19 @@ pub trait System {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {
-    Interactive(Options),
+    Interactive {
+        options: Options,
+        shown: Option<Slot>,
+        reports: bool,
+    },
     Update(Version),
 }
 
 fn prune(tree: &Tree, trial: Trial) {
     // Failure here is harmless. Never undo a successful commit to reclaim space.
+    if let Some(slot) = trial.after.previous {
+        let _ = tree.retire_reports(slot);
+    }
     if let Some(stale) = trial.before.and_then(|s| s.previous)
         && Some(stale) != trial.after.previous
         && stale != trial.after.active
@@ -68,14 +75,24 @@ pub fn install(
     payload: &Bundle<'_>,
     request: Request,
 ) -> Result<State> {
-    let _guard = tree.lock(matches!(request, Request::Interactive(_)))?;
+    let _guard = tree.lock(matches!(request, Request::Interactive { .. }))?;
     recover(tree, sys)?;
     let before = tree.read()?;
     if before.is_some_and(|s| payload.version < s.active.version) {
         return Err(Error::Older);
     }
-    let options = match request {
-        Request::Interactive(options) => options,
+    let (options, choice) = match request {
+        Request::Interactive {
+            options,
+            shown,
+            reports,
+        } => {
+            // A second wizard may already have changed the user's choice.
+            if shown != before.map(|s| s.active) {
+                return Err(Error::Conflict);
+            }
+            (options, Some(reports))
+        }
         Request::Update(expected) => {
             let s = before.ok_or(Error::Conflict)?;
             if s.active.version != expected {
@@ -87,7 +104,7 @@ pub fn install(
             if s.blocked == Some(payload.version) {
                 return Err(Error::Blocked);
             }
-            s.options
+            (s.options, None)
         }
     };
     let next = prepare(tree, sys, before, payload, options);
@@ -114,6 +131,7 @@ pub fn install(
     };
     let mut started = false;
     let result = (|| -> Result<()> {
+        tree.stage_reports(after, choice)?;
         tree.replace_entry_points(after.active)?;
         sys.configure(tree, before, Some(after))?;
         sys.start(tree, after.active)?;
@@ -242,7 +260,91 @@ mod tests {
             startup: true,
             desktop: false,
         };
-        install(t, d, &bundle("0.1.0"), Request::Interactive(opt)).unwrap()
+        install(t, d, &bundle("0.1.0"), interactive(None, opt, false)).unwrap()
+    }
+    fn interactive(before: Option<State>, options: Options, reports: bool) -> Request {
+        Request::Interactive {
+            shown: before.map(|s| s.active),
+            options,
+            reports,
+        }
+    }
+    #[test]
+    fn statistics_follow_the_installed_copy_across_rollback_update_and_uninstall() {
+        if !barlets::usage::available() {
+            return;
+        }
+        let tmp = Temp::new();
+        let tree = &tmp.0;
+        let mut d = Desktop::default();
+        let package = bundle("0.1.4");
+        let setup = interactive(None, Options::default(), true);
+        let fresh = install(tree, &mut d, &package, setup).unwrap();
+        assert!(tree.reports_enabled(fresh.active));
+        let path = |slot| tree.dir(slot).join(barlets::usage::JOURNAL);
+        let journal = std::fs::read(path(fresh.active)).unwrap();
+        assert_eq!(install(tree, &mut d, &package, setup), Err(Error::Conflict));
+        d.failed = Version::parse("0.1.5");
+        assert_eq!(update(tree, &mut d, "0.1.5", fresh), Err(Error::RolledBack));
+        assert_eq!(std::fs::read(path(fresh.active)).unwrap(), journal);
+        d.failed = None;
+        let newer = update(tree, &mut d, "0.1.6", fresh).unwrap();
+        assert!(!path(fresh.active).exists());
+        assert_eq!(std::fs::read(path(newer.active)).unwrap(), journal);
+        let off = install(
+            tree,
+            &mut d,
+            &bundle("0.1.6"),
+            interactive(Some(newer), newer.options, false),
+        )
+        .unwrap();
+        assert!(!tree.reports_enabled(off.active));
+        assert!(!path(newer.active).exists());
+        assert!(!path(off.active).exists());
+        let next = update(tree, &mut d, "0.1.7", off).unwrap();
+        assert!(!tree.reports_enabled(next.active));
+        let opted = install(
+            tree,
+            &mut d,
+            &bundle("0.1.7"),
+            interactive(Some(next), next.options, true),
+        )
+        .unwrap();
+        assert!(tree.reports_enabled(opted.active));
+        uninstall(tree, &mut d, opted.active).unwrap();
+        assert!(!tree.base.exists());
+    }
+    #[test]
+    fn portable_legacy_and_damaged_state_never_default_on_during_updates() {
+        for portable in [false, true] {
+            let tmp = Temp::new();
+            let tree = &tmp.0;
+            let mut d = Desktop::default();
+            let legacy = initial(tree, &mut d);
+            if portable {
+                std::fs::write(tree.base.join(".barlets"), barlets::updates::PORTABLE_OWNER)
+                    .unwrap();
+            }
+            let updated = update(tree, &mut d, "0.1.4", legacy).unwrap();
+            assert!(!tree.reports_enabled(updated.active));
+            if !portable {
+                std::fs::write(
+                    tree.dir(updated.active).join(barlets::usage::JOURNAL),
+                    b"broken",
+                )
+                .unwrap();
+            }
+            let other = update(tree, &mut d, "0.1.5", updated).unwrap();
+            assert!(!tree.reports_enabled(other.active));
+            assert!(
+                !tree
+                    .dir(other.active)
+                    .join(barlets::usage::JOURNAL)
+                    .exists()
+            );
+            uninstall(tree, &mut d, other.active).unwrap();
+            assert!(!tree.base.exists());
+        }
     }
     #[test]
     fn busy_legacy_helper_prevents_partial_uninstall() {
@@ -254,7 +356,7 @@ mod tests {
             tree,
             &mut d,
             &bundle("0.1.3"),
-            Request::Interactive(Options::default()),
+            interactive(None, Options::default(), false),
         )
         .unwrap();
         let legacy = tree.dir(old.active).join("barlets-spotify.exe");
@@ -283,7 +385,7 @@ mod tests {
                 tree,
                 &mut d,
                 &bundle("0.1.3"),
-                Request::Interactive(Options::default()),
+                interactive(None, Options::default(), false),
             )
             .unwrap();
             if portable {
@@ -301,7 +403,7 @@ mod tests {
                 tree,
                 &mut d,
                 &bundle("0.1.4"),
-                Request::Interactive(old.options),
+                interactive(Some(old), old.options, false),
             )
             .unwrap();
             assert!(!tree.dir(new.active).join("barlets-spotify.exe").exists());
@@ -310,7 +412,7 @@ mod tests {
                 tree,
                 &mut d,
                 &bundle("0.1.4"),
-                Request::Interactive(new.options),
+                interactive(Some(new), new.options, false),
             )
             .unwrap();
             assert!(!tree.dir(old.active).exists());
@@ -357,7 +459,15 @@ mod tests {
                 ..Desktop::default()
             };
             let b = bundle(&Version::current().to_string());
-            assert!(install(tree, &mut d, &b, Request::Interactive(Options::default())).is_err());
+            assert!(
+                install(
+                    tree,
+                    &mut d,
+                    &b,
+                    interactive(None, Options::default(), false)
+                )
+                .is_err()
+            );
             assert!(d.active.is_none() && d.registered.is_none());
             assert!(!tree.base.exists());
         }

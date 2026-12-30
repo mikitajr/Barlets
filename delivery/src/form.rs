@@ -16,6 +16,7 @@ pub enum Control {
     Close,
     Startup,
     Desktop,
+    Reports,
     Primary,
     Cancel,
 }
@@ -40,6 +41,8 @@ pub struct Form {
     pub focus: Option<Control>,
     pub startup: bool,
     pub desktop: bool,
+    /// Absent in offline builds and during removal.
+    pub reports: Option<bool>,
 }
 
 impl Form {
@@ -50,7 +53,17 @@ impl Form {
             focus: None,
             startup,
             desktop,
+            reports: None,
         }
+    }
+
+    pub fn with_reports(mut self, supported: bool, saved: bool) -> Self {
+        self.reports = match self.mode {
+            WizardMode::Install if supported => Some(true),
+            WizardMode::Repair if supported => Some(saved),
+            _ => None,
+        };
+        self
     }
 
     pub fn available(&self, c: Control) -> bool {
@@ -91,6 +104,10 @@ impl Form {
                 self.desktop = !self.desktop;
                 Effect::None
             }
+            (Phase::Ready | Phase::Failed, Control::Reports) => {
+                self.reports = self.reports.map(|value| !value);
+                Effect::None
+            }
             (Phase::Ready | Phase::Failed, Control::Primary) => {
                 self.phase = Phase::Working;
                 self.focus = None;
@@ -111,13 +128,17 @@ impl Form {
     }
 
     fn controls(&self) -> &'static [Control] {
-        use Control::{Cancel, Close, Desktop, Primary, Startup};
+        use Control::{Cancel, Close, Desktop, Primary, Reports, Startup};
         match (self.phase, self.mode) {
             (Phase::Working, _) => &[],
             (Phase::Done, _) => &[Primary, Close],
             (Phase::Ready | Phase::Failed, WizardMode::Remove) => &[Cancel, Close, Primary],
             (Phase::Ready | Phase::Failed, WizardMode::Install | WizardMode::Repair) => {
-                &[Startup, Desktop, Primary, Cancel, Close]
+                if self.reports.is_some() {
+                    &[Startup, Desktop, Reports, Primary, Cancel, Close]
+                } else {
+                    &[Startup, Desktop, Primary, Cancel, Close]
+                }
             }
         }
     }
@@ -153,6 +174,48 @@ mod tests {
                 f.focus.unwrap()
             })
             .collect()
+    }
+
+    #[test]
+    fn only_a_fresh_interactive_install_defaults_to_sharing() {
+        for (mode, supported, saved, expected) in [
+            (Install, true, false, Some(true)),
+            (Install, true, true, Some(true)),
+            (Repair, true, false, Some(false)),
+            (Repair, true, true, Some(true)),
+            (Install, false, false, None),
+            (Repair, false, true, None),
+            (Remove, true, true, None),
+        ] {
+            let f = Form::new(mode, false, false).with_reports(supported, saved);
+            assert_eq!(f.reports, expected);
+            assert_eq!(f.available(Reports), expected.is_some());
+            assert!(!f.desktop && !f.startup);
+        }
+    }
+
+    #[test]
+    fn reports_are_a_keyboard_choice_and_retry_does_not_restore_the_default() {
+        let mut f = Form::new(Install, false, false).with_reports(true, false);
+        assert_eq!(cycle(&mut f, false, 3), [Startup, Desktop, Reports]);
+        assert_eq!(f.key(Key::Space), NoOp);
+        assert_eq!(f.reports, Some(false));
+        assert_eq!(cycle(&mut f, false, 1), [Primary]);
+        assert_eq!(f.key(Key::Enter), Submit);
+        assert_eq!(f.activate(Reports), NoOp);
+        f.finish(false);
+        assert_eq!(f.reports, Some(false));
+        assert_eq!(cycle(&mut f, true, 4), [Close, Cancel, Primary, Reports]);
+        assert_eq!(f.key(Key::Enter), NoOp);
+        assert_eq!(f.reports, Some(true));
+        assert_eq!(f.activate(Reports), NoOp);
+        assert_eq!(f.activate(Primary), Submit);
+        f.finish(true);
+        assert!(!f.available(Reports));
+        assert_eq!(f.reports, Some(false));
+        let mut cancel = Form::new(Install, false, false).with_reports(true, false);
+        assert_eq!(cancel.key(Key::Escape), Dismiss);
+        assert_eq!(cancel.phase, Phase::Ready);
     }
 
     #[test]
@@ -234,7 +297,7 @@ mod tests {
         ] {
             assert_eq!(f.key(k), NoOp);
         }
-        for c in [Close, Startup, Desktop, Primary, Cancel] {
+        for c in [Close, Startup, Desktop, Reports, Primary, Cancel] {
             assert!(!f.available(c) && f.activate(c) == NoOp);
         }
         f.finish(false);
@@ -249,7 +312,7 @@ mod tests {
         assert_eq!((f.phase, f.focus), (Phase::Done, None));
         assert_eq!(f.key(Key::Enter), Dismiss);
         assert_eq!(cycle(&mut f, false, 3), [Primary, Close, Primary]);
-        for c in [Startup, Desktop, Cancel] {
+        for c in [Startup, Desktop, Reports, Cancel] {
             assert!(!f.available(c) && f.activate(c) == NoOp);
         }
         for c in [Primary, Close] {

@@ -18,4 +18,5 @@ pub mod speed;
 pub mod storage;
 pub mod traffic;
 pub mod updates;
+pub mod usage;
 pub mod view;

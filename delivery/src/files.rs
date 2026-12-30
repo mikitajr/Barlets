@@ -1,7 +1,7 @@
 //! Finite, per-user install tree. No names from the network or command line
 //! are used as filesystem components. No recursive deletion, even on rollback.
 pub use crate::content::{CONTENT, FEED, MAIN, UPDATER};
-use barlets::updates::Version;
+use barlets::{updates::Version, usage};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs::{self, File, OpenOptions},
@@ -25,12 +25,17 @@ use barlets::updates::{INSTALLED_OWNER as OWNER, PORTABLE_OWNER};
 const STATE_LIMIT: u64 = 8192;
 const LEGACY_SPOTIFY: &str = "barlets-spotify.exe";
 
+fn supports_journal(slot: Slot) -> bool {
+    slot.version >= Version::parse("0.1.4").unwrap()
+}
+
 // Old slots keep their full payload for rollback. Recognize their retired
 // helper only for cleanup, never as a required part of a new bundle.
-fn owned_names(slot: Slot) -> impl Iterator<Item = &'static str> {
+fn owned_names(slot: Slot, portable: bool) -> impl Iterator<Item = &'static str> {
     CONTENT
         .into_iter()
         .chain((slot.version <= Version::parse("0.1.3").unwrap()).then_some(LEGACY_SPOTIFY))
+        .chain((!portable && supports_journal(slot)).then_some(usage::JOURNAL))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +207,41 @@ impl Tree {
             .join(VERSIONS)
             .join(format!("{}-{:016x}", slot.version, slot.id))
     }
+    fn report_state(&self, slot: Slot) -> Option<Vec<u8>> {
+        if !supports_journal(slot) || self.portable() {
+            return None;
+        }
+        let dir = self.dir(slot);
+        if !plain(&dir, true).ok()? {
+            return None;
+        }
+        read_file(&dir.join(usage::JOURNAL), usage::JOURNAL_LIMIT).ok()
+    }
+    pub(crate) fn reports_enabled(&self, slot: Slot) -> bool {
+        let state = self.report_state(slot);
+        usage::provision(state.as_deref(), None, crate::manifest::now() as i64).is_some()
+    }
+    /// Run only after the previous instance has stopped. Its final checkpoint
+    /// stays intact until the new instance passes the launch test.
+    pub(crate) fn stage_reports(&self, next: State, choice: Option<bool>) -> Result<()> {
+        if choice == Some(false) || self.portable() || !supports_journal(next.active) {
+            return Ok(());
+        }
+        let state = next.previous.and_then(|slot| self.report_state(slot));
+        if let Some(bytes) =
+            usage::provision(state.as_deref(), choice, crate::manifest::now() as i64)
+        {
+            create(&self.dir(next.active).join(usage::JOURNAL), &bytes)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn retire_reports(&self, slot: Slot) -> Result<()> {
+        let dir = self.dir(slot);
+        if supports_journal(slot) && !self.portable() && plain(&dir, true)? {
+            remove(&dir.join(usage::JOURNAL))?;
+        }
+        Ok(())
+    }
     pub fn program(&self, slot: Slot) -> PathBuf {
         self.dir(slot).join(MAIN)
     }
@@ -361,7 +401,7 @@ impl Tree {
             return Ok(());
         }
         // Never iterate unknown files or recursively delete at any depth.
-        for name in owned_names(slot) {
+        for name in owned_names(slot, self.portable()) {
             remove(&dir.join(name))?;
         }
         let _ = fs::remove_dir(&dir);
@@ -385,7 +425,7 @@ impl Tree {
         for slot in [Some(state.active), state.previous].into_iter().flatten() {
             let dir = self.dir(slot);
             if plain(&dir, true)? {
-                for name in owned_names(slot) {
+                for name in owned_names(slot, self.portable()) {
                     available(&dir.join(name))?;
                 }
             }

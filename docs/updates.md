@@ -6,6 +6,8 @@
 
 **Portable** — Extract the complete `Barlets-portable-x64.zip` into a writable folder and use the top-level `Barlets.exe`. The launcher, marker, `current.json` and version folders belong together. This layout supports in-place updates and rollback. A standalone executable outside the managed layout cannot update itself.
 
+**Privacy** — In the 0.1.4 preview, [Send usage statistics](privacy.md) is checked on a fresh install. Rerun setup to change it. Updates preserve your choice. Portable copies do not report usage.
+
 ## Update controls
 
 Periodic checks are enabled by default and run every 30 minutes. Manual checks work with scheduling disabled. A check starts a short-lived worker.

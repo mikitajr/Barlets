@@ -103,6 +103,7 @@ impl Host {
         if self.ui.mic_busy() || !self.ui.mic_pending.begin(MicPending::Shortcut) {
             return;
         }
+        self.used(barlets::usage::Module::Microphone);
         // Reuse a live binding. Keep its exact endpoint ID and toggle from
         // the worker's fresh GetMute reading, even if a callback is pending.
         if let Some(mic) = &self.ui.audio.mic

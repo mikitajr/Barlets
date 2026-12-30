@@ -57,6 +57,7 @@ pub enum Update {
     Inventory(music::Inventory),
     WebFailure(MediaBinding, u64),
     Progress(MediaBinding, u64, Option<Timeline>),
+    Reported(barlets::usage::Submission),
     Message(barlets::i18n::Key),
     Refreshed(bool),
     Release(crate::updater::Task, barlets::updates::Reply),

@@ -621,3 +621,5 @@ dl_on_device	Bu bilgisayarda
 dl_select	Seç
 dl_system_path	Yüklü
 dl_service	Hizmet
+setup_privacy	Gizlilik
+setup_usage	Kullanım istatistiklerini gönder

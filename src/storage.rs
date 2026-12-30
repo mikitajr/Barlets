@@ -313,14 +313,19 @@ pub fn save(key: &str, value: &impl Serialize) -> io::Result<()> {
     if bytes.len() as u64 > LIMIT {
         return Err(io::Error::other("Snapshot too large"));
     }
-    let path = file(key)?;
-    fs::create_dir_all(folder()?)?;
+    write_atomic(&file(key)?, &bytes)
+}
+pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    fs::create_dir_all(
+        path.parent()
+            .ok_or_else(|| io::Error::other("Invalid path"))?,
+    )?;
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let mut writer = fs::OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(&temp)?;
-    let result = writer.write_all(&bytes);
+    let result = writer.write_all(bytes);
     drop(writer);
     let result = result.and_then(|_| {
         let from: Vec<u16> = temp.as_os_str().encode_wide().chain([0]).collect();
@@ -481,6 +486,18 @@ pub fn wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn copied_or_legacy_preferences_cannot_enable_usage_statistics() {
+        let cfg = decode_settings(serde_json::json!({"usage_reports":true,"check_updates":true}));
+        assert!(cfg.check_updates);
+        assert!(
+            serde_json::to_value(cfg)
+                .unwrap()
+                .get("usage_reports")
+                .is_none()
+        );
+    }
+
     #[test]
     fn obsolete_spotify_login_and_simple_controls_are_migrated_out_of_preferences() {
         let saved = decode_settings(serde_json::json!({

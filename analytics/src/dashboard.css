@@ -1,0 +1,234 @@
+:root {
+    color-scheme: dark;
+    --paper: #0c0c0f;
+    --surface: #151518;
+    --elevated: #202024;
+    --rule: #2b2b30;
+    --text: #f6f6f8;
+    --subtle: #acacb7;
+    --accent: #56e1ce;
+    --bars: #9082eb;
+    --lavender: #b6a8ff;
+    --pad: clamp(18px, 3vw, 32px);
+}
+@media (prefers-color-scheme: light) {
+    :root {
+        color-scheme: light;
+        --paper: #f5f5f7;
+        --surface: #fff;
+        --elevated: #eaeaf0;
+        --rule: #dedee4;
+        --text: #151518;
+        --subtle: #5a5a66;
+        --accent: #007568;
+        --bars: #9584ec;
+        --lavender: #6752c2;
+    }
+}
+* { box-sizing: border-box }
+body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--text);
+    font: 15px/1.5 "Segoe UI Variable", "Segoe UI", -apple-system, system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+h1, h2, h3, p, ul { margin: 0 }
+h1, h2, h3, b, strong { font-weight: 600 }
+h1, h2 { line-height: 1.2; letter-spacing: -.035em }
+h1 { font-size: clamp(28px, 3vw, 36px) }
+h2 { font-size: clamp(22px, 2.4vw, 26px) }
+h3 { font-size: 18px; letter-spacing: -.015em }
+p, small { color: var(--subtle); font-size: 14px }
+p { margin-top: 6px }
+a { color: inherit; text-decoration: none }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+.wrap { width: min(1120px, 92%); margin-inline: auto }
+.row, .brand, a, nav, summary, .metrics span, .legend, .legend span, h3 {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.row { justify-content: space-between; flex-wrap: wrap }
+.icon {
+    width: 20px;
+    height: 20px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.7;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+header { border-bottom: 1px solid var(--rule) }
+header .row { min-height: 76px }
+.brand { font-size: 20px; font-weight: 600; letter-spacing: -.03em }
+.brand svg { width: 36px }
+.brand span {
+    margin-left: 9px;
+    padding-left: 18px;
+    border-left: 1px solid var(--rule);
+    font-size: 15px;
+    color: var(--subtle);
+    font-weight: 400;
+    letter-spacing: 0;
+}
+a, summary { min-height: 44px }
+a { justify-content: center; padding-inline: 16px; border-radius: 12px; font-size: 14px; font-weight: 500 }
+.refresh { background: var(--surface); border: 1px solid var(--rule); gap: 8px }
+.refresh:hover { background: var(--elevated) }
+.heading { margin: 38px 0 24px; gap: 18px }
+nav { border-radius: 15px; padding: 4px; background: var(--elevated); gap: 4px }
+nav a { flex: 1; white-space: nowrap; color: var(--subtle) }
+nav a:hover, summary:hover { color: var(--text) }
+nav a[aria-current] { background: var(--text); color: var(--paper); font-weight: 600 }
+.card {
+    background: var(--surface);
+    border-radius: 22px;
+    border: 1px solid var(--rule);
+    padding: var(--pad);
+    min-width: 0;
+}
+.empty { text-align: center; padding-block: 52px }
+.empty .icon { width: 36px; height: 36px; color: var(--accent); margin-bottom: 14px }
+.empty h2 { font-size: 21px }
+.empty p { max-width: 440px; margin: 10px auto 0 }
+.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 0 }
+.metrics > div + div { border-left: 1px solid var(--rule); padding-left: var(--pad) }
+.metrics span { gap: 8px; font-weight: 500 }
+.metrics .icon, h3 .icon { color: var(--subtle) }
+strong {
+    display: block;
+    font-size: clamp(30px, 3.8vw, 42px);
+    line-height: 1.25;
+    letter-spacing: -.04em;
+    margin-top: 8px;
+    overflow-wrap: anywhere;
+}
+.legend { gap: 8px 24px; flex-wrap: wrap; margin: 32px 0 20px; font-size: 14px }
+.legend span { gap: 8px }
+.legend span::before, .split span::before { content: ""; display: inline-block; border-radius: 3px; width: 12px; height: 12px }
+.bars::before, .split span:first-child::before { background: var(--bars) }
+.legend .line::before { height: 3px; width: 18px; background: var(--accent) }
+.missing::before { background: repeating-linear-gradient(130deg,var(--subtle) 0 1px, transparent 1px 4px) }
+.chart {
+    color: var(--subtle);
+    font-size: 12px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 12px;
+    margin: 0 6px 0 0;
+}
+.chart svg { width: 100%; height: 208px; overflow: visible }
+.ticks { display: flex; flex-direction: column; justify-content: space-between; text-align: right; line-height: 1; margin-block: -6px }
+.grid, .trend { vector-effect: non-scaling-stroke; fill: none; stroke: var(--rule) }
+pattern .grid { stroke: var(--subtle); opacity: .48 }
+.vol { fill: var(--bars); opacity: .8 }
+.trend { stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round }
+.points { stroke-width: 6 }
+.dates { grid-column: 2; position: relative; margin-top: 10px; height: 18px }
+.dates span { position: absolute; transform: translateX(-50%); white-space: nowrap }
+.note { margin-top: 22px; font-size: 13px }
+details { border-top: 1px solid var(--rule); margin-top: 20px; padding-top: 10px; margin-bottom: -10px }
+summary { cursor: pointer; list-style: none; font-weight: 600 }
+summary::-webkit-details-marker { display: none }
+summary small { font-weight: 400; font-size: 13px }
+summary::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    margin: 0 5px 4px auto;
+    border-bottom: 1.5px solid;
+    border-right: 1.5px solid;
+    transform: rotate(45deg);
+}
+details[open] summary::after { transform: rotate(225deg); margin-bottom: -4px }
+.scroll { max-height: 360px; overflow: auto; margin: 14px 0 10px; scrollbar-width: thin }
+table { border-collapse: collapse; width: 100%; font-size: 14px; text-align: right }
+th, td { padding: 10px 8px; border-bottom: 1px solid var(--rule) }
+th { font-weight: 500; white-space: nowrap }
+th:first-child { text-align: left; padding-left: 0 }
+td:last-child, th:last-child { padding-right: 0 }
+td[colspan], thead { color: var(--subtle) }
+thead th { position: sticky; top: 0; background: var(--surface) }
+.breakdowns, .downloads { margin-top: 40px }
+.columns {
+    display: grid;
+    margin-top: 20px;
+    grid-template-columns: 1.12fr 1fr;
+    gap: 16px;
+}
+.rank:first-child { grid-row: span 2 }
+.rank ul { padding: 0; list-style: none; margin-top: 16px; display: grid; max-height: 285px; overflow: auto }
+.rank:first-child ul { max-height: none }
+.rank li {
+    display: grid;
+    grid-template-columns: minmax(98px, 30%) 1fr minmax(14%, auto);
+    align-items: center;
+    font-size: 14px;
+    padding: 9px 0;
+    gap: 12px;
+    overflow-wrap: anywhere;
+}
+.rank b { text-align: right }
+.rank i, .track { height: 6px; border-radius: 6px; background: var(--elevated); overflow: hidden }
+.rank i::before, .track::before { content: ""; display: block; width: var(--pct); height: 100%; background: var(--accent); border-radius: inherit }
+.rank:not(:first-child) i::before { background: var(--bars) }
+.downloads .row > span, .download-stats { color: var(--subtle); font-size: 14px }
+.downloads .card { margin-top: 20px }
+.download-stats { display: grid; grid-template-columns: 1fr 1.9fr; gap: 28px; align-items: center }
+.download-stats strong { margin-top: 2px; color: var(--text) }
+.download-meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; margin-top: 18px; font-size: 13px }
+.stale { color: var(--lavender); font-size: 13px }
+.split span::before { margin-right: 7px; vertical-align: -1px }
+.split span:last-child::before { background: var(--accent) }
+.split b { color: var(--text); font-size: 17px; margin-left: 4px }
+.track { height: 10px; margin-top: 14px; background: var(--accent) }
+.track::before { background: var(--bars); border-radius: 0 }
+footer { padding: 20px 0 44px }
+footer p { font-size: 13px }
+@media (max-width: 800px) {
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 0 }
+    .metrics > div:nth-child(3) { border-left: none; padding-left: 0 }
+    .columns { grid-template-columns: 1fr }
+    .heading { margin-top: 24px }
+    .download-stats { grid-template-columns: 1fr; gap: 16px }
+}
+@media (max-width: 620px) {
+    header .row { min-height: 66px }
+    .heading { margin-bottom: 16px }
+    .refresh { width: 44px; padding: 0 }
+    .refresh span { display: none }
+    nav { width: 100% }
+    nav a { padding-inline: 4px }
+    .card { border-radius: 18px }
+    .metrics span { font-size: 14px; gap: 5px }
+    .metrics small, p, .legend { font-size: 13px }
+    .metrics .icon { width: 17px; height: 17px }
+    strong { margin-top: 3px }
+    .legend { gap: 8px 14px; margin-top: 24px }
+    .dates span:not(:first-child, :nth-child(4), :last-child) { display: none }
+    .chart svg { height: 156px }
+    .chart { margin-right: 0; column-gap: 8px }
+    .breakdowns, .downloads { margin-top: 30px }
+    .columns, .downloads .card { margin-top: 16px }
+    .rank ul { margin-top: 8px }
+    .rank li { padding: 7px 0 }
+    .empty { padding-block: 32px }
+    .activity table { font-size: 13px }
+    .activity th, .activity td { padding-inline: 3px }
+    thead th { white-space: normal; vertical-align: bottom }
+}
+@media (max-width: 380px) {
+    :root { --pad: 14px }
+    .metrics .icon { display: none }
+    .metrics small { font-size: 12px }
+    summary { gap: 5px; font-size: 14px }
+    summary small { font-size: 12px }
+    .activity table { font-size: 12px }
+    .activity .scroll { margin-inline: -6px }
+    .activity th, .activity td { padding-inline: 1.5px }
+}
+@media (forced-colors: active) {
+    :root { --accent: LinkText; --bars: CanvasText; --rule: GrayText }
+    nav a[aria-current] { outline: 1px solid }
+}

@@ -1,7 +1,7 @@
 //! Native single-screen setup, repair and removal. Painting and UI state
 //! remain on this thread. Filesystem, COM and readiness work run off-thread.
 use crate::{
-    appearance::{H, Screen, W},
+    appearance::{Screen, W},
     desktop::Windows,
     files::{Bundle, Error, Options, Result, Slot, State},
     form::{Control, Effect, Form, Key, Phase, WizardMode},
@@ -12,6 +12,7 @@ use barlets::{
     canvas::{dip, px},
     i18n::{Language, set_language},
     storage::wide,
+    usage,
 };
 use std::{
     cell::RefCell,
@@ -40,11 +41,12 @@ impl Job {
         #[cfg(test)]
         if matches!(self, Self::Preview) {
             return Ok(Screen::new(
-                Form::new(WizardMode::Install, false, false),
+                Form::new(WizardMode::Install, false, false).with_reports(true, false),
                 None,
             ));
         }
-        let state = shell::tree()?.read().unwrap_or(None);
+        let tree = shell::tree()?;
+        let state = tree.read()?;
         let mode = match self {
             Self::Install(_) if state.is_some() => WizardMode::Repair,
             Self::Install(_) => WizardMode::Install,
@@ -54,25 +56,23 @@ impl Job {
             Self::Preview => unreachable!(),
         };
         let options = state.map(|s: State| s.options).unwrap_or_default();
+        let saved =
+            mode == WizardMode::Repair && state.is_some_and(|s| tree.reports_enabled(s.active));
         let mut screen = Screen::new(
-            Form::new(mode, options.startup, options.desktop),
-            state.map(|s| s.active.version),
+            Form::new(mode, options.startup, options.desktop)
+                .with_reports(usage::available(), saved),
+            state.map(|s| s.active),
         );
         if mode == WizardMode::Install {
             screen.portable_pid = crate::desktop::portable_offer(barlets::storage::CLASS);
         }
         Ok(screen)
     }
-    fn execute(self, options: Options, portable_pid: Option<u32>) -> Result<()> {
+    fn execute(self, request: Request, portable_pid: Option<u32>) -> Result<()> {
         match self {
             Self::Install(b) => {
                 let mut system = Windows::interactive(portable_pid);
-                let result = transaction::install(
-                    &shell::tree()?,
-                    &mut system,
-                    b,
-                    Request::Interactive(options),
-                );
+                let result = transaction::install(&shell::tree()?, &mut system, b, request);
                 if result.is_err() {
                     system.restore_portable()?;
                 }
@@ -95,9 +95,9 @@ struct App {
     motion: bool,
 }
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
-fn fit(dpi: u32, area: &RECT) -> u32 {
+fn fit(dpi: u32, area: &RECT, height: i32) -> u32 {
     let mw = (area.right - area.left - 16).max(0) as u32 * 96 / W as u32;
-    let mh = (area.bottom - area.top - 16).max(0) as u32 * 96 / H as u32;
+    let mh = (area.bottom - area.top - 16).max(0) as u32 * 96 / height as u32;
     dpi.min(mw).min(mh).clamp(48, 768)
 }
 fn area_for(window: HWND) -> RECT {
@@ -159,6 +159,11 @@ impl App {
                     startup: self.screen.form.startup,
                     desktop: self.screen.form.desktop,
                 };
+                let request = Request::Interactive {
+                    options,
+                    shown: self.screen.current,
+                    reports: self.screen.form.reports.unwrap_or(false),
+                };
                 let job = self.job;
                 let portable_pid = self.screen.portable_pid;
                 self.screen.hover = None;
@@ -172,7 +177,7 @@ impl App {
                 if thread::Builder::new()
                     .name("setup".into())
                     .spawn(move || {
-                        let _ = tx.send(job.execute(options, portable_pid));
+                        let _ = tx.send(job.execute(request, portable_pid));
                     })
                     .is_ok()
                 {
@@ -291,7 +296,7 @@ impl App {
             WM_DPICHANGED if l != 0 => {
                 // Windows passes a RECT valid for the duration of this message.
                 let rect = unsafe { *(l as *const RECT) };
-                self.dpi = fit(w as u16 as u32, &area_for(window));
+                self.dpi = fit(w as u16 as u32, &area_for(window), self.screen.height());
                 unsafe {
                     SetWindowPos(
                         window,
@@ -299,7 +304,7 @@ impl App {
                         rect.left,
                         rect.top,
                         px(W, self.dpi),
-                        px(H, self.dpi),
+                        px(self.screen.height(), self.dpi),
                         SWP_NOZORDER | SWP_NOACTIVATE,
                     );
                 }
@@ -382,8 +387,8 @@ pub fn show(job: Job) -> Result<()> {
             return Err(Error::Shell);
         }
         let area = area_for(window);
-        let dpi = fit(GetDpiForWindow(window).max(96), &area);
-        let (width, height) = (px(W, dpi), px(H, dpi));
+        let dpi = fit(GetDpiForWindow(window).max(96), &area, screen.height());
+        let (width, height) = (px(W, dpi), px(screen.height(), dpi));
         let x = area.left + (area.right - area.left - width) / 2;
         let y = area.top + (area.bottom - area.top - height) / 2;
         SetWindowPos(
@@ -451,8 +456,10 @@ mod tests {
                 top: -600,
                 bottom: -600 + work,
             };
-            let dpi = fit(192, &area);
-            assert!(px(H, dpi) <= work - 16 && px(W, dpi) <= 884);
+            for h in [crate::appearance::H, Job::Preview.form().unwrap().height()] {
+                let dpi = fit(192, &area, h);
+                assert!(px(h, dpi) <= work - 16 && px(W, dpi) <= 884);
+            }
         }
     }
     #[test]
@@ -480,9 +487,14 @@ mod tests {
             unsafe {
                 GetWindowRect(window, &mut r);
             }
-            let dpi = fit(unsafe { GetDpiForWindow(window) }, &area_for(window));
+            let height = Job::Preview.form().unwrap().height();
+            let dpi = fit(
+                unsafe { GetDpiForWindow(window) },
+                &area_for(window),
+                height,
+            );
             let x = px(370, dpi);
-            let y = px(415, dpi);
+            let y = px(height - 43, dpi);
             unsafe {
                 PostMessageW(window, WM_KEYDOWN, VK_TAB as usize, 0);
                 PostMessageW(window, WM_KEYDOWN, VK_SPACE as usize, 0);
@@ -495,7 +507,7 @@ mod tests {
                 PostMessageW(window, WM_KEYDOWN, VK_ESCAPE as usize, 0);
             }
             assert_eq!(r.right - r.left, px(W, dpi));
-            assert_eq!(r.bottom - r.top, px(H, dpi));
+            assert_eq!(r.bottom - r.top, px(height, dpi));
         });
         show(Job::Preview).unwrap();
         check.join().unwrap();

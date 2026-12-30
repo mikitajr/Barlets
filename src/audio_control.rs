@@ -138,6 +138,11 @@ impl Host {
         {
             return;
         }
+        self.used(if mic {
+            barlets::usage::Module::Microphone
+        } else {
+            barlets::usage::Module::Mixer
+        });
         // Never paint a muted microphone until Core Audio has confirmed the change.
         if mic && !self.mode.demo {
             let Value::Mute(mute) = value else { return };

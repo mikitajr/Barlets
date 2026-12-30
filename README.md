@@ -13,7 +13,8 @@
 <p align="center">
   <a href="docs/gallery.md">Explore the interface</a> &nbsp; / &nbsp;
   <a href="docs/performance.md">Performance</a> &nbsp; / &nbsp;
-  <a href="docs/updates.md">Updates</a>
+  <a href="docs/updates.md">Updates</a> &nbsp; / &nbsp;
+  <a href="docs/privacy.md">Privacy</a>
 </p>
 
 ![Playback controls, three AI quotas, wireless batteries, live network traffic, mixer, microphone and a download in progress](docs/images/taskbar.gif)

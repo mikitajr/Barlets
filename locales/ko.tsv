@@ -621,3 +621,5 @@ dl_on_device	이 PC에서
 dl_select	선택
 dl_system_path	설치됨
 dl_service	서비스
+setup_privacy	개인정보 보호
+setup_usage	사용 통계 보내기

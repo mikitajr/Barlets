@@ -9,6 +9,7 @@ mod master;
 mod motion;
 mod panels;
 mod refresh_control;
+mod reporting;
 use motion::{T_EXPOSURE, T_SELECTOR, VISIBILITY};
 mod native;
 mod scrub;
@@ -175,6 +176,7 @@ impl Mode {
 struct Host {
     ui: Ui,
     updater: updater::Controller,
+    usage: Option<Box<barlets::usage::Session>>,
     control: Window,
     slots: Vec<[Window; barlets::layout::N]>,
     desktop: native::Desktop,
@@ -316,6 +318,7 @@ impl Host {
         Some(Self {
             ui,
             updater,
+            usage: None,
             control,
             desktop: native::Desktop::default(),
             origin: 0,
@@ -380,6 +383,7 @@ impl Host {
         if let Some(p) = self.mode.initial {
             self.open(p);
         }
+        self.restore_usage();
         if self.mode.duration > 0 {
             unsafe {
                 SetTimer(self.control.raw, T_STOP, self.mode.duration * 1000, None);
@@ -458,6 +462,7 @@ impl Host {
         self.ui.group = 0;
     }
     fn open(&mut self, page: Page) {
+        self.opened(page);
         self.cancel_gap();
         self.ui.language_menu = false;
         self.labels.clear();
@@ -883,6 +888,7 @@ impl Host {
                 {
                     self.message(barlets::tr!(app_site_denied));
                 }
+                Update::Reported(packet) => self.usage_confirmed(packet),
                 Update::Message(m) => self.message(barlets::i18n::text(m)),
                 Update::Download(id, event) => self.transfer_update(id, event),
                 Update::DownloadFolder(how, result) => self.folder_reply(how, result),
@@ -968,6 +974,7 @@ impl Host {
         {
             return;
         }
+        self.usage_action(a);
         self.start_slide(a);
         if !matches!(a, Action::RecordMic | Action::MicKey(_)) {
             self.ui.recording_mic = false;
@@ -1580,6 +1587,7 @@ impl Host {
             spotify::T_SHORTCUT => self.advance_shortcut(),
             T_EXPOSURE => self.exposure_changed(),
             updater::T_UPDATE => self.release_tick(),
+            reporting::T_REPORT => self.usage_tick(),
             T_IMPORT => {
                 self.refresh(None);
                 self.schedule();
@@ -2176,6 +2184,7 @@ impl Host {
                         m.refresh();
                     }
                     if msg == WM_TIMECHANGE || resumed {
+                        self.usage_tick();
                         self.release_timer(true);
                         self.repaint();
                         self.schedule();

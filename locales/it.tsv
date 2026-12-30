@@ -621,3 +621,5 @@ dl_on_device	Su questo PC
 dl_select	Scegli
 dl_system_path	Installato
 dl_service	Servizio
+setup_privacy	Privacy
+setup_usage	Invia statistiche di utilizzo

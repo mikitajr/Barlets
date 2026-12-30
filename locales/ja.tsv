@@ -621,3 +621,5 @@ dl_on_device	このPC上
 dl_select	選択
 dl_system_path	インストール済み
 dl_service	サービス
+setup_privacy	プライバシー
+setup_usage	利用統計を送信する

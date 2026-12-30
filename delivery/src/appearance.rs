@@ -1,6 +1,6 @@
 //! Same embedded Onest, antialiased curves and monochrome controls as Barlets.
 use crate::{
-    files::Error,
+    files::{Error, Slot},
     form::{Control, Form, Phase, WizardMode},
 };
 use Control::*;
@@ -24,12 +24,12 @@ pub struct Screen {
     pub form: Form,
     pub hover: Option<Control>,
     pub error: Option<Error>,
-    pub current: Option<Version>,
+    pub current: Option<Slot>,
     pub portable_pid: Option<u32>,
     pub frame: u32,
 }
 impl Screen {
-    pub fn new(form: Form, current: Option<Version>) -> Self {
+    pub fn new(form: Form, current: Option<Slot>) -> Self {
         Self {
             form,
             hover: None,
@@ -39,8 +39,13 @@ impl Screen {
             frame: 0,
         }
     }
+    pub fn height(&self) -> i32 {
+        // Keep the frame still across install, failure, retry and completion.
+        H + if self.form.reports.is_some() { 84 } else { 0 }
+    }
     fn upgrading(&self) -> bool {
-        self.current.is_some_and(|v| v < Version::current())
+        self.current
+            .is_some_and(|slot| slot.version < Version::current())
     }
     fn label(&self) -> (&'static str, &'static str, &'static str) {
         match (self.form.phase, self.form.mode) {
@@ -96,12 +101,13 @@ impl Screen {
             Close => R(W - 54, 13, 36, 36),
             Startup => R(22, 239, W - 44, 42),
             Desktop => R(22, 284, W - 44, 42),
-            Cancel => R(22, H - 65, 108, 42),
-            Primary => R(W - 220, H - 65, 190, 42),
+            Reports => R(22, 402, W - 44, 42),
+            Cancel => R(22, self.height() - 65, 108, 42),
+            Primary => R(W - 220, self.height() - 65, 190, 42),
         }
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<Control> {
-        [Close, Startup, Desktop, Primary, Cancel]
+        [Close, Startup, Desktop, Reports, Primary, Cancel]
             .into_iter()
             .find(|&c| self.form.available(c) && self.rect(c).hit(x, y))
     }
@@ -172,11 +178,51 @@ impl Screen {
             if on { BG } else { INK },
         );
     }
+    fn privacy(&self, s: &mut Surface, checked: bool) {
+        s.fill(R(30, 371, W - 60, 1), 0, HAIR);
+        s.mark(R(30, 382, 18, 18), Mark::Shield, DIM);
+        s.left(
+            R(55, 377, W - 90, 27),
+            barlets::tr!(setup_privacy),
+            13,
+            610,
+            DIM,
+        );
+        let R(x, y, w, h) = self.rect(Reports);
+        if self.hover == Some(Reports) {
+            s.fill(self.rect(Reports), 12, PANEL);
+        }
+        s.left(
+            R(x + 8, y, w - 61, h),
+            barlets::tr!(setup_usage),
+            15,
+            575,
+            INK,
+        );
+        let box_rect = R(x + w - 37, y + 10, 22, 22);
+        if checked {
+            s.fill(box_rect, 7, INK);
+            s.mark(box_rect.inset(3), Mark::Check, BG);
+        } else {
+            s.fill(box_rect, 7, DIM);
+            s.fill(
+                box_rect.inset(2),
+                5,
+                if self.hover == Some(Reports) {
+                    PANEL
+                } else {
+                    BG
+                },
+            );
+        }
+    }
+
     fn info(&self, s: &mut Surface) {
         let working = self.form.phase == Phase::Working;
         let done = self.form.phase == Phase::Done;
         if working || done || self.form.mode == Remove {
-            s.fill(R(30, 246, W - 60, 94), 16, PANEL);
+            let offset = (self.height() - H) / 2;
+            s.fill(R(30, 246 + offset, W - 60, 94), 16, PANEL);
             let (icon, text, sub) = match (self.form.mode, working, done) {
                 (Remove, true, _) => (
                     Mark::Trash,
@@ -204,15 +250,18 @@ impl Screen {
                     barlets::tr!(setup_keep_styles),
                 ),
             };
-            s.mark(R(50, 278, 30, 30), icon, INK);
-            s.left(R(99, 262, 362, 28), text, 15, 660, INK);
-            s.left(R(99, 290, 362, 28), sub, 13, 510, DIM);
+            s.mark(R(50, 278 + offset, 30, 30), icon, INK);
+            s.left(R(99, 262 + offset, 362, 28), text, 15, 660, INK);
+            s.left(R(99, 290 + offset, 362, 28), sub, 13, 510, DIM);
             if working {
                 let x = (self.frame % 100) as i32;
-                s.fill(R(30, 364, W - 60, 3), 2, HAIR);
-                s.fill(R(30 + 7 * x.min(100 - x), 364, 94, 3), 2, INK);
+                s.fill(R(30, 364 + offset, W - 60, 3), 2, HAIR);
+                s.fill(R(30 + 7 * x.min(100 - x), 364 + offset, 94, 3), 2, INK);
             }
         } else {
+            if let Some(checked) = self.form.reports {
+                self.privacy(s, checked);
+            }
             self.choice(s, Startup, barlets::tr!(setup_startup), self.form.startup);
             self.choice(s, Desktop, barlets::tr!(setup_desktop), self.form.desktop);
             s.mark(R(30, 341, 18, 18), Mark::Folder, DIM);
@@ -226,7 +275,7 @@ impl Screen {
         }
     }
     fn actions(&self, s: &mut Surface, primary: &str) {
-        s.fill(R(30, H - 86, W - 60, 1), 0, HAIR);
+        s.fill(R(30, self.height() - 86, W - 60, 1), 0, HAIR);
         if self.form.available(Cancel) {
             let r = self.rect(Cancel);
             let destructive = self.form.mode == Remove;
@@ -272,13 +321,14 @@ impl Screen {
         }
     }
     pub fn draw(&self, dpi: u32) -> Option<Surface> {
-        let mut s = Surface::new(W, H, dpi)?;
+        let height = self.height();
+        let mut s = Surface::new(W, height, dpi)?;
         s.clear(0);
-        s.fill(R(0, 0, W, H), 20, 0x3c3c44);
-        s.fill(R(1, 1, W - 2, H - 2), 19, BG);
+        s.fill(R(0, 0, W, height), 20, 0x3c3c44);
+        s.fill(R(1, 1, W - 2, height - 2), 19, BG);
         if let Some(selected) = self.form.focus.filter(|c| self.form.available(*c)) {
             let rect = self.rect(selected);
-            let rad = if matches!(selected, Startup | Desktop) {
+            let rad = if matches!(selected, Startup | Desktop | Reports) {
                 12
             } else {
                 21
@@ -324,7 +374,7 @@ pub fn failure(error: Error) -> &'static str {
 mod tests {
     use super::*;
     fn sample(mode: WizardMode, phase: Phase) -> Screen {
-        let mut f = Form::new(mode, mode == Repair, false);
+        let mut f = Form::new(mode, mode == Repair, false).with_reports(true, false);
         f.phase = phase;
         let mut page = Screen::new(f, None);
         if phase == Phase::Failed {
@@ -376,9 +426,9 @@ mod tests {
         ] {
             for p in [Phase::Ready, Phase::Working, Phase::Failed, Phase::Done] {
                 let mut page = sample(m, p);
-                page.current = current;
+                page.current = current.map(|version| Slot { version, id: 0 });
                 page.portable_pid = portable_pid;
-                for c in [Startup, Desktop, Close, Primary, Cancel] {
+                for c in [Startup, Desktop, Reports, Close, Primary, Cancel] {
                     let R(x, y, w, h) = page.rect(c);
                     assert_eq!(
                         page.hit(x + w / 2, y + h / 2),
@@ -404,6 +454,13 @@ mod tests {
         }
         let page = sample(Install, Phase::Ready);
         fits(barlets::tr!(setup_cancel), 15, 620, page.rect(Cancel).2);
+        fits(barlets::tr!(setup_privacy), 13, 610, W - 90);
+        fits(
+            barlets::tr!(setup_usage),
+            15,
+            575,
+            page.rect(Reports).2 - 61,
+        );
         fits(
             barlets::tr!(setup_startup),
             15,
@@ -452,12 +509,17 @@ mod tests {
         use barlets::canvas::blend;
         use barlets::i18n::{Language, language, set_language};
         let previous = language();
-        set_language(Language::En);
+        let language = std::env::var("BARLETS_PREVIEW_LANGUAGE")
+            .ok()
+            .and_then(|code| serde_json::from_value(serde_json::Value::String(code)).ok())
+            .unwrap_or(Language::En);
+        set_language(language);
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/previews");
         std::fs::create_dir_all(&out).unwrap();
         for dpi in [96, 120, 144, 192] {
             for (file, m, p) in [
                 ("setup", Install, Phase::Ready),
+                ("setup-private", Install, Phase::Ready),
                 ("migrate", Install, Phase::Ready),
                 ("repair", Repair, Phase::Ready),
                 ("installed", Install, Phase::Done),
@@ -466,6 +528,9 @@ mod tests {
                 ("setup-busy", Install, Phase::Working),
             ] {
                 let mut screen = sample(m, p);
+                if file == "setup-private" {
+                    screen.form.activate(Reports);
+                }
                 if file == "migrate" {
                     screen.portable_pid = Some(42);
                 }

@@ -503,9 +503,17 @@ mod lifecycle {
             startup: true,
             desktop: true,
         };
-        let first =
-            transaction::install(tree, &mut desktop, &initial, Request::Interactive(options))
-                .unwrap();
+        let first = transaction::install(
+            tree,
+            &mut desktop,
+            &initial,
+            Request::Interactive {
+                options,
+                shown: None,
+                reports: false,
+            },
+        )
+        .unwrap();
         assert_eq!(
             shortcut_target(&desktop.reg.start).unwrap(),
             tree.launcher()
@@ -532,7 +540,11 @@ mod lifecycle {
             tree,
             &mut desktop,
             package,
-            Request::Interactive(Options::default()),
+            Request::Interactive {
+                options: Options::default(),
+                shown: Some(next.active),
+                reports: false,
+            },
         )
         .unwrap();
         assert_eq!(value(&desktop.reg.run, "Barlets").unwrap(), None);

@@ -92,6 +92,7 @@ impl Host {
                 .map_or_else(|| self.master.visible.map_or(50, |v| v.1), |out| out.volume);
             self.show_volume(screen, worker::master::preview(current, amount));
         } else if let Some(serial) = self.master.wheel.change(&self.tx, amount) {
+            self.used(barlets::usage::Module::Mixer);
             let dragging = self.drag.as_ref().is_some_and(drag::Drag::adjusting_volume);
             self.master.feedback.request(screen, serial, dragging);
         }
