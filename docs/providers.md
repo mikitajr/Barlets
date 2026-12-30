@@ -9,8 +9,8 @@ A detected app alone never creates a percentage. A stale report keeps its age, a
 ## Automatic sources
 
 - **Codex** uses `account/rateLimits/read` from the local [app server](https://developers.openai.com/codex/app-server/).
-- **Antigravity** reads the local [usage command](https://antigravity.google/docs/cli/commands/usage/) or a configured [status line](https://antigravity.google/docs/cli/statusline/).
-- **Claude Code** can supply [status line data](https://code.claude.com/docs/en/statusline) containing `rate_limits`. The client must be configured by its owner.
+- **Antigravity** reads the local [usage command](https://antigravity.google/docs/cli/commands/usage/) or a configured [status line](https://antigravity.google/docs/cli/statusline/). The 0.1.4 preview gives the absolute reset time priority over a countdown when both are available.
+- **Claude Code** can supply [status line data](https://code.claude.com/docs/en/statusline) containing `rate_limits`. In the 0.1.4 preview, a managed account can also report [spend limits](https://code.claude.com/docs/en/statusline#spend-limit-fields) and overages. The client must be configured by its owner.
 
 The default refresh interval for supported commands is ten minutes. You can switch to thirty minutes or manual refresh. Commands run sequentially and close after each check. A status line can still send updates when scheduled checks are off. [Process measurements](performance.md)
 

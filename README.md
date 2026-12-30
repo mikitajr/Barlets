@@ -2,39 +2,71 @@
   <img src="docs/images/barlets.webp" alt="Barlets" width="100%">
 </p>
 
-<h3 align="center">Six small controls for the Windows taskbar</h3>
+<h3 align="center">Music, batteries and AI limits on your Windows taskbar</h3>
+
+<p align="center">
+  <a href="https://github.com/mikitajr/Barlets/releases/latest/download/BarletsSetup-x64.exe"><strong>Download for Windows 11</strong></a> &nbsp; / &nbsp;
+  <a href="https://github.com/mikitajr/Barlets/releases/latest/download/Barlets-portable-x64.zip">Portable ZIP</a> &nbsp; / &nbsp;
+  <a href="https://github.com/mikitajr/Barlets/releases/latest">Release notes</a>
+</p>
 
 <p align="center">
   <a href="docs/gallery.md">Explore the interface</a> &nbsp; / &nbsp;
-  <a href="https://github.com/mikitajr/Barlets/releases">Releases</a> &nbsp; / &nbsp;
-  <a href="docs/performance.md">Performance</a>
+  <a href="docs/performance.md">Performance</a> &nbsp; / &nbsp;
+  <a href="docs/updates.md">Updates</a>
 </p>
 
-![A playing track, three AI quotas, wireless batteries, download and upload speeds, mixer and microphone](docs/images/taskbar.gif)
+![Playback controls, three AI quotas, wireless batteries, live network traffic, mixer, microphone and a download in progress](docs/images/taskbar.gif)
 
-Drag each control along the taskbar. Keep music on your second screen, put battery levels next to the clock and show AI limits on both. Each screen remembers its own layout.
+> **Stable release 0.1.3 / Preview 0.1.4**
+>
+> The download links install 0.1.3. The screenshots use sample data from the upcoming version, including Downloads, more display options and eleven interface languages.
 
-### Between tracks
+Drag controls along the taskbar. Keep the player on your second screen, move the batteries beside the clock and show AI limits on both. Each screen remembers its own layout. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
 
-**Music** follows the players you choose. Skip, pause or seek from the taskbar. With [browser music](docs/music.md) enabled, YouTube Music can take over while regular YouTube stays out.
+### Follow a download without keeping a window open
 
-**Mixer and microphone** give you separate volume controls for apps, a quick output picker and a mic mute button.
+Paste a link to a file, a public media page or a photo gallery. A ring on the taskbar tracks progress when you close the card. Reopen it to pause, resume or find the saved files. [How downloads work](docs/downloads.md)
 
-### Before the next reset
+<p align="center">
+  <img src="docs/images/link.png" alt="Paste a link and choose a destination folder" width="42%">
+  &nbsp;&nbsp;
+  <img src="docs/images/download.png" alt="Video preview with progress, speed and time remaining" width="42%">
+</p>
 
-**AI limits** show what you have left. Open the card to compare five-hour and weekly windows and see when each resets. [Supported providers](docs/providers.md)
+### Control music and sound
 
-**Network speed** runs a Cloudflare test on demand. Compare download, upload and jitter with the small graph saved alongside each result.
+**Music** follows the [players you choose](docs/music.md). Pause, skip, seek or copy the track and artist. Enable YouTube Music in your browser while leaving regular YouTube out.
+
+**Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Pin the microphone or assign a shortcut.
+
+<p align="center">
+  <img src="docs/images/player.png" alt="Now playing with album art and playback controls" width="38%">
+  &nbsp;&nbsp;
+  <img src="docs/images/mixer.png" alt="Separate volume sliders for apps, with microphone and audio output controls" width="42%">
+</p>
+
+### Check usage and network speed
+
+**AI limits** show remaining usage across five-hour and weekly windows. Switch between a countdown and the local reset time. [Supported providers](docs/providers.md)
+
+**Network** shows live transfers in one line. Start a Cloudflare test on demand and compare download, upload, ping and jitter across previous runs.
+
+<p align="center">
+  <img src="docs/images/limits.png" alt="Remaining AI limits and reset times" width="40%">
+  &nbsp;&nbsp;
+  <img src="docs/images/speed.png" alt="Download and upload curves with recent network tests" width="41%">
+</p>
 
 ### Twelve ways to read a battery
 
 ![Twelve live battery styles move from 68 percent to a low level and back](docs/images/styles.gif)
 
-Pick a style, then change the icon, outline and percentage for each device. A wired keyboard stays in the device list. [Supported hardware and alerts](docs/devices.md)
+Use one look across your devices or pick an icon, size and indicator for each. A wired keyboard stays in the device list. [Supported hardware and alerts](docs/devices.md)
 
 ---
 
-**Windows 11 x64** &nbsp; / &nbsp; **Native Rust** &nbsp; / &nbsp; **Russian interface**
+**Windows 11 x64** &nbsp; / &nbsp; **Native Rust** &nbsp; / &nbsp; [**11 languages in 0.1.4**](docs/gallery.md#in-your-language)
 
 <details>
 <summary>Build locally</summary>

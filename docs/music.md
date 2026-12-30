@@ -2,7 +2,7 @@
 
 # Pick the music you want to hear
 
-Open the source picker in Player settings. Use the switch beside a source to include it, or choose **Only** to follow just that player. Playback in other apps continues normally.
+Open **Player → Sources**. In the 0.1.4 preview, check **All players** or select individual players. Leave only Spotify checked to keep the controls on Spotify while other apps play. In 0.1.3, the **Only** action selects a single source.
 
 <p align="center"><img src="images/sources.png" alt="Music source picker" width="706"></p>
 
@@ -12,7 +12,7 @@ Barlets looks for known local installations when you open the picker. It also pi
 
 The recognition list covers Spotify, Yandex Music, Apple Music, YouTube Music desktop clients, SoundCloud, VK Music, Deezer, TIDAL, Amazon Music, AIMP, VLC, foobar2000, Media Player, Screenbox, MusicBee and Winamp. Detection and transport controls depend on the app version and the session it publishes. A detected installation alone cannot supply artwork, a timeline or controls.
 
-Barlets sends controls to the session that supplied the track. The player ignores sessions marked as video in VLC, Screenbox and Media Player. [Spotify favorites](../spotify/README.md) are specific to the desktop client.
+Barlets sends controls to the session that supplied the track. The 0.1.4 preview skips stopped sessions and sessions marked as video. When artwork is missing, a recognized source supplies its icon. Use the copy button or `Ctrl+C` in the open player to copy the artist and track name. [Spotify favorites](../spotify/README.md) are specific to the desktop client.
 
 ## Music sites
 
@@ -29,6 +29,8 @@ While both the player and browser music are enabled, a Rust worker waits on `127
 ## Mixer and microphone
 
 The mixer controls the default multimedia output and the [Windows audio sessions](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audio-sessions) on that output. Some apps publish several sessions. Multiple tabs sharing a session have one slider. The mic control toggles the default capture device without opening an audio stream.
+
+In the 0.1.4 preview, open **Sound** and choose `Ctrl+Alt+M` or `Ctrl+Shift+M` to toggle the microphone from another app. Both are off by default. Barlets asks Windows for the chosen combination and keeps your previous shortcut if Windows reports a conflict. An unavailable shortcut stays off. A short notice shows the confirmed state. If the device changes or Windows cannot confirm the write, the notice reports that instead.
 
 The output picker uses a Windows policy interface that can vary between builds. Barlets checks the resulting endpoint and includes a link to Windows Sound settings. Changing the output leaves the microphone alone.
 

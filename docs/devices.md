@@ -2,7 +2,7 @@
 
 # A battery indicator per device
 
-Choose one of twelve starting styles, then adjust the percentage, outline, icon, scale, stroke and spacing. A device inherits every field you have left untouched. Reset a device to restore the shared look.
+In the 0.1.4 preview, choose one of twelve indicators. Its design determines where the percentage appears, if shown. Adjust the icon, size, weight and spacing. Each device inherits the options you leave untouched. Reset a device to restore the shared look.
 
 ![Animated battery layout examples](images/styles.gif)
 
@@ -13,9 +13,9 @@ The taskbar shows wireless devices. Wired devices stay in the list. A USB radio 
 - **COMPX mouse receiver** (`373B:11FE`) reports a percentage and charging status. [Protocol notes](https://github.com/S1berla/vxe-r1-pro-max-battery/blob/main/docs/protocol.md)
 - **HyperX Cloud Core Wireless** (`0951:173F`) supplies a radio link status and battery voltage. The percentage is estimated. [Device report](https://github.com/LennardKittner/HyperHeadset/issues/59) and [voltage curve reference](https://github.com/davidsantanaalves/HyperBatteryMonitor/blob/e8c324b6aef4b7c5e441b2faf78c210b07048238/Devices/CloudStingerCoreWirelessDevice.cs)
 - **WOBKEY Rainy75** (`320F:5055` wired, `320F:5088` receiver) reports a wired connection on the tested USB revision. [Echoed requests](https://github.com/battery-hub/battery-hub/issues/407) are discarded. The wireless query still needs validation with this keyboard unplugged.
-- **Bluetooth** is optional. Barlets reads the [battery property](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-batterylife) of connected accessories when their driver publishes it.
+- **Bluetooth** accessories with battery readings are included by default in the 0.1.4 preview. Hide individual devices in settings. Barlets reads the [battery property](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-batterylife) of connected accessories when their driver publishes it.
 
-Barlets queries known devices about once a minute, or once every three minutes with energy saving enabled. Reconnects, wake and a manual refresh can trigger an earlier read. Repeated failures on the keyboard slow subsequent attempts.
+Barlets normally queries known devices about once a minute. Reconnects, wake and a manual refresh can trigger an earlier read. The preview checks the keyboard less often while wired or absent. A detected receiver without a radio link stays on the normal schedule so the keyboard can wake without a USB reconnect.
 
 ## Low battery
 

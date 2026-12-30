@@ -2,23 +2,45 @@
 
 # A closer look
 
-The Windows interface is in Russian. These images come from the native renderer with sample tracks, devices and usage data.
+These previews use the native 0.1.4 renderer with sample tracks, devices, screens and usage data. The [stable release](https://github.com/mikitajr/Barlets/releases/latest) is 0.1.3.
 
-## Two taskbars, one layout per screen
+## Give each screen a job
 
-Here the player and batteries live on the right display. AI limits appear on both. Alerts follow the pointer. The settings window stays in place while you change the layout.
+Keep the player on one taskbar and let AI limits follow you across several. In **Taskbar → Displays**, each row is a control and each column is a screen. Pick any combination, then drag the copies independently. On a two-screen desk there is a shortcut for both.
 
 <p align="center">
-  <img src="images/displays.png" alt="Each taskbar control has a primary, secondary and mirror option" width="740">
+  <img src="images/displays-four.png" alt="Four screens with independent choices for the player, limits, battery, network, audio, downloads and alerts" width="706">
 </p>
+
+Barlets takes the layout from Windows Display settings and calls the primary screen **1**. Numbers can differ from Windows. **Left**, **Right**, **Above** and **Below** describe the largest offset between the centers of that screen and the primary one.
+
+Select **Identify** to show the corresponding number and resolution in the upper left of each display for 2.4 seconds. The labels leave keyboard focus and mouse clicks with the apps underneath.
+
+With more screens, use the arrows or scroll to the next group. If none of the selected taskbars is available, a temporary copy appears on the primary taskbar. Reconnect a recognized display to restore its layout. Alerts can follow the cursor.
+
+<details>
+<summary>Two-screen layout</summary>
+<p align="center">
+  <img src="images/displays.png" alt="Player and battery on the second screen, AI limits on both and alerts following the cursor" width="706">
+</p>
+</details>
 
 ## A player that follows your music
 
-Set one source as the only player, or enable several. Installed applications and connected music sites have independent switches. [How music sources work](music.md)
+Select one player, several or all of them. Desktop apps and connected music sites have independent checkboxes. The small green bars mark the playing source. [How music sources work](music.md)
 
 <p align="center">
   <img src="images/sources.png" alt="Playback sources with separate desktop and browser controls" width="60%">
   <img src="images/player.png" alt="Now playing with artwork, a seek bar, transport controls and Spotify favorites" width="35%">
+</p>
+
+## A link, a preview and a place to find it later
+
+The download ring stays visible after the card closes. Select the destination folder, install a tool for a specific site or open recent files from [Download history](downloads.md).
+
+<p align="center">
+  <img src="images/download.png" alt="File preview with progress and time remaining" width="35%">
+  <img src="images/download-history.png" alt="Saved and deleted files in Download history" width="60%">
 </p>
 
 ## Usage and speed
@@ -30,9 +52,17 @@ Check the time left in each quota window. Run a speed test when you need one and
   <img src="images/speed.png" alt="Network test with two graphs and a scrollable history of runs" width="44%">
 </p>
 
+## A live view of traffic
+
+Choose between a single icon, the last test in Mbps and current transfers in bytes per second. The live view counts local network transfers too. Switching it on makes no test requests.
+
+<p align="center">
+  <img src="images/network.png" alt="Network display choices and a history of tests with ping, jitter and trend lines" width="706">
+</p>
+
 ## Your audio mix
 
-Turn down a game while keeping chat audible. Switch playback to headphones without changing the selected microphone.
+Turn down a game while keeping chat audible. Switch playback to headphones without changing the selected microphone. A [microphone shortcut](music.md#mixer-and-microphone) works even with the mixer closed.
 
 <p align="center">
   <img src="images/mixer.png" alt="Volume and mute for the active Windows audio sessions" width="46%">
@@ -41,11 +71,19 @@ Turn down a game while keeping chat audible. Switch playback to headphones witho
 
 ## One style for each device
 
-Adjust a single detail on one device. The other options continue to follow the shared style. [Battery readings and notifications](devices.md)
+Choose a line, dots, a number or one of nine other indicators. Give each device its own style and keep the remaining settings in sync. [Battery readings and notifications](devices.md)
 
 <p align="center">
-  <img src="images/charge.png" alt="Battery style gallery with icon shapes, progress outlines and percentage placement" width="60%">
+  <img src="images/charge.png" alt="Battery indicator gallery with icon shapes, size, weight and spacing" width="60%">
   <img src="images/devices.png" alt="Wireless readings and a wired keyboard in the device list" width="35%">
+</p>
+
+## In your language
+
+Barlets follows your Windows display language by default. Choose English, Russian, Spanish, German, French, Brazilian Portuguese, Italian, Turkish, Simplified Chinese, Japanese or Korean in **Taskbar → Language**. The language changes as soon as you select it.
+
+<p align="center">
+  <img src="images/language.png" alt="Language picker showing the system default and eleven languages" width="706">
 </p>
 
 ## Updates

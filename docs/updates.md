@@ -11,13 +11,21 @@
 Periodic checks are enabled by default and run every 30 minutes. Manual checks work with scheduling disabled. A check starts a short-lived worker.
 
 - **Manual install** shows the available version and an Update button. Checking alone leaves the running version in place.
-- **Automatic install** is opt-in. Enabling it also enables scheduled checks. An update found by either kind of check downloads, verifies, installs and restarts Barlets. Pending edits, a speed test or a playback command can briefly defer the restart. Disabling checks turns off automatic installation.
+- **Automatic install** is opt-in. Enabling it also enables scheduled checks. An update found by either kind of check downloads, verifies, installs and restarts Barlets. Pending edits, a speed test or a command in progress can defer the restart. Disabling checks turns off automatic installation.
+
+### Update changes in the 0.1.4 preview
+
+You can defer installation while an update is downloading. The transfer may finish, but Barlets stays open. A manual offer remains available. Automatic installation waits for a new check.
+
+An active or paused file transfer, a download tool installation or an unfinished proxy edit also postpones the restart. The proxy in **Downloads** leaves the update connection unchanged.
+
+When your copy is ahead of the signed stable release, Barlets shows that status and offers no downgrade. The highest accepted version still applies to future update checks.
 
 ## One GitHub release channel
 
 The updater uses [stable releases of this repository](https://github.com/mikitajr/Barlets/releases). It carries no GitHub credentials. A draft can be tested locally. Anonymous clients need the assets of a [public release](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
 
-The [manifest verifier](../delivery/src/manifest.rs) checks the Ed25519 signature against the embedded public key before accepting the payload. It checks the repository, channel, platform, version, timestamps, installer name and size. The helper verifies the offer again before downloading from the fixed release location. It verifies the installer length and SHA-256 before launch.
+The [manifest verifier](../delivery/src/manifest.rs) checks the Ed25519 signature against the embedded public key before accepting the payload. It checks the repository, channel, platform, version, timestamps, installer name and size. The helper verifies the offer again before downloading from the fixed release location. It verifies the installer length and SHA-256 before launch. The 0.1.4 preview scales the transfer time limit with the signed installer size up to 15 minutes. A stalled read has a separate 20-second timeout.
 
 Updates are staged in a separate version directory. The [installer transaction](../delivery/src/transaction.rs) checks whether the new process starts and responds. Failure restores the previous build and blocks the failed version. A fresh check can retry an interrupted transfer. Preferences survive both paths.
 
