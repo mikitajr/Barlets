@@ -11,6 +11,7 @@ target/
 # Workers build products and account-specific configuration
 /analytics/build/
 /analytics/build-*/
+/.wrangler/
 /analytics/.wrangler/
 /analytics/wrangler.local.*
 /analytics/.dev.vars*

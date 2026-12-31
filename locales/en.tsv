@@ -74,6 +74,12 @@ release_notes	What’s new
 release_preview	Preview build
 cfg_preview_updates	Use the stable app for updates
 release_date	%m/%d/%Y
+release_title_016	Player volume and effects
+release_016_volume	Scroll over a player to change its volume.
+release_016_motion	Effects respond to the audio level.
+release_016_player	Seeking and Spotify favorites stay in sync.
+release_016_hover	Click a hover card to expand it in place.
+release_016_defaults	First-time installs group related widgets.
 release_title_015	Grouped players and hover cards
 release_015_player	Control several players together. See progress below each cover.
 release_015_hover	Hover over a track, device, AI profile or download for details.

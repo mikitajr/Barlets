@@ -74,6 +74,12 @@ release_notes	Novedades
 release_preview	Versión preliminar
 cfg_preview_updates	Actualiza desde la versión estable
 release_date	%d/%m/%Y
+release_title_016	Volumen por app y efectos
+release_016_volume	La rueda cambia el volumen del reproductor.
+release_016_motion	Los efectos responden al nivel de audio.
+release_016_player	Avance y favoritos de Spotify se mantienen.
+release_016_hover	Pulsa una vista previa para abrir el panel.
+release_016_defaults	Nuevas instalaciones agrupan widgets afines.
 release_title_015	Grupos de reproducción y vistas previas
 release_015_player	Agrupa reproductores y mira el progreso bajo cada portada.
 release_015_hover	Pasa el cursor por una canción, dispositivo, perfil de IA o descarga.

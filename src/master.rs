@@ -19,22 +19,22 @@ pub(super) fn phases(elapsed_ms: u32) -> (u8, u8) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Wake {
+pub(super) enum Wake {
     After(u32),
     Hide,
 }
 
 #[derive(Clone, Copy)]
-struct Meter {
-    screen: usize,
-    level: u8,
+pub(super) struct Meter {
+    pub(super) screen: usize,
+    pub(super) level: u8,
     full_at: Instant,
     fade_at: Instant,
-    alpha: u8,
+    pub(super) alpha: u8,
     digits: u8,
 }
 impl Meter {
-    fn show(previous: Option<Self>, screen: usize, level: u8, now: Instant) -> Self {
+    pub(super) fn show(previous: Option<Self>, screen: usize, level: u8, now: Instant) -> Self {
         let full_at = match previous.filter(|m| m.screen == screen) {
             None => now + FADE,
             Some(m) => match m.fade_at {
@@ -53,7 +53,7 @@ impl Meter {
         }
     }
 
-    fn tick(&mut self, now: Instant, motion: bool) -> Wake {
+    pub(super) fn tick(&mut self, now: Instant, motion: bool) -> Wake {
         let frame = |left: Duration| Wake::After(left.as_millis().clamp(1, 16) as u32);
         if !motion {
             self.full_at = now;
@@ -87,14 +87,14 @@ pub(super) struct Master {
 /// Accept ordered progress for the current direction, including when input
 /// outruns the worker. A readback is valid only for the last requested step.
 #[derive(Default)]
-struct Feedback {
+pub(super) struct Feedback {
     screen: usize,
     first: u64,
     last: u64,
     direction: i32,
 }
 impl Feedback {
-    fn request(&mut self, screen: usize, serial: u64, amount: i32) {
+    pub(super) fn request(&mut self, screen: usize, serial: u64, amount: i32) {
         let direction = amount.signum();
         if self.first == 0
             || screen != self.screen
@@ -107,7 +107,7 @@ impl Feedback {
         self.last = serial;
         self.direction = direction;
     }
-    fn reply(&mut self, serial: u64, settled: bool) -> Option<usize> {
+    pub(super) fn reply(&mut self, serial: u64, settled: bool) -> Option<usize> {
         if self.first == 0
             || !(self.first..=self.last).contains(&serial)
             || (settled && serial != self.last)

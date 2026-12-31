@@ -3,10 +3,12 @@
 mod app_icon;
 mod master;
 mod notify;
+mod player;
 mod policy;
 mod wasapi;
 pub(crate) use app_icon::Icon;
 pub use master::{MasterVolume, WheelSteps};
+pub use player::{App, PlayerVolume};
 use std::borrow::Cow;
 pub use wasapi::Audio;
 

@@ -8,6 +8,7 @@ use barlets::{
 };
 use std::time::{Duration, Instant};
 pub(super) const T_GLANCE: usize = 26;
+pub(super) const T_EXPAND: usize = 27;
 const CROSSING: Duration = Duration::from_millis(200);
 
 struct Target {
@@ -42,15 +43,6 @@ pub(super) struct Preview {
     down: Option<Action>,
 }
 impl Preview {
-    pub(super) fn player(&self) -> Option<u64> {
-        let t = self.target.as_ref()?;
-        t.opened.as_ref()?;
-        if let Glance::Player(id) = t.key {
-            Some(id)
-        } else {
-            None
-        }
-    }
     fn source(&self, screen: usize, widget: Widget) -> bool {
         self.target
             .as_ref()
@@ -58,6 +50,33 @@ impl Preview {
     }
 }
 impl Host {
+    pub(super) fn start_expansion(&mut self) {
+        if unsafe {
+            SetTimer(
+                self.control.raw,
+                T_EXPAND,
+                barlets::notice::motion::STEP_MS,
+                None,
+            )
+        } == 0
+        {
+            self.step_expansion(true);
+        }
+    }
+    pub(super) fn step_expansion(&mut self, finish: bool) {
+        let active = self.fly.expanding();
+        if !active || !self.fly.step_expansion(finish) {
+            unsafe {
+                KillTimer(self.control.raw, T_EXPAND);
+            }
+            // Reconcile any changes in quota rows, device state or download
+            // progress that arrived during the short animation.
+            if active && self.page.is_some() {
+                self.place_card(false);
+                self.refresh_clock();
+            }
+        }
+    }
     fn glance_timer(&mut self, ms: u32) {
         // Host::timer disarms the previous timer; a queued tick rechecks
         // the absolute deadline before showing anything.
@@ -73,13 +92,10 @@ impl Host {
             KillTimer(self.control.raw, T_GLANCE);
         }
         self.glance.down = None;
-        if old.opened.is_some() {
-            if let Some(win) = &mut self.glance.window {
-                win.hide();
-            }
-            if old.widget == Widget::Player {
-                self.playback_clock();
-            }
+        if old.opened.is_some()
+            && let Some(win) = &mut self.glance.window
+        {
+            win.hide();
         }
     }
     fn advance_glance(&mut self, now: Instant) {
@@ -190,7 +206,6 @@ impl Host {
                     && target.screen == screen
                     && target.opened.is_some()
                 {
-                    let update_clock = widget == Widget::Player || target.widget == Widget::Player;
                     target.widget = widget;
                     target.key = key;
                     self.glance.down = None;
@@ -203,9 +218,6 @@ impl Host {
                         watch_leave(raw);
                     }
                     self.refresh_glance(screen, widget);
-                    if update_clock {
-                        self.playback_clock();
-                    }
                     return;
                 }
                 self.hide_glance();
@@ -331,15 +343,11 @@ impl Host {
             self.hide_glance();
             return;
         }
-        let media = t.widget == Widget::Player;
         if self.glance.window.is_none() {
             self.glance.window =
                 Window::notification(&format!("{}.Glance", self.mode.class), Some(procedure));
         }
         self.position_glance(area, size);
-        if media {
-            self.playback_clock();
-        }
     }
     pub(super) fn refresh_glance(&mut self, screen: usize, widget: Widget) {
         if !self.glance.source(screen, widget) {
@@ -407,15 +415,13 @@ impl Host {
                 self.enter_glance();
             }
             WM_LBUTTONUP => {
-                if let Some(action) = self.glance.down.take()
-                    && win.hit(l) == Some(action)
+                if let Some(Action::Open(page)) = self.glance.down.take()
+                    && win.hit(l) == Some(Action::Open(page))
                 {
                     self.origin = target.screen;
                     self.anchor = Some(target.widget);
-                    if !matches!(action, Action::PlayerControl(..)) {
-                        self.hide_glance();
-                    }
-                    self.action(action);
+                    self.usage_action(Action::Open(page));
+                    self.open_card(page, true);
                 }
             }
             MOUSE_LEAVE => {

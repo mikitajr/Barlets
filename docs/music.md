@@ -8,9 +8,9 @@ Open **Player → Sources**. Check **All players** or select individual players.
 
 ## Multiple players
 
-Turn on **Player → Show multiple players** to keep Spotify, Apple Music and a browser together. The switch starts off. With two or more eligible sessions, you can pause each track independently and click its cover for its full controls. Drag the group as one widget. Pausing a track keeps its place.
+Turn on **Player → Show multiple players** to keep Spotify, Apple Music and a browser together. The switch starts off. With two or more eligible sessions, you can pause each track independently, scroll over a player to adjust its volume and click its cover for full controls. Drag the group as one widget. Pausing a track keeps its place.
 
-The group fits up to eight sessions. On a crowded taskbar, covers take priority over titles and buttons. **Show progress bar on taskbar** puts a short line under each cover when the source reports a duration. Hover over one player to see elapsed and total time. The full card supports seeking when the source allows it.
+The group fits up to eight sessions. On a crowded taskbar, covers take priority over titles and buttons. **Show progress bar on taskbar** puts a short line under each cover when the source reports a duration. Click a player to open its card with elapsed and total time. Hovering leaves the card closed. The open card supports seeking when the source allows it, and scrubbing holds the chosen position while waiting for the playback app.
 
 **Browser** in Sources refers to the media session Windows publishes for the browser. It appears in multiple-player mode and can include a video. Windows does not identify the website. For music sites only, uncheck **Browser** and select individual [music sites](#music-sites) through the extension.
 
@@ -32,13 +32,25 @@ Choose previous, play or pause, next and favorites independently. Switching labe
 
 <p align="center"><img src="images/player-buttons.png" alt="Player settings with individual transport buttons, dynamic width and visual effects" width="706"></p>
 
+## Player volume
+
+Scroll the mouse wheel over a taskbar player or its open card to change only that app's volume, even inside a group. The volume number and bar temporarily replace the cover. Master output stays on the [mixer](#mixer-and-microphone) and uses the wheel step chosen in **Sound**.
+
+Connected [music sites](#music-sites) that support volume control receive commands addressed only to their playback tab. Windows **Browser** players adjust the browser application's Windows audio session. When Barlets cannot match a player to a single audio session or supported tab control, scrolling makes no change and never falls back to master output.
+
+## Peak meters
+
+**Beat**, **Wave**, **Flow** and **Dots** respond to per-player audio peak levels when a single matching Windows session is available, and follow playback state otherwise. Motion stops when playback is paused or when Windows animations are turned off.
+
+For Windows sessions, Barlets reads one scalar level through [GetPeakValue](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudiometerinformation-getpeakvalue) on active visible frames roughly every 64 ms. It opens no recording stream and performs no sampling while paused, hidden or idle. Browser playback metadata and per-site capabilities follow [WebNowPlaying-Library](https://github.com/keifufu/WebNowPlaying-Library) support.
+
 ## Spotify favorites
 
 Sign in to the Spotify desktop app and start a song. Click the star to save it to **Liked Songs**. A filled star means Barlets verified the song is saved. Click the filled star to remove it. There is no separate Barlets login, API key or background helper.
 
 Barlets checks the active Windows media session and matches the title and artist in Spotify’s playback bar. It uses [Windows UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-client-controlpatterninterfaces) to operate the matching control. On some versions the playlist menu briefly opens so Barlets can read the **Liked Songs** checkbox. If Spotify omits the standard toggle state, Barlets can read the same checkbox through [ARIA properties](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids) or Microsoft Active Accessibility. Conflicting readings, a playlist icon or a notification alone cannot confirm a save.
 
-If the button exposes no usable action, Barlets can use a shortcut explicitly reported by Spotify before any change has been attempted. It never guesses a default or sends a combination assigned to an active Barlets shortcut. If a change cannot be verified, the next click only checks the song. You can also check it directly in Spotify.
+If the button exposes no usable action, Barlets can use a shortcut explicitly reported by Spotify before any change has been attempted. It never guesses a default or sends a combination assigned to an active Barlets shortcut. If a change cannot be verified, the next click only checks the song and leaves the player card closed. A delayed reply from a previous check cannot alter a subsequent command. You can also check the song directly in Spotify.
 
 Clicking the star can briefly restore a minimized Spotify window so Barlets can read the updated controls. If you switch to Spotify and interact with it during the check, Barlets leaves the window open. Ordinary track changes never restore it.
 

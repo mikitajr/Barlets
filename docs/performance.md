@@ -4,7 +4,7 @@
 
 The resident Windows process uses Rust, Win32 child windows, DirectWrite for text and tiny-skia for vector drawing. It sleeps between messages. Only visible indicators need animation frames. Battery and AI highlights reuse the existing pixels. Windows reduced motion turns off decorative effects.
 
-The player subscribes to media changes. Barlets subscribes to position changes while the player card, a player preview or a visible taskbar progress bar needs them. A progress bar wakes at the next visible step. Hover cards reuse one window and need no background polling. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling over the mixer starts a short-lived volume worker. It combines pending wheel steps in constant space and checks the output before applying each change. After 115 ms of quiet it reads back the master volume. A mismatch gets up to two additional reads. The worker retires 500 ms after confirmation. The meter holds for 1.3 seconds after the last step and fades over 140 ms. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
+The player subscribes to media changes. Barlets subscribes to position changes while the player card or a visible taskbar progress bar needs them. A progress bar wakes at the next visible step. Visible active player effects sample scalar [peak meters](music.md#peak-meters) on ~64 ms frames without recording audio or polling at idle. Hover cards for AI limits, devices and downloads reuse one window and need no background polling. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling over the mixer starts a short-lived volume worker. It combines pending wheel steps in constant space and checks the output before applying each change. After 115 ms of quiet it reads back the master volume. A mismatch gets up to two additional reads. The worker retires 500 ms after confirmation. The meter holds for 1.3 seconds after the last step and fades over 140 ms. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
 
 Barlets reuses cropped DirectWrite text masks for unchanged labels. Each drawing surface keeps at most 96 KiB of mask pixels. Text, language, font, layout and DPI changes invalidate the affected masks. Changing only a color reuses them. The animation updates a list of highlighted pixels without laying out text or allocating memory for each frame.
 
@@ -77,13 +77,13 @@ A local test drew three sample providers with the **Full** size and **Number** s
 
 The redraw uses the previous frame’s text masks. A new string still needs text layout and rasterization. The larger service logos have more pixels to animate. The cost of the highlight includes only the in-memory pixel update. These measurements exclude the Windows compositor, application startup and queries to AI clients.
 
-## Player and hover preview
+## Player and hover cards
 
-Barlets uses a single taskbar window per player group. Its animation updates the playing sections of that window. Paused sessions retain their own controls. Moving between nearby items with no hover delay keeps the same popup open.
+Barlets uses a single taskbar window per player group. Its animation updates the playing sections of that window. Paused sessions retain their own controls. Players open on click. Moving between nearby AI, device or download items with no hover delay keeps the same preview popup open.
 
-Notifications and hover cards share a 240 ms entrance and a 176 ms exit. Barlets reuses the rendered pixels during motion. It submits position, visible height and opacity together through [UpdateLayeredWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatelayeredwindow). The visible edge stays clear of the taskbar. The animation uses elapsed time and a temporary [window timer](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-settimer). At rest, a notification schedules just one wake-up for dismissal. Disabling animations in Windows skips both transitions.
+Notifications and hover cards share a 240 ms entrance and a 176 ms exit, and clicking a hover preview expands it into the full panel over 268 ms. Barlets reuses the rendered pixels during motion. It submits position, visible height and opacity together through [UpdateLayeredWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatelayeredwindow). The visible edge stays clear of the taskbar. The animation uses elapsed time and a temporary [window timer](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-settimer). At rest, a notification schedules just one wake-up for dismissal. Windows reduced motion skips these transitions.
 
-These are optimized Windows x64 builds on a 12-thread machine. The synthetic runs use a separate desktop with two test taskbars. First run, single player and two screens were measured before the last settings changes. Three players uses the final group layout. Private and total working sets and commit are 95th percentiles.
+The 0.1.5 measurements below used optimized Windows x64 builds on a 12-thread machine. The synthetic runs use a separate desktop with two test taskbars. First run, single player and two screens were measured before the last 0.1.5 settings changes. Three players uses the final 0.1.5 group layout. Private and total working sets and commit are 95th percentiles.
 
 | Scenario | Time | Private | Total | Commit | Machine CPU | Cycles per second |
 |:--|--:|--:|--:|--:|--:|--:|
@@ -100,7 +100,7 @@ The raw process time counter can miss short bursts. During the three-player run 
 
 ### Frequent hover changes
 
-A separate desktop test alternated between a player and an AI profile once per second. Each card received a pointer leave after 460 ms. The two builds ran in A, B, B, A order, with 60 open and close cycles per run. Each row covers two runs. CPU and cycles are time-weighted averages for the Barlets process. The private memory column gives the higher of the two 95th percentiles.
+In a 0.1.5 desktop test recorded when players still used hover cards, the pointer alternated between a player and an AI profile once per second. Each card received a pointer leave after 460 ms. The two builds ran in A, B, B, A order, with 60 open and close cycles per run. Each row covers two runs. CPU and cycles are time-weighted averages for the Barlets process. The private memory column gives the higher of the two 95th percentiles.
 
 | Hover at 0 ms | Opens | Machine CPU | Cycles per second | Private memory | GDI / USER objects at start and end |
 |:--|--:|--:|--:|--:|--:|

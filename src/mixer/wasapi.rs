@@ -53,7 +53,7 @@ impl Drop for Apartment {
 }
 
 // SAFETY: only pass strings returned as owned task-allocated PWSTRs by Core Audio.
-unsafe fn consume(ptr: PWSTR) -> Option<String> {
+pub(super) unsafe fn consume(ptr: PWSTR) -> Option<String> {
     if ptr.is_null() {
         return None;
     }
@@ -75,6 +75,19 @@ fn friendly_name(device: &IMMDevice) -> Option<String> {
 fn app_label(ctrl: &IAudioSessionControl2, icons: &mut Icons) -> Option<(String, Option<Icon>)> {
     // Obtain a short label and icon only for the process owning this audio session.
     let pid = unsafe { ctrl.GetProcessId() }.ok().filter(|&p| p != 0)?;
+    let path = process_image(pid)?;
+    let name = std::path::Path::new(&path).file_stem()?.to_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let mut name = name.to_owned();
+    if let Some(first) = name.get_mut(0..1) {
+        first.make_ascii_uppercase();
+    }
+    Some((name, icons.get(&path)))
+}
+
+pub(super) fn process_image(pid: u32) -> Option<String> {
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut buffer = [0u16; 1024];
     let mut size = buffer.len() as u32;
@@ -91,16 +104,7 @@ fn app_label(ctrl: &IAudioSessionControl2, icons: &mut Icons) -> Option<(String,
         let _ = CloseHandle(handle);
     }
     result.ok()?;
-    let path = String::from_utf16(buffer.get(..size as usize)?).ok()?;
-    let name = std::path::Path::new(&path).file_stem()?.to_str()?.trim();
-    if name.is_empty() {
-        return None;
-    }
-    let mut name = name.to_owned();
-    if let Some(first) = name.get_mut(0..1) {
-        first.make_ascii_uppercase();
-    }
-    Some((name, icons.get(&path)))
+    String::from_utf16(buffer.get(..size as usize)?).ok()
 }
 
 struct Session {

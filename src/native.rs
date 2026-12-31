@@ -2,7 +2,7 @@
 pub mod clipboard;
 pub(crate) mod placement;
 use barlets::{
-    canvas::{PageSlide, Surface, dip, px},
+    canvas::{Expansion, PageSlide, Surface, dip, px},
     model::anchor,
     notice::motion::Frame,
     storage::wide,
@@ -27,6 +27,7 @@ pub struct Window {
     pub focus: Option<Action>,
     canvas: Option<Surface>,
     turn: Option<Box<(PageSlide, std::time::Instant)>>,
+    expansion: Option<Box<(Expansion, std::time::Instant)>>,
     queued: Cell<bool>,
     popup: Option<Frame>,
     pub dock_width: i32,
@@ -94,6 +95,7 @@ impl Window {
             focus: None,
             canvas: None,
             turn: None,
+            expansion: None,
             queued: Cell::new(false),
             popup: None,
             dock_width: 0,
@@ -120,6 +122,7 @@ impl Window {
             focus: None,
             canvas: None,
             turn: None,
+            expansion: None,
             queued: Cell::new(false),
             popup: None,
             dock_width: 0,
@@ -208,6 +211,7 @@ impl Window {
         self.raw = null_mut();
         self.queued.set(false);
         self.turn = None;
+        self.expansion = None;
         self.popup = None;
         self.canvas = None;
         self.hits = Hits::default();
@@ -262,6 +266,7 @@ impl Window {
             }
         }
         self.turn = None;
+        self.expansion = None;
         self.popup = None;
         self.canvas = None;
         self.hits = Hits::default();
@@ -413,6 +418,12 @@ impl Window {
         }
     }
     pub fn paint(&mut self, ui: &Ui, page: Option<Page>, now: i64) {
+        if self.expanding() {
+            // The final layout is sampled once more at landing. A refresh
+            // during the transition must not replace an intermediate frame.
+            self.queued.set(false);
+            return;
+        }
         let (w, h) = match page {
             Some(Page::Strip(barlets::layout::Widget::Player))
                 if self.dock_width > 0 && ui.players.len() > 1 =>
@@ -424,6 +435,110 @@ impl Window {
         self.paint_surface((w, h), page == Some(Page::Settings), |s, focus| {
             ui.draw(s, page, now, focus)
         });
+    }
+    pub fn expanding(&self) -> bool {
+        self.expansion.is_some()
+    }
+
+    pub fn expand_from(
+        &mut self,
+        preview: &mut Window,
+        ui: &Ui,
+        page: Page,
+        destination: (POINT, u32),
+        activate: bool,
+    ) -> bool {
+        if self.visible() || !preview.visible() {
+            return false;
+        }
+        let Some(mut frame) = preview.popup else {
+            return false;
+        };
+        let bounds = preview.rect();
+        let Some(small) = preview.canvas.take() else {
+            return false;
+        };
+        let (w, h) = small.size();
+        if w as i32 != bounds.right - bounds.left || (h as i32) < bounds.bottom - bounds.top {
+            return false;
+        }
+        frame.x = bounds.left;
+        frame.y = bounds.top;
+        frame.trim = (h as i32 - (bounds.bottom - bounds.top)) as u32;
+        let (point, dpi) = destination;
+        let (w, h) = ui.size(Some(page));
+        let Some(mut full) = Surface::new(w, h, dpi) else {
+            return false;
+        };
+        let hits = ui.draw(&mut full, Some(page), super::now(), None);
+        let Some(mut transition) = ui.expand_glance(small, frame, &full, (point.x, point.y)) else {
+            return false;
+        };
+        // The receiving window is still hidden. Seed it with the exact last
+        // preview frame, including a partial entrance, before retiring it.
+        let first = transition.frame(&full, 0);
+        unsafe {
+            if !first.surface.present_region(
+                self.raw,
+                first.alpha,
+                Some(POINT {
+                    x: first.x,
+                    y: first.y,
+                }),
+                first.size,
+            ) || SetWindowPos(
+                self.raw,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+            ) == 0
+            {
+                return false;
+            }
+            if activate {
+                SetForegroundWindow(self.raw);
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(self.raw);
+            }
+        }
+        self.dpi = dpi;
+        self.canvas = Some(full);
+        self.hits = hits;
+        self.expansion = Some(Box::new((transition, std::time::Instant::now())));
+        true
+    }
+
+    pub fn step_expansion(&mut self, finish: bool) -> bool {
+        let (Some((transition, started)), Some(full)) =
+            (self.expansion.as_deref_mut(), self.canvas.as_ref())
+        else {
+            return false;
+        };
+        let ms = if finish {
+            u32::MAX
+        } else {
+            started.elapsed().as_millis().min(1000) as u32
+        };
+        let frame = transition.frame(full, ms);
+        // Both the window and the pre-rendered DIBs are owned by this UI thread.
+        let ok = unsafe {
+            frame.surface.present_region(
+                self.raw,
+                frame.alpha,
+                Some(POINT {
+                    x: frame.x,
+                    y: frame.y,
+                }),
+                frame.size,
+            )
+        };
+        if !ok || frame.finished {
+            self.expansion = None;
+            return false;
+        }
+        true
     }
     pub fn paint_glance(&mut self, ui: &Ui, key: Option<&barlets::view::Glance>, now: i64) {
         self.queued.set(false);

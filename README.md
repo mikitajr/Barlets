@@ -23,12 +23,12 @@ Choose which widgets to show in **Taskbar**. One scale fits the whole bar. Hover
 
 Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute the microphone. Each action starts off.
 
-### New in 0.1.5
+### New in 0.1.6
 
-Point at a track, AI profile, device or download for a [quick look](docs/gallery.md#preview-a-single-item). Cards appear immediately by default. Change the timing in **General → Hover delay**. Turn on [multiple players](docs/music.md#multiple-players) to keep Spotify, Apple Music and your browser together.
+Scroll over a player or its open card to adjust that app's volume, even in a [group](docs/music.md#multiple-players). Beat, Wave, Flow and Dots respond to [per-player peak levels](docs/music.md#peak-meters) without recording audio. Click a player to open its controls. Clicking an AI, device or download [preview](docs/gallery.md#preview-a-single-item) expands it smoothly into the full panel.
 
 <p align="center">
-  <img src="docs/images/glances.png" alt="Four hover cards and a group of three players on the same taskbar" width="648">
+  <img src="docs/images/glances.png" alt="Hover cards for AI limits, devices and downloads on the taskbar" width="648">
 </p>
 
 ### Follow a download without keeping a window open
@@ -43,9 +43,9 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Control music and sound
 
-**Music** follows the [players you choose](docs/music.md). Pause, skip, seek or copy the track and artist. The star adds or removes [Spotify favorites](docs/music.md#spotify-favorites) through the desktop app. Enable YouTube Music in your browser while leaving regular YouTube out.
+**Music** follows the [players you choose](docs/music.md). Click a player to open its controls, or scroll over it to adjust that app's volume. Pause, skip, seek or copy the track and artist. The star adds or removes [Spotify favorites](docs/music.md#spotify-favorites) through the desktop app. Enable YouTube Music in your browser while leaving regular YouTube out.
 
-**Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Scroll over the mixer icon to adjust output volume. Give your microphone a taskbar button or record your own shortcut.
+**Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Scroll over the mixer icon to adjust master output volume. Give your microphone a taskbar button or record your own shortcut.
 
 <p align="center">
   <img src="docs/images/player.png" alt="Now playing with album art and playback controls" width="38%">

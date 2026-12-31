@@ -74,6 +74,12 @@ release_notes	Yenilikler
 release_preview	Önizleme sürümü
 cfg_preview_updates	Güncellemeler kararlı sürümde
 release_date	%d.%m.%Y
+release_title_016	Oynatıcı sesi ve efektler
+release_016_volume	Oynatıcıda tekerlek kendi sesini ayarlar.
+release_016_motion	Efektler ses düzeyine tepki verir.
+release_016_player	Sarma ve Spotify beğenileri senkron kalır.
+release_016_hover	Önizlemeye tıklayınca panel yerinde açılır.
+release_016_defaults	İlk kurulumda ilgili araçlar gruplanır.
 release_title_015	Gruplu oynatıcılar ve önizlemeler
 release_015_player	Oynatıcıları gruplayın. İlerlemeyi her kapağın altında görün.
 release_015_hover	Parça, cihaz, yapay zekâ profili veya indirmenin üzerine gelin.

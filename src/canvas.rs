@@ -5,6 +5,8 @@ use crate::storage::wide;
 mod ambient;
 mod brands;
 mod effect;
+mod expand;
+pub use expand::Expansion;
 mod gauge;
 mod indicator;
 mod labels;
@@ -518,6 +520,85 @@ impl Surface {
     pub fn center(&mut self, r: R, s: &str, size: i32, weight: i32, c: Color) {
         self.text(r, s, size, weight, c, DT_CENTER)
     }
+    /// Shade only the existing artwork. Preserve its rounded alpha mask and
+    /// use a short crossfade without a second DIB or a new taskbar window.
+    pub(crate) fn cover_meter(&mut self, r: R, level: Option<u8>, phase: u8) {
+        let b = r.scaled(self.dpi);
+        let stride = self.w;
+        if b.left < 0 || b.top < 0 || b.right > stride as i32 || b.bottom > self.h as i32 {
+            return;
+        }
+        let rows = || {
+            (b.top..b.bottom).map(|y| {
+                let start = y as usize * stride;
+                start + b.left as usize..start + b.right as usize
+            })
+        };
+        let mut original = Vec::new();
+        if phase != 255 {
+            original.reserve(((b.right - b.left) * (b.bottom - b.top)) as usize);
+        }
+        let pixels = self.buf();
+        for row in rows() {
+            if phase != 255 {
+                original.extend_from_slice(&pixels[row.clone()]);
+            }
+            for px in &mut pixels[row] {
+                *px = (*px & 0xff000000) | blend(*px, 0, 0.78);
+            }
+        }
+        let R(x, y, w, h) = r;
+        let big = w > 48;
+        let pad = if big { 10 } else { 4 };
+        let height = if big { 4 } else { 2 };
+        let rail = R(x + pad, y + h - height - pad, w - 2 * pad, height);
+        let digits = level.map_or_else(|| "—".to_string(), |v| v.to_string());
+        let size = if big {
+            23
+        } else if w < 28 {
+            11
+        } else {
+            13
+        };
+        let top = if big {
+            self.mark(R(x + (w - 16) / 2, y + 7, 16, 16), Mark::Speaker, 0xeeeeef);
+            22
+        } else {
+            0
+        };
+        self.center(
+            R(x, y + top, w, rail.1 - y - top),
+            &digits,
+            size,
+            700,
+            0xffffff,
+        );
+        if let Some(v) = level {
+            self.fill(rail, height, 0x646469);
+            if v != 0 {
+                self.fill(
+                    R(
+                        rail.0,
+                        rail.1,
+                        ((rail.2 * i32::from(v.min(100)) + 50) / 100).max(height),
+                        height,
+                    ),
+                    height,
+                    0xffffff,
+                );
+            }
+        }
+        if phase != 255 {
+            self.finish();
+            let mut source = original.into_iter();
+            let pixels = self.buf();
+            for row in rows() {
+                for (p, from) in pixels[row].iter_mut().zip(&mut source) {
+                    *p = (from & 0xff000000) | blend(from, *p, f32::from(phase) / 255.);
+                }
+            }
+        }
+    }
     pub fn right(&mut self, r: R, s: &str, size: i32, weight: i32, c: Color) {
         self.text(r, s, size, weight, c, DT_RIGHT)
     }
@@ -679,14 +760,32 @@ impl Surface {
         at: Option<windows_sys::Win32::Foundation::POINT>,
         trim: u32,
     ) -> bool {
+        let visible = (self.w, self.h.saturating_sub(trim as usize).max(1));
+        // Same window and ownership requirements as present_region.
+        unsafe { self.present_region(window, opacity, at, visible) }
+    }
+
+    /// Submit only the top-left portion of a reusable backing store.
+    /// # Safety
+    /// The window must belong to this thread and have WS_EX_LAYERED set.
+    pub unsafe fn present_region(
+        &self,
+        window: windows_sys::Win32::Foundation::HWND,
+        opacity: u8,
+        at: Option<windows_sys::Win32::Foundation::POINT>,
+        visible: (usize, usize),
+    ) -> bool {
         use windows_sys::Win32::{
             Foundation::{POINT, SIZE},
             UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow},
         };
+        if !(1..=self.w).contains(&visible.0) || !(1..=self.h).contains(&visible.1) {
+            return false;
+        }
         let origin = POINT::default();
         let size = SIZE {
-            cx: self.w as i32,
-            cy: self.h.saturating_sub(trim as usize).max(1) as i32,
+            cx: visible.0 as i32,
+            cy: visible.1 as i32,
         };
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,

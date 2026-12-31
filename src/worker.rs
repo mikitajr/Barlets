@@ -3,6 +3,7 @@ mod browser;
 mod hardware;
 pub(crate) mod master;
 mod mixer;
+pub(crate) mod peaks;
 mod playback;
 mod traffic;
 use barlets::{
@@ -48,6 +49,7 @@ pub enum Update {
     Mixer(usize, u64, barlets::mixer::Snapshot, bool),
     MicResult(Option<bool>),
     Master(u64, Option<u8>, bool),
+    PlayerLevel(u64, u64, Option<u8>, bool),
     Outputs(
         usize,
         u64,
@@ -59,6 +61,7 @@ pub enum Update {
     Inventory(music::Inventory),
     WebFailure(MediaBinding, u64),
     Progress(MediaBinding, u64, Option<Timeline>),
+    SeekFailed(MediaBinding, u64, std::time::Instant),
     Reported(barlets::usage::Submission),
     Message(barlets::i18n::Key),
     Refreshed(bool),
@@ -235,7 +238,7 @@ enum MediaCommand {
     Position,
     Changed,
     Filter(MediaBinding),
-    Control(u64, Transport),
+    Control(u64, Transport, std::time::Instant),
     ConfirmSpotify(u64),
     Stop,
 }
@@ -441,7 +444,7 @@ impl Media {
                         refresh = true;
                         out.post(Update::Shortcut(key, request, matches));
                     }
-                    Ok(MediaCommand::Control(request, action)) => {
+                    Ok(MediaCommand::Control(request, action, issued)) => {
                         let site = music::web::is_web(request);
                         let sent = current(request)
                             && if site {
@@ -453,9 +456,11 @@ impl Media {
                                     w.control(filter, request, action).unwrap_or(false)
                                 })
                             };
-                        if !sent {
+                        if !sent && matches!(action, Transport::Seek(..)) {
+                            out.post(Update::SeekFailed(key, request, issued));
+                        } else if !sent && !matches!(action, Transport::Volume(_)) {
                             out.post(Update::Message(barlets::i18n::Key::app_media_unavailable));
-                        } else if !site && matches!(action, Transport::Seek(_, _)) {
+                        } else if sent && !site && matches!(action, Transport::Seek(_, _)) {
                             out.post(Update::Progress(
                                 key,
                                 request,
@@ -485,13 +490,18 @@ impl Media {
             self.visible = visible;
         }
     }
+    pub fn recheck_position(&self) {
+        let _ = self.cmd.send(MediaCommand::Position);
+    }
     pub fn check_spotify(&self, revision: u64) -> bool {
         self.cmd
             .send(MediaCommand::ConfirmSpotify(revision))
             .is_ok()
     }
-    pub fn control(&self, id: u64, a: Transport) {
-        let _ = self.cmd.send(MediaCommand::Control(id, a));
+    pub fn control(&self, id: u64, a: Transport) -> Option<std::time::Instant> {
+        let issued = std::time::Instant::now();
+        self.cmd.send(MediaCommand::Control(id, a, issued)).ok()?;
+        Some(issued)
     }
     pub fn filter(&mut self, f: Policy) {
         if self.binding.select(f) {
@@ -824,6 +834,8 @@ impl Drop for SpeedJob {
     }
 }
 #[cfg(test)]
+mod player_input_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use barlets::devices::LastReading;
@@ -1009,5 +1021,39 @@ mod tests {
         assert!(!should_write(first, entry(20, 1599)));
         assert!(should_write(first, entry(20, 1600)));
         assert!(should_write(first, entry(19, 1001)));
+    }
+    #[test]
+    fn rejected_volume_steps_do_not_raise_global_unavailable_notice() {
+        let (out, rx) = Relay::channel(0);
+        let media = Media::spawn(out, Filter::All.into(), 0, |_| None);
+        loop {
+            match rx.recv_timeout(Duration::from_secs(3)).unwrap() {
+                Update::Music(key, songs) => {
+                    assert_eq!(key, media.binding);
+                    assert!(songs.is_empty());
+                    break;
+                }
+                Update::Message(_) | Update::Players(..) => {}
+                _ => panic!("unexpected startup update"),
+            }
+        }
+        let stale_web = (1u64 << 63) | 77;
+        assert!(media.control(stale_web, Transport::Volume(48)).is_some());
+        assert!(media.control(9, Transport::Volume(32)).is_some());
+        let seek_at = media
+            .control(stale_web, Transport::Seek(1000, 5000))
+            .unwrap();
+        assert!(media.control(stale_web, Transport::Toggle).is_some());
+        match rx.recv_timeout(Duration::from_secs(3)).unwrap() {
+            Update::SeekFailed(key, rev, issued) => {
+                assert_eq!((key, rev, issued), (media.binding, stale_web, seek_at));
+            }
+            _ => panic!("expected seek failure without a preceding volume notice"),
+        }
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            Update::Message(_)
+        ));
+        assert!(rx.try_recv().is_err());
     }
 }

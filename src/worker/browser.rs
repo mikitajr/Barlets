@@ -105,10 +105,78 @@ pub(super) struct Snapshot {
     pub songs: Vec<(Track, Option<Timeline>)>,
 }
 type Job = (Policy, u64, Transport);
+const MAX_VOLUMES: usize = 16;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VolumeJob {
+    policy: Policy,
+    revision: u64,
+    level: u8,
+}
+struct Volumes {
+    items: [Option<VolumeJob>; MAX_VOLUMES],
+    len: usize,
+    closed: bool,
+}
+impl Volumes {
+    const fn new() -> Self {
+        Self {
+            items: [None; MAX_VOLUMES],
+            len: 0,
+            closed: false,
+        }
+    }
+    fn push(&mut self, policy: Policy, revision: u64, level: u8) -> bool {
+        if self.closed {
+            return false;
+        }
+        let next = VolumeJob {
+            policy,
+            revision,
+            level,
+        };
+        if let Some(index) = self.items[..self.len]
+            .iter()
+            .position(|slot| slot.is_some_and(|job| job.revision == revision))
+        {
+            self.items.copy_within(index + 1..self.len, index);
+            self.items[self.len - 1] = Some(next);
+            return true;
+        }
+        if self.len == MAX_VOLUMES {
+            self.items.copy_within(1..MAX_VOLUMES, 0);
+            self.len -= 1;
+        }
+        self.items[self.len] = Some(next);
+        self.len += 1;
+        true
+    }
+    fn take(&mut self) -> ([Option<VolumeJob>; MAX_VOLUMES], usize) {
+        let len = self.len;
+        self.len = 0;
+        (std::mem::replace(&mut self.items, [None; MAX_VOLUMES]), len)
+    }
+    fn clear(&mut self) {
+        self.items[..self.len].fill(None);
+        self.len = 0;
+    }
+    fn close(&mut self) {
+        self.closed = true;
+        self.clear();
+    }
+}
+fn next_sequence(current: u32, pending: Option<(u32, u64)>) -> u32 {
+    let next = current.wrapping_add(1);
+    if pending.is_some_and(|(id, _)| id == next) {
+        next.wrapping_add(1)
+    } else {
+        next
+    }
+}
 pub(super) struct Bridge {
     #[cfg(test)]
     address: SocketAddr,
     state: Arc<Mutex<State>>,
+    volumes: Arc<Mutex<Volumes>>,
     tx: Option<SyncSender<Job>>,
     wake: Arc<Event>,
     thread: Option<JoinHandle<()>>,
@@ -123,13 +191,18 @@ impl Bridge {
             link: Link::Listening,
             ..Default::default()
         }));
+        let volumes = Arc::new(Mutex::new(Volumes::new()));
         let wake = Arc::new(Event::new()?);
         let signal = wake.clone();
         let data = state.clone();
+        let queued = volumes.clone();
         let thread = thread::Builder::new()
             .name("music-web".into())
             .spawn(move || {
-                serve(listener, &signal, rx, &data, &notify);
+                serve(listener, &signal, rx, &queued, &data, &notify);
+                if let Ok(mut v) = queued.lock() {
+                    v.close();
+                }
                 if let Ok(mut state) = data.lock() {
                     state.link = Link::Busy;
                     state.session = Session::default();
@@ -141,6 +214,7 @@ impl Bridge {
             #[cfg(test)]
             address,
             state,
+            volumes,
             tx: Some(tx),
             wake,
             thread: Some(thread),
@@ -156,14 +230,24 @@ impl Bridge {
         state.snapshot(policy)
     }
     pub fn control(&self, policy: Policy, revision: u64, action: Transport) -> bool {
-        self.tx
-            .as_ref()
-            .is_some_and(|tx| tx.try_send((policy, revision, action)).is_ok())
-            && self.wake.wake()
+        let queued = match action {
+            Transport::Volume(level) => self
+                .volumes
+                .lock()
+                .is_ok_and(|mut v| v.push(policy, revision, level)),
+            _ => self
+                .tx
+                .as_ref()
+                .is_some_and(|tx| tx.try_send((policy, revision, action)).is_ok()),
+        };
+        queued && self.wake.wake()
     }
 }
 impl Drop for Bridge {
     fn drop(&mut self) {
+        if let Ok(mut v) = self.volumes.lock() {
+            v.close();
+        }
         self.tx.take();
         self.wake.wake();
         if let Some(thread) = self.thread.take() {
@@ -258,6 +342,7 @@ fn serve(
     listener: TcpListener,
     wake: &Event,
     rx: Receiver<Job>,
+    volumes: &Mutex<Volumes>,
     state: &Mutex<State>,
     notify: &Notify,
 ) -> Option<()> {
@@ -279,18 +364,21 @@ fn serve(
                 unsafe {
                     WSAResetEvent(wake.0);
                 }
+                let mut disconnected = false;
                 loop {
                     let (policy, revision, action) = match rx.try_recv() {
                         Ok(task) => task,
-                        Err(TryRecvError::Disconnected) => return Some(()),
+                        Err(TryRecvError::Disconnected) => {
+                            disconnected = true;
+                            break;
+                        }
                         Err(TryRecvError::Empty) => break,
                     };
-                    sequence = sequence.wrapping_add(1);
-                    let command = state
-                        .lock()
-                        .ok()?
-                        .session
-                        .command(policy, revision, action, sequence);
+                    let command = {
+                        let data = state.lock().ok()?;
+                        sequence = next_sequence(sequence, data.pending);
+                        data.session.command(policy, revision, action, sequence)
+                    };
                     if let Some(ws) = &mut socket
                         && let Some(data) = command
                     {
@@ -308,6 +396,36 @@ fn serve(
                         drop(data);
                         notify();
                     }
+                }
+                if !close {
+                    let (batch, len, closed) = {
+                        let mut v = volumes.lock().ok()?;
+                        let (batch, len) = v.take();
+                        (batch, len, v.closed)
+                    };
+                    disconnected |= closed;
+                    for job in batch.into_iter().take(len).flatten() {
+                        let command = {
+                            let data = state.lock().ok()?;
+                            sequence = next_sequence(sequence, data.pending);
+                            data.session.command(
+                                job.policy,
+                                job.revision,
+                                Transport::Volume(job.level),
+                                sequence,
+                            )
+                        };
+                        if let Some(ws) = &mut socket
+                            && let Some(data) = command
+                            && ws.send(Message::text(data)).is_err()
+                        {
+                            close = true;
+                            break;
+                        }
+                    }
+                }
+                if disconnected || volumes.lock().ok()?.closed {
+                    return Some(());
                 }
             }
             1 => {
@@ -336,6 +454,7 @@ fn serve(
         }
         if close {
             socket = None;
+            volumes.lock().ok()?.clear();
             *state.lock().ok()? = State {
                 link: Link::Listening,
                 ..Default::default()
@@ -350,7 +469,7 @@ mod tests {
     use super::*;
     use barlets::{
         model::Filter,
-        music::{Player, Source},
+        music::{MAX_SESSIONS, Player, Source},
     };
     use std::sync::mpsc;
     use tungstenite::{client, client::IntoClientRequest};
@@ -502,6 +621,25 @@ mod tests {
             v.sources.count() == 1
         });
         assert_eq!(remaining.songs, seen.songs);
+        let change = |idx, value| {
+            let mut fields = [""; 26];
+            fields[idx] = value;
+            Message::text(format!("1 22 {}|", fields.join("|")))
+        };
+        client.send(change(9, "68")).unwrap();
+        client.send(change(19, "1")).unwrap();
+        let music = receive(policy, |v| v.songs[0].0.site_volume == Some(68));
+        assert!(server.control(policy, music.songs[0].0.revision, Transport::Volume(64)));
+        let vol = client.read().unwrap();
+        let fields = vol
+            .to_text()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>();
+        assert_eq!((fields[0], fields[2], fields[3]), ("22", "4", "64"));
+        client.send(change(9, "64")).unwrap();
+        let updated = receive(policy, |v| v.songs[0].0.site_volume == Some(64));
+        assert_eq!(updated.songs[0].0.session_id, music.songs[0].0.session_id);
         client.close(None).unwrap();
         drop(client);
         let disconnected = receive(multiple, |v| v.link == Link::Listening);
@@ -510,5 +648,254 @@ mod tests {
         drop(server);
         assert!(before.elapsed() < Duration::from_secs(1));
         assert!(TcpListener::bind(addr).is_ok());
+    }
+    #[derive(Default)]
+    struct Gate(Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>);
+    impl Gate {
+        fn arm(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            *self.0.lock().unwrap() = Some((entered_tx, release_rx));
+            (entered_rx, release_tx)
+        }
+        fn hit(&self) {
+            let slot = self.0.lock().unwrap().take();
+            if let Some((entered, release)) = slot {
+                let _ = entered.send(());
+                let _ = release.recv_timeout(Duration::from_secs(3));
+            }
+        }
+    }
+    #[test]
+    fn wheel_bursts_coalesce_per_tab_within_bounded_storage() {
+        let mut policy = Policy::from(Filter::All);
+        policy.browser = true;
+        policy.multiple = true;
+        let mut volumes = Volumes::new();
+        for step in (10..=72).rev().step_by(2) {
+            assert!(volumes.push(policy, 100, step));
+        }
+        assert_eq!(volumes.len, 1);
+        let (batch, len) = volumes.take();
+        assert_eq!(len, 1);
+        assert_eq!(
+            batch[0],
+            Some(VolumeJob {
+                policy,
+                revision: 100,
+                level: 10,
+            })
+        );
+        for round in 0..20u8 {
+            for tab in 0..MAX_SESSIONS {
+                let rev = 200 + tab as u64;
+                let level = (tab as u8) * 10 + round;
+                assert!(volumes.push(policy, rev, level));
+            }
+        }
+        assert_eq!(volumes.len, MAX_SESSIONS);
+        for stale in 0..12u64 {
+            assert!(volumes.push(policy, 900 + stale, 50));
+        }
+        assert_eq!(volumes.len, MAX_VOLUMES);
+        for tab in 0..MAX_SESSIONS {
+            let rev = 200 + tab as u64;
+            assert!(volumes.push(policy, rev, 15 + tab as u8));
+        }
+        assert_eq!(volumes.len, MAX_VOLUMES);
+        let (batch, len) = volumes.take();
+        let active: Vec<_> = batch
+            .into_iter()
+            .take(len)
+            .flatten()
+            .filter(|job| (200..200 + MAX_SESSIONS as u64).contains(&job.revision))
+            .map(|job| (job.revision, job.level))
+            .collect();
+        let expected: Vec<_> = (0..MAX_SESSIONS)
+            .map(|tab| (200 + tab as u64, 15 + tab as u8))
+            .collect();
+        assert_eq!(active, expected);
+        assert_eq!(next_sequence(u32::MAX, Some((0, 200))), 1);
+        assert_eq!(next_sequence(10, Some((11, 200))), 12);
+        volumes.close();
+        assert!(!volumes.push(policy, 200, 30));
+    }
+    #[test]
+    fn wheel_bursts_deliver_final_tab_volumes_without_evicting_transport_or_masking_failures() {
+        let (tx, rx) = mpsc::channel();
+        let gate = Arc::new(Gate::default());
+        let pause = gate.clone();
+        let server = Bridge::create(
+            0,
+            Arc::new(move || {
+                let _ = tx.send(());
+                pause.hit();
+            }),
+        )
+        .unwrap();
+        let addr = server.address;
+        let socket = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut req = format!("ws://{addr}/").into_client_request().unwrap();
+        req.headers_mut().insert("Origin", ORIGIN.parse().unwrap());
+        let (mut client, _) = client(req, socket).unwrap();
+        assert!(
+            client
+                .read()
+                .unwrap()
+                .to_text()
+                .unwrap()
+                .ends_with(";WNPLIB_REVISION 3")
+        );
+        let mut multiple = Policy::from(Filter::All);
+        multiple.browser = true;
+        multiple.multiple = true;
+        let receive = |ready: &dyn Fn(&Snapshot) -> bool| {
+            let limit = std::time::Instant::now() + Duration::from_secs(3);
+            loop {
+                let view = server.view(multiple);
+                if ready(&view) {
+                    return view;
+                }
+                rx.recv_timeout(limit.saturating_duration_since(std::time::Instant::now()))
+                    .unwrap();
+            }
+        };
+        let change = |id: u32, idx: usize, value: &str| {
+            let mut fields = [""; 26];
+            fields[idx] = value;
+            Message::text(format!("1 {id} {}|", fields.join("|")))
+        };
+        client.send(Message::text(player(1, "Spotify"))).unwrap();
+        client.send(change(1, 19, "1")).unwrap();
+        client
+            .send(Message::text(player(2, "Apple Music")))
+            .unwrap();
+        client.send(change(2, 19, "1")).unwrap();
+        let ready = receive(&|v| {
+            v.songs.len() == 2 && v.songs.iter().all(|(t, _)| t.site_volume == Some(60))
+        });
+        let spotify = ready
+            .songs
+            .iter()
+            .find(|(t, _)| t.name == "Spotify")
+            .unwrap()
+            .0
+            .revision;
+        let apple = ready
+            .songs
+            .iter()
+            .find(|(t, _)| t.name == "Apple Music")
+            .unwrap()
+            .0
+            .revision;
+        let read_command = |ws: &mut WebSocket<TcpStream>| {
+            let frame = ws.read().unwrap();
+            frame
+                .to_text()
+                .unwrap()
+                .split_whitespace()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert!(server.control(multiple, apple, Transport::Volume(60)));
+        let sync = read_command(&mut client);
+        assert_eq!(
+            (sync[0].as_str(), sync[2].as_str(), sync[3].as_str()),
+            ("2", "4", "60")
+        );
+        let (entered, release) = gate.arm();
+        client.send(change(1, 9, "58")).unwrap();
+        entered.recv_timeout(Duration::from_secs(3)).unwrap();
+        for step in (52..=90).rev().step_by(2) {
+            assert!(server.control(multiple, spotify, Transport::Volume(step)));
+        }
+        assert!(server.control(multiple, spotify, Transport::Toggle));
+        for step in (54..=92).rev().step_by(2) {
+            assert!(server.control(multiple, apple, Transport::Volume(step)));
+        }
+        assert!(server.control(multiple, apple, Transport::Next));
+        for step in (40..=50).rev().step_by(2) {
+            assert!(server.control(multiple, spotify, Transport::Volume(step)));
+        }
+        release.send(()).unwrap();
+        let toggle = read_command(&mut client);
+        assert_eq!(
+            (toggle[0].as_str(), toggle[2].as_str(), toggle[3].as_str()),
+            ("1", "0", "1")
+        );
+        let next = read_command(&mut client);
+        assert_eq!((next[0].as_str(), next[2].as_str()), ("2", "2"));
+        let next_event = next[1].clone();
+        let first_vol = read_command(&mut client);
+        assert_eq!(
+            (
+                first_vol[0].as_str(),
+                first_vol[2].as_str(),
+                first_vol[3].as_str()
+            ),
+            ("2", "4", "54")
+        );
+        let second_vol = read_command(&mut client);
+        assert_eq!(
+            (
+                second_vol[0].as_str(),
+                second_vol[2].as_str(),
+                second_vol[3].as_str()
+            ),
+            ("1", "4", "40")
+        );
+        // A sentinel volume frame proves no intermediate steps remained queued.
+        // Rejected or failed volume steps must never clobber pending/failed state.
+        assert!(server.control(multiple, spotify ^ 0xffff, Transport::Volume(30)));
+        assert!(server.control(multiple, apple, Transport::Volume(76)));
+        let sentinel = read_command(&mut client);
+        assert_eq!(
+            (
+                sentinel[0].as_str(),
+                sentinel[2].as_str(),
+                sentinel[3].as_str()
+            ),
+            ("2", "4", "76")
+        );
+        let vol_event = &sentinel[1];
+        assert!(server.view(multiple).failed.is_none());
+        client
+            .send(Message::text(format!("3 {vol_event} 2")))
+            .unwrap();
+        client.send(change(1, 9, "40")).unwrap();
+        let after_vol_fail = receive(&|v| {
+            v.songs
+                .iter()
+                .any(|(t, _)| t.name == "Spotify" && t.site_volume == Some(40))
+        });
+        assert!(after_vol_fail.failed.is_none());
+        assert!(server.control(multiple, apple, Transport::Volume(74)));
+        let sync = read_command(&mut client);
+        assert_eq!(
+            (sync[0].as_str(), sync[2].as_str(), sync[3].as_str()),
+            ("2", "4", "74")
+        );
+        let (entered, release) = gate.arm();
+        client
+            .send(Message::text(format!("3 {next_event} 2")))
+            .unwrap();
+        entered.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(server.control(multiple, apple, Transport::Volume(68)));
+        assert!(server.control(multiple, spotify ^ 0xffff, Transport::Volume(12)));
+        release.send(()).unwrap();
+        let post_fail = read_command(&mut client);
+        assert_eq!(
+            (
+                post_fail[0].as_str(),
+                post_fail[2].as_str(),
+                post_fail[3].as_str()
+            ),
+            ("2", "4", "68")
+        );
+        assert_eq!(server.view(multiple).failed, Some(apple));
+        assert!(server.view(multiple).failed.is_none());
     }
 }

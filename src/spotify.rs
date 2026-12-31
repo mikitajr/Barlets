@@ -154,8 +154,8 @@ fn discover() -> Option<Chord> {
     local::discover(desktop()? as usize)
 }
 
-/// A late desktop response can update the icon. Only a click directly in
-/// the strip may present a problem, while the same window still has focus.
+/// A shortcut may only run for the same click and foreground owner.
+/// A desktop response never opens a window on the user's behalf.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Feedback {
     strip: bool,
@@ -175,9 +175,6 @@ impl Feedback {
             && self.strip == strip
             && self.epoch == epoch
             && self.foreground == foreground
-    }
-    fn may_open(self, epoch: usize, foreground: usize) -> bool {
-        self.current(true, epoch, foreground)
     }
 }
 fn idle_modifiers(shortcut: Chord) -> bool {
@@ -316,6 +313,9 @@ impl Host {
         self.liked.advance();
         self.ui.checking_liked = false;
         self.ui.favorite = Favorite::Unknown;
+        self.ui.favorite_issue = None;
+        self.last_shortcut = None;
+        self.favorite_previewed = false;
         self.ui.saving = false;
         self.shortcut = None;
         self.delivery = None;
@@ -335,6 +335,7 @@ impl Host {
         {
             return;
         }
+        self.favorite_previewed = true;
         self.local_favorite(local::Task::Read);
     }
     pub(super) fn request_favorite(&mut self) {
@@ -342,7 +343,7 @@ impl Host {
             || !self.ui.spotify_track()
             || self
                 .last_shortcut
-                .is_some_and(|t| t.elapsed().as_millis() < 750)
+                .is_some_and(|t| t.elapsed().as_millis() < 320)
         {
             return;
         }
@@ -351,6 +352,10 @@ impl Host {
             return;
         }
         self.ui.status.clear();
+        self.ui.favorite_issue = None;
+        // Suppress a double-click from the original press, not another
+        // 750 ms after an already slow response from Spotify.
+        self.last_shortcut = Some(std::time::Instant::now());
         // An uncertain command is never repeated. The next click only reads
         // the matching editor, including its Liked Songs checkbox if necessary.
         if self.ui.favorite == Favorite::Unconfirmed {
@@ -387,6 +392,12 @@ impl Host {
         }
     }
     pub(super) fn confirm_favorite(&mut self, revision: u64, confirmed: bool) {
+        if self
+            .shortcut
+            .is_some_and(|pending| pending.revision != revision)
+        {
+            return;
+        }
         let Some(pending) = self.shortcut.take() else {
             return;
         };
@@ -457,6 +468,11 @@ impl Host {
         }
         self.liked.advance();
         self.ui.checking_liked = false;
+        // Hold the star as it was drawn at mouse-down. A passive read must
+        // not invert a save into a removal under a user's pointer.
+        if reply.task == Task::Read && matches!(self.down, Some((_, Action::Star))) {
+            return;
+        }
         self.ui.saving = false;
         let foreground = unsafe { GetForegroundWindow() } as usize;
         let current =
@@ -474,44 +490,26 @@ impl Host {
             return;
         }
         self.ui.favorite = reply.outcome.after(reply.task, self.ui.favorite);
-        if reply.task != Task::Read {
-            self.last_shortcut = Some(std::time::Instant::now());
-            if self.page.is_none()
-                && self
-                    .favorite_feedback
-                    .may_open(self.popup_epoch, foreground)
-                && matches!(
-                    reply.outcome,
-                    Outcome::Unavailable
-                        | Outcome::Mismatch
-                        | Outcome::Ambiguous
-                        | Outcome::Unconfirmed
-                )
-            {
-                self.open(Page::Media);
-                self.message(reply.outcome.note());
-            } else if self.page == Some(Page::Media)
-                && self.favorite_feedback.epoch == self.popup_epoch
-            {
-                self.message(reply.outcome.note());
-            }
+        if matches!(reply.outcome, Outcome::Observed(_) | Outcome::Changed(_)) {
+            self.ui.favorite_issue = None;
+        } else if reply.task != Task::Read {
+            self.ui.favorite_issue = Some(reply.outcome.note());
+        }
+        if reply.task != Task::Read
+            && self.page == Some(Page::Media)
+            && self.favorite_feedback.epoch == self.popup_epoch
+        {
+            self.message(reply.outcome.note());
         }
         self.repaint_widget(Widget::Player);
         if self.page == Some(Page::Media) {
             self.fly.repaint();
         }
     }
-    fn key_error(&mut self, issue: &str) {
+    fn key_error(&mut self, issue: &'static str) {
         self.ui.saving = false;
-        if self.page.is_none()
-            && self
-                .favorite_feedback
-                .may_open(self.popup_epoch, unsafe { GetForegroundWindow() } as usize)
-        {
-            self.open(Page::Media);
-            self.message(issue);
-        } else if self.page == Some(Page::Media) && self.favorite_feedback.epoch == self.popup_epoch
-        {
+        self.ui.favorite_issue = Some(issue);
+        if self.page == Some(Page::Media) && self.favorite_feedback.epoch == self.popup_epoch {
             self.message(issue);
         }
         self.repaint_widget(Widget::Player);
@@ -540,7 +538,6 @@ impl Host {
                 }
             }
             Ok(Step::Send) => {
-                self.last_shortcut = Some(std::time::Instant::now());
                 let before = Some(delivery.before);
                 self.close();
                 self.local_favorite(local::Task::AfterKey {
@@ -638,17 +635,16 @@ mod tests {
         assert!(!card.current(true, 3, 101));
         assert!(!card.current(false, 4, 101));
         assert!(!card.current(false, 3, 102));
-        assert!(!card.may_open(3, 101));
         assert!(!Feedback::default().current(false, 0, 0));
     }
     #[test]
-    fn late_favorite_errors_never_reopen_dismissed_or_replaced_windows() {
+    fn a_strip_click_only_authorizes_the_current_foreground_and_epoch() {
         let strip = Feedback::capture(true, 3, 101);
-        assert!(strip.may_open(3, 101));
-        assert!(!strip.may_open(4, 101));
-        assert!(!strip.may_open(3, 102));
-        assert!(!Feedback::capture(false, 3, 101).may_open(3, 101));
-        assert!(!Feedback::capture(true, 3, 0).may_open(3, 0));
+        assert!(strip.current(true, 3, 101));
+        assert!(!strip.current(true, 4, 101));
+        assert!(!strip.current(true, 3, 102));
+        assert!(!Feedback::capture(false, 3, 101).current(true, 3, 101));
+        assert!(!Feedback::capture(true, 3, 0).current(true, 3, 0));
     }
     #[test]
     fn parse_only_the_verified_windows_action_or_plain_shortcut() {

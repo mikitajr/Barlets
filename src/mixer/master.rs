@@ -120,7 +120,7 @@ fn apply_default(
     Some((key, next))
 }
 
-fn adjust(
+pub(super) fn adjust(
     previous: Option<f32>,
     steps: WheelSteps,
     mut same_device: impl FnMut() -> bool,

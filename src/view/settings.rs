@@ -881,6 +881,7 @@ impl Ui {
             (crate::tr!(cfg_wave), Action::Motion(Some(Effect::Light))),
             (crate::tr!(cfg_rhythm), Action::Motion(Some(Effect::Rhythm))),
             (crate::tr!(cfg_flow), Action::Motion(Some(Effect::Sweep))),
+            (crate::tr!(charge_dots), Action::Motion(Some(Effect::Dots))),
         ];
         p.s.left(
             R(b.x, b.y + y, 64, 36),

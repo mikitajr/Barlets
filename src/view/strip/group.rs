@@ -210,7 +210,6 @@ impl Ui {
                 p.s.fill(shift(R(area.0, 10, 1, 20)), 1, blend(t.bg, t.ink, 0.19));
             }
             if preview.is_none() {
-                p.hits.3.push((area, Glance::Player(track.session_id)));
                 p.bare(open, Action::OpenPlayer(track.session_id));
             }
             Self::art_for(track, p, art, light);
@@ -220,6 +219,9 @@ impl Ui {
                 let badge = R(art.0 + art.2 - 11, art.1 + art.3 - 11, 14, 14);
                 p.s.fill(badge, 7, t.bg);
                 p.s.player_brand(badge.inset(1), brand, light);
+            }
+            if preview.is_none() {
+                self.paint_player_level(p, track, art);
             }
             self.track_progress(p, art, y, track, line);
             if text.2 > 0 {
@@ -292,7 +294,12 @@ impl Ui {
         };
         let w = art.2 - 4;
         let x = art.0 + 2;
-        let fill = progress_pixels(line, track.playing, self.clock_ms, w);
+        let fill = match self.preview_time {
+            Some(at_ms) if track.revision == self.track.revision => {
+                progress_pixels(Timeline { at_ms, ..line }, false, self.clock_ms, w)
+            }
+            _ => progress_pixels(line, track.playing, self.clock_ms, w),
+        };
         let t = p.t;
         // A short rail follows the artwork. Leave the two caption baselines
         // entirely clear. The expanded player retains the full-width scrubber.
@@ -462,10 +469,7 @@ mod tests {
                     let toggle = Action::PlayerControl(track.revision, Transport::Toggle);
                     let action = hits.hit(x, 20).unwrap();
                     assert!(action == open || (track.toggle && action == toggle));
-                    assert_eq!(
-                        hits.glance(x, 20).unwrap().1,
-                        Glance::Player(track.session_id)
-                    );
+                    assert!(hits.glance(x, 20).is_none());
                 }
                 for (cell, t, _) in ui.cells(width, false) {
                     assert!(

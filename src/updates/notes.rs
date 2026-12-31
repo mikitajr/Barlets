@@ -5,14 +5,16 @@ use chrono::NaiveDate;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Release {
+    V016,
     V015,
     V014,
     V013,
 }
 impl Release {
-    pub const ALL: [Self; 3] = [Self::V015, Self::V014, Self::V013];
+    pub const ALL: [Self; 4] = [Self::V016, Self::V015, Self::V014, Self::V013];
     pub fn version(self) -> Version {
         match self {
+            Self::V016 => Version([0, 1, 6]),
             Self::V015 => Version([0, 1, 5]),
             Self::V014 => Version([0, 1, 4]),
             Self::V013 => Version([0, 1, 3]),
@@ -21,7 +23,7 @@ impl Release {
 
     pub fn published(self) -> Option<NaiveDate> {
         match self {
-            Self::V015 | Self::V014 => NaiveDate::from_ymd_opt(2026, 12, 31),
+            Self::V016 | Self::V015 | Self::V014 => NaiveDate::from_ymd_opt(2026, 12, 31),
             Self::V013 => NaiveDate::from_ymd_opt(2026, 12, 29),
         }
     }

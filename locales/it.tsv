@@ -74,6 +74,12 @@ release_notes	Novità
 release_preview	Versione di anteprima
 cfg_preview_updates	Aggiorna dalla versione stabile
 release_date	%d/%m/%Y
+release_title_016	Volume ed effetti del player
+release_016_volume	La rotella sul player regola il suo volume.
+release_016_motion	Gli effetti rispondono al livello audio.
+release_016_player	Cursore e like di Spotify restano allineati.
+release_016_hover	Un clic sull’anteprima espande il pannello.
+release_016_defaults	La prima installazione raggruppa i widget.
 release_title_015	Lettori e anteprime
 release_015_player	Raggruppa i lettori e segui i brani sotto le copertine.
 release_015_hover	Passa il mouse su un brano, dispositivo, profilo IA o download.

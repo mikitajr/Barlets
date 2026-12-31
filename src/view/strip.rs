@@ -170,7 +170,7 @@ impl Ui {
     }
     pub fn draw_motion(&self, s: &mut Surface, _hover: Option<Action>) {
         if self.cfg.motion && !self.reduced && self.player_tracks().any(|t| t.playing) {
-            s.play_effect(self.frame);
+            s.play_effect_levels(self.frame, &self.player_peaks);
         }
     }
     pub(super) fn now_playing(&self, p: &mut Paint) {
@@ -179,14 +179,10 @@ impl Ui {
             return;
         }
         let g = self.player_geometry();
-        let key = if self.track.source.is_some() {
-            Glance::Player(self.track.session_id)
-        } else {
-            Glance::IdlePlayer
-        };
-        p.hits.3.push((R(0, 0, g.width, 40), key));
+        p.hits.4 = self.track.source.map(|_| self.track.session_id);
         p.bare(R(0, 0, g.controls, 40), Action::Open(Page::Media));
         self.paint_player(p, &g, (0, 0), self.light_bar);
+        self.paint_player_level(p, &self.track, g.art);
         self.track_progress(p, g.art, 0, &self.track, self.timeline);
     }
 
@@ -279,7 +275,9 @@ impl Ui {
             x += g.cell;
         }
         if g.buttons.favorite {
-            self.star(p, R(x, oy + 4, g.cell, 32));
+            // Spend the trailing padding on separation from Next. The same
+            // rectangle controls painting, hover and the actual click.
+            self.star(p, R(x + 2, oy + 4, g.cell, 32));
         }
     }
 }
@@ -366,9 +364,16 @@ mod tests {
                         assert_eq!(hits.0.len(), count as usize + 1);
                         assert_eq!(hits.0[0], (R(0, 0, open, 40), Action::Open(Page::Media)));
                         for (i, action) in actions.clone().enumerate() {
-                            let rect = R(start + i as i32 * cell, 4, cell, 32);
+                            // The star uses the two trailing DIPs as a gap before
+                            // the hit target. All transport targets stay put.
+                            let gap = if action == Action::Star { 2 } else { 0 };
+                            let rect = R(start + i as i32 * cell + gap, 4, cell, 32);
                             assert_eq!(hits.0[i + 1], (rect, action));
                             assert!(rect.scaled(dpi).right <= px(width, dpi));
+                            if action == Action::Star {
+                                assert_eq!(hits.hit(width - 1, 20), Some(Action::Star));
+                                assert_eq!(hits.hit(rect.0 + cell / 2, 20), Some(Action::Star));
+                            }
                         }
                     }
                 }
@@ -469,7 +474,7 @@ mod tests {
                 ui.draw(&mut s, PLAYER, 0, None);
                 let still = s.pixels().to_vec();
                 ui.cfg.motion = true;
-                for style in [Effect::Light, Effect::Rhythm, Effect::Sweep] {
+                for style in [Effect::Light, Effect::Rhythm, Effect::Sweep, Effect::Dots] {
                     ui.cfg.effect = style;
                     ui.frame = 0;
                     ui.draw(&mut s, PLAYER, 0, None);

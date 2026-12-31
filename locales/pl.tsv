@@ -74,6 +74,12 @@ release_notes	Co nowego
 release_preview	Wersja zapoznawcza
 cfg_preview_updates	Aktualizacje w wersji stabilnej
 release_date	%d.%m.%Y
+release_title_016	Głośność i efekty mediów
+release_016_volume	Zmień głośność odtwarzacza kółkiem myszy.
+release_016_motion	Efekty reagują na poziom dźwięku.
+release_016_player	Przewijanie i ulubione Spotify są spójne.
+release_016_hover	Kliknij podgląd, aby rozwinąć pełny panel.
+release_016_defaults	Nowa instalacja grupuje powiązane widżety.
 release_title_015	Grupy odtwarzaczy i podgląd
 release_015_player	Grupuj odtwarzacze i śledź postęp pod każdą okładką.
 release_015_hover	Najedź na utwór, urządzenie, profil AI lub pobierany plik.

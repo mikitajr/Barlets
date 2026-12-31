@@ -74,6 +74,12 @@ release_notes	Novidades
 release_preview	Versão de prévia
 cfg_preview_updates	Atualize na versão estável
 release_date	%d/%m/%Y
+release_title_016	Volume e efeitos do player
+release_016_volume	A roda sobre o player muda o volume dele.
+release_016_motion	Os efeitos reagem ao nível do áudio.
+release_016_player	Barra e favoritos do Spotify seguem firmes.
+release_016_hover	Clicar numa prévia abre o painel completo.
+release_016_defaults	Novas instalações agrupam widgets afins.
 release_title_015	Players em grupo e prévias
 release_015_player	Agrupe players e veja o progresso sob cada capa.
 release_015_hover	Passe o mouse sobre uma faixa, dispositivo, perfil de IA ou download.

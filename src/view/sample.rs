@@ -71,6 +71,10 @@ pub fn players(ui: &mut super::Ui, count: usize) {
         track.session_id = (i + 2) as u64;
         track.revision = (i + 2) as u64;
         track.source = Some(kind);
+        track.audio_app = Some(match brand {
+            Player::Browser => crate::mixer::App::Browser("Brave"),
+            player => crate::mixer::App::Native(player),
+        });
         let mut time = ui.timeline;
         if let Some(t) = &mut time {
             t.at_ms = at;

@@ -23,7 +23,7 @@ Open **General → Updates**. Periodic checks are enabled by default and run eve
 A white star marks the running version. Dates refer to publication on GitHub. These notes work offline and describe changes across releases. They cannot start an update. A published version has a direct link to its GitHub release.
 
 <p align="center">
-  <img src="images/update-notes.png" alt="Barlets 0.1.5 highlights, a link to the full changelog and a button to read the 0.1.4 notes" width="706">
+  <img src="images/update-notes.png" alt="Barlets 0.1.6 highlights, a link to the full changelog and a button to read the 0.1.5 notes" width="706">
 </p>
 
 ### Postponing an update
@@ -53,7 +53,7 @@ cargo build --locked --release --features local-preview --target-dir target/prev
 ./target/preview-build/release/barlets.exe
 ```
 
-This build uses `%LOCALAPPDATA%\Barlets Preview`, a separate window class and its own quota feed. It skips release checks and usage reporting. **General → Updates** identifies the preview and shows release history. Open the installed or portable copy to update it. The preview yields to the stable app and installer when idle. Use the feed built alongside it for development. The normal packaging command builds without this feature.
+This build uses `%LOCALAPPDATA%\Barlets Preview`, a separate window class and its own quota feed. It skips release checks and usage reporting. **General → Updates** identifies the preview, states that updates are disabled and shows release history. Open the installed or portable copy to update it. The preview yields to the stable app and installer when idle. Use the feed built alongside it for development. The normal packaging command builds without this feature.
 
 ## Build and verify
 

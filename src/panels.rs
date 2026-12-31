@@ -146,6 +146,12 @@ impl Host {
         self.schedule();
     }
     pub(super) fn place_card(&mut self, activate: bool) {
+        self.present_card(activate, false)
+    }
+    pub(super) fn present_card(&mut self, activate: bool, from_glance: bool) {
+        if self.fly.expanding() {
+            return;
+        }
         let anchor = match self.page {
             Some(Page::Media) => Some(Widget::Player),
             Some(Page::Battery) => Some(Widget::Battery),
@@ -214,11 +220,22 @@ impl Host {
             self.fly.repaint();
             return;
         }
-        self.fly.show(
-            point,
-            size,
-            dpi,
-            activate && !self.mode.smoke && self.mode.sample.is_none(),
-        );
+        let focus = activate && !self.mode.smoke && self.mode.sample.is_none();
+        if from_glance
+            && self.system_motion
+            && let Some(preview) = self.glance.window.as_mut()
+            && let Some(page) = self.page
+            && self
+                .fly
+                .expand_from(preview, &self.ui, page, (point, dpi), focus)
+        {
+            self.start_expansion();
+            return;
+        }
+        self.fly.show(point, size, dpi, focus);
+        if from_glance {
+            self.fly.paint(&self.ui, self.page, now());
+            self.refresh_clock();
+        }
     }
 }

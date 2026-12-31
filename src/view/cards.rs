@@ -46,6 +46,7 @@ impl Ui {
         Some(line)
     }
     pub(super) fn player(&self, p: &mut Paint) {
+        p.hits.4 = self.track.source.map(|_| self.track.session_id);
         let t = p.t;
         let track = &self.track;
         let label = if track.name.is_empty() {
@@ -98,6 +99,7 @@ impl Ui {
             p.s.glow(art, data, t.accent, self.cfg.light);
         }
         self.art(p, art, self.cfg.light);
+        self.paint_player_level(p, track, art);
         p.s.left(R(106, 63, 231, 27), title, 17, 650, t.ink);
         let artist_size = if track.source.is_none() { 13 } else { 14 };
         p.s.left(R(106, 91, 231, 22), artist, artist_size, 500, t.dim);
@@ -165,7 +167,7 @@ impl Ui {
             if self.checking_liked || (self.saving && self.favorite == Favorite::Unconfirmed) {
                 crate::tr!(music_checking)
             } else {
-                self.favorite.label()
+                self.favorite_issue.unwrap_or_else(|| self.favorite.label())
             }
         } else {
             crate::tr!(music_source_choice)

@@ -6,6 +6,11 @@ use crate::{
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Track {
     pub source: Option<Kind>,
+    /// Derived only from the OS session identity. An extension supplies a
+    /// site, which cannot identify the browser's Windows mixer session.
+    pub audio_app: Option<crate::mixer::App>,
+    /// Current 0..=100 site gain only when that site also supports changing it.
+    pub site_volume: Option<u8>,
     pub name: &'static str,
     pub cover: Option<Arc<Vec<u8>>>,
     pub title: String,
@@ -25,6 +30,7 @@ pub enum Transport {
     Toggle,
     Next,
     Seek(i64, i64),
+    Volume(u8),
 }
 /// The local accessibility worker compares these fields with the active player.
 #[derive(Clone)]
@@ -54,6 +60,7 @@ impl Track {
     pub(crate) fn same_transport(&self, other: &Self) -> bool {
         self.session_id == other.session_id
             && self.source == other.source
+            && self.audio_app == other.audio_app
             && self.name == other.name
             && self.title == other.title
             && self.artist == other.artist
@@ -82,6 +89,12 @@ impl Track {
                 Transport::Toggle => self.toggle,
                 Transport::Next => self.next,
                 Transport::Seek(_, _) => self.seekable,
+                Transport::Volume(v) => {
+                    v <= 100
+                        && self.site_volume.is_some()
+                        && self.audio_app.is_none()
+                        && music::web::is_web(revision)
+                }
             }
     }
 }
@@ -683,6 +696,10 @@ impl Watch {
                 Player::Browser => Kind::Browser,
                 _ => Kind::App,
             }),
+            audio_app: Some(match item.player {
+                Player::Browser => crate::mixer::App::Browser(item.name),
+                player => crate::mixer::App::Native(player),
+            }),
             session_id: item.id,
             title,
             artist,
@@ -835,6 +852,7 @@ impl Drop for Watch {
 fn live_media_probe() {
     use crate::model::Filter;
     let mut watch = Watch::new(Arc::new(|| {})).unwrap();
+    let mut audio = crate::mixer::PlayerVolume::default();
     let mut filter = Policy::from(Filter::All);
     for multiple in [false, true] {
         filter.multiple = multiple;
@@ -864,6 +882,25 @@ fn live_media_probe() {
                 line.is_some(),
                 track.seekable && line.is_some_and(|v| v.seek.is_some())
             );
+            if let Some(app) = track.audio_app {
+                let start = std::time::Instant::now();
+                let bound = audio.observe(app).is_some();
+                let bind_ms = start.elapsed().as_millis();
+                let meter = audio.peak(app).is_some();
+                let mut count = 0;
+                let start = std::time::Instant::now();
+                if meter {
+                    for _ in 0..50 {
+                        if audio.peak(app).is_some() {
+                            count += 1;
+                        }
+                    }
+                }
+                println!(
+                    "{app:?} gain={bound} bind={bind_ms}ms meter={meter} reads={count} total_us={}",
+                    start.elapsed().as_micros()
+                );
+            }
             assert!(track.session_id != 0 && track.revision != 0);
             assert!(multiple || track.source != Some(Kind::Browser));
         }

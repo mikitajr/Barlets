@@ -74,6 +74,12 @@ release_notes	Neuerungen
 release_preview	Vorschauversion
 cfg_preview_updates	Updates in der stabilen Version
 release_date	%d.%m.%Y
+release_title_016	App-Lautstärke und Effekte
+release_016_volume	Mausrad am Player regelt seine Lautstärke.
+release_016_motion	Effekte reagieren auf den Audiopegel.
+release_016_player	Spulen und Spotify-Likes bleiben synchron.
+release_016_hover	Klick auf eine Vorschau öffnet das Panel.
+release_016_defaults	Neuinstallation gruppiert passende Widgets.
 release_title_015	Playergruppen und Vorschau
 release_015_player	Player gruppieren und den Fortschritt unter jedem Cover sehen.
 release_015_hover	Für Details auf Titel, Gerät, KI-Profil oder Download zeigen.

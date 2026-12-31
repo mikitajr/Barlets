@@ -74,6 +74,12 @@ release_notes	新機能
 release_preview	プレビュー版
 cfg_preview_updates	更新は安定版で行えます
 release_date	%Y/%m/%d
+release_title_016	プレーヤー音量とエフェクト
+release_016_volume	ホイールでそのアプリの音量を変えます。
+release_016_motion	エフェクトが音量レベルに反応します。
+release_016_player	シークとSpotify登録が同期します。
+release_016_hover	プレビューのクリックでパネルを開きます。
+release_016_defaults	初回導入時は関連ウィジェットが並びます。
 release_title_015	プレーヤーのグループ化とプレビュー
 release_015_player	複数のプレーヤーをまとめ、各カバーの下に再生位置を表示できます。
 release_015_hover	曲、デバイス、AI プロフィール、ダウンロードにカーソルを合わせると詳細が表示されます。

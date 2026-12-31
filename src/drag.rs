@@ -19,6 +19,17 @@ impl Host {
     pub(super) fn press(&mut self, screen: usize, part: Widget, local: LPARAM) {
         self.origin = screen;
         self.anchor = Some(part);
+        // A button is not a drag handle. A few pixels of drift inside the
+        // star must not clear the pending click, even when snapping kept the
+        // widget stationary. Keep the cover and captions as drag handles.
+        if part == Widget::Player
+            && !matches!(
+                self.down,
+                Some((_, Action::Open(Page::Media) | Action::OpenPlayer(_)))
+            )
+        {
+            return;
+        }
         if self.drag.is_some() || self.ui.cfg.locked {
             return;
         }

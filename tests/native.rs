@@ -252,6 +252,10 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
     let app = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::App);
     let anchor = position(fly);
     let select = |release| Action::Detail(Detail::Release(release));
+    assert_eq!(Release::ALL[0], Release::V016);
+    for (i, release) in Release::ALL.into_iter().enumerate() {
+        assert_eq!(app.hits.contains(select(release)), i < 2);
+    }
     app.click(select(Release::ALL[0]));
     sleep(Duration::from_millis(330));
     let notes = Panel::settings(fly, Section::App, Detail::Release(Release::ALL[0]));
@@ -270,6 +274,9 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
     app.click(select(Release::ALL[1]));
     sleep(Duration::from_millis(330));
     Panel::settings(fly, Section::App, Detail::Release(Release::ALL[1]))
+        .click(select(Release::V016));
+    sleep(Duration::from_millis(330));
+    Panel::settings(fly, Section::App, Detail::Release(Release::V016))
         .click(Action::Detail(Detail::Main));
     sleep(Duration::from_millis(330));
     assert_eq!(position(fly), anchor);
@@ -1790,7 +1797,7 @@ fn item_hover_waits_for_the_specific_item_and_never_steals_focus() {
     leave(player);
     key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
-    for widget in [battery, downloads, player] {
+    for widget in [battery, downloads] {
         hover(widget, 5);
         wait(|| visible(mini));
         assert!(width(mini) < scale(mini, 320));
@@ -1799,10 +1806,113 @@ fn item_hover_waits_for_the_specific_item_and_never_steals_focus() {
         wait(|| !visible(mini));
     }
     hover(player, 5);
-    pause(80);
+    pause(1120);
+    assert!(
+        !visible(mini) && !visible(fly),
+        "player hover opened a menu"
+    );
     leave(player);
-    pause(1080);
-    assert!(!visible(mini));
+    click(player, 8, 20);
+    wait(|| visible(fly));
+    Panel::page(fly, Page::Media);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "isolated native player buttons and drag threshold"]
+fn star_click_with_small_horizontal_motion_does_not_drag_the_widget() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    sleep(Duration::from_millis(150));
+    let before = position(player);
+    click(player, 8, 20);
+    wait(|| visible(fly));
+    let at = |offset| point(width(player) - scale(player, offset), scale(player, 20));
+    send(player, WM_LBUTTONDOWN, 1, at(21));
+    send(player, WM_MOUSEMOVE, 1, at(7));
+    sleep(Duration::from_millis(100));
+    assert_eq!(
+        position(player),
+        before,
+        "the star started moving the taskbar item"
+    );
+    assert!(
+        visible(fly),
+        "drag handler swallowed the click and closed the player"
+    );
+    send(player, WM_LBUTTONUP, 0, at(7));
+    sleep(Duration::from_millis(120));
+    assert!(visible(fly));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    click(player, 294, 20);
+    sleep(Duration::from_millis(100));
+    assert!(!visible(fly));
+    assert!(
+        owned_window(null_mut(), "Barlets.Smoke.v1.Glance", &owned.0).is_none_or(|h| !visible(h))
+    );
+}
+
+#[test]
+#[ignore = "isolated native taskbars and synthetic hover-to-detail handoff"]
+fn preview_click_expands_from_the_visible_card_without_a_gap() {
+    let (_guard, owned) = synthetic();
+    let mut motion = 1i32;
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut motion).cast(), 0) };
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    for part in ["Metrics", "Battery", "Downloads"] {
+        let strip = find(&format!("Barlets.Smoke.v1.{part}"), &owned.0);
+        wait(|| visible(strip));
+        send(
+            strip,
+            WM_MOUSEMOVE,
+            0,
+            point(scale(strip, 6), scale(strip, 20)),
+        );
+        let mini = find("Barlets.Smoke.v1.Glance", &owned.0);
+        wait(|| visible(mini));
+        sleep(Duration::from_millis(300));
+        let start = rect(mini);
+        let from = (start.right - start.left, start.bottom - start.top);
+        let mut sizes = vec![from];
+        click(mini, 35, 25);
+        let now = Instant::now();
+        while now.elapsed() < Duration::from_millis(460) {
+            assert!(
+                visible(mini) || visible(fly),
+                "lost both windows while opening {part}"
+            );
+            if visible(fly) {
+                let r = rect(fly);
+                assert!(r.bottom <= rect(strip).top);
+                let size = (r.right - r.left, r.bottom - r.top);
+                if sizes.last() != Some(&size) {
+                    sizes.push(size);
+                }
+            }
+            sleep(Duration::from_millis(4));
+        }
+        eprintln!("{part} handoff {sizes:?}");
+        assert!(visible(fly) && !visible(mini));
+        let end = *sizes.last().unwrap();
+        assert!(end.0 > from.0 && end.1 > from.1);
+        if motion != 0 {
+            assert!(sizes.len() >= 5, "no intermediate sizes for {part}");
+            assert!(
+                sizes
+                    .windows(2)
+                    .all(|s| s[0].0 <= s[1].0 && s[0].1 <= s[1].1)
+            );
+        } else {
+            assert_eq!(sizes, [from, end]);
+        }
+        key(fly, VK_ESCAPE);
+        wait(|| !visible(fly));
+        send(strip, 0x02a3, 0, 0);
+    }
 }
 
 #[test]
@@ -1828,17 +1938,15 @@ fn multiple_players_and_glyph_weights_are_reversible_in_settings() {
     wait(|| !visible(fly));
     let hover_at = |x: i32| send(player, WM_MOUSEMOVE, 0, point(x, scale(player, 20)));
     hover_at(group_width / 2);
-    let mini = find("Barlets.Smoke.v1.Glance", &owned.0);
-    wait(|| visible(mini));
-    let middle = position(mini).0;
-    let moved = Instant::now();
     hover_at(group_width - 4);
-    // Instant mode reuses the visible window rather than waiting on a hide/show cycle.
-    wait(|| visible(mini) && position(mini).0 > middle);
-    assert!(moved.elapsed() < Duration::from_millis(750));
-    assert_eq!(find("Barlets.Smoke.v1.Glance", &owned.0), mini);
-    click(mini, 30, 20);
-    wait(|| visible(fly) && !visible(mini));
+    sleep(Duration::from_millis(135));
+    assert!(
+        owned_window(null_mut(), "Barlets.Smoke.v1.Glance", &owned.0).is_none_or(|h| !visible(h)),
+        "group hover opened a preview"
+    );
+    assert!(!visible(fly));
+    click(player, 8, 20);
+    wait(|| visible(fly));
     key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
     send(player, WM_RBUTTONUP, 0, 0);
@@ -1855,7 +1963,8 @@ fn popup_motion_enters_from_below_and_returns_without_stealing_focus() {
     unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };
     let card = find("Barlets.Smoke.Flyout.v1", &owned.0);
     let player = find("Barlets.Smoke.v1.Player", &owned.0);
-    wait(|| visible(player));
+    let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
+    wait(|| visible(player) && visible(battery));
     sleep(Duration::from_millis(150));
     let trace = |window, bottom, opening| {
         let start = Instant::now();
@@ -1895,19 +2004,19 @@ fn popup_motion_enters_from_below_and_returns_without_stealing_focus() {
     };
     let enter = || {
         send(
-            player,
+            battery,
             WM_MOUSEMOVE,
             0,
-            point(scale(player, 8), scale(player, 20)),
+            point(scale(battery, 8), scale(battery, 20)),
         )
     };
     enter();
     let mini = find("Barlets.Smoke.v1.Glance", &owned.0);
     wait(|| visible(mini));
-    trace(mini, rect(player).top, true);
+    trace(mini, rect(battery).top, true);
     let settled = position(mini);
     if enabled != 0 {
-        send(player, 0x02a3, 0, 0);
+        send(battery, 0x02a3, 0, 0);
         wait(|| visible(mini) && position(mini).1 > settled.1);
         enter();
         wait(|| visible(mini) && position(mini) == settled);
@@ -1917,8 +2026,8 @@ fn popup_motion_enters_from_below_and_returns_without_stealing_focus() {
             "a stale dismissal must not close a re-entered card"
         );
     }
-    send(player, 0x02a3, 0, 0);
-    trace(mini, rect(player).top, false);
+    send(battery, 0x02a3, 0, 0);
+    trace(mini, rect(battery).top, false);
     send(player, WM_RBUTTONUP, 0, 0);
     let alerts = Panel::settings(card, Section::Player, Detail::Main).tab(Section::Alerts);
     alerts.click(Action::TestNotice);

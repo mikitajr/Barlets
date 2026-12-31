@@ -2,15 +2,13 @@
 use super::*;
 #[cfg(test)]
 mod tests;
-use crate::{devices::DeviceState, download::Stage, media::Timeline};
+use crate::{devices::DeviceState, download::Stage};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Glance {
     Limit(usize, Option<Box<str>>),
     Device(Peripheral),
     Bluetooth(u64),
     Download,
-    Player(u64),
-    IdlePlayer,
 }
 
 impl Glance {
@@ -19,8 +17,6 @@ impl Glance {
             Self::Limit(..) => Action::Open(Page::Limits),
             Self::Device(_) | Self::Bluetooth(_) => Action::Open(Page::Battery),
             Self::Download => Action::Open(Page::Downloads),
-            Self::Player(id) => Action::OpenPlayer(id),
-            Self::IdlePlayer => Action::Open(Page::Media),
         }
     }
 }
@@ -37,13 +33,23 @@ enum Content<'a> {
     Limit(usize, &'a Snapshot),
     Device(Option<Peripheral>, DeviceState, &'a str),
     Download,
-    Player(&'a Track, Option<Timeline>),
 }
 const CARD: i32 = 288;
 const PAD: i32 = 14;
 const FULL: i32 = CARD - 2 * PAD;
 const MAX_ROWS: usize = 4;
 impl Ui {
+    pub fn expand_glance(
+        &self,
+        small: Surface,
+        frame: crate::notice::motion::Frame,
+        large: &Surface,
+        end: (i32, i32),
+    ) -> Option<crate::canvas::Expansion> {
+        let theme = window_theme(self.cfg.light);
+        crate::canvas::Expansion::new(small, frame, large, end, theme.bg, theme.edge)
+    }
+
     fn glance_content<'a>(&'a self, key: &Glance) -> Option<Content<'a>> {
         match key {
             Glance::Limit(idx, profile) if self.cfg.ai => self
@@ -64,12 +70,6 @@ impl Ui {
                 })
                 .map(|(dev, state, title)| Content::Device(dev, state, title)),
             Glance::Download if self.cfg.downloads => Some(Content::Download),
-            Glance::Player(id) if self.cfg.media => self
-                .player_by_id(*id)
-                .map(|(t, line)| Content::Player(t, line)),
-            Glance::IdlePlayer if self.cfg.media && self.track.source.is_none() => {
-                Some(Content::Player(&self.track, None))
-            }
             _ => None,
         }
     }
@@ -80,8 +80,6 @@ impl Ui {
             Content::Device(_, _, _) => 78,
             Content::Download if self.download.stage.active() => 100,
             Content::Download => 68,
-            Content::Player(_, Some(_)) => 96,
-            Content::Player(_, None) => 68,
         };
         Some((CARD, h))
     }
@@ -108,16 +106,13 @@ impl Ui {
         }
         s.set_thin_icons(self.cfg.thin_icons);
         let bounds = R(0, 0, w, h);
-        s.fill(bounds, 15, t.edge);
-        s.fill(
-            bounds.inset(1),
-            14,
-            if hover == Some(key.action()) {
-                blend(t.bg, t.ink, 0.035)
-            } else {
-                t.bg
-            },
-        );
+        let edge = if hover == Some(key.action()) {
+            blend(t.edge, t.ink, 0.12)
+        } else {
+            t.edge
+        };
+        s.fill(bounds, 15, edge);
+        s.fill(bounds.inset(1), 14, t.bg);
         let mut p = Paint {
             s,
             t,
@@ -130,10 +125,8 @@ impl Ui {
         match content {
             Content::Limit(id, data) => self.glance_limits(&mut p, id, data),
             Content::Device(dev, state, title) => self.glance_device(&mut p, dev, state, title),
-            Content::Player(track, line) => self.glance_player(&mut p, track, line),
             Content::Download => self.glance_download(&mut p),
         }
-        // Transport targets come first. The card itself opens the corresponding detail page.
         p.target(bounds, key.action());
         p.s.finish();
         p.hits
@@ -290,54 +283,6 @@ fn meter(p: &mut Paint, area: R, fraction: f32, ink: Color) {
 }
 
 impl Ui {
-    fn glance_player(&self, p: &mut Paint, track: &Track, line: Option<Timeline>) {
-        let t = p.t;
-        let art = R(PAD, 12, 44, 44);
-        Self::art_for(track, p, art, self.cfg.light);
-        if track.cover.is_some()
-            && let Some(brand) = crate::music::Player::from_label(track.name)
-        {
-            let badge = R(42, 40, 19, 19);
-            p.s.fill(badge, 10, t.bg);
-            p.s.player_brand(badge.inset(2), brand, self.cfg.light);
-        }
-        let title = if track.source.is_none() {
-            crate::tr!(music_play)
-        } else if track.title.trim().is_empty() {
-            crate::tr!(music_untitled)
-        } else {
-            &track.title
-        };
-        let artist = if !track.artist.trim().is_empty() {
-            track.artist.as_str()
-        } else if let Some(brand) = crate::music::Player::from_label(track.name) {
-            brand.caption()
-        } else {
-            crate::tr!(system_media)
-        };
-        let width = if track.toggle { 166 } else { 205 };
-        let title_size = indicators::caption_size(p.s, title, width, 14, 650).max(12);
-        p.s.left(R(69, 12, width, 23), title, title_size, 650, t.ink);
-        p.s.left(R(69, 34, width, 19), artist, 12, 500, t.muted);
-        if track.allows(track.revision, Transport::Toggle) {
-            let btn = R(CARD - PAD - 32, 18, 32, 32);
-            let action = Action::PlayerControl(track.revision, Transport::Toggle);
-            p.button(btn, action, t.surface, 16);
-            p.transport_glyph(btn, Transport::Toggle, track.playing, t.ink);
-        }
-        if let Some(line) = line.filter(|v| v.total_ms > 0) {
-            let position = line.elapsed(self.clock_ms, track.playing);
-            let a = cards::clock(position);
-            let b = cards::clock(line.total_ms);
-            let span =
-                (p.s.text_width(&b, 11, 550).max(p.s.text_width(&a, 11, 550)) + 2).clamp(28, 66);
-            p.s.left(R(PAD, 62, span, 20), &a, 11, 550, t.muted);
-            p.s.right(R(CARD - PAD - span, 62, span, 20), &b, 11, 550, t.muted);
-            let r = R(PAD + span + 8, 70, FULL - 2 * span - 16, 4);
-            meter(p, r, line.fraction(self.clock_ms, track.playing), t.ink);
-        }
-    }
-
     fn glance_download(&self, p: &mut Paint) {
         use downloads::{bytes, eta, transfer_status};
         let t = p.t;

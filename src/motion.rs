@@ -196,6 +196,7 @@ impl Host {
         }
     }
     pub(super) fn motion(&mut self) {
+        self.player_audio.retain(&self.ui);
         let enabled = self.system_motion;
         let monitoring = self.ui.cfg.speed
             && self.ui.cfg.live_traffic
@@ -239,6 +240,11 @@ impl Host {
             .iter()
             .zip(exposed)
             .any(|(row, &shown)| shown && music_on(row));
+        self.peaks.sync(
+            &mut self.ui,
+            music,
+            !self.mode.isolated() && !self.mode.smoke,
+        );
         let sheen = self
             .slots
             .iter()
@@ -284,6 +290,7 @@ impl Host {
         if self.period == 32 {
             self.frames += 1;
             self.ui.frame = self.ui.frame.wrapping_add(1);
+            self.peaks.frame(&mut self.ui);
             for (row, shown) in self.slots.iter_mut().zip(exposed.iter().copied()) {
                 if shown {
                     row[Widget::Player as usize].animate(&self.ui);

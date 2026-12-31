@@ -237,6 +237,7 @@ pub enum Effect {
     Rhythm,
     #[serde(alias = "halo")]
     Sweep,
+    Dots,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Appearance {

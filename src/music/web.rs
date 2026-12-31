@@ -45,6 +45,8 @@ struct Entry {
     active: u64,
     state: u8,
     muted: bool,
+    volume: Option<u8>,
+    can_set_volume: bool,
 }
 impl Entry {
     fn new(id: u32, source: Source) -> Self {
@@ -63,6 +65,8 @@ impl Entry {
             active: 0,
             state: 2,
             muted: false,
+            volume: None,
+            can_set_volume: false,
         }
     }
     fn timeline(&self) -> Option<Timeline> {
@@ -125,18 +129,21 @@ impl Entry {
             self.total = seconds(fields[8]).unwrap_or(0);
         }
         if !fields[9].is_empty() {
-            self.muted = fields[9].parse::<f64>() == Ok(0.);
+            self.volume = volume(fields[9]);
+            self.muted = self.volume == Some(0);
         }
         for (index, flag) in [
             (15, &mut t.toggle),
             (16, &mut t.previous),
             (17, &mut t.next),
             (18, &mut t.seekable),
+            (19, &mut self.can_set_volume),
         ] {
             if !fields[index].is_empty() {
                 *flag = fields[index] == "1";
             }
         }
+        t.site_volume = self.volume.filter(|_| self.can_set_volume);
         if !fields[25].is_empty() {
             self.active = fields[25].parse().unwrap_or_default();
         }
@@ -145,6 +152,12 @@ impl Entry {
         }
         Some(())
     }
+}
+fn volume(v: &str) -> Option<u8> {
+    v.parse::<f64>()
+        .ok()
+        .filter(|v| (0.0..=100.).contains(v))
+        .map(|v| v.round() as u8)
 }
 fn seconds(v: &str) -> Option<i64> {
     v.parse::<f64>()
@@ -291,12 +304,20 @@ impl Session {
         };
         // Position-only heartbeats are redundant while our timeline projection
         // matches. Preserve the last anchor so cumulative drift eventually wins.
-        if [1, 2, 3, 5, 6, 8, 15, 16, 17, 18, 25]
+        if [1, 2, 3, 5, 6, 8, 15, 16, 17, 18, 19, 25]
             .iter()
             .all(|&i| fields[i].is_empty())
             && !added
-            && (fields[9].is_empty() || (fields[9].parse::<f64>() == Ok(0.)) == row.muted)
+            && (fields[9].is_empty()
+                || if row.can_set_volume {
+                    volume(fields[9]) == row.volume
+                } else {
+                    (volume(fields[9]) == Some(0)) == row.muted
+                })
         {
+            if !fields[9].is_empty() {
+                row.volume = volume(fields[9]);
+            }
             let projected = row.timeline().map(|t| t.elapsed(now, row.track.playing));
             // A stream can have a position but no usable duration. Save its
             // latest sample without waking the worker for an invisible line.
@@ -335,6 +356,7 @@ impl Session {
             .selected(policy)
             .find(|e| e.track.allows(revision, action))?;
         let code = match action {
+            Transport::Volume(value) => format!("4 {value}"),
             Transport::Previous => "1".into(),
             Transport::Next => "2".into(),
             Transport::Toggle => format!("0 {}", u8::from(e.track.playing)),
@@ -644,6 +666,48 @@ mod tests {
         );
         session.ingest(&change(9, 1, "YouTube"), 610);
         assert!(session.sources().is_empty());
+    }
+    #[test]
+    fn only_a_capable_connected_site_with_a_known_volume_accepts_wheel_targets() {
+        let mut s = Session::default();
+        assert!(s.ingest(&message(9, "YouTube Music", "Song"), 0));
+        let t = s.select(policy()).unwrap().0;
+        assert!(t.audio_app.is_none());
+        assert_eq!(t.site_volume, None);
+        assert!(
+            s.command(policy(), t.revision, Transport::Volume(95), 2)
+                .is_none()
+        );
+        assert!(s.ingest(&change(9, 19, "1"), 1));
+        let t = s.select(policy()).unwrap().0;
+        assert_eq!(t.site_volume, Some(70));
+        assert_eq!(
+            s.command(policy(), t.revision, Transport::Volume(68), 3)
+                .as_deref(),
+            Some("9 3 4 68")
+        );
+        assert!(
+            s.command(policy(), t.revision, Transport::Volume(105), 4)
+                .is_none()
+        );
+        assert!(s.ingest(&change(9, 9, "68"), 3));
+        assert_eq!(s.select(policy()).unwrap().0.site_volume, Some(68));
+        assert_eq!(s.select(policy()).unwrap().0.revision, t.revision);
+        assert!(!s.ingest(&change(9, 9, "68"), 4));
+        for v in ["nan", "101", "-2", "garbage"] {
+            s.ingest(&change(9, 9, v), 5);
+            assert!(
+                s.command(policy(), t.revision, Transport::Volume(38), 6)
+                    .is_none()
+            );
+        }
+        assert!(s.ingest(&change(9, 9, "0"), 6));
+        assert_eq!(s.select(policy()).unwrap().0.site_volume, Some(0));
+        assert!(s.ingest("2 9", 7));
+        assert!(
+            s.command(policy(), t.revision, Transport::Volume(2), 7)
+                .is_none()
+        );
     }
     #[test]
     fn continuous_timing_updates_do_not_wake_the_media_thread() {

@@ -6,10 +6,10 @@ These screenshots use sample tracks, devices and quota readings. [Latest public 
 
 ## Preview a single item
 
-Point at a profile, device, download or player to see its card. The card opens immediately. Under **General → Hover delay**, set a delay of up to three seconds in 100 ms steps. Click the card to open the full view.
+Point at an AI profile, device or download to see its card. The card opens immediately. Under **General → Hover delay**, set a delay of up to three seconds in 100 ms steps. Click a preview card to expand it smoothly into the full panel. Players open on click without a hover preview.
 
 <p align="center">
-  <img src="images/glances.png" alt="Hover cards for one Antigravity profile, one track, a headset and a download, with three grouped players below" width="648">
+  <img src="images/glances.png" alt="Hover cards for AI limits, devices and downloads" width="648">
 </p>
 
 <details>
@@ -19,13 +19,13 @@ Point at a profile, device, download or player to see its card. The card opens i
   <img src="images/preview-motion.gif" alt="A low battery alert slides up. The pointer moves between two AI profiles and a mouse, and the card follows." width="520">
 </p>
 
-Cards rise from the taskbar and slide back down when dismissed. Move the pointer back during dismissal to keep a card open. Barlets follows the Windows animation setting.
+Cards rise from the taskbar and slide back down when dismissed. Move the pointer back during dismissal to keep a card open. Clicking a preview expands it into the full panel over 268 ms. Barlets follows the Windows animation setting.
 
 </details>
 
 ## Give each screen a job
 
-On a fresh profile the mixer and player sit together on the left. AI limits and batteries appear on the right. The microphone, network speed and Downloads start hidden. Barlets starts in dark mode and uses your Windows display language. Updates keep your existing layout.
+On a fresh profile the mixer sits next to the player on the left, and AI limits sit beside batteries on the right. The microphone, network speed and Downloads start hidden. Barlets starts in dark mode and uses your Windows display language. Updates keep your existing layout.
 
 Open **Taskbar** and hover over **Regular** or **Mini** to preview every widget at once. Click once to apply the scale across all monitors. Widgets that you turn on later use the same scale. The microphone can stay on the taskbar even when the mixer is hidden.
 
@@ -67,7 +67,7 @@ Click the player preview on **Taskbar** to open **Player**. Choose **Artist** an
   <img src="images/player-buttons.png" alt="Player preview with the artist and title enabled, four buttons and a dynamic width limit" width="706">
 </p>
 
-Enable **Show multiple players** to group active sources together. Clicking a cover opens controls for that player.
+Click a player on the taskbar to open its controls, or scroll over the player or its open card to adjust that app's volume. Enable **Show multiple players** to group active sources together with independent controls and wheel volume for each track.
 
 <p align="center">
   <img src="images/player-group.png" alt="Player settings with three independently controlled tracks grouped on one taskbar" width="706">
@@ -119,7 +119,7 @@ Choose between a single icon, the last test in Mbps and current transfers in byt
 
 ## Your audio mix
 
-Turn down a game while keeping chat audible. Scroll over the mixer icon to change the main output. The icon briefly shows the level, with a slim meter above it. Choose the wheel step in **Sound**. Assign a [microphone shortcut](music.md#mixer-and-microphone) in **Shortcuts** to mute yourself with the mixer closed.
+Turn down a game while keeping chat audible. Scroll over the mixer icon to change the main output, or scroll over a player to change only that app's [volume](music.md#player-volume). The icon briefly shows the level, with a slim meter above it. Choose the wheel step in **Sound**. Assign a [microphone shortcut](music.md#mixer-and-microphone) in **Shortcuts** to mute yourself with the mixer closed.
 
 <p align="center">
   <img src="images/sound.png" alt="Sound settings with the volume step, active apps filter and current microphone" width="706">
@@ -168,5 +168,5 @@ Open **General → Updates** in an installed or portable copy. Read [update hist
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
-  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.5 and 0.1.4" width="55%">
+  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.6 and 0.1.5" width="55%">
 </p>

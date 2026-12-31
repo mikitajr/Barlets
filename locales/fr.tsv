@@ -74,6 +74,12 @@ release_notes	Nouveautés
 release_preview	Version préliminaire
 cfg_preview_updates	Mises à jour dans la version stable
 release_date	%d/%m/%Y
+release_title_016	Volume et effets du lecteur
+release_016_volume	La molette sur un lecteur règle son volume.
+release_016_motion	Les effets réagissent au niveau audio.
+release_016_player	Curseur et favoris Spotify restent alignés.
+release_016_hover	Un clic sur l’aperçu déploie le panneau.
+release_016_defaults	Le premier lancement regroupe les widgets.
 release_title_015	Lecteurs groupés et aperçus
 release_015_player	Groupez les lecteurs et suivez la lecture sous chaque pochette.
 release_015_hover	Survolez un titre, un appareil, un profil IA ou un téléchargement.

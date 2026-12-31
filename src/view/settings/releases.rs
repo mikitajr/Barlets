@@ -5,6 +5,7 @@ use crate::updates::{Release, Version};
 impl Release {
     fn title(self) -> &'static str {
         match self {
+            Self::V016 => crate::tr!(release_title_016),
             Self::V015 => crate::tr!(release_title_015),
             Self::V014 => crate::tr!(release_title_014),
             Self::V013 => crate::tr!(release_title_013),
@@ -14,6 +15,13 @@ impl Release {
     fn changes(self) -> [(Section, &'static str); 5] {
         use Section::*;
         match self {
+            Self::V016 => [
+                (Sound, crate::tr!(release_016_volume)),
+                (Player, crate::tr!(release_016_motion)),
+                (Player, crate::tr!(release_016_player)),
+                (Panel, crate::tr!(release_016_hover)),
+                (General, crate::tr!(release_016_defaults)),
+            ],
             Self::V015 => [
                 (Player, crate::tr!(release_015_player)),
                 (Panel, crate::tr!(release_015_hover)),

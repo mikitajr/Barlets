@@ -1,7 +1,7 @@
 //! A wheel burst has a single writer. Apply immediately, then read the output
 //! after a quiet interval. Nothing polls or remains resident at idle.
 use super::{Relay, Update};
-use barlets::mixer::{MasterVolume, WheelSteps};
+use barlets::mixer::{App, MasterVolume, PlayerVolume, WheelSteps};
 use std::{
     sync::{Arc, Condvar, Mutex},
     thread,
@@ -69,35 +69,114 @@ impl Check {
         false
     }
 }
-fn run(queue: Arc<Queue>, relay: Relay) {
-    let mut output = MasterVolume::default();
-    let mut check: Option<Check> = None;
+// A queue's destination is immutable for its entire life. In particular,
+// an unresolved player must never inherit the endpoint path.
+#[derive(Clone, Copy)]
+enum Target {
+    Master,
+    Player(u64, App),
+}
+
+trait Backend {
+    fn apply(&mut self, steps: WheelSteps) -> Option<u8>;
+    fn observe(&mut self) -> Option<u8>;
+    fn finish(&mut self);
+}
+
+impl Backend for MasterVolume {
+    fn apply(&mut self, steps: WheelSteps) -> Option<u8> {
+        Self::apply(self, steps)
+    }
+    fn observe(&mut self) -> Option<u8> {
+        Self::observe(self)
+    }
+    fn finish(&mut self) {
+        Self::finish(self);
+    }
+}
+
+struct AppVolume(App, PlayerVolume);
+impl Backend for AppVolume {
+    fn apply(&mut self, steps: WheelSteps) -> Option<u8> {
+        self.1.apply(self.0, steps)
+    }
+    fn observe(&mut self) -> Option<u8> {
+        self.1.observe(self.0)
+    }
+    fn finish(&mut self) {
+        self.1.finish();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Quiet {
+    Confirm(Check),
+    Reset,
+}
+
+fn drive(
+    queue: &Queue,
+    quiet_wait: Duration,
+    idle_wait: Duration,
+    backend: &mut impl Backend,
+    mut report: impl FnMut(u64, Option<u8>, bool),
+) {
+    let mut quiet: Option<Quiet> = None;
     loop {
-        let quiet = check.is_some();
-        match queue.next(if quiet { QUIET } else { IDLE }, quiet) {
+        let checking = quiet.is_some();
+        match queue.next(if checking { quiet_wait } else { idle_wait }, checking) {
             Event::Turn(serial, steps) => {
-                let level = output.apply(steps);
-                check = level.map(|target| Check {
-                    serial,
-                    target,
-                    misses: 0,
+                let level = backend.apply(steps);
+                quiet = Some(match level {
+                    Some(target) => Quiet::Confirm(Check {
+                        serial,
+                        target,
+                        misses: 0,
+                    }),
+                    None => Quiet::Reset,
                 });
-                relay.post(Update::Master(serial, level, level.is_none()));
+                report(serial, level, level.is_none());
             }
-            Event::Check => {
-                let Some(mut pending) = check.take() else {
-                    continue;
-                };
-                let actual = output.observe();
-                if pending.settle(actual) {
-                    output.finish();
-                    relay.post(Update::Master(pending.serial, actual, true));
-                } else {
-                    check = Some(pending);
+            Event::Check => match quiet.take() {
+                Some(Quiet::Confirm(mut pending)) => {
+                    let actual = backend.observe();
+                    if pending.settle(actual) {
+                        backend.finish();
+                        report(pending.serial, actual, true);
+                    } else {
+                        quiet = Some(Quiet::Confirm(pending));
+                    }
                 }
-            }
+                // Clear per-burst failure state after the quiet window so a new
+                // scroll gesture on the warm worker re-queries audio sessions.
+                Some(Quiet::Reset) => backend.finish(),
+                None => {}
+            },
             Event::Stop => break,
         }
+    }
+}
+
+fn run(queue: Arc<Queue>, relay: Relay, target: Target) {
+    match target {
+        Target::Master => drive(
+            &queue,
+            QUIET,
+            IDLE,
+            &mut MasterVolume::default(),
+            |serial, level, settled| {
+                relay.post(Update::Master(serial, level, settled));
+            },
+        ),
+        Target::Player(id, app) => drive(
+            &queue,
+            QUIET,
+            IDLE,
+            &mut AppVolume(app, PlayerVolume::default()),
+            |serial, level, settled| {
+                relay.post(Update::PlayerLevel(id, serial, level, settled));
+            },
+        ),
     }
 }
 
@@ -133,11 +212,31 @@ impl Wheel {
         Some(preview(current, self.points(delta, step)?))
     }
     pub(crate) fn change(&mut self, relay: &Relay, amount: i32) -> Option<u64> {
+        self.start(relay, amount, Target::Master)
+    }
+
+    pub(crate) fn change_player(
+        &mut self,
+        relay: &Relay,
+        amount: i32,
+        id: u64,
+        app: App,
+    ) -> Option<u64> {
+        self.start(relay, amount, Target::Player(id, app))
+    }
+
+    fn start(&mut self, relay: &Relay, amount: i32, target: Target) -> Option<u64> {
         self.enqueue(amount, |queue| {
             let relay = relay.clone();
             thread::Builder::new()
-                .name("master-volume".into())
-                .spawn(move || run(queue, relay))
+                .name(
+                    match target {
+                        Target::Master => "master-volume",
+                        Target::Player(..) => "player-volume",
+                    }
+                    .into(),
+                )
+                .spawn(move || run(queue, relay, target))
                 .ok()?;
             Some(())
         })
@@ -296,5 +395,92 @@ mod tests {
         }
         assert!(count > 2000);
         assert!(wheel.queue.state.lock().unwrap().pending.is_none());
+    }
+
+    #[test]
+    fn failed_burst_resets_after_quiet_interval_so_warm_worker_retries_cleanly() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+
+        struct Fake {
+            level: u8,
+            available: Arc<AtomicBool>,
+            failed_latch: bool,
+            finished: mpsc::Sender<()>,
+        }
+        impl Backend for Fake {
+            fn apply(&mut self, steps: WheelSteps) -> Option<u8> {
+                if self.failed_latch {
+                    return None;
+                }
+                if !self.available.load(Ordering::Acquire) {
+                    self.failed_latch = true;
+                    return None;
+                }
+                self.level = steps.preview(self.level);
+                Some(self.level)
+            }
+            fn observe(&mut self) -> Option<u8> {
+                self.available.load(Ordering::Acquire).then_some(self.level)
+            }
+            fn finish(&mut self) {
+                self.failed_latch = false;
+                let _ = self.finished.send(());
+            }
+        }
+
+        let available = Arc::new(AtomicBool::new(false));
+        let (fin_tx, fin_rx) = mpsc::channel();
+        let (rep_tx, rep_rx) = mpsc::channel();
+
+        let mut wheel = Wheel::default();
+        let first = wheel.enqueue(-4, |_| Some(())).unwrap();
+        let q = wheel.queue.clone();
+        let flag = available.clone();
+
+        thread::scope(|s| {
+            s.spawn(move || {
+                let mut backend = Fake {
+                    level: 50,
+                    available: flag,
+                    failed_latch: false,
+                    finished: fin_tx,
+                };
+                drive(
+                    &q,
+                    Duration::from_millis(10),
+                    Duration::from_secs(5),
+                    &mut backend,
+                    |serial, level, settled| {
+                        let _ = rep_tx.send((serial, level, settled));
+                    },
+                );
+            });
+
+            assert_eq!(
+                rep_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+                (first, None, true)
+            );
+            fin_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+
+            available.store(true, Ordering::Release);
+            let retry = wheel
+                .enqueue(6, |_| panic!("warm worker retired early"))
+                .unwrap();
+            assert_eq!(
+                rep_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+                (retry, Some(56), false)
+            );
+            assert_eq!(
+                rep_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+                (retry, Some(56), true)
+            );
+            fin_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+            assert!(rep_rx.try_recv().is_err());
+
+            drop(wheel);
+        });
     }
 }

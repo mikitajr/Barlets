@@ -139,8 +139,21 @@ pub struct Hits(
     Vec<selector::Rail>,
     Option<u32>,
     Vec<(R, Glance)>,
+    // The full-size player has anonymous transport actions. Remember which
+    // session actually produced those pixels, even between two repaints.
+    Option<u64>,
 );
 impl Hits {
+    /// The cover, labels, transport buttons and gaps belong to one wheel
+    /// target. A grouped strip always starts each cell with OpenPlayer.
+    pub fn wheel_player(&self, x: i32) -> Option<u64> {
+        self.4.or_else(|| {
+            self.0.iter().rev().find_map(|(r, a)| match a {
+                Action::OpenPlayer(id) if r.0 <= x => Some(*id),
+                _ => None,
+            })
+        })
+    }
     pub fn contains(&self, action: Action) -> bool {
         self.0.iter().any(|(_, a)| *a == action)
     }
@@ -148,6 +161,14 @@ impl Hits {
         self.0.iter().find(|(r, _)| r.hit(x, y)).map(|(_, a)| *a)
     }
 }
+/// Temporary output of a wheel gesture. None means no unique audio target.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PlayerLevel {
+    pub session: u64,
+    pub level: Option<u8>,
+    pub phase: u8,
+}
+
 #[derive(Default)]
 pub struct Ui {
     pub slide: Option<Slide>,
@@ -173,6 +194,8 @@ pub struct Ui {
     pub master_level: Option<u8>,
     /// A short transition local to the mixer on the display in use.
     pub master_phase: Option<u8>,
+    pub player_level: Option<PlayerLevel>,
+    pub player_peaks: [Option<u8>; crate::music::MAX_SESSIONS],
     pub audio_page: usize,
     pub outputs: Option<OutputMenu>,
     pub loading_audio: bool,
@@ -217,6 +240,7 @@ pub struct Ui {
     pub refreshing: bool,
     pub refreshes: refresh::Refreshes,
     pub favorite: Favorite,
+    pub favorite_issue: Option<&'static str>,
     pub checking_liked: bool,
     pub saving: bool,
     pub demo: bool,
@@ -486,6 +510,8 @@ impl Ui {
             clock_ms: now * 1000,
             track: Track {
                 source: Some(Kind::Spotify),
+                audio_app: Some(crate::mixer::App::Native(crate::music::Player::Spotify)),
+                site_volume: None,
                 title: "Peach Skies".into(),
                 name: "Spotify",
                 cover: Some(sample::cover(0)),
@@ -835,6 +861,14 @@ impl Ui {
     fn art(&self, p: &mut Paint, r: R, light: bool) {
         Self::art_for(&self.track, p, r, light);
     }
+    fn paint_player_level(&self, p: &mut Paint, track: &Track, r: R) {
+        if let Some(level) = self.player_level
+            && level.session == track.session_id
+            && level.phase > 0
+        {
+            p.s.cover_meter(r, level.level, level.phase);
+        }
+    }
     fn art_for(track: &Track, p: &mut Paint, r: R, light: bool) {
         if let Some(cover) = &track.cover {
             p.s.art(r, cover)
@@ -867,10 +901,18 @@ impl Ui {
         if self.saving {
             p.s.mark(glyph, Mark::Clock, p.t.ink);
         } else {
+            let warning = self.favorite_issue.is_some() || self.favorite == Favorite::Unconfirmed;
+            let ink = if warning {
+                p.t.warning
+            } else if saved {
+                p.t.accent
+            } else {
+                p.t.ink
+            };
             if saved {
-                p.s.styled_mark(glyph, Mark::Star, p.t.accent, 0., None);
+                p.s.styled_mark(glyph, Mark::Star, ink, 0., None);
             }
-            p.s.mark(glyph, Mark::Star, if saved { p.t.accent } else { p.t.ink });
+            p.s.mark(glyph, Mark::Star, ink);
         }
     }
 }
@@ -3075,6 +3117,7 @@ mod tests {
     fn release_history_is_offline_and_cannot_install_or_change_the_update_policy() {
         use crate::updates::{Activity, Check, Release, Version};
         let releases = Release::ALL;
+        assert_eq!(releases[0], Release::V016);
         assert_eq!(releases[0].version(), Version::current());
         for pair in releases.windows(2) {
             assert!(pair[0].version() > pair[1].version());
@@ -3083,6 +3126,11 @@ mod tests {
         }
         assert_eq!(releases[0].newer(), None);
         assert_eq!(releases.last().unwrap().older(), None);
+        assert_eq!(Release::V016.published().unwrap().to_string(), "2026-12-31");
+        assert_eq!(
+            Release::V016.url().as_deref(),
+            Some("https://github.com/mikitajr/Barlets/releases/tag/v0.1.6")
+        );
         assert_eq!(Release::V015.published().unwrap().to_string(), "2026-12-31");
         assert_eq!(
             Release::V015.url().as_deref(),
@@ -3121,11 +3169,10 @@ mod tests {
                 ui.program.record.status = status;
                 ui.detail = Detail::Main;
                 let list = disjoint_controls(&ui, dpi);
-                for release in releases.into_iter().take(2) {
-                    assert!(
-                        list.0
-                            .iter()
-                            .any(|e| e.1 == Action::Detail(Detail::Release(release)))
+                for (index, release) in releases.into_iter().enumerate() {
+                    assert_eq!(
+                        list.contains(Action::Detail(Detail::Release(release))),
+                        index < 2
                     );
                 }
             }
@@ -3149,6 +3196,23 @@ mod tests {
                         | Action::DeferUpdate
                 )));
             }
+        }
+        ui.cfg.light = false;
+        ui.max_width = 706;
+        ui.detail = Detail::Release(Release::V016);
+        let older = Action::Detail(Detail::Release(Release::V015));
+        let (_, first) = render(&ui, Some(Page::Settings), 96);
+        let r = first.0.iter().find(|e| e.1 == older).unwrap().0;
+        let (x0, y0) = (r.0 as usize, (r.1 - 460) as usize);
+        for release in releases {
+            ui.detail = Detail::Release(release);
+            let (s, _) = render(&ui, Some(Page::Settings), 96);
+            let w = s.size().0;
+            let rows = &s.pixels()[(y0 + 93) * w..(y0 + 117) * w];
+            let star = rows
+                .chunks_exact(w)
+                .any(|row| row[x0 + 6..x0 + 30].contains(&0xffffffff));
+            assert_eq!(star, release == Release::V016);
         }
     }
 
@@ -3635,6 +3699,22 @@ mod tests {
         ui.track.artist.clear();
         assert!(ui.track.selection().is_none() && !star(&ui));
         assert!(!song.matches(&ui.track));
+    }
+
+    #[test]
+    fn a_failed_favorite_check_is_visible_on_the_strip_in_both_themes() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.motion = false;
+        let page = Some(Page::Strip(Widget::Player));
+        for light in [true, false] {
+            ui.light_bar = light;
+            ui.favorite = Favorite::Unknown;
+            let (before, _) = render(&ui, page, 144);
+            ui.favorite = Favorite::Unconfirmed;
+            let (after, hits) = render(&ui, page, 144);
+            assert!(hits.contains(Action::Star));
+            assert!(before.pixels() != after.pixels(), "invisible failed check");
+        }
     }
 
     #[test]

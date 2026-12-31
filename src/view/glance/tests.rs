@@ -38,7 +38,7 @@ fn the_hovered_profile_cannot_turn_into_its_neighbor() {
     assert!(ui.glance_size(key).is_none());
 }
 #[test]
-fn accessory_keys_survive_reordering_and_player_buttons_use_their_own_card() {
+fn accessory_keys_survive_reordering() {
     let mut ui = Ui::demo(NOW);
     ui.cfg.bluetooth = true;
     ui.accessories = (1..=2)
@@ -56,6 +56,18 @@ fn accessory_keys_survive_reordering_and_player_buttons_use_their_own_card() {
     assert!(before == preview(&ui, &key, 96));
     ui.accessories.remove(0);
     assert!(ui.glance_size(&key).is_none());
+}
+
+#[test]
+fn players_are_click_only_including_the_cover_star_and_idle_state() {
+    let mut ui = Ui::demo(NOW);
+    let single = strip(&ui, Widget::Player);
+    assert!(single.contains(Action::Star));
+    assert_eq!(single.hit(10, 20), Some(Action::Open(Page::Media)));
+    assert!(
+        single.3.is_empty(),
+        "the player must not schedule a hover card"
+    );
     let mut other = ui.track.clone();
     other.session_id = 7;
     other.revision = 33;
@@ -68,20 +80,26 @@ fn accessory_keys_survive_reordering_and_player_buttons_use_their_own_card() {
         .find(|(_, a)| *a == Action::PlayerControl(33, Transport::Toggle))
         .unwrap()
         .0;
-    assert_eq!(players.glance(r.0 + 1, 20).unwrap().1, Glance::Player(7));
-    assert_ne!(
-        ui.glance_size(&Glance::Player(1)),
-        ui.glance_size(&Glance::Player(7))
+    assert_eq!(
+        players.hit(r.0 + 1, 20),
+        Some(Action::PlayerControl(33, Transport::Toggle))
     );
+    assert!(players.contains(Action::OpenPlayer(7)));
+    assert!(players.3.is_empty());
+    ui.players.clear();
+    ui.track = Track::default();
+    let idle = strip(&ui, Widget::Player);
+    assert_eq!(idle.hit(10, 20), Some(Action::Open(Page::Media)));
+    assert!(idle.3.is_empty());
+}
+
+#[test]
+fn each_hover_card_renders_in_both_themes_at_mixed_dpi() {
+    let mut ui = Ui::demo(NOW);
     for light in [false, true] {
         ui.cfg.light = light;
         for dpi in [96, 120, 144, 192] {
-            for w in [
-                Widget::Limits,
-                Widget::Battery,
-                Widget::Downloads,
-                Widget::Player,
-            ] {
+            for w in [Widget::Limits, Widget::Battery, Widget::Downloads] {
                 let hits = strip(&ui, w);
                 assert!(!hits.3.is_empty());
                 for (_, key) in hits.3 {
@@ -104,7 +122,6 @@ fn export_glances() {
         .unwrap_or(crate::i18n::Language::Ru);
     crate::i18n::set_language(lang);
     ui.cfg.level_colors = true;
-    sample::players(&mut ui, 3);
     ui.download.name = "Atlas 4K.mp4".into();
     ui.download.cover = Some(sample::cover(1));
     ui.download.stage = Stage::Receiving;
@@ -119,12 +136,7 @@ fn export_glances() {
         ui.cfg.light = light;
         let theme = if light { "light" } else { "dark" };
         for dpi in [96, 144, 192] {
-            for widget in [
-                Widget::Limits,
-                Widget::Battery,
-                Widget::Downloads,
-                Widget::Player,
-            ] {
+            for widget in [Widget::Limits, Widget::Battery, Widget::Downloads] {
                 for (i, (_, key)) in strip(&ui, widget).3.iter().enumerate() {
                     let (w, h) = ui.glance_size(key).unwrap();
                     let mut s = Surface::new(w, h, dpi).unwrap();
@@ -149,7 +161,6 @@ fn translated_glances_fit_across_monitors() {
         i18n::set_language(lang);
         let mut ui = Ui::demo(NOW);
         ui.cfg.level_colors = true;
-        sample::players(&mut ui, 3);
         ui.download.name = "Atlas 4K.mp4".into();
         ui.download.progress = crate::download::Progress {
             bytes: 88_300_000,
@@ -158,15 +169,10 @@ fn translated_glances_fit_across_monitors() {
             fraction: Some(0.712),
             ..Default::default()
         };
-        let items: Vec<_> = [
-            Widget::Limits,
-            Widget::Battery,
-            Widget::Downloads,
-            Widget::Player,
-        ]
-        .into_iter()
-        .flat_map(|w| strip(&ui, w).3)
-        .collect();
+        let items: Vec<_> = [Widget::Limits, Widget::Battery, Widget::Downloads]
+            .into_iter()
+            .flat_map(|w| strip(&ui, w).3)
+            .collect();
         for (dpi, light) in [
             (96, false),
             (120, true),

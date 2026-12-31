@@ -74,6 +74,12 @@ release_notes	更新内容
 release_preview	预览版
 cfg_preview_updates	请在稳定版中更新
 release_date	%Y/%m/%d
+release_title_016	播放器音量与效果
+release_016_volume	在播放器上滚动滚轮可调该应用音量。
+release_016_motion	播放器效果会随音频音量响应。
+release_016_player	拖动进度与Spotify收藏保持同步。
+release_016_hover	点击预览卡片即可原地展开完整面板。
+release_016_defaults	首次安装会将相关小组件相邻排列。
 release_title_015	播放器分组和悬停预览
 release_015_player	将多个播放器组合在一起，在各张封面下方查看播放进度。
 release_015_hover	将鼠标悬停在曲目、设备、AI 账户或下载任务上即可查看详情。

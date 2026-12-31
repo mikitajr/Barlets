@@ -8,6 +8,8 @@ The project receives summaries over HTTPS through Cloudflare. Cloudflare sees th
 
 Barlets keeps verified [profile addresses](providers.md#profiles-on-this-computer) on the computer and excludes them from usage reports.
 
+Player effects and audio controls read only scalar [peak levels](music.md#peak-meters) and session state on the computer without recording audio.
+
 GitHub counts downloads of public release files separately, including repeat downloads and updates.
 
 [Back to Barlets](../README.md)
