@@ -86,11 +86,9 @@ release_013_battery	Выберите один из 12 индикаторов з�
 release_013_mixer	Настраивайте громкость приложений и переключайте аудиовыход.
 release_013_network	Запускайте замер вручную и сравнивайте результаты в истории.
 cfg_size	Размер
-cfg_full	Полный
-cfg_compact	Плотный
 cfg_mini	Мини
 cfg_indicators	Индикаторы
-cfg_display	Отображение
+player_text	Текст трека
 cfg_displays	Мониторы
 cfg_no_equipment	Нет совместимых устройств
 cfg_assign_key	Назначить
@@ -209,7 +207,6 @@ cfg_unmute	Включить
 cfg_mute	Выключить
 cfg_finding_mic	Ищем микрофон…
 cfg_missing_mic	Микрофон по умолчанию недоступен
-cfg_shortcut	Горячая клавиша
 cfg_hotkeys	Горячие клавиши
 hotkey_settings	Настройки
 hotkey_mic	Мут микрофона
@@ -247,9 +244,6 @@ charge_headset	Наушники
 charge_bluetooth	Bluetooth
 charge_icon	Иконка
 charge_size	Размер
-charge_full	Полный
-charge_compact	Плотный
-charge_mini	Мини
 charge_weight	Толщина
 charge_fine	Тонкая
 charge_regular	Средняя
@@ -293,6 +287,7 @@ charge_off	Выкл
 charge_windows	Bluetooth (данные Windows)
 charge_disabled	Опрос отключён
 charge_gallery	Вид заряда
+limit_gallery	Вид лимитов
 charge_reading	Получаем данные Bluetooth…
 charge_no_data	Нет данных о заряде Bluetooth
 charge_items	Устройства Bluetooth с зарядом ({count})
@@ -635,3 +630,12 @@ dl_system_path	Установлен
 dl_service	Сервис
 setup_privacy	Конфиденциальность
 setup_usage	Отправлять статистику использования
+nav_panel	Панель
+nav_general	Общие
+nav_network	Сеть
+panel_regular	Обычный
+panel_artist	Автор
+panel_title	Название
+panel_theme	Тема
+panel_check	Автопроверка
+panel_legacy	Плотный

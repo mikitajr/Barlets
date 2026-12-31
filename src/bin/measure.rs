@@ -172,6 +172,7 @@ fn scenario(mode: &str) -> bool {
             | "media"
             | "settings"
             | "ambient"
+            | "first-run"
             | "contour"
             | "dual"
             | "dual-play"
@@ -223,7 +224,7 @@ fn updater_cost() -> Result<()> {
     }
 }
 fn main() -> Result<()> {
-    const HELP: &str = "Usage: measure idle|live|ambient|contour|dual|dual-play|animation|static|limits|media|settings|mixer|microphone|traffic SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\n       measure update (one anonymous release check)\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
+    const HELP: &str = "Usage: measure idle|live|first-run|ambient|contour|dual|dual-play|animation|static|limits|media|settings|mixer|microphone|traffic SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\n       measure update (one anonymous release check)\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
     let mut args = env::args().skip(1).peekable();
     if matches!(
         args.peek().map(String::as_str),
@@ -300,6 +301,7 @@ mod tests {
         for name in [
             "idle",
             "ambient",
+            "first-run",
             "contour",
             "dual",
             "dual-play",

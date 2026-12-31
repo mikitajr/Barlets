@@ -10,7 +10,7 @@
 
 ## Update controls
 
-Periodic checks are enabled by default and run every 30 minutes. Manual checks work with scheduling disabled. A check starts a short-lived worker.
+In the preview, open **General → Updates**. Periodic checks are enabled by default and run every 30 minutes. Manual checks work with scheduling disabled. A check starts a short-lived worker.
 
 - **Manual install** shows the available version and an Update button. Checking alone leaves the running version in place.
 - **Install automatically** appears when **Check automatically** is on in an installed or fully extracted portable copy. Turning checks off also clears the installation switch. Turning checks back on leaves installation manual until you opt in again.
@@ -18,7 +18,7 @@ Periodic checks are enabled by default and run every 30 minutes. Manual checks w
 
 ### Update history
 
-In the 0.1.4 preview, **Updates** lists the two most recent versions included in the running build. Select a row to read the highlights in your interface language. Use the version arrows to browse older and newer notes. Esc returns to the list.
+**General → Updates** lists the two most recent versions included in the running build. Select a row to read the highlights in your interface language. Use the version arrows to browse older and newer notes. Esc returns to the list.
 
 A white star marks the running version. Dates refer to publication on GitHub. Preview builds have no release date. These notes work offline and describe changes across releases. They cannot start an update. A published version has a direct link to its GitHub release.
 

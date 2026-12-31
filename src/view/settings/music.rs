@@ -280,6 +280,54 @@ impl Ui {
             );
         }
     }
+    pub(super) fn player_line_choices(&self, p: &mut Paint, r: R) {
+        let t = p.t;
+        let width = (r.2 - 6) / 2;
+        // Keep a consistent treatment across the pair, even in narrow translations.
+        let checks = [crate::tr!(panel_artist), crate::tr!(panel_title)]
+            .into_iter()
+            .all(|s| p.s.text_width(s, 12, 600) + 23 <= width);
+        for (i, (a, name, selected)) in [
+            (
+                Action::PlayerArtist,
+                crate::tr!(panel_artist),
+                self.cfg.player_artist(),
+            ),
+            (
+                Action::PlayerTitle,
+                crate::tr!(panel_title),
+                self.cfg.player_title(),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let slot = R(
+                r.0 + i as i32 * (width + 6),
+                r.1 + (r.3 - 32) / 2,
+                width,
+                32,
+            );
+            let fill = if selected { t.accent } else { t.surface };
+            let text = if selected { t.contrast } else { t.dim };
+            let tick = selected && checks;
+            let pad = if tick { 15 } else { 0 };
+            p.button(slot, a, fill, 16);
+            let font =
+                indicators::caption_size(p.s, name, slot.2 - if checks { 23 } else { 8 }, 13, 600);
+            if tick {
+                let x = slot.0 + (slot.2 - p.s.text_width(name, font, 600) - 15) / 2;
+                p.s.mark(R(x, slot.1 + 10, 12, 12), Mark::Check, text);
+            }
+            p.s.center(
+                R(slot.0 + pad, slot.1, slot.2 - pad, slot.3),
+                name,
+                font,
+                600,
+                text,
+            );
+        }
+    }
     pub(super) fn site_help(&self, p: &mut Paint, b: Body) {
         let t = p.t;
         let small = b.w < 380;
@@ -292,27 +340,20 @@ impl Ui {
                 t.muted,
             );
         };
-        p.check(
-            b,
-            80,
-            crate::tr!(music_browser_music),
-            Action::WebMusic,
-            self.cfg.web_music,
-        );
         let title = |p: &mut Paint, y, text: &str| {
             p.s.left(R(b.x, b.y + y, b.w, 30), text, 15, 650, t.ink);
         };
-        title(p, 135, crate::tr!(music_get_extension));
-        line(p, 166, crate::tr!(music_browsers));
+        title(p, 96, crate::tr!(music_get_extension));
+        line(p, 127, crate::tr!(music_browsers));
         p.link(
-            b.row(197),
+            b.row(158),
             Action::OpenWebExtension,
             crate::tr!(music_open_store),
             Mark::Open,
         );
-        title(p, 252, crate::tr!(music_add_adapter));
-        line(p, 284, "Adapters → Add custom adapter");
-        let port = R(b.x, b.y + 316, b.w, 46);
+        title(p, 213, crate::tr!(music_add_adapter));
+        line(p, 245, "Adapters → Add custom adapter");
+        let port = R(b.x, b.y + 277, b.w, 46);
         p.s.fill(port, 16, t.surface);
         p.s.left(
             R(b.x + 16, port.1, b.w - 153, 46),
@@ -326,11 +367,11 @@ impl Ui {
             Action::CopyPort,
             crate::tr!(music_copy),
         );
-        title(p, 382, crate::tr!(music_play_step));
-        line(p, 413, crate::tr!(music_choose_sites));
+        title(p, 343, crate::tr!(music_play_step));
+        line(p, 374, crate::tr!(music_choose_sites));
         line(
             p,
-            438,
+            399,
             if self.cfg.all_sources() {
                 crate::tr!(music_automatic_sites)
             } else {
@@ -345,7 +386,7 @@ impl Ui {
                 Link::Off if !self.cfg.media => crate::tr!(music_enable_player),
                 Link::Off => crate::tr!(music_connection_off),
             };
-            p.small(b, 485, caption);
+            p.small(b, 469, caption);
         }
     }
 }

@@ -86,11 +86,9 @@ release_013_battery	표시 방식 12개 중 하나를 고르고 배터리 부족
 release_013_mixer	앱별 음량을 조절하고 오디오 출력 장치를 전환할 수 있습니다.
 release_013_network	원할 때 속도를 측정하고 기록에서 결과를 비교하세요.
 cfg_size	크기
-cfg_full	크게
-cfg_compact	작게
 cfg_mini	미니
 cfg_indicators	표시기
-cfg_display	표시
+player_text	표시 항목
 cfg_displays	모니터
 cfg_no_equipment	호환되는 장치를 찾지 못했습니다
 cfg_assign_key	단축키 지정
@@ -209,7 +207,6 @@ cfg_unmute	음소거 해제
 cfg_mute	음소거
 cfg_finding_mic	마이크 찾는 중…
 cfg_missing_mic	기본 마이크를 사용할 수 없습니다
-cfg_shortcut	단축키
 cfg_hotkeys	단축키
 hotkey_settings	설정
 hotkey_mic	마이크 음소거 전환
@@ -247,9 +244,6 @@ charge_headset	헤드폰
 charge_bluetooth	Bluetooth
 charge_icon	아이콘
 charge_size	크기
-charge_full	크게
-charge_compact	작게
-charge_mini	미니
 charge_weight	두께
 charge_fine	얇게
 charge_regular	보통
@@ -293,6 +287,7 @@ charge_off	끔
 charge_windows	Bluetooth (Windows 제공)
 charge_disabled	모니터링 꺼짐
 charge_gallery	배터리 스타일
+limit_gallery	AI 한도 스타일
 charge_reading	Bluetooth 배터리 잔량 확인 중…
 charge_no_data	Bluetooth 배터리 정보 없음
 charge_items	Bluetooth 배터리 잔량 ({count})
@@ -635,3 +630,12 @@ dl_system_path	설치됨
 dl_service	서비스
 setup_privacy	개인정보 보호
 setup_usage	사용 통계 보내기
+nav_panel	작업 표시줄
+nav_general	일반
+nav_network	네트워크
+panel_regular	보통
+panel_artist	아티스트
+panel_title	제목
+panel_theme	테마
+panel_check	자동 확인
+panel_legacy	작게

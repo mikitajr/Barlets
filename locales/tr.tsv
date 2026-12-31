@@ -86,11 +86,9 @@ release_013_battery	12 göstergeden birini ve düşük pil uyarılarının köş
 release_013_mixer	Uygulamaların sesini ayrı ayarlayın ve ses çıkışını değiştirin.
 release_013_network	Hızı istediğiniz zaman ölçün ve sonuçları geçmişte karşılaştırın.
 cfg_size	Boyut
-cfg_full	Tam
-cfg_compact	Kompakt
 cfg_mini	Mini
 cfg_indicators	Göstergeler
-cfg_display	Görünüm
+player_text	Parça metni
 cfg_displays	Monitörler
 cfg_no_equipment	Uyumlu cihaz bulunamadı
 cfg_assign_key	Ata
@@ -209,7 +207,6 @@ cfg_unmute	Aç
 cfg_mute	Kapat
 cfg_finding_mic	Mikrofon aranıyor…
 cfg_missing_mic	Varsayılan mikrofon kullanılamıyor
-cfg_shortcut	Kısayol
 cfg_hotkeys	Kısayollar
 hotkey_settings	Ayarlar
 hotkey_mic	Mikrofonu sustur
@@ -247,9 +244,6 @@ charge_headset	Kulaklık
 charge_bluetooth	Bluetooth
 charge_icon	Simge
 charge_size	Boyut
-charge_full	Tam
-charge_compact	Kompakt
-charge_mini	Mini
 charge_weight	Kalınlık
 charge_fine	İnce
 charge_regular	Normal
@@ -293,6 +287,7 @@ charge_off	Kapalı
 charge_windows	Bluetooth (Windows)
 charge_disabled	İzleme kapalı
 charge_gallery	Pil stili
+limit_gallery	Kota stili
 charge_reading	Bluetooth pil düzeyleri okunuyor…
 charge_no_data	Bluetooth pil verisi yok
 charge_items	Bluetooth pil düzeyleri ({count})
@@ -635,3 +630,12 @@ dl_system_path	Yüklü
 dl_service	Hizmet
 setup_privacy	Gizlilik
 setup_usage	Kullanım istatistiklerini gönder
+nav_panel	Görev çubuğu
+nav_general	Genel
+nav_network	Ağ
+panel_regular	Normal
+panel_artist	Sanatçı
+panel_title	Başlık
+panel_theme	Tema
+panel_check	Otomatik denetim
+panel_legacy	Kompakt

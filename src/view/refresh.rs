@@ -198,7 +198,7 @@ mod tests {
         ui.cfg.bluetooth = false;
         assert_eq!(delay(&ui, Page::Settings), None);
         ui.detail = Detail::Main;
-        ui.section = Section::Display;
+        ui.section = Section::Panel;
         assert_eq!(delay(&ui, Page::Settings), None);
         assert_eq!(delay(&ui, Page::Battery), Some(40));
         ui.cfg.battery = false;

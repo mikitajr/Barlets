@@ -88,7 +88,11 @@ impl Ui {
             p.bare(r, Action::Open(Page::Mixer));
             (Mark::Mic, p.t.dim)
         };
-        p.s.mark(R(r.2 / 2 - 10, 10, 20, 20), mark, ink);
+        p.s.mark(
+            Self::icon_rect(r, self.cfg.widget_size(Widget::Microphone), 20),
+            mark,
+            ink,
+        );
     }
     pub(super) fn mixer_strip(&self, p: &mut Paint) {
         let r = R(0, 0, self.icon_strip_width(Widget::Mixer), 40);
@@ -105,7 +109,11 @@ impl Ui {
                 let size = if level >= 100 && r.2 <= 28 { 13 } else { 15 };
                 surface.center(r, &digits, size, 700, ink);
             } else {
-                surface.mark(R(r.2 / 2 - 10, 10, 20, 20), Mark::Mix, ink);
+                surface.mark(
+                    Self::icon_rect(r, self.cfg.widget_size(Widget::Mixer), 20),
+                    Mark::Mix,
+                    ink,
+                );
             }
         };
         p.s.roll_glyph(ink, self.master_level, phase, glyph);

@@ -53,8 +53,7 @@ const NARROW: i32 = 62;
 #[repr(usize)]
 pub enum Section {
     #[default]
-    General,
-    Display,
+    Panel,
     Player,
     Devices,
     Limits,
@@ -62,13 +61,14 @@ pub enum Section {
     Network,
     Downloads,
     Hotkeys,
+    General,
     Alerts,
     App,
 }
 impl Section {
-    pub const ALL: [Self; 11] = [
-        Self::General,
-        Self::Display,
+    /// The last two destinations open from General and share its navigation item.
+    pub const ALL: [Self; 9] = [
+        Self::Panel,
         Self::Player,
         Self::Devices,
         Self::Limits,
@@ -76,9 +76,11 @@ impl Section {
         Self::Network,
         Self::Downloads,
         Self::Hotkeys,
-        Self::Alerts,
-        Self::App,
+        Self::General,
     ];
+    pub fn parent(self) -> Option<Self> {
+        matches!(self, Self::App | Self::Alerts).then_some(Self::General)
+    }
 
     pub fn from_page(page: Page) -> Self {
         match page {
@@ -89,7 +91,7 @@ impl Section {
             Page::Speed => Self::Network,
             Page::Downloads => Self::Downloads,
             Page::Battery => Self::Devices,
-            Page::Settings => Self::General,
+            Page::Settings => Self::Panel,
             Page::Notice => Self::Alerts,
         }
     }
@@ -105,13 +107,13 @@ impl Section {
     }
     fn info(self) -> (&'static str, Mark, Option<Page>) {
         match self {
-            Self::General => (crate::tr!(cfg_taskbar), Mark::Layout, None),
-            Self::Display => (crate::tr!(cfg_display), Mark::App, None),
+            Self::Panel => (crate::tr!(nav_panel), Mark::Layout, None),
+            Self::General => (crate::tr!(nav_general), Mark::Settings, None),
             Self::Player => (crate::tr!(cfg_player), Mark::Music, Some(Page::Media)),
             Self::Devices => (crate::tr!(cfg_devices), Mark::Power, Some(Page::Battery)),
             Self::Limits => (crate::tr!(cfg_limits), Mark::Limits, Some(Page::Limits)),
             Self::Sound => (crate::tr!(cfg_audio), Mark::Mix, Some(Page::Mixer)),
-            Self::Network => (crate::tr!(cfg_network), Mark::Dial, Some(Page::Speed)),
+            Self::Network => (crate::tr!(nav_network), Mark::Dial, Some(Page::Speed)),
             Self::Downloads => (crate::tr!(dl_title), Mark::Folder, Some(Page::Downloads)),
             Self::Hotkeys => (crate::tr!(cfg_hotkeys), Mark::Keyboard, None),
             Self::Alerts => (crate::tr!(cfg_alerts), Mark::Bell, None),
@@ -284,13 +286,18 @@ impl Ui {
             p.s.center(tag, "Preview", 11, 600, t.dim);
         }
         let edge = if compact { 10 } else { 13 };
-        for section in Section::ALL {
+        for (index, section) in Section::ALL.into_iter().enumerate() {
             let (title, icon, _) = section.info();
-            let (top, step) = if compact { (62, 31) } else { (65, 35) };
-            let y = offset + top + section as i32 * step;
+            let y = offset
+                + if index < 7 {
+                    70 + index as i32 * 44
+                } else {
+                    415 + (index as i32 - 7) * 46
+                };
+            let step = 42;
             let rect = R(edge, y, side - edge * 2, step - 2);
             let action = Action::Tab(section);
-            let chosen = self.section == section;
+            let chosen = self.section.parent().unwrap_or(self.section) == section;
             let hover = p.hover == Some(action);
             let tone = if chosen || hover { t.ink } else { t.dim };
             p.target(rect, action);
@@ -320,50 +327,17 @@ impl Ui {
                 p.s.left(
                     R(57, y, 119, rect.3),
                     title,
-                    if section == Section::Hotkeys {
-                        indicators::caption_size(p.s, title, 119, 14, 650)
-                    } else {
-                        14
-                    },
+                    indicators::caption_size(p.s, title, 119, 14, 650),
                     if chosen { 650 } else { 500 },
                     tone,
                 );
             }
         }
-        let y = offset + HEIGHT - 64;
-        use crate::model::Appearance::{Dark, Light, System};
-        let theme = self.cfg.appearance();
-        if compact {
-            let frame = R(12, y - 60, 38, 102);
-            let rail = blend(t.bg, t.ink, 0.055);
-            p.s.fill(frame, 19, blend(rail, t.ink, 0.072));
-            p.s.fill(frame.inset(1), 18, rail);
-            for (i, choice) in [Dark, Light, System].into_iter().enumerate() {
-                let slot = R(15, frame.1 + 3 + 32 * i as i32, 32, 32);
-                let action = Action::Theme(choice);
-                p.target(slot, action);
-                let ink = if theme == choice {
-                    p.s.fill(slot, 16, t.accent);
-                    t.contrast
-                } else if p.hover == Some(action) {
-                    p.s.fill(slot, 16, blend(rail, t.ink, 0.084));
-                    t.ink
-                } else {
-                    t.muted
-                };
-                p.s.theme_glyph(slot, choice, ink);
-            }
-        } else {
-            p.choices(
-                R(13, y + 2, side - 26, 40),
-                &[
-                    ("", Action::Theme(Dark)),
-                    ("", Action::Theme(Light)),
-                    ("", Action::Theme(System)),
-                ],
-                Some(Action::Theme(theme)),
-            );
-        }
+        p.s.fill(
+            R(edge + 6, offset + 394, side - 2 * edge - 12, 1),
+            0,
+            blend(bg, t.ink, 0.095),
+        );
         let close = R(w - pad - 24, offset + 20, 32, 32);
         if self.detail != Detail::Main {
             p.head_icon(
@@ -374,7 +348,7 @@ impl Ui {
             );
             let name = match self.detail {
                 Detail::Battery(_) => crate::tr!(charge_gallery),
-                Detail::LimitStyle(_) => crate::tr!(cfg_limits),
+                Detail::LimitStyle(_) => crate::tr!(limit_gallery),
                 Detail::Accounts => crate::tr!(cfg_profiles),
                 Detail::Bluetooth => "Bluetooth",
                 Detail::Screens => crate::tr!(cfg_displays),
@@ -465,13 +439,41 @@ impl Ui {
             } else {
                 144
             };
-            let area = R(b.x, offset + 16, b.w - reserved, 40);
+            let inset = if self.section.parent().is_some() {
+                p.head_icon(
+                    R(b.x - 5, offset + 20, 32, 32),
+                    Action::GoTo(Section::General),
+                    Mark::Back,
+                    20,
+                );
+                36
+            } else {
+                0
+            };
+            let reserved = if self.section == Section::Panel {
+                207
+            } else {
+                reserved
+            };
+            let area = R(b.x + inset, offset + 16, b.w - reserved - inset, 40);
             let font =
                 indicators::caption_size(p.s, title, area.2, if w < 500 { 19 } else { 22 }, 700);
             p.s.left(area, title, font, 700, t.ink);
-            if self.section == Section::Display {
+            if self.section == Section::Panel {
+                let x = close.0 - 121;
+                let toggle = R(x - 73, offset + 18, 62, 36);
+                p.s.mark(
+                    R(toggle.0, toggle.1 + 9, 18, 18),
+                    if self.cfg.locked {
+                        Mark::Lock
+                    } else {
+                        Mark::Unlock
+                    },
+                    if self.cfg.locked { t.ink } else { t.dim },
+                );
+                p.switch(toggle, Action::Lock, self.cfg.locked);
                 p.link(
-                    R(close.0 - 117, offset + 20, 105, 32),
+                    R(x, offset + 20, 111, 32),
                     Action::Detail(Detail::Screens),
                     crate::tr!(cfg_displays),
                     Mark::Right,
@@ -542,10 +544,10 @@ impl Ui {
             Detail::History => self.download_history(p, b),
             Detail::Release(release) => self.release_details(p, b, release),
             Detail::Main => match self.section {
-                Section::General => self.layout_options(p, b),
+                Section::General => self.general_options(p, b),
                 Section::Player => self.media_options(p, b),
                 Section::Limits => self.ai_options(p, b),
-                Section::Display => self.display_options(p, b),
+                Section::Panel => self.display_options(p, b),
                 Section::Devices => self.device_options(p, b),
                 Section::Sound => self.mixer_options(p, b),
                 Section::Hotkeys => self.hotkey_options(p, b),
@@ -563,21 +565,6 @@ impl Ui {
                 500,
                 t.muted,
             );
-        }
-        if let Some(Action::Theme(choice)) = p.hover {
-            let (label, idx) = match choice {
-                Dark => (crate::tr!(cfg_dark), 0),
-                Light => (crate::tr!(cfg_light), 1),
-                System => (crate::tr!(cfg_system), 2),
-            };
-            if compact {
-                let bubble = R(side + 4, y - 56 + idx * 32, 116, 29);
-                p.s.finish();
-                p.s.fill(bubble, 14, t.accent);
-                p.s.center(bubble, label, 12, 600, t.contrast);
-            } else {
-                p.s.center(R(12, y - 20, side - 24, 20), label, 12, 550, t.dim);
-            }
         }
         if self.section == Section::General && self.detail == Detail::Main && self.language_menu {
             self.languages(p, b, w, h);
@@ -736,40 +723,7 @@ impl Ui {
         use crate::notice::Corner;
         let c = &self.cfg;
         let t = p.t;
-        if c.battery {
-            p.check(
-                b,
-                85,
-                crate::tr!(cfg_low_devices),
-                Action::LowNotice,
-                c.low_notice,
-            );
-        }
-        let threshold = c.low_notice || !c.level_colors;
-        if c.battery && threshold {
-            p.row(
-                b,
-                130,
-                if c.low_notice {
-                    crate::tr!(cfg_threshold)
-                } else {
-                    crate::tr!(cfg_color_threshold)
-                },
-                &[
-                    ("10%", Action::Low(10)),
-                    ("20%", Action::Low(20)),
-                    ("30%", Action::Low(30)),
-                ],
-                Action::Low(c.low_level),
-            );
-        }
-        let b = if !c.battery {
-            b.shifted(-90)
-        } else if !threshold {
-            b.shifted(-45)
-        } else {
-            b
-        };
+        let b = b.shifted(-85);
         p.row(
             b,
             175,
@@ -851,11 +805,18 @@ impl Ui {
                 if on { t.contrast } else { t.muted },
             );
         }
+        let b = b.shifted(52);
+        p.rule(b.x, b.y + 392, b.w);
+        p.link(
+            R(b.x, b.y + 406, b.w, 37),
+            Action::GoTo(Section::Devices),
+            crate::tr!(cfg_low_devices),
+            Mark::Right,
+        );
         if c.release_notice_available(self.program) {
-            p.rule(b.x, b.y + 430, b.w);
             p.check(
                 b,
-                451,
+                452,
                 crate::tr!(cfg_update_notification),
                 Action::ReleaseNotice,
                 c.release_notice,
@@ -880,8 +841,41 @@ impl Ui {
         let buttons = c.player_buttons();
         let has_buttons =
             buttons.previous || buttons.play || buttons.next || (favorite && buttons.favorite);
-        let mut y = 139;
-        if c.density[0] != Density::Mini {
+        self.player_sample(p, R(b.x, b.y + 132, b.w, 60));
+        self.player_line_choices(p, b.end(204, b.width()));
+        p.label(b, 204, crate::tr!(player_text));
+        let mut y = 246;
+        self.button_options(p, b, y, favorite);
+        y += 42;
+        let choices = [
+            (crate::tr!(cfg_off), Action::Motion(None)),
+            (crate::tr!(cfg_wave), Action::Motion(Some(Effect::Light))),
+            (crate::tr!(cfg_rhythm), Action::Motion(Some(Effect::Rhythm))),
+            (crate::tr!(cfg_flow), Action::Motion(Some(Effect::Sweep))),
+        ];
+        p.s.left(
+            R(b.x, b.y + y, 64, 36),
+            crate::tr!(cfg_backdrop),
+            b.text(),
+            500,
+            p.t.ink,
+        );
+        p.choices(
+            b.end(y, b.w - 68),
+            &choices,
+            Some(Action::Motion(c.motion.then_some(c.effect))),
+        );
+        y += 42;
+        // Cover colour also controls the static glow in the open player.
+        p.check(
+            b,
+            y,
+            crate::tr!(cfg_cover),
+            Action::Artwork,
+            c.artwork_colors,
+        );
+        y += 42;
+        if c.player_artist() || c.player_title() {
             p.check(b, y, crate::tr!(cfg_dynamic), Action::FitTitle, c.fit_title);
             y += 42;
             p.row(
@@ -926,38 +920,8 @@ impl Ui {
                     p.s.fill(R(knob - 3, r.1 + 15, 6, 6), 3, t.contrast);
                 }
                 p.s.right(b.end(y, 48), &format!("{v} px"), 13, 600, t.ink);
-                y += 42;
             }
         }
-        self.button_options(p, b, y, favorite);
-        y += 42;
-        let choices = [
-            (crate::tr!(cfg_off), Action::Motion(None)),
-            (crate::tr!(cfg_wave), Action::Motion(Some(Effect::Light))),
-            (crate::tr!(cfg_rhythm), Action::Motion(Some(Effect::Rhythm))),
-            (crate::tr!(cfg_flow), Action::Motion(Some(Effect::Sweep))),
-        ];
-        p.s.left(
-            R(b.x, b.y + y, 64, 36),
-            crate::tr!(cfg_backdrop),
-            b.text(),
-            500,
-            p.t.ink,
-        );
-        p.choices(
-            b.end(y, b.w - 68),
-            &choices,
-            Some(Action::Motion(c.motion.then_some(c.effect))),
-        );
-        y += 42;
-        // Cover colour also controls the static glow in the open player.
-        p.check(
-            b,
-            y,
-            crate::tr!(cfg_cover),
-            Action::Artwork,
-            c.artwork_colors,
-        );
     }
     fn button_options(&self, p: &mut Paint, b: Body, y: i32, available: bool) {
         use crate::storage::MediaButton::{Favorite, Next, Play, Previous};
@@ -1212,27 +1176,35 @@ impl Ui {
             self.profile_controls(p, b, draft);
             return;
         }
-        p.s.left(
-            R(b.x, b.y + 312, b.w - 124, 36),
-            crate::tr!(cfg_alerts),
-            b.text(),
-            500,
-            t.ink,
+        p.check(
+            b,
+            307,
+            crate::tr!(cfg_low_devices),
+            Action::LowNotice,
+            c.low_notice,
         );
-        p.link(
-            b.end(312, 120),
-            Action::GoTo(Section::Alerts),
-            if c.low_notice {
-                crate::tr!(cfg_enabled)
-            } else {
-                crate::tr!(cfg_disabled)
-            },
-            Mark::Right,
-        );
+        let threshold = c.low_notice || !c.level_colors;
+        if threshold {
+            p.row(
+                b,
+                352,
+                if c.low_notice {
+                    crate::tr!(cfg_threshold)
+                } else {
+                    crate::tr!(cfg_color_threshold)
+                },
+                &[
+                    ("10%", Action::Low(10)),
+                    ("20%", Action::Low(20)),
+                    ("30%", Action::Low(30)),
+                ],
+                Action::Low(c.low_level),
+            );
+        }
         if c.enabled_devices.contains(&true) {
             p.check(
                 b,
-                360,
+                if threshold { 397 } else { 352 },
                 crate::tr!(cfg_show_disconnected),
                 Action::Offline,
                 c.show_offline,
@@ -1429,7 +1401,6 @@ impl Ui {
                 t.dim,
             );
         }
-        self.mic_shortcut(p, b);
     }
     fn speed_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;

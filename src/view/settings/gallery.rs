@@ -140,8 +140,8 @@ impl Detail {
     /// Entry point in Taskbar and its vertical extent, for keyboard return.
     pub fn indicator_link(self) -> Option<(Self, std::ops::Range<i32>)> {
         match self {
-            Self::LimitStyle(_) => Some((Self::LimitStyle(None), 262..335)),
-            Self::Battery(_) => Some((Self::Battery(Scope::Common), 343..416)),
+            Self::LimitStyle(_) => Some((Self::LimitStyle(None), 121..161)),
+            Self::Battery(_) => Some((Self::Battery(Scope::Common), 166..206)),
             _ => None,
         }
     }
@@ -180,128 +180,79 @@ impl Ui {
         }
     }
 
-    pub(super) fn indicator_links(&self, p: &mut Paint, b: Body, accent: Accent) {
-        #[derive(Clone, Copy)]
-        enum Reading<'a> {
-            Device(Option<Peripheral>, DeviceState),
-            Limit(usize, Value<'a>, badges::ProfileTag),
-        }
-        impl Reading<'_> {
-            fn gap(&self) -> i32 {
-                match self {
-                    Self::Limit(_, _, t) => t.width(),
-                    Self::Device(..) => 0,
-                }
-            }
-        }
-        let mut limits = self.limit_previews(p.now);
-        let ai: [_; 3] = std::array::from_fn(|_| {
-            limits
-                .next()
-                .map(|(i, gauge, value, tag)| (gauge, Reading::Limit(i, value, tag)))
-        });
-        let mut battery = self.devices_visible();
-        let devices = std::array::from_fn(|_| {
-            battery.next().map(|(d, state, _)| {
-                (
-                    Gauge::device(self.cfg.look(Scope::from_device(d))),
-                    Reading::Device(d, state),
-                )
-            })
-        });
-        for (title, action, style, examples) in [
-            (
-                crate::tr!(cfg_limits),
-                Detail::LimitStyle(None),
-                self.cfg.limit_look(None).style,
-                ai,
-            ),
-            (
-                crate::tr!(screen_battery),
-                Detail::Battery(Scope::Common),
-                self.cfg.style,
-                devices,
-            ),
-        ] {
-            let t = p.t;
-            let (_, row) = action.indicator_link().expect("indicator gallery");
-            let area = R(b.x, b.y + row.start, b.w, row.end - row.start);
-            let button = Action::Detail(action);
-            let hover = p.hover == Some(button);
-            p.button(area, button, t.surface, 17);
-            p.s.mark(
-                R(area.0 + area.2 - 30, area.1 + 28, 17, 17),
-                Mark::Right,
-                if hover { t.ink } else { t.muted },
-            );
-            let mixed = examples
-                .iter()
-                .flatten()
-                .any(|(gauge, _)| gauge.look.style != style);
-            let subtitle = if mixed || examples[0].is_none() {
-                crate::tr!(cfg_gallery)
+    /// Use the same readings as the taskbar, without synthesizing hardware or
+    /// consuming the rest of the list once the fixed-width preview is full.
+    pub(super) fn level_sample(&self, p: &mut Paint, r: R, widget: Widget, accent: Accent) {
+        let saved = p.t;
+        let size = match p.hover {
+            Some(Action::Density(w, size)) if w == widget => Some(size),
+            _ => None,
+        };
+        let bg = if p.hover
+            == Some(Action::Detail(if widget == Widget::Limits {
+                Detail::LimitStyle(None)
             } else {
-                style_title(style)
-            };
-            let pt = if b.w < 360 { 14 } else { 15 };
-            let text_w =
-                p.s.text_width(title, pt, 650)
-                    .max(p.s.text_width(subtitle, 13, 500))
-                    .max(92);
-            let right = area.0 + area.2 - 41;
-            let room = right - area.0 - text_w - 22;
-            let mut used = 0;
-            let mut count = 0;
-            for (gauge, reading) in examples.into_iter().flatten() {
-                if used + gauge.width() + reading.gap() > room {
+                Detail::Battery(Scope::Common)
+            })) {
+            blend(saved.bg, saved.ink, 0.06)
+        } else {
+            saved.bg
+        };
+        preview_theme(p, accent, self.cfg.light, bg);
+        let mut edge = r.0 + r.2;
+        let top = r.1 + (r.3 - 40) / 2;
+        if widget == Widget::Limits {
+            let mut items = self.limit_previews(p.now);
+            let mut set = [None; 3];
+            for item in &mut set {
+                let Some((i, mut gauge, value, tag)) = items.next() else {
+                    break;
+                };
+                if let Some(size) = size {
+                    gauge.look.size = size;
+                }
+                let w = gauge.width() + tag.width();
+                if edge - w < r.0 {
                     break;
                 }
-                used += gauge.width() + reading.gap();
-                count += 1;
+                *item = Some((i, gauge, value, tag, w));
+                edge -= w;
             }
-            let mut x = right - used;
-            let width = x - area.0 - 20;
-            p.s.left(
-                R(area.0 + 16, area.1 + 12, width, 25),
-                title,
-                pt,
-                650,
-                t.ink,
-            );
-            p.s.left(
-                R(area.0 + 16, area.1 + 37, width, 23),
-                subtitle,
-                13,
-                500,
-                t.muted,
-            );
-            let bg = if hover {
-                blend(t.surface, t.ink, 0.12)
-            } else {
-                t.surface
-            };
-            preview_theme(p, accent, self.cfg.light, bg);
-            for (gauge, reading) in examples.into_iter().flatten().take(count) {
-                let r = R(x, area.1 + 16, gauge.width() + reading.gap(), 40);
-                match reading {
-                    Reading::Device(device, state) => {
-                        let color = equipment::charge_color(
-                            p.t,
-                            state,
-                            self.cfg.profiles.threshold(device, self.cfg.low_level),
-                            self.cfg.light,
-                        );
-                        p.device_tile(r, device, state, gauge.look, color);
-                    }
-                    Reading::Limit(i, value, tag) => {
-                        let r = tag.paint(p, r);
-                        p.limit_tile(r, gauge, Some(i), value, self.cfg.light);
-                    }
+            for (i, gauge, value, tag, w) in set.into_iter().flatten() {
+                let tile = tag.paint(p, R(edge, top, w, 40));
+                p.limit_tile(tile, gauge, Some(i), value, self.cfg.light);
+                edge += w;
+            }
+        } else {
+            let mut items = self.devices_visible();
+            let mut set = [None; 3];
+            for item in &mut set {
+                let Some((device, state, _)) = items.next() else {
+                    break;
+                };
+                let mut look = self.cfg.look(Scope::from_device(device));
+                if let Some(size) = size {
+                    look.size = size;
                 }
-                x += r.2;
+                let w = Gauge::device(look).width();
+                if edge - w < r.0 {
+                    break;
+                }
+                *item = Some((device, state, look, w));
+                edge -= w;
             }
-            p.t = t;
+            for (device, state, look, w) in set.into_iter().flatten() {
+                let color = equipment::charge_color(
+                    p.t,
+                    state,
+                    self.cfg.profiles.threshold(device, self.cfg.low_level),
+                    self.cfg.light,
+                );
+                p.device_tile(R(edge, top, w, 40), device, state, look, color);
+                edge += w;
+            }
         }
+        p.t = saved;
     }
 
     pub(super) fn charge_options(&self, p: &mut Paint, b: Body, scope: Scope) {
@@ -484,8 +435,9 @@ impl Ui {
                 p.choices(area, &list[..entries.len()], Some(Action::Tune(selected)));
             };
         let rows = match gallery {
+            Gallery::Battery(Scope::Common) => [0, 391, 437, 483],
             Gallery::Battery(_) => [381, 417, 453, 490],
-            Gallery::Limits(None) => [344, 381, 418, 455],
+            Gallery::Limits(None) => [0, 351, 398, 445],
             _ if matches!(subjects[0], Subject::Amount(..)) => [305, 356, 407, 458],
             _ => [354, 396, 438, 481],
         };
@@ -500,26 +452,27 @@ impl Ui {
                 p,
             );
         }
-        let two = [
-            (crate::tr!(cfg_full), Change::Size(Density::Full)),
-            (crate::tr!(cfg_mini), Change::Size(Density::Mini)),
-        ];
-        let three = [
-            (crate::tr!(charge_full), Change::Size(Density::Full)),
-            (crate::tr!(charge_compact), Change::Size(Density::Compact)),
-            (crate::tr!(charge_mini), Change::Size(Density::Mini)),
-        ];
-        row(
-            rows[0],
-            crate::tr!(charge_size),
-            if matches!(gallery, Gallery::Battery(_)) {
-                &three
-            } else {
-                &two
-            },
-            Change::Size(look.size),
-            p,
-        );
+        // Shared sizes are edited on Taskbar. Only a scoped tab may override one.
+        if !matches!(
+            gallery,
+            Gallery::Battery(Scope::Common) | Gallery::Limits(None)
+        ) {
+            let opts = [
+                (crate::tr!(panel_regular), Change::Size(Density::Full)),
+                (crate::tr!(cfg_mini), Change::Size(Density::Mini)),
+            ];
+            row(
+                rows[0],
+                if look.size == Density::Compact {
+                    crate::tr!(panel_legacy)
+                } else {
+                    crate::tr!(charge_size)
+                },
+                &opts,
+                Change::Size(look.size),
+                p,
+            );
+        }
         row(
             rows[1],
             crate::tr!(charge_weight),
@@ -751,7 +704,7 @@ impl Ui {
 fn taskbar_links_use_current_levels_and_never_substitute_a_gallery_example() {
     const NOW: i64 = 1798538400;
     let mut ui = Ui::demo(NOW);
-    ui.section = Section::General;
+    ui.section = Section::Panel;
     ui.cfg.level_colors = true;
     ui.cfg.light = false;
     ui.cfg

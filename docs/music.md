@@ -14,9 +14,13 @@ The recognition list covers Spotify, Yandex Music, Apple Music, YouTube Music de
 
 Barlets sends controls to the session that supplied the track. The 0.1.4 preview skips stopped sessions and sessions marked as video. When artwork is missing, a recognized source supplies its icon. Use the copy button or `Ctrl+C` in the open player to copy the artist and track name.
 
-## Player buttons
+## Player text and buttons
 
-Use the icons in **Player** to choose previous, play or pause, next and favorites. Full and compact layouts share one selection. Mini has a separate selection and starts with play or pause only. The favorite button is available for the Spotify desktop app.
+Open **Player** or click the player preview in **Taskbar**. **Title** and **Artist** control the labels. Two lines share a left edge. One line is centered vertically. Turn both off to keep just the artwork and your chosen buttons.
+
+**Dynamic player width** fits the visible text to the selected maximum. With fixed width, a single line gets the same space as two lines. The gap slider appears only when dynamic width, text and at least one button are active.
+
+Choose previous, play or pause, next and favorites independently. Switching labels preserves those choices. Favorites are available for the Spotify desktop app.
 
 <p align="center"><img src="images/player-buttons.png" alt="Player settings with individual transport buttons, dynamic width and visual effects" width="706"></p>
 
@@ -46,11 +50,11 @@ While both the player and browser music are enabled, a Rust worker waits on `127
 
 The mixer controls the default multimedia output and the [Windows audio sessions](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audio-sessions) on that output. Some apps publish several sessions. Multiple tabs sharing a session have one slider. The mic control toggles the default capture device without opening an audio stream.
 
-In the 0.1.4 preview, turn on **Mixer** or **Microphone** independently in **Display**. Click the mixer icon to open the mixer. Scroll over it to adjust the default output in steps of 1, 2, 5 or 10 percentage points. Choose the wheel step in **Sound**.
+In the 0.1.4 preview, turn on **Mixer** or **Microphone** independently in **Taskbar**. Click the mixer icon to open the mixer. Scroll over it to adjust the default output in steps of 1, 2, 5 or 10 percentage points. Choose the wheel step in **Sound**.
 
 The icon changes to a number as you scroll. A slim meter fades in above it and fades out after the last step. Scrolling still works when the layout is locked. Drag an unlocked mixer icon to move it. Hold Shift to skip snapping.
 
-In **Sound** or [Shortcuts](gallery.md#shortcuts), select the microphone shortcut field and press your preferred combination. Press Esc to cancel or use the clear button to remove it. The shortcut is off by default. Windows checks availability before Barlets releases the previous combination. A short notice shows whether the microphone changed state.
+In [Shortcuts](gallery.md#shortcuts), select the microphone shortcut field and press your preferred combination. Press Esc to cancel or use the clear button to remove it. The shortcut is off by default. Windows checks availability before Barlets releases the previous combination. A short notice shows whether the microphone changed state.
 
 The output picker uses a Windows policy interface that can vary between builds. Barlets checks the resulting endpoint and includes a link to Windows Sound settings. Changing the output leaves the microphone alone.
 

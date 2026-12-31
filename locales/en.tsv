@@ -86,11 +86,9 @@ release_013_battery	Pick one of 12 indicators and choose a corner for low batter
 release_013_mixer	Adjust volume per app and switch audio outputs.
 release_013_network	Run a speed test on demand and compare results in your history.
 cfg_size	Size
-cfg_full	Full
-cfg_compact	Compact
 cfg_mini	Mini
 cfg_indicators	Indicators
-cfg_display	Display
+player_text	Track text
 cfg_displays	Monitors
 cfg_no_equipment	No compatible devices found
 cfg_assign_key	Assign
@@ -209,7 +207,6 @@ cfg_unmute	Unmute
 cfg_mute	Mute
 cfg_finding_mic	Looking for a microphone…
 cfg_missing_mic	No default microphone available
-cfg_shortcut	Shortcut
 cfg_hotkeys	Shortcuts
 hotkey_settings	Settings
 hotkey_mic	Toggle mic mute
@@ -247,9 +244,6 @@ charge_headset	Headphones
 charge_bluetooth	Bluetooth
 charge_icon	Icon
 charge_size	Size
-charge_full	Full
-charge_compact	Compact
-charge_mini	Mini
 charge_weight	Weight
 charge_fine	Light
 charge_regular	Regular
@@ -293,6 +287,7 @@ charge_off	Off
 charge_windows	Bluetooth (from Windows)
 charge_disabled	Monitoring off
 charge_gallery	Battery style
+limit_gallery	AI limit style
 charge_reading	Reading Bluetooth battery levels…
 charge_no_data	No Bluetooth battery data
 charge_items	Bluetooth battery levels ({count})
@@ -635,3 +630,12 @@ dl_system_path	Installed
 dl_service	Service
 setup_privacy	Privacy
 setup_usage	Send usage statistics
+nav_panel	Taskbar
+nav_general	General
+nav_network	Network
+panel_regular	Regular
+panel_artist	Artist
+panel_title	Title
+panel_theme	Theme
+panel_check	Auto-check
+panel_legacy	Compact

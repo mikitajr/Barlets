@@ -1,6 +1,7 @@
 mod buttons;
 mod hotkeys;
 mod layout_compat;
+mod player;
 pub use hotkeys::Hotkeys;
 mod profiles;
 use crate::layout::Widget;
@@ -27,6 +28,14 @@ pub struct Settings {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub mini_widgets: Vec<Widget>,
+    // Both one-line choices use the 0.1.3 Compact geometry. Older builds
+    // ignore this key and continue to show the title in Compact mode.
+    #[serde(
+        default,
+        deserialize_with = "soft_setting",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub player_artist_only: bool,
     pub fit_title: bool,
     pub control_gap: u8,
     pub title_limit: u16,
@@ -184,7 +193,10 @@ impl Settings {
     pub fn set_widget_size(&mut self, widget: Widget, size: Density) {
         use crate::charge::Change;
         match widget {
-            Widget::Player => self.density[widget as usize] = size,
+            Widget::Player => {
+                self.density[widget as usize] = size;
+                self.player_artist_only = false;
+            }
             Widget::Battery => self.set_battery_size(size),
             Widget::Limits => self.adjust_limit(None, Change::Size(size)),
             Widget::Speed | Widget::Mixer | Widget::Microphone | Widget::Downloads => match size {
@@ -279,6 +291,7 @@ impl Default for Settings {
             locked: false,
             density: [Density::Full; 3],
             mini_widgets: Vec::new(),
+            player_artist_only: false,
             fit_title: true,
             control_gap: 0,
             title_limit: 144,
@@ -484,6 +497,7 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     let play_only = value.get("buttons").is_none()
         && value.get("simple_controls").and_then(|v| v.as_bool()) == Some(true);
     let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
+    cfg.player_artist_only &= cfg.widget_size(Widget::Player) == Density::Compact;
     // Mini used to be a ring around the logo. Once a design has been saved,
     // size and preset are independent, including Mini with an explicit number.
     if legacy_limits && cfg.density[crate::layout::Widget::Limits as usize] == Density::Mini {
@@ -1214,7 +1228,7 @@ mod tests {
     }
 
     #[test]
-    fn limit_design_reset_all_clears_common_and_local_preferences_only_for_limits() {
+    fn gallery_reset_restores_limit_styles_without_resizing_the_taskbar() {
         use crate::charge::{Change, Scope, Space, Weight};
         let mut original = Settings::default();
         original.adjust(Scope::Common, Change::Size(Density::Compact));
@@ -1227,6 +1241,7 @@ mod tests {
         cfg.adjust_limit(Some(0), Change::Weight(Weight::Bold));
         cfg.adjust_limit(Some(1), Change::Shine(false));
         cfg.adjust_limit(None, Change::Reset);
+        original.set_widget_size(Widget::Limits, Density::Mini);
         assert_eq!(cfg, original);
     }
 
@@ -1248,7 +1263,7 @@ mod tests {
     }
 
     #[test]
-    fn charge_appearance_is_per_field_and_survives_restart_and_reordering() {
+    fn gallery_reset_keeps_legacy_size_and_charge_overrides_across_a_restart() {
         use crate::charge::{Change, Icon, Scope, Space, Weight};
         use crate::devices::Peripheral::{Headset, Mouse};
         let m = Scope::Device(Mouse);
@@ -1284,7 +1299,13 @@ mod tests {
         assert!(!new.charge.custom(m));
         assert_eq!(new.look(m), new.look(Scope::Common));
         new.adjust(Scope::Common, Change::Reset);
-        assert_eq!(new.look(m), Settings::default().look(m));
+        assert_eq!(
+            new.look(m),
+            crate::charge::Look {
+                size: Density::Compact,
+                ..Settings::default().look(m)
+            }
+        );
         assert_eq!(new.look(h).icon, Icon::Third);
         assert_eq!(new.profiles.order()[0], Headset);
         assert_eq!(new.filter, Filter::Spotify);

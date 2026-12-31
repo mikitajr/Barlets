@@ -69,7 +69,7 @@ impl Ui {
         }
         for (i, action) in Target::ALL.into_iter().enumerate() {
             let r = R(b.x, b.y + 80 + i as i32 * 52, b.w, 48);
-            self.hotkey_row(p, r, action, false);
+            self.hotkey_row(p, r, action);
         }
         if self.status.is_empty() {
             if self.recording.is_some() {
@@ -80,25 +80,7 @@ impl Ui {
         }
     }
 
-    pub(super) fn mic_shortcut(&self, p: &mut Paint, b: Body) {
-        let action = Target::Microphone;
-        let top = if b.w < 380 {
-            p.s.left(b.row(350), crate::tr!(cfg_shortcut), b.text(), 550, p.t.ink);
-            392
-        } else {
-            352
-        };
-        self.hotkey_row(p, R(b.x, b.y + top, b.w, 52), action, true);
-        if self.status.is_empty() {
-            if self.recording.is_some() {
-                p.small(b, top + 64, crate::tr!(cfg_record));
-            } else if self.key_unavailable[action as usize] {
-                p.small(b, top + 64, crate::tr!(cfg_busy_shortcut));
-            }
-        }
-    }
-
-    fn hotkey_row(&self, p: &mut Paint, r: R, action: Target, sound: bool) {
+    fn hotkey_row(&self, p: &mut Paint, r: R, action: Target) {
         let t = p.t;
         let cy = r.1 + r.3 / 2;
         let key = self.cfg.hotkey(action);
@@ -113,7 +95,7 @@ impl Ui {
         let narrow = r.2 < 380;
         // Keep the switch in the same column whether a shortcut is set or not.
         let compact = r.2 < 425;
-        let iconless = !sound && r.2 < 364;
+        let iconless = r.2 < 364;
         let toggle = R(r.0 + r.2 - 46, cy - 19, 42, 38);
         let reset = R(toggle.0 - 32, cy - 16, 30, 32);
         let area = R(
@@ -131,16 +113,8 @@ impl Ui {
             };
             p.s.fill(area, 13, blend(t.surface, accent, 0.60));
             p.s.fill(area.inset(1), 12, blend(t.surface, t.ink, 0.045));
-        } else if hover || sound {
-            p.s.fill(
-                area,
-                13,
-                if hover {
-                    blend(t.surface, t.ink, 0.055)
-                } else {
-                    t.surface
-                },
-            );
+        } else if hover {
+            p.s.fill(area, 13, blend(t.surface, t.ink, 0.055));
         } else if action != Target::Microphone {
             p.s.fill(
                 R(
@@ -155,9 +129,9 @@ impl Ui {
         }
 
         if !iconless {
-            let glyph = if sound { Mark::Keyboard } else { action.mark() };
+            let glyph = action.mark();
             let icon = R(r.0 + 6, cy - 16, 32, 32);
-            if !sound && !hover && recording.is_none() {
+            if !hover && recording.is_none() {
                 p.s.fill(icon, 10, t.surface);
             }
             p.s.mark(
@@ -247,28 +221,13 @@ impl Ui {
             let width = p.s.text_width(assign, 13, 550) + 39;
             let pill = R(edge - width, cy - 15, width, 30);
             let fg = if hover { t.contrast } else { t.muted };
-            p.s.fill(
-                pill,
-                15,
-                if hover {
-                    t.accent
-                } else if sound {
-                    t.raised
-                } else {
-                    t.surface
-                },
-            );
+            p.s.fill(pill, 15, if hover { t.accent } else { t.surface });
             p.s.fill(R(pill.0 + 12, cy, 9, 1), 0, fg);
             p.s.fill(R(pill.0 + 16, cy - 4, 1, 9), 0, fg);
             p.s.left(R(pill.0 + 26, pill.1, width - 30, 30), assign, 13, 550, fg);
             pill.0
         };
-        if sound && !narrow {
-            let label = crate::tr!(cfg_shortcut);
-            let area = R(r.0 + 49, cy - 11, left - r.0 - 57, 22);
-            let size = indicators::caption_size(p.s, label, area.2, 14, 550);
-            p.s.left(area, label, size, 550, t.ink);
-        } else if !sound {
+        {
             let x = r.0
                 + if iconless {
                     6
@@ -279,7 +238,7 @@ impl Ui {
                 };
             let width = left - x - 6;
             let title = action.title();
-            // Fall back to the same short labels as Display before shrinking
+            // Fall back to the same short labels as Taskbar before shrinking
             // any action below the surrounding caption size on a narrow panel.
             let title = if p.s.text_width(title, 12, 600) + 1 > width {
                 match action {

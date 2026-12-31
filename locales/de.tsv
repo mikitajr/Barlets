@@ -86,11 +86,9 @@ release_013_battery	Aus 12 Anzeigen wählen und die Ecke für Akkuwarnungen fest
 release_013_mixer	Lautstärke je App regeln und Audioausgabe wechseln.
 release_013_network	Bei Bedarf die Geschwindigkeit messen und die Ergebnisse vergleichen.
 cfg_size	Größe
-cfg_full	Groß
-cfg_compact	Kompakt
 cfg_mini	Mini
 cfg_indicators	Anzeigen
-cfg_display	Anzeige
+player_text	Titeltext
 cfg_displays	Monitore
 cfg_no_equipment	Keine kompatiblen Geräte gefunden
 cfg_assign_key	Zuweisen
@@ -209,7 +207,6 @@ cfg_unmute	Einschalten
 cfg_mute	Stummschalten
 cfg_finding_mic	Mikrofon wird gesucht…
 cfg_missing_mic	Kein Standardmikrofon verfügbar
-cfg_shortcut	Tastenkürzel
 cfg_hotkeys	Tastenkürzel
 hotkey_settings	Einstellungen
 hotkey_mic	Mikrofon stumm
@@ -247,9 +244,6 @@ charge_headset	Kopfhörer
 charge_bluetooth	Bluetooth
 charge_icon	Symbol
 charge_size	Größe
-charge_full	Groß
-charge_compact	Kompakt
-charge_mini	Mini
 charge_weight	Stärke
 charge_fine	Fein
 charge_regular	Normal
@@ -293,6 +287,7 @@ charge_off	Aus
 charge_windows	Bluetooth (Windows)
 charge_disabled	Abfrage deaktiviert
 charge_gallery	Akkuanzeige
+limit_gallery	KI-Limitstil
 charge_reading	Bluetooth-Akkustände werden gelesen…
 charge_no_data	Keine Bluetooth-Akkudaten
 charge_items	Bluetooth-Akkustände ({count})
@@ -635,3 +630,12 @@ dl_system_path	Installiert
 dl_service	Dienst
 setup_privacy	Datenschutz
 setup_usage	Nutzungsstatistiken senden
+nav_panel	Taskleiste
+nav_general	Allgemein
+nav_network	Netzwerk
+panel_regular	Normal
+panel_artist	Interpret
+panel_title	Titel
+panel_theme	Design
+panel_check	Auto-Prüfung
+panel_legacy	Kompakt

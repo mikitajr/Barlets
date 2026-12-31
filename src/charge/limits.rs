@@ -123,7 +123,6 @@ impl Settings {
         }
         if change == Change::Reset {
             *design = LimitDesign::default();
-            self.density[LIMITS] = Density::Full;
             return;
         }
         common.apply(change);

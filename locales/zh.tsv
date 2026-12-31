@@ -86,11 +86,9 @@ release_013_battery	提供 12 种电量样式，并可选择低电量提醒的�
 release_013_mixer	按应用调节音量并切换音频输出设备。
 release_013_network	随时手动测速，在历史记录中对比结果。
 cfg_size	尺寸
-cfg_full	标准
-cfg_compact	紧凑
 cfg_mini	迷你
 cfg_indicators	指示器
-cfg_display	显示
+player_text	曲目信息
 cfg_displays	显示器
 cfg_no_equipment	未发现兼容设备
 cfg_assign_key	设置快捷键
@@ -209,7 +207,6 @@ cfg_unmute	取消静音
 cfg_mute	静音
 cfg_finding_mic	正在查找麦克风…
 cfg_missing_mic	默认麦克风不可用
-cfg_shortcut	快捷键
 cfg_hotkeys	快捷键
 hotkey_settings	设置
 hotkey_mic	切换麦克风静音
@@ -247,9 +244,6 @@ charge_headset	耳机
 charge_bluetooth	Bluetooth
 charge_icon	图标
 charge_size	尺寸
-charge_full	标准
-charge_compact	紧凑
-charge_mini	迷你
 charge_weight	粗细
 charge_fine	细
 charge_regular	常规
@@ -293,6 +287,7 @@ charge_off	关
 charge_windows	Bluetooth（来自 Windows）
 charge_disabled	监测已关闭
 charge_gallery	电量样式
+limit_gallery	AI 额度样式
 charge_reading	正在读取 Bluetooth 设备电量…
 charge_no_data	暂无 Bluetooth 设备电量数据
 charge_items	Bluetooth 设备电量（{count}）
@@ -635,3 +630,12 @@ dl_system_path	已安装
 dl_service	服务
 setup_privacy	隐私
 setup_usage	发送使用统计数据
+nav_panel	任务栏
+nav_general	常规
+nav_network	网络
+panel_regular	标准
+panel_artist	艺人
+panel_title	曲名
+panel_theme	主题
+panel_check	自动检查
+panel_legacy	紧凑

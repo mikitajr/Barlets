@@ -164,7 +164,17 @@ fn run(mode: Mode) {
                 assert_eq!(status().unwrap().attempted, None);
                 click(w, pid, 601, 138);
             }
-            Mode::Enable => click(w, pid, 662, 269),
+            Mode::Enable => {
+                // A manual-only profile has no auto-install control until
+                // periodic checks are explicitly enabled.
+                click(w, pid, 662, 221);
+                wait_for("periodic checks enabled without auto-install", || {
+                    let bytes = fs::read(prefs.join("settings.json")).ok()?;
+                    let cfg: Settings = serde_json::from_slice(&bytes).ok()?;
+                    (cfg.check_updates && !cfg.auto_install).then_some(())
+                });
+                click(w, pid, 662, 269);
+            }
             Mode::Scheduled => unreachable!(),
         }
     }

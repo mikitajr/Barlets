@@ -86,11 +86,9 @@ release_013_battery	Elige entre 12 indicadores y ubica los avisos de batería ba
 release_013_mixer	Ajusta el volumen de cada aplicación y cambia la salida de audio.
 release_013_network	Mide la velocidad cuando quieras y compara los resultados en el historial.
 cfg_size	Tamaño
-cfg_full	Normal
-cfg_compact	Compacto
 cfg_mini	Mini
 cfg_indicators	Indicadores
-cfg_display	Vista
+player_text	Texto
 cfg_displays	Monitores
 cfg_no_equipment	No se encontraron dispositivos compatibles
 cfg_assign_key	Asignar
@@ -209,7 +207,6 @@ cfg_unmute	Activar
 cfg_mute	Silenciar
 cfg_finding_mic	Buscando micrófono…
 cfg_missing_mic	Sin micrófono predeterminado
-cfg_shortcut	Atajo
 cfg_hotkeys	Atajos
 hotkey_settings	Ajustes
 hotkey_mic	Silenciar micro
@@ -247,9 +244,6 @@ charge_headset	Auriculares
 charge_bluetooth	Bluetooth
 charge_icon	Icono
 charge_size	Tamaño
-charge_full	Normal
-charge_compact	Compacto
-charge_mini	Mini
 charge_weight	Grosor
 charge_fine	Fino
 charge_regular	Normal
@@ -293,6 +287,7 @@ charge_off	Desact.
 charge_windows	Bluetooth (Windows)
 charge_disabled	Lectura desactivada
 charge_gallery	Estilo de batería
+limit_gallery	Estilo de IA
 charge_reading	Leyendo baterías Bluetooth…
 charge_no_data	Sin datos de batería Bluetooth
 charge_items	Baterías Bluetooth ({count})
@@ -635,3 +630,12 @@ dl_system_path	Instalado
 dl_service	Servicio
 setup_privacy	Privacidad
 setup_usage	Enviar estadísticas de uso
+nav_panel	Barra
+nav_general	General
+nav_network	Red
+panel_regular	Normal
+panel_artist	Artista
+panel_title	Título
+panel_theme	Tema
+panel_check	Búsqueda automática
+panel_legacy	Compacto

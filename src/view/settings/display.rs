@@ -3,7 +3,7 @@ use super::*;
 use crate::i18n::Language;
 
 impl Ui {
-    pub(super) fn layout_options(&self, p: &mut Paint, b: Body) {
+    pub(super) fn general_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         let t = p.t;
         let choice = c.language;
@@ -33,68 +33,126 @@ impl Ui {
             },
             t.muted,
         );
-        p.rule(b.x, b.y + 141, b.w);
-        let modes = b.end(158, r.2);
-        let label = R(b.x, modes.1, b.w - modes.2 - 8, modes.3);
-        let name = crate::tr!(cfg_indicator_colors);
+        let theme = c.appearance();
+        let area = b.end(143, r.2);
+        let mode = match p.hover {
+            Some(Action::Theme(choice)) => choice,
+            _ => theme,
+        };
+        use crate::model::Appearance::{Dark, Light, System};
+        let theme_name = match mode {
+            Dark => crate::tr!(cfg_dark),
+            Light => crate::tr!(cfg_light),
+            System => crate::tr!(cfg_system),
+        };
+        let name = if matches!(p.hover, Some(Action::Theme(_))) {
+            theme_name
+        } else {
+            crate::tr!(panel_theme)
+        };
+        let title = R(b.x, area.1, b.w - area.2 - 6, 36);
         p.s.left(
-            label,
-            if p.s.text_width(name, b.text(), 550) <= label.2 {
-                name
-            } else {
-                crate::tr!(cfg_color)
-            },
-            b.text(),
+            title,
+            name,
+            indicators::caption_size(p.s, name, title.2, b.text(), 550),
             550,
             t.ink,
         );
         p.choices(
-            modes,
+            area,
             &[
-                (crate::tr!(cfg_single_color), Action::LevelColors(false)),
-                (crate::tr!(cfg_by_level), Action::LevelColors(true)),
+                ("", Action::Theme(Dark)),
+                ("", Action::Theme(Light)),
+                ("", Action::Theme(System)),
             ],
-            Some(Action::LevelColors(c.level_colors)),
+            Some(Action::Theme(theme)),
         );
-
-        let selected = if let Some(scale) = t.levels {
-            let start = b.x + 19;
-            let span = b.w - 38;
-            for (n, label) in levels::TICKS {
-                let x = start + (span * i32::from(n) + 50) / 100;
-                p.s.center(R(x - 21, b.y + 206, 42, 23), label, 13, 600, scale.ink(n));
-            }
-            p.s.color_ramp(R(start - 4, b.y + 233, span + 8, 8), scale.stops());
-            c.accent
-        } else {
-            let selected = if let Some(Action::Accent(color)) = p.hover {
-                color
-            } else {
-                c.accent
-            };
-            let y = b.y + 224;
-            let colors = Accent::ALL;
-            let n = colors.len() as i32;
-            for (i, color) in colors.into_iter().enumerate() {
-                let left = b.x + i as i32 * b.w / n;
-                let right = b.x + (i as i32 + 1) * b.w / n;
-                let x = (left + right) / 2;
-                let ink = color.rgb(c.light);
-                p.target(R(left, y - 20, right - left, 40), Action::Accent(color));
-                if color == c.accent {
-                    p.s.fill(R(x - 16, y - 16, 32, 32), 16, ink);
-                    p.s.fill(R(x - 14, y - 14, 28, 28), 14, t.bg);
-                }
-                let a = if color == selected { 12 } else { 11 };
-                p.s.fill(R(x - a, y - a, 2 * a, 2 * a), a, ink);
-                if color == c.accent {
-                    p.s.mark(R(x - 7, y - 7, 14, 14), Mark::Check, t.contrast);
-                }
-            }
-            selected
+        p.rule(b.x, b.y + 205, b.w);
+        let corner = match c.corner {
+            crate::notice::Corner::TopLeft => crate::tr!(cfg_top_left),
+            crate::notice::Corner::TopRight => crate::tr!(cfg_top_right),
+            crate::notice::Corner::BottomLeft => crate::tr!(cfg_bottom_left),
+            crate::notice::Corner::BottomRight => crate::tr!(cfg_bottom_right),
         };
-        self.indicator_links(p, b, selected);
+        let duration = match c.notice_secs {
+            5 => crate::tr!(cfg_seconds_5),
+            15 => crate::tr!(cfg_seconds_15),
+            _ => crate::tr!(cfg_seconds_8),
+        };
+        let release = concat!("Barlets ", env!("CARGO_PKG_VERSION"));
+        for (dy, section, desc, detail) in [
+            (230, Section::Alerts, corner, duration),
+            (
+                316,
+                Section::App,
+                release,
+                if c.check_updates && self.program.configurable() {
+                    crate::tr!(panel_check)
+                } else {
+                    ""
+                },
+            ),
+        ] {
+            let action = Action::GoTo(section);
+            let area = R(b.x, b.y + dy, b.w, 76);
+            p.button(area, action, t.surface, 17);
+            let (name, mark, _) = section.info();
+            let tile = R(b.x + 14, area.1 + 18, 40, 40);
+            p.s.fill(tile, 13, blend(t.surface, t.ink, 0.06));
+            p.s.mark(tile.inset(9), mark, t.ink);
+            let right = area.0 + area.2 - 40;
+            let info = (p.s.text_width(detail, 13, 550) + 12).min(b.w / 3);
+            let w = right - b.x - 66 - info;
+            let font = indicators::caption_size(p.s, name, w, 16, 650);
+            p.s.left(R(b.x + 66, area.1 + 14, w, 26), name, font, 650, t.ink);
+            p.s.left(
+                R(b.x + 66, area.1 + 40, w, 22),
+                desc,
+                indicators::caption_size(p.s, desc, w, 13, 500),
+                500,
+                t.dim,
+            );
+            p.s.right(
+                R(right - info, area.1, info, 76),
+                detail,
+                indicators::caption_size(p.s, detail, info, 13, 550),
+                550,
+                t.dim,
+            );
+            p.s.mark(R(right + 10, area.1 + 29, 18, 18), Mark::Right, t.muted);
+        }
     }
+
+    // The row is a link. The actual controls for song labels live in Player.
+    fn player_link(&self, p: &mut Paint, row: R, label: &str, on: bool) {
+        let t = p.t;
+        let action = Action::WidgetSettings(Widget::Player);
+        let hover = p.hover == Some(action);
+        let ink = if on || hover { t.ink } else { t.muted };
+        p.target(row, action);
+        if hover {
+            p.s.fill(row, 12, blend(t.bg, t.ink, 0.06));
+        }
+        let icon = if row.2 >= 303 { 32 } else { 0 };
+        if icon != 0 {
+            p.s.mark(R(row.0 + 3, row.1 + 10, 20, 20), Mark::Music, ink);
+        }
+        let max = (row.2 / 3).clamp(72, 136);
+        let font = indicators::caption_size(p.s, label, max, 14, 550);
+        let width = p.s.text_width(label, font, 550).min(max);
+        p.s.left(R(row.0 + icon, row.1, width, 40), label, font, 550, ink);
+        let end = row.0 + row.2;
+        if on {
+            let start = row.0 + icon + width + 9;
+            self.player_sample(p, R(start, row.1, end - start - 24, 40));
+        }
+        p.s.mark(
+            R(end - 19, row.1 + 12, 16, 16),
+            Mark::Right,
+            if hover { t.ink } else { t.muted },
+        );
+    }
+
     // Both pages share widget order, names, icons and settings.
     pub(super) fn widget_rows(&self) -> [(Widget, &'static str, Mark, bool); 7] {
         let c = &self.cfg;
@@ -136,73 +194,224 @@ impl Ui {
     pub(super) fn display_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         let t = p.t;
-        // Keep a single leading column for all rows, including long labels.
-        let indent = if b.w >= 380 { 31 } else { 0 };
-        let width = (b.w - 164 - indent).clamp(159, 225);
+        let selected = match p.hover {
+            Some(Action::Accent(color)) if !c.level_colors => color,
+            _ => c.accent,
+        };
+        let width = (b.w - 170).clamp(141, 178);
         for (i, (widget, label, mark, enabled)) in self.widget_rows().into_iter().enumerate() {
-            let action = match widget {
+            let switch = match widget {
                 Widget::Player => Action::Media,
                 Widget::Limits => Action::Ai,
                 Widget::Battery => Action::Battery,
+                Widget::Speed => Action::Speed,
                 Widget::Mixer => Action::Mixer,
                 Widget::Microphone => Action::Microphone,
-                Widget::Speed => Action::Speed,
                 Widget::Downloads => Action::Downloads,
             };
-            let y = 81 + i as i32 * 48;
-            let row = b.row(y);
-            let ink = if enabled { t.ink } else { t.muted };
-            let text_area = if enabled { b.w - width - 60 } else { b.w - 60 };
-            if indent > 0 {
-                p.s.mark(R(row.0 + 1, row.1 + 8, 20, 20), mark, ink);
+            let y = 77 + i as i32 * 45;
+            let row = R(b.x, b.y + y, b.w, 40);
+            let toggle = R(row.0 + row.2 - 42, row.1, 42, 40);
+            if widget == Widget::Player {
+                self.player_link(p, R(row.0, row.1, row.2 - 52, 40), label, enabled);
+                p.switch(toggle, switch, enabled);
+                continue;
             }
-            let font = indicators::caption_size(p.s, label, text_area - indent, 14, 550);
+            let area = R(row.0 + b.w - width - 52, row.1 + 3, width, 34);
+            let left = R(row.0, row.1, area.0 - row.0 - 6, 40);
+            let color = if enabled { t.ink } else { t.muted };
+            let target = match widget {
+                Widget::Battery => Some(Detail::Battery(crate::charge::Scope::Common)),
+                Widget::Limits => Some(Detail::LimitStyle(None)),
+                _ => None,
+            };
+            let action = target
+                .map(Action::Detail)
+                .unwrap_or(Action::WidgetSettings(widget));
+            let hover = p.hover == Some(action);
+            p.target(left, action);
+            if hover {
+                p.s.fill(left, 12, blend(t.bg, t.ink, 0.06));
+            }
+            let right = left.0 + left.2;
+            let arrow = target.is_some();
+            let space = left.2 - if arrow { 22 } else { 6 };
+            let indent = if space >= 126 { 31 } else { 0 };
+            let font = indicators::caption_size(p.s, label, space - indent - 2, 14, 550);
+            let text = p.s.text_width(label, font, 550).min(space - indent - 2);
+            let density = match p.hover {
+                Some(Action::Density(w, v)) if w == widget => v,
+                _ => c.widget_size(widget),
+            };
+            if indent != 0 {
+                let slot = R(left.0, left.1, 26, 40);
+                let glyph = Self::icon_rect(slot, density, 20);
+                match widget {
+                    Widget::Microphone
+                        if enabled && self.audio.mic.as_ref().is_some_and(|m| m.muted) =>
+                    {
+                        p.s.mark(glyph, Mark::MicOff, t.warning);
+                    }
+                    Widget::Speed => {
+                        super::super::speed::meter(p, Self::icon_rect(slot, density, 22), color)
+                    }
+                    Widget::Downloads if enabled && self.download.stage.active() => {
+                        let ring = Self::icon_rect(slot, density, 26);
+                        p.s.ring(
+                            ring,
+                            2,
+                            self.download.progress.fraction.unwrap_or(0.),
+                            t.edge,
+                            color,
+                        );
+                        p.s.mark(ring.inset(6), mark, color);
+                    }
+                    _ => p.s.mark(glyph, mark, color),
+                }
+            }
             p.s.left(
-                R(row.0 + indent, row.1, text_area - indent, 36),
+                R(left.0 + indent + 1, left.1, space - indent - 1, 40),
                 label,
                 font,
                 550,
-                ink,
+                color,
             );
+            let x = left.0 + indent + text + 6;
+            if arrow {
+                if enabled && density == Density::Compact {
+                    // Older profiles retain their exact size until a new one is chosen.
+                    let label = crate::tr!(panel_legacy);
+                    let w = right - x - 21;
+                    if w >= p.s.text_width(label, 12, 550) {
+                        p.s.right(R(x, left.1, w, 40), label, 12, 550, t.dim);
+                    } else if w > 15 {
+                        self.level_sample(p, R(x, left.1, w, 40), widget, selected);
+                    }
+                } else if enabled && right - x > 35 {
+                    self.level_sample(p, R(x, left.1, right - x - 20, 40), widget, selected);
+                }
+                p.s.mark(
+                    R(right - 19, left.1 + 12, 16, 16),
+                    Mark::Right,
+                    if hover { t.ink } else { t.muted },
+                );
+            }
+            if enabled && right - x >= 54 {
+                let sample = R(x, left.1, right - x - 6, 40);
+                match widget {
+                    Widget::Speed => self.speed_sample(p, sample, density),
+                    Widget::Mixer => {
+                        if let Some(out) = &self.audio.output {
+                            p.s.right(
+                                sample,
+                                &format!("{}%", out.volume),
+                                13,
+                                600,
+                                if out.muted { t.muted } else { t.dim },
+                            );
+                        }
+                    }
+                    Widget::Downloads if self.download.stage.active() => {
+                        if let Some(f) = self.download.progress.fraction {
+                            p.s.right(
+                                sample,
+                                &format!("{:.0}%", f.clamp(0., 1.) * 100.),
+                                13,
+                                600,
+                                t.dim,
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
             if enabled {
-                let choices = [
-                    (crate::tr!(cfg_full), Action::Density(widget, Density::Full)),
+                let active = c.widget_size(widget);
+                let sizes = [
                     (
-                        crate::tr!(cfg_compact),
-                        Action::Density(widget, Density::Compact),
+                        crate::tr!(panel_regular),
+                        Action::Density(widget, Density::Full),
                     ),
                     (crate::tr!(cfg_mini), Action::Density(widget, Density::Mini)),
                 ];
-                let two = [choices[0], choices[2]];
-                let list: &[_] = if matches!(widget, Widget::Player | Widget::Battery) {
-                    &choices
-                } else {
-                    &two
-                };
-                p.choices(
-                    R(row.0 + b.w - width - 56, row.1 + 1, width, 34),
-                    list,
-                    Some(Action::Density(widget, c.widget_size(widget))),
-                );
+                p.choices(area, &sizes, Some(Action::Density(widget, active)));
             }
-            p.switch(b.end(y, 42), action, enabled);
+            p.switch(toggle, switch, enabled);
         }
-        p.rule(b.x, b.y + 423, b.w);
-        p.check(b, 435, crate::tr!(cfg_lock), Action::Lock, c.locked);
-        if self.status.is_empty() {
-            p.small(
-                b,
-                476,
+        p.rule(b.x, b.y + 397, b.w);
+        let modes = b.end(409, (b.w - 100).min(236));
+        let label = R(b.x, modes.1, b.w - modes.2 - 8, modes.3);
+        let name = crate::tr!(cfg_indicator_colors);
+        p.s.left(
+            label,
+            if p.s.text_width(name, b.text(), 550) <= label.2 {
+                name
+            } else {
+                crate::tr!(cfg_color)
+            },
+            b.text(),
+            550,
+            t.ink,
+        );
+        p.choices(
+            modes,
+            &[
+                (crate::tr!(cfg_single_color), Action::LevelColors(false)),
+                (crate::tr!(cfg_by_level), Action::LevelColors(true)),
+            ],
+            Some(Action::LevelColors(c.level_colors)),
+        );
+
+        if let Some(scale) = t.levels {
+            let start = b.x + 19;
+            let span = b.w - 38;
+            for (n, label) in levels::TICKS {
+                let x = start + (span * i32::from(n) + 50) / 100;
+                p.s.center(R(x - 21, b.y + 450, 42, 23), label, 13, 600, scale.ink(n));
+            }
+            p.s.color_ramp(R(start - 4, b.y + 478, span + 8, 8), scale.stops());
+        } else {
+            let selected = if let Some(Action::Accent(color)) = p.hover {
+                color
+            } else {
+                c.accent
+            };
+            let y = b.y + 471;
+            let colors = Accent::ALL;
+            let n = colors.len() as i32;
+            for (i, color) in colors.into_iter().enumerate() {
+                let left = b.x + i as i32 * b.w / n;
+                let right = b.x + (i as i32 + 1) * b.w / n;
+                let x = (left + right) / 2;
+                let ink = color.rgb(c.light);
+                p.target(R(left, y - 20, right - left, 40), Action::Accent(color));
+                if color == c.accent {
+                    p.s.fill(R(x - 16, y - 16, 32, 32), 16, ink);
+                    p.s.fill(R(x - 14, y - 14, 28, 28), 14, t.bg);
+                }
+                let a = if color == selected { 12 } else { 11 };
+                p.s.fill(R(x - a, y - a, 2 * a, 2 * a), a, ink);
+                if color == c.accent {
+                    p.s.mark(R(x - 7, y - 7, 14, 14), Mark::Check, t.contrast);
+                }
+            }
+        }
+
+        if p.hover == Some(Action::Lock) && self.status.is_empty() {
+            p.s.right(
+                R(b.x, b.y + 498, b.w, 24),
                 if c.locked {
                     crate::tr!(cfg_unlock)
-                } else if p.s.text_width(crate::tr!(cfg_drag), 12, 500) > b.w - 4 {
-                    crate::tr!(cfg_drag_short)
                 } else {
-                    crate::tr!(cfg_drag)
+                    crate::tr!(cfg_lock)
                 },
+                12,
+                500,
+                t.dim,
             );
         }
     }
+
     pub(super) fn languages(&self, p: &mut Paint, b: Body, w: i32, h: i32) {
         let t = p.t;
         // A popup owns the hit map. No underlying toggle can fire through it.
@@ -300,8 +509,8 @@ impl Ui {
     pub(super) fn display_link(&self, p: &mut Paint, b: Body, y: i32) {
         p.link(
             R(b.x + (b.w - 176) / 2, b.y + y, 176, 36),
-            Action::GoTo(Section::Display),
-            crate::tr!(cfg_display),
+            Action::GoTo(Section::Panel),
+            crate::tr!(nav_panel),
             Mark::Right,
         );
     }
@@ -313,14 +522,6 @@ impl Ui {
             self.display_link(p, b, 126);
             return;
         }
-        p.check(
-            b,
-            80,
-            crate::tr!(cfg_bluetooth),
-            Action::Bluetooth,
-            self.cfg.bluetooth,
-        );
-        p.rule(b.x, b.y + 128, b.w);
         if !self.cfg.bluetooth || self.accessories.is_empty() {
             let text = if !self.cfg.bluetooth {
                 crate::tr!(cfg_bt_off)
@@ -347,7 +548,7 @@ impl Ui {
         {
             let on = self.cfg.bluetooth_visible(d.key);
             let ink = if on { t.ink } else { t.dim };
-            let y = 138 + 45 * i as i32;
+            let y = 84 + 45 * i as i32;
             let r = b.row(y);
             p.s.mark(R(b.x + 4, r.1 + 9, 18, 18), Mark::Bluetooth, ink);
             p.s.left(R(b.x + 30, r.1, b.w - 145, 36), &d.name, b.text(), 550, ink);

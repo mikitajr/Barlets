@@ -8,13 +8,13 @@ These previews use the native 0.1.4 renderer with sample tracks, devices, screen
 
 On a fresh profile the player and mixer use the left edge. AI limits, battery indicators and the microphone sit on the right. Network speed and Downloads start hidden. The interface follows the Windows language and theme.
 
-In **Display**, choose which controls to show, pick a size for each and lock the layout when everything is in place. The microphone can stay on the taskbar even if the mixer is hidden.
+Open **Taskbar** for a live preview of each widget. Switch it on, choose **Regular** or **Mini** and lock the layout once everything is in place. The microphone can stay on the taskbar even if the mixer is hidden.
 
 <p align="center">
-  <img src="images/display.png" alt="Seven taskbar controls with independent sizes, visibility and a layout lock" width="706">
+  <img src="images/display.png" alt="Seven taskbar controls with a player preview, size choices and a layout lock" width="706">
 </p>
 
-Keep the player on one taskbar and let AI limits follow you across several. In **Display → Monitors**, each row is a control and each column is a screen. Pick any combination, then drag the copies independently. On a two-screen desk there is a shortcut for both.
+Keep the player on one taskbar and let AI limits follow you across several. In **Taskbar → Monitors**, each row is a control and each column is a screen. Pick any combination, then drag the copies independently. On a two-screen desk there is a shortcut for both.
 
 <p align="center">
   <img src="images/displays-four.png" alt="Four screens with independent choices for the player, limits, battery, network, audio, downloads and alerts" width="706">
@@ -34,6 +34,12 @@ With more screens, use the arrows or scroll to the next group. If none of the se
 </details>
 
 ## A player that follows your music
+
+Click the player preview on **Taskbar** to open **Player**. Choose **Artist** and **Title** independently. One line sits in the middle. Turn off both to keep the artwork and your chosen buttons.
+
+<p align="center">
+  <img src="images/player-buttons.png" alt="Player preview with the artist and title enabled, four buttons and a dynamic width limit" width="706">
+</p>
 
 Select one player, several or all of them. Desktop apps and connected music sites have independent checkboxes. The small green bars mark the playing source. [How music sources work](music.md)
 
@@ -55,7 +61,7 @@ The download ring stays visible after the card closes. Select the destination fo
 
 In **Taskbar**, choose **By level** for a continuous color scale shared by batteries and AI quotas. **Single color** restores your chosen accent.
 
-Open **AI limits** or **Battery** to pick a style. Try an outline for Codex and a segmented bar for Antigravity. In **AI limits**, selecting a value under **All** applies that property to every service. Use **Inherit** to restore all shared settings for one service or device type.
+Open the **AI limits** or **Battery** preview to choose an indicator style. Try an outline for Codex and a segmented bar for Antigravity. Use a device or service tab for an individual size. Choosing a size on **Taskbar** applies it across that widget. **Inherit** restores the shared look for one service or device type.
 
 <p align="center">
   <img src="images/indicators.png" alt="Taskbar settings with a color scale and live battery and AI previews" width="48%">
@@ -81,10 +87,10 @@ Choose between a single icon, the last test in Mbps and current transfers in byt
 
 ## Your audio mix
 
-Turn down a game while keeping chat audible. Scroll over the mixer icon to change the main output. The icon briefly shows the level, with a slim meter above it. In **Sound** you can choose the wheel step and record a [microphone shortcut](music.md#mixer-and-microphone) that works even with the mixer closed.
+Turn down a game while keeping chat audible. Scroll over the mixer icon to change the main output. The icon briefly shows the level, with a slim meter above it. Choose the wheel step in **Sound**. Assign a [microphone shortcut](music.md#mixer-and-microphone) in **Shortcuts** to mute yourself with the mixer closed.
 
 <p align="center">
-  <img src="images/sound.png" alt="Sound settings with the volume step and a custom microphone shortcut" width="706">
+  <img src="images/sound.png" alt="Sound settings with the volume step, active apps filter and current microphone" width="706">
 </p>
 
 <p align="center">
@@ -115,15 +121,16 @@ Choose a line, dots, a number or one of nine other indicators. Give each device 
 
 ## In your language
 
-Barlets follows your Windows display language by default. Choose English, Russian, Spanish, German, French, Brazilian Portuguese, Italian, Turkish, Simplified Chinese, Japanese or Korean in **Taskbar → Language**. The language changes as soon as you select it.
+Barlets follows your Windows display language by default. Choose English, Russian, Spanish, German, French, Brazilian Portuguese, Italian, Turkish, Simplified Chinese, Japanese or Korean in **General → Language**. The language changes as soon as you select it.
 
 <p align="center">
-  <img src="images/language.png" alt="Language picker showing the system default and eleven languages" width="706">
+  <img src="images/general.png" alt="General settings with the language, theme, notification options and updates" width="48%">
+  <img src="images/language.png" alt="Language picker showing the system default and eleven languages" width="48%">
 </p>
 
 ## Updates
 
-The installer and portable build share the same update controls. Read [update history](updates.md#update-history) offline. Review an offer yourself or let Barlets install and restart automatically. [How updates work](updates.md)
+Open **General → Updates** in an installed or portable copy. Read [update history](updates.md#update-history) offline. Review an offer yourself or let Barlets install and restart automatically. [How updates work](updates.md)
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">

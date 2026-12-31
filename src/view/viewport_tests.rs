@@ -10,14 +10,15 @@ const NOW: i64 = 1_798_538_400;
 fn settings_pages() -> impl Iterator<Item = (Section, Detail)> {
     Section::ALL
         .into_iter()
+        .chain([Section::Alerts, Section::App])
         .map(|section| (section, Detail::Main))
         .chain([
-            (Section::Display, Detail::Screens),
+            (Section::Panel, Detail::Screens),
             (
-                Section::General,
+                Section::Panel,
                 Detail::Battery(crate::charge::Scope::Common),
             ),
-            (Section::General, Detail::LimitStyle(None)),
+            (Section::Panel, Detail::LimitStyle(None)),
             (Section::Devices, Detail::Bluetooth),
             (Section::Limits, Detail::Accounts),
             (Section::Player, Detail::Music),
@@ -93,11 +94,7 @@ fn translated_hotkey_states() {
             s.overflow = Some(Vec::new());
             for state in 0..6 {
                 ui.cfg.enable_hotkey(A::Downloads, state != 5);
-                ui.section = if state == 4 {
-                    Section::Sound
-                } else {
-                    Section::Hotkeys
-                };
+                ui.cfg.enable_hotkey(A::Microphone, state != 4);
                 ui.status = if state == 3 {
                     crate::tr!(hotkey_conflict, action = A::Microphone.title())
                 } else {
@@ -118,7 +115,7 @@ fn translated_hotkey_states() {
                     },
                 });
                 let hits = ui.draw(&mut s, Some(Page::Settings), NOW, None);
-                if ui.section == Section::Hotkeys {
+                {
                     for a in A::ALL {
                         assert!(hits.contains(Action::RecordHotkey(a)));
                         assert!(hits.contains(Action::ToggleHotkey(a)));
@@ -230,7 +227,7 @@ fn conditional_control_widths() {
                 }
             };
             ui.cfg.level_colors = true;
-            ui.section = Section::General;
+            ui.section = Section::Panel;
             check(&ui, Page::Settings, "level colors");
             ui.cfg.level_colors = false;
             ui.cfg.battery = false;
@@ -241,18 +238,21 @@ fn conditional_control_widths() {
             ui.cfg.downloads = false;
             ui.cfg.ai = false;
             ui.cfg.check_updates = false;
-            for section in Section::ALL {
+            for section in Section::ALL
+                .into_iter()
+                .chain([Section::Alerts, Section::App])
+            {
                 ui.section = section;
                 check(&ui, Page::Settings, "disabled");
             }
             ui.cfg.battery = true;
             ui.cfg.low_notice = false;
-            ui.section = Section::Alerts;
+            ui.section = Section::Devices;
             check(&ui, Page::Settings, "threshold");
             ui.cfg.level_colors = true;
             check(&ui, Page::Settings, "hidden threshold");
             ui.cfg.level_colors = false;
-            ui.section = Section::Display;
+            ui.section = Section::Panel;
             ui.detail = Detail::Screens;
             for total in [1usize, 3, 4, 5] {
                 ui.displays = (0..total)
@@ -464,7 +464,7 @@ fn settings_controls_are_reachable_across_scaled_desktops() {
         (3840, 2160, 192),
     ] {
         let mut surface = desktop(&mut ui, width, height, dpi);
-        ui.section = Section::Display;
+        ui.section = Section::Panel;
         assert!(check_targets(&mut ui, &mut surface, dpi) >= 32);
     }
 }
@@ -506,7 +506,7 @@ fn export_scaled_desktops() {
                 ui.section = section;
                 ui.detail = detail;
                 count += check_targets(&mut ui, &mut surface, dpi);
-                if section == Section::Display && detail == Detail::Main {
+                if section == Section::Panel && detail == Detail::Main {
                     let theme = if light { "light" } else { "dark" };
                     let filename = format!("{width}x{height}-{dpi}-{theme}");
                     if ui.max_scroll() > 0 {

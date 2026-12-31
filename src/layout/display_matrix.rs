@@ -16,6 +16,100 @@ const RESOLUTIONS: [(i32, i32); 10] = [
     (5120, 1440),
 ];
 
+// Replay the original permutation order, including its first-wins tie break.
+fn reference(rail: &Rail, widths: Widths, anchors: Anchors) -> Slots {
+    let mut order: Vec<_> = (0..N)
+        .filter(|&i| widths[i] > 0 && rail.zones.iter().any(|s| s.1 - s.0 >= widths[i]))
+        .collect();
+    let mut best = (u8::MAX, i64::MAX);
+    let mut chosen = [None; N];
+    loop {
+        let mut zones = rail.zones.clone();
+        let mut slots = [None; N];
+        let mut penalty = 0;
+        for &i in &order {
+            let goal = rail.preferred(i, anchors, widths, slots, 0);
+            if let Some(hit) = project(&zones, goal, widths[i], 0) {
+                slots[i] = Some(hit.x);
+                reserve(&mut zones, hit.x - rail.gap, hit.x + widths[i] + rail.gap);
+            } else {
+                penalty += [14, 13, 12, 10, 11, 12, 9][i];
+            }
+        }
+        let mut distance = 0;
+        for &i in &order {
+            if let Some(x) = slots[i] {
+                distance += i64::from((x - rail.preferred(i, anchors, widths, slots, 0)).abs());
+            }
+        }
+        if (penalty, distance) < best {
+            best = (penalty, distance);
+            chosen = slots;
+        }
+        if !advance(&mut order) {
+            return chosen;
+        }
+    }
+}
+
+#[test]
+fn first_run_preserves_exact_slots_across_taskbars_and_scales() {
+    let anchors = Settings::first_run().positions;
+    for (width, height) in RESOLUTIONS {
+        for dpi in (96..=288).step_by(24) {
+            let scale = |v| px(v, dpi);
+            let margin = scale(4);
+            let tray = Span(width - scale(232), width);
+            for blocked in [
+                [Span(0, scale(436)), tray],
+                [Span(width / 2 - scale(268), width / 2 + scale(268)), tray],
+            ] {
+                let rail = Rail::new(width, dpi, GAP.into(), blocked.to_vec());
+                for dips in [
+                    [264, 100, 86, 0, 36, 34, 0],
+                    [264, 100, 86, 0, 38, 38, 0],
+                    [264, 100, 86, 164, 36, 34, 36],
+                ] {
+                    let widths = dips.map(scale);
+                    let slots = rail.arrange(widths, anchors);
+                    assert_eq!(
+                        slots,
+                        reference(&rail, widths, anchors),
+                        "{width}x{height} {dpi} dpi {blocked:?} {dips:?}"
+                    );
+                    for (i, &slot) in slots.iter().enumerate() {
+                        if let Some(x) = slot {
+                            let clear = |a, b| x + widths[i] + margin <= a || x >= b + margin;
+                            assert!(x >= margin && x + widths[i] <= width - margin);
+                            assert!(blocked.iter().all(|&Span(a, b)| clear(a, b)));
+                            for (j, &other) in slots[..i].iter().enumerate() {
+                                assert!(other.is_none_or(|y| clear(y, y + widths[j])));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_edge_keeps_the_first_winner_for_ties_and_cycles() {
+    let rail = Rail::new(1920, 96, 4, vec![Span(680, 1190), Span(1584, 1920)]);
+    let anchors = Settings::first_run().positions;
+    let mut cycle = anchors;
+    cycle.0[Widget::Battery as usize] = Anchor::After(Widget::Limits);
+    for positions in [anchors, cycle] {
+        for player in [28, 36, 264] {
+            let widths = [player, 100, 86, 0, 36, 34, 0];
+            assert_eq!(
+                rail.arrange(widths, positions),
+                reference(&rail, widths, positions)
+            );
+        }
+    }
+}
+
 #[test]
 fn taskbar_sizes_preserve_shell_clearance_and_use_available_space() {
     for (width, height) in RESOLUTIONS {

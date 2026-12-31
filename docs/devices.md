@@ -2,7 +2,9 @@
 
 # A battery indicator per device
 
-In the 0.1.4 preview, open **Taskbar → Battery** to choose from twelve indicator styles. Each style determines where the percentage appears, if shown. Adjust the icon, size, weight, spacing and shimmer. Each device type inherits any settings you leave untouched. Select its tab and choose **Inherit** to restore the shared look. In **Display**, enable the battery indicator and choose its shared size. Use **Devices** to rename or hide individual devices and set their alert thresholds.
+In the 0.1.4 preview, open **Taskbar** to enable the battery indicator and choose a shared size. Click the battery preview to pick from twelve styles. The style determines where the percentage appears, if shown. Adjust the icon, weight, spacing and shimmer. Select a device tab for individual settings, including size. Choose **Inherit** to restore the shared look.
+
+Use **Devices** to rename or hide devices and set their alert thresholds. The Bluetooth switch controls the whole group. Click the row to select individual accessories.
 
 **Taskbar → Indicator color → By level** follows the remaining percentage. Each percentage has its own shade. Mint shifts to blue, orange and red, with a deeper red below 20%. The light and dark themes use different shades for contrast. Notification thresholds remain independent. Choose **Single color** to return to the saved accent.
 
@@ -29,6 +31,6 @@ Barlets normally queries known devices about once a minute. Reconnects, wake and
 
 <img src="images/alert.png" width="326" alt="A sample mouse warning at 12 percent">
 
-Choose the screen, corner and duration. The default is eight seconds in the lower right, with a threshold of 20%. Device-specific thresholds take precedence. A preview never counts as a real warning.
+Turn on **Low battery** in **Devices** and choose a default threshold. It starts at 20%. Device-specific thresholds take precedence. Choose a screen under **Taskbar → Monitors** and a corner and duration under **General → Notifications**. A preview never counts as a real warning.
 
 Alerts use fresh readings and skip devices known to be charging. After a warning, the level must recover by at least five percentage points above its threshold before a new drop can trigger another. Brief disconnects do not cause duplicate alerts.

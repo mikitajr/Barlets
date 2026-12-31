@@ -72,12 +72,16 @@ fn notification_options_follow_the_actual_sources() {
         for battery in [true, false] {
             ui.cfg.battery = battery;
             ui.cfg.low_notice = false;
+            ui.section = Section::Alerts;
             let controls = options(&ui);
             assert_eq!(controls.contains(&Action::ReleaseNotice), offered);
-            assert_eq!(controls.contains(&Action::LowNotice), battery);
+            assert!(!controls.contains(&Action::LowNotice));
+            ui.section = Section::Devices;
+            let devices = options(&ui);
+            assert_eq!(devices.contains(&Action::LowNotice), battery);
             // The threshold also drives the low-battery colour. The timer and
             // corner are shared by other toasts and the preview.
-            assert_eq!(controls.contains(&Action::Low(20)), battery);
+            assert_eq!(devices.contains(&Action::Low(20)), battery);
             assert!(controls.contains(&Action::NoticeDuration(8)));
             assert!(controls.contains(&Action::NoticeCorner(ui.cfg.corner)));
             assert!(controls.contains(&Action::TestNotice));
@@ -91,7 +95,7 @@ fn level_colors_hide_only_the_unused_controls() {
     for width in [404, 624, 706] {
         ui.max_width = width;
         for enabled in [false, true, false] {
-            ui.section = Section::General;
+            ui.section = Section::Panel;
             ui.cfg.level_colors = enabled;
             let hits = disjoint_controls(&ui, 144);
             for mode in [false, true] {
@@ -106,21 +110,209 @@ fn level_colors_hide_only_the_unused_controls() {
                 crate::charge::Scope::Common
             ))));
             assert!(hits.contains(Action::Detail(Detail::LimitStyle(None))));
-            ui.section = Section::Alerts;
+            ui.section = Section::Devices;
             for notify in [false, true] {
                 ui.cfg.low_notice = notify;
                 let alerts = options(&ui);
                 assert_eq!(alerts.contains(&Action::Low(30)), notify || !enabled);
-                assert!(alerts.contains(&Action::TestNotice));
+                assert!(alerts.contains(&Action::LowNotice));
+                assert!(!alerts.contains(&Action::TestNotice));
+            }
+        }
+    }
+}
+
+/// A preview or link may repeat. A preference must have one editor.
+/// Inspect the rendered actions, so a duplicate in a different page is caught.
+#[test]
+fn settings_have_one_editor_per_preference() {
+    use crate::shortcut::HotkeyAction as Key;
+    let mut ui = Ui::demo(NOW);
+    ui.cfg.web_music = true;
+    ui.cfg.bluetooth = true;
+    ui.cfg.check_updates = true;
+    ui.cfg.mixer = true;
+    ui.cfg.speed = true;
+    ui.cfg.microphone = true;
+    ui.cfg.downloads = true;
+    ui.cfg.fit_title = true;
+    let mut owners: Vec<(Action, Section, Detail)> = Vec::new();
+    let mut duplicates = Vec::new();
+    for (section, detail) in Section::ALL
+        .into_iter()
+        .chain([Section::Alerts, Section::App])
+        .map(|s| (s, Detail::Main))
+        .chain([
+            (Section::Panel, Detail::Screens),
+            (Section::Devices, Detail::Bluetooth),
+            (Section::Player, Detail::Music),
+            (Section::Player, Detail::Sites),
+            (Section::Limits, Detail::Accounts),
+            (Section::Downloads, Detail::History),
+        ])
+    {
+        ui.section = section;
+        ui.detail = detail;
+        for action in options(&ui) {
+            // Navigation, immediate commands and refreshes can be accessed from multiple places.
+            if matches!(
+                action,
+                Action::Tab(_)
+                    | Action::Detail(_)
+                    | Action::Open(_)
+                    | Action::GoTo(_)
+                    | Action::WidgetSettings(_)
+                    | Action::Close
+                    | Action::ReadDevices
+                    | Action::RefreshMusic
+                    | Action::Refresh(_)
+                    | Action::Rescan
+                    | Action::Mute(_)
+                    | Action::Download(_)
+            ) {
+                continue;
+            }
+            if let Some((_, prev, page)) = owners.iter().find(|(a, _, _)| *a == action) {
+                duplicates.push(format!(
+                    "{action:?} in {prev:?}/{page:?} and {section:?}/{detail:?}"
+                ));
+            }
+            owners.push((action, section, detail));
+        }
+    }
+    assert!(duplicates.is_empty(), "{}", duplicates.join("\n"));
+    for (action, section, detail) in [
+        (Action::PlayerArtist, Section::Player, Detail::Main),
+        (Action::PlayerTitle, Section::Player, Detail::Main),
+        (Action::Bluetooth, Section::Devices, Detail::Main),
+        (Action::WebMusic, Section::Player, Detail::Music),
+        (
+            Action::RecordHotkey(Key::Microphone),
+            Section::Hotkeys,
+            Detail::Main,
+        ),
+        (Action::Microphone, Section::Panel, Detail::Main),
+        (Action::LowNotice, Section::Devices, Detail::Main),
+        (Action::ReleaseNotice, Section::Alerts, Detail::Main),
+        (Action::UpdateChecks, Section::App, Detail::Main),
+        (Action::LanguageMenu, Section::General, Detail::Main),
+    ] {
+        assert!(
+            owners.contains(&(action, section, detail)),
+            "{action:?} missing in {section:?}/{detail:?}"
+        );
+    }
+}
+
+#[test]
+fn label_toggles_only_live_in_player_and_remove_unavailable_size_actions() {
+    let mut ui = Ui::demo(NOW);
+    ui.cfg.fit_title = true;
+    for width in [404, 706] {
+        ui.max_width = width;
+        for (artist, title) in [(true, true), (false, true), (true, false), (false, false)] {
+            ui.cfg.set_player_artist(artist);
+            ui.cfg.set_player_title(title);
+            for section in [Section::Panel, Section::Player] {
+                ui.section = section;
+                let actions = options(&ui);
+                for a in [Action::PlayerArtist, Action::PlayerTitle] {
+                    assert_eq!(
+                        actions.iter().filter(|&&v| v == a).count(),
+                        usize::from(section == Section::Player)
+                    );
+                }
+                assert!(
+                    !actions
+                        .iter()
+                        .any(|a| matches!(a, Action::Density(Widget::Player, _)))
+                );
+                let sizing = section == Section::Player && (artist || title);
+                assert_eq!(actions.contains(&Action::FitTitle), sizing);
+                assert_eq!(actions.contains(&Action::TitleLimit(144)), sizing);
+                assert_eq!(
+                    actions.iter().any(|a| matches!(a, Action::ControlGap(_))),
+                    sizing
+                );
+                if sizing {
+                    let geometry = ui.player_geometry();
+                    assert!(geometry.text_w <= i32::from(ui.cfg.title_limit));
+                    ui.cfg.fit_title = false;
+                    assert_eq!(ui.player_geometry().text_w, i32::from(ui.cfg.title_limit));
+                    ui.cfg.fit_title = true;
+                }
             }
         }
     }
 }
 
 #[test]
+fn player_preview_is_passive_and_does_not_move_the_button_switches() {
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::Player;
+    ui.cfg.fit_title = true;
+    for width in [404, 706] {
+        ui.max_width = width;
+        let mut fixed = None;
+        let mut states = Vec::new();
+        for (artist, title) in [(true, true), (false, true), (true, false), (false, false)] {
+            ui.cfg.set_player_artist(artist);
+            ui.cfg.set_player_title(title);
+            let (w, h) = ui.size(Some(Page::Settings));
+            let mut s = Surface::new(w, h, 96).unwrap();
+            let hits = ui.draw(&mut s, Some(Page::Settings), NOW, None);
+            assert!(
+                !hits
+                    .0
+                    .iter()
+                    .any(|a| matches!(a.1, Action::Control(_) | Action::Star))
+            );
+            let row = hits.0.iter().find(|v| v.1 == Action::Artwork).unwrap().0;
+            assert_eq!(row, *fixed.get_or_insert(row));
+            let preview = s.pixels()[w as usize * 132..w as usize * 192].to_vec();
+            assert!(states.iter().all(|other| other != &preview));
+            states.push(preview);
+        }
+    }
+}
+
+#[test]
+fn shared_size_is_never_an_editor_in_a_gallery_even_after_legacy_import() {
+    use crate::charge::{Change, Scope};
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::Panel;
+    ui.cfg.set_widget_size(Widget::Battery, Density::Compact);
+    for width in [404, 706] {
+        ui.max_width = width;
+        ui.detail = Detail::Main;
+        let actions = options(&ui);
+        assert!(actions.contains(&Action::Density(Widget::Battery, Density::Full)));
+        assert!(actions.contains(&Action::Density(Widget::Battery, Density::Mini)));
+        assert!(!actions.contains(&Action::Density(Widget::Battery, Density::Compact)));
+        for (detail, local) in [
+            (Detail::Battery(Scope::Common), false),
+            (Detail::LimitStyle(None), false),
+            (Detail::Battery(Scope::Bluetooth), true),
+            (Detail::LimitStyle(Some(0)), true),
+        ] {
+            ui.detail = detail;
+            let controls = options(&ui);
+            assert!(!controls.contains(&Action::GoTo(Section::Panel)));
+            for size in [Density::Full, Density::Mini, Density::Compact] {
+                assert_eq!(
+                    controls.contains(&Action::Tune(Change::Size(size))),
+                    local && size != Density::Compact
+                );
+            }
+        }
+        assert_eq!(ui.cfg.widget_size(Widget::Battery), Density::Compact);
+    }
+}
+
+#[test]
 fn a_hidden_widget_has_no_size_targets_and_keeps_its_switch() {
     let mut ui = Ui::demo(NOW);
-    ui.section = Section::Display;
+    ui.section = Section::Panel;
     ui.cfg.media = false;
     ui.cfg.ai = false;
     ui.cfg.battery = false;
@@ -193,7 +385,7 @@ fn hidden_indicators_retain_independent_commands() {
                 | Action::ReadDevices
                 | Action::GoTo(Section::Alerts)
         )));
-        assert!(devices.contains(&Action::GoTo(Section::Display)));
+        assert!(devices.contains(&Action::GoTo(Section::Panel)));
     }
 }
 
@@ -214,7 +406,7 @@ fn hide_favorite_in_the_picker_when_only_the_website_is_available() {
 #[test]
 fn each_screen_control_has_a_distinct_keyboard_target() {
     let mut ui = Ui::demo(NOW);
-    ui.section = Section::Display;
+    ui.section = Section::Panel;
     ui.detail = Detail::Screens;
     let actions = options(&ui);
     for (i, a) in actions.iter().enumerate() {
@@ -295,4 +487,47 @@ fn turning_checks_back_on_never_rearms_installation_but_remembers_notices() {
     assert!(prefs.notify_release(ui.program));
     let decoded: Settings = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
     assert!(decoded.check_updates && !decoded.auto_install && decoded.release_notice);
+}
+
+#[test]
+fn nine_sidebar_entries_keep_visibility_gallery_and_colors_on_one_page() {
+    let mut ui = Ui::demo(NOW);
+    assert_eq!(Section::ALL.len(), 9);
+    ui.section = Section::ALL[0];
+    assert_eq!(Section::ALL[7], Section::Hotkeys);
+    for width in [404, 532, 624, 706] {
+        ui.max_width = width;
+        let hits = disjoint_controls(&ui, 144);
+        for action in [
+            Action::Media,
+            Action::Battery,
+            Action::Speed,
+            Action::Ai,
+            Action::Mixer,
+            Action::Microphone,
+            Action::Downloads,
+            Action::Detail(Detail::Screens),
+            Action::Lock,
+            Action::LevelColors(true),
+            Action::LevelColors(false),
+            Action::Detail(Detail::LimitStyle(None)),
+            Action::Detail(Detail::Battery(crate::charge::Scope::Common)),
+        ] {
+            assert!(hits.contains(action), "{width} {action:?}");
+        }
+        assert!(!hits.contains(Action::LanguageMenu));
+        assert!(!hits.0.iter().any(|e| matches!(
+            e.1,
+            Action::Density(Widget::Player, _) | Action::Density(_, Density::Compact)
+        )));
+    }
+    ui.section = Section::ALL[8];
+    let hits = disjoint_controls(&ui, 120);
+    for a in [
+        Action::LanguageMenu,
+        Action::GoTo(Section::App),
+        Action::GoTo(Section::Alerts),
+    ] {
+        assert!(hits.contains(a), "{a:?}");
+    }
 }

@@ -143,6 +143,7 @@ impl Mode {
                     | "media"
                     | "static"
                     | "ambient"
+                    | "first-run"
                     | "contour"
                     | "dual"
                     | "dual-play"
@@ -297,7 +298,11 @@ impl Host {
             }
         };
         if let Some(s) = mode.sample.as_deref() {
-            ui.cfg = storage::Settings::default();
+            ui.cfg = if s == "first-run" {
+                storage::Settings::first_run()
+            } else {
+                storage::Settings::default()
+            };
             if s == "traffic" {
                 ui.cfg.speed = true;
                 ui.cfg.live_traffic = true;
@@ -317,7 +322,10 @@ impl Host {
                     }
                 }
             }
-            if matches!(s, "static" | "ambient" | "settings" | "dual" | "contour") {
+            if matches!(
+                s,
+                "static" | "ambient" | "first-run" | "settings" | "dual" | "contour"
+            ) {
                 ui.track.playing = false;
             }
         }
@@ -703,7 +711,7 @@ impl Host {
             let mut next = None;
             let showing_limits = self.page == Some(Page::Limits)
                 || (self.page == Some(Page::Settings)
-                    && matches!(self.ui.section, Section::Limits | Section::General));
+                    && matches!(self.ui.section, Section::Limits | Section::Panel));
             if self.ui.cfg.ai && (self.any_visible(Widget::Limits) || showing_limits) {
                 for s in &self.ui.data {
                     if showing_limits && s.fresh(t) {
@@ -812,10 +820,7 @@ impl Host {
                             self.repaint_widget(Widget::Battery);
                             if self.page == Some(Page::Battery)
                                 || self.page == Some(Page::Settings)
-                                    && matches!(
-                                        self.ui.section,
-                                        Section::Devices | Section::General
-                                    )
+                                    && matches!(self.ui.section, Section::Devices | Section::Panel)
                             {
                                 self.fly.repaint();
                             }
@@ -1054,7 +1059,11 @@ impl Host {
         self.ui.scroll = 0;
         self.ui.speed_page = 0;
         self.ui.status.clear();
-        self.fly.focus = Some(Action::Tab(section));
+        self.fly.focus = Some(if section.parent().is_some() {
+            Action::GoTo(Section::General)
+        } else {
+            Action::Tab(section)
+        });
         self.sync_audio();
         self.schedule();
         self.fly.repaint();
@@ -1326,12 +1335,10 @@ impl Host {
                         self.ui.accounts.page = 0;
                         self.check_accounts();
                     }
-                    Detail::Battery(_) | Detail::LimitStyle(_) => {
-                        self.ui.section = Section::General
-                    }
+                    Detail::Battery(_) | Detail::LimitStyle(_) => self.ui.section = Section::Panel,
                     Detail::Screens => {
                         self.ui.screen_page = 0;
-                        self.ui.section = Section::Display;
+                        self.ui.section = Section::Panel;
                     }
                     Detail::Music | Detail::Sites => {
                         self.ui.section = Section::Player;
@@ -1539,6 +1546,8 @@ impl Host {
                     cfg.effect = effect;
                 }
             }
+            Action::PlayerTitle => cfg.set_player_title(!cfg.player_title()),
+            Action::PlayerArtist => cfg.set_player_artist(!cfg.player_artist()),
             Action::FitTitle => cfg.fit_title = !cfg.fit_title,
             Action::ControlGap(v) => cfg.control_gap = v,
             Action::TitleLimit(v) => cfg.title_limit = v,
@@ -1698,7 +1707,7 @@ impl Host {
                 self.repaint_widget(Widget::Limits);
                 if matches!(self.page, Some(Page::Limits | Page::Battery))
                     || (self.page == Some(Page::Settings)
-                        && matches!(self.ui.section, Section::Limits | Section::General))
+                        && matches!(self.ui.section, Section::Limits | Section::Panel))
                 {
                     self.fly.repaint();
                 }
@@ -1760,13 +1769,9 @@ impl Host {
             && (0x30..=0x39).contains(&key)
             && unsafe { GetKeyState(VK_CONTROL as i32) } < 0
         {
-            // The new tab must not change the existing Ctrl+9 / Ctrl+0 routes.
-            let index = ((key - 0x30 + 9) % 10) as usize;
-            if let Some(section) = Section::ALL
-                .into_iter()
-                .filter(|s| *s != Section::Hotkeys)
-                .nth(index)
-            {
+            if key == u32::from(b'0') {
+                self.action(Action::GoTo(Section::App));
+            } else if let Some(&section) = Section::ALL.get((key - 0x31) as usize) {
                 self.action(Action::Tab(section));
             }
             return;
@@ -1789,6 +1794,11 @@ impl Host {
             }
             VK_ESCAPE if self.page == Some(Page::Settings) && self.ui.detail != Detail::Main => {
                 self.action(Action::Detail(self.ui.detail.parent()))
+            }
+            VK_ESCAPE
+                if self.page == Some(Page::Settings) && self.ui.section.parent().is_some() =>
+            {
+                self.action(Action::GoTo(Section::General))
             }
             VK_ESCAPE if self.page == Some(Page::Mixer) && self.ui.outputs.is_some() => {
                 self.browse_outputs(false)
@@ -2247,6 +2257,14 @@ impl Host {
             }
             WM_TIMER => self.timer(w),
             WM_CLOSE if card => self.close(),
+            // A local menu swap may request a preview shutdown. Refuse it while a
+            // transfer, shortcut edit, device draft or other operation is pending.
+            #[cfg(feature = "local-preview")]
+            WM_CLOSE
+                if hwnd == self.control.raw && self.mode.preview() && !self.ready_to_restart() =>
+            {
+                return Some(1);
+            }
             WM_CLOSE => unsafe { PostQuitMessage(0) },
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE | WM_THEMECHANGED
             | WM_SYSCOLORCHANGE | REPOSITION => {

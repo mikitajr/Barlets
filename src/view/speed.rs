@@ -232,6 +232,41 @@ impl Ui {
     pub(super) fn speed_width(&self) -> i32 {
         self.speed_layout().width
     }
+    /// Use the already observed sample. The settings page never starts a test
+    /// or turns on the traffic sampler by itself.
+    pub(super) fn speed_sample(&self, p: &mut Paint, r: R, size: Density) {
+        let font = if size == Density::Mini { 12 } else { 13 };
+        if let Some((_, pct)) = self.speed.running {
+            p.s.right(r, &format!("{pct}%"), font, 600, p.t.ink);
+            return;
+        }
+        let labels = if self.cfg.live_traffic {
+            let Some(rates) = self.traffic else {
+                return;
+            };
+            [rates.down, rates.up].map(|v| {
+                let (n, unit) = per_second(v);
+                format!("{n} {unit}")
+            })
+        } else if self.cfg.show_rates
+            && let Some(last) = self.speed.history.first()
+        {
+            [last.report.down_mbps, last.report.up_mbps].map(compact)
+        } else {
+            return;
+        };
+        let [a, b] = labels.each_ref().map(|s| p.s.text_width(s, font, 600) + 2);
+        let width = a + b + 36;
+        if width > r.2 {
+            return;
+        }
+        let x = r.0 + r.2 - width;
+        for (i, (left, w)) in [(x, a), (x + a + 21, b)].into_iter().enumerate() {
+            arrow(p, left, r.1 + r.3 / 2, i == 1, tones(self.cfg.light)[i]);
+            p.s.left(R(left + 15, r.1, w, r.3), &labels[i], font, 600, p.t.dim);
+        }
+    }
+
     pub(super) fn speed_strip(&self, p: &mut Paint) {
         let t = p.t;
         let layout = self.speed_layout();
@@ -272,7 +307,11 @@ impl Ui {
                 x += 15 + w + 2 * inset;
             }
         } else {
-            meter(p, R(width / 2 - 11, 9, 22, 22), t.ink)
+            meter(
+                p,
+                Self::icon_rect(R(0, 0, width, 40), self.cfg.widget_size(Widget::Speed), 22),
+                t.ink,
+            )
         }
     }
     pub(super) fn speed_height(&self) -> i32 {

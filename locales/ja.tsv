@@ -86,11 +86,9 @@ release_013_battery	12種類の表示から選択し、残量低下の通知位�
 release_013_mixer	アプリごとの音量調整や出力先の切り替えができます。
 release_013_network	必要なときに速度を測定し、履歴で結果を比較できます。
 cfg_size	サイズ
-cfg_full	標準
-cfg_compact	小型
 cfg_mini	ミニ
 cfg_indicators	インジケーター
-cfg_display	表示
+player_text	表示項目
 cfg_displays	モニター
 cfg_no_equipment	対応するデバイスがありません
 cfg_assign_key	割り当て
@@ -209,7 +207,6 @@ cfg_unmute	ミュート解除
 cfg_mute	ミュート
 cfg_finding_mic	マイクを検索中…
 cfg_missing_mic	既定のマイクを利用できません
-cfg_shortcut	ショートカット
 cfg_hotkeys	ショートカット
 hotkey_settings	設定
 hotkey_mic	マイクのミュート切替
@@ -247,9 +244,6 @@ charge_headset	ヘッドホン
 charge_bluetooth	Bluetooth
 charge_icon	アイコン
 charge_size	サイズ
-charge_full	標準
-charge_compact	小型
-charge_mini	ミニ
 charge_weight	線の太さ
 charge_fine	細め
 charge_regular	標準
@@ -293,6 +287,7 @@ charge_off	オフ
 charge_windows	Bluetooth（Windowsの情報）
 charge_disabled	監視オフ
 charge_gallery	残量の表示形式
+limit_gallery	AI 使用量の表示
 charge_reading	Bluetoothの残量を取得中…
 charge_no_data	Bluetoothの残量データなし
 charge_items	Bluetoothのバッテリー残量（{count}台）
@@ -635,3 +630,12 @@ dl_system_path	インストール済み
 dl_service	サービス
 setup_privacy	プライバシー
 setup_usage	利用統計を送信する
+nav_panel	タスクバー
+nav_general	一般
+nav_network	ネットワーク
+panel_regular	標準
+panel_artist	アーティスト
+panel_title	曲名
+panel_theme	テーマ
+panel_check	自動確認
+panel_legacy	小型

@@ -45,6 +45,20 @@ impl Anchor {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Anchors(#[serde(deserialize_with = "read_anchors")] pub [Anchor; N]);
+impl Anchors {
+    fn acyclic(&self) -> bool {
+        self.0.iter().all(|&start| {
+            let mut anchor = start;
+            for _ in 0..N {
+                let Some(peer) = anchor.target() else {
+                    return true;
+                };
+                anchor = self.0[peer as usize];
+            }
+            false
+        })
+    }
+}
 fn read_anchors<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Anchor; N], D::Error> {
     let entries = Vec::<Anchor>::deserialize(d)?;
     let count = entries.len();
@@ -278,8 +292,8 @@ impl Rail {
 
     fn fit(&self, width: Widths, anchors: Anchors, available: &[Span], fixed: Slots) -> Slots {
         // A widget wider than every gap cannot affect the choice of order.
-        // A normal layout fits on the first pass, the fallback tries at most
-        // 7 × 6 × 5 × 4 orders, reusing the same scratch space.
+        // A normal layout fits on the first pass. The shared-edge probe and
+        // the bounded permutation search reuse the same scratch space.
         let widest = available.iter().map(|s| s.1 - s.0).max().unwrap_or(0);
         let mut chosen = fixed;
         let mut best = (u8::MAX, i64::MAX);
@@ -295,6 +309,7 @@ impl Rail {
             return chosen;
         }
         let mut zones = Vec::with_capacity(available.len() + len);
+        let mut probe = None;
         loop {
             zones.clear();
             zones.extend_from_slice(available);
@@ -318,11 +333,41 @@ impl Rail {
                     })
                 })
                 .sum::<i64>();
-            if (penalty, distance) < best {
+            if (penalty, distance) == (0, 0) {
+                return candidate;
+            }
+            if let Some(n) = probe.take() {
+                // Two Left(0) widgets must move by at least the narrower width
+                // plus one gap in total. Equality fixes both positions. With
+                // acyclic links every other zero-distance position is unique.
+                if penalty == 0
+                    && distance == i64::from(width[order[0]] + self.gap)
+                    && anchors.acyclic()
+                {
+                    return candidate;
+                }
+                // Discard the probe entirely to preserve the original tie break.
+                order[..=n].rotate_left(1);
+            } else if (penalty, distance) < best {
+                let first = best.0 == u8::MAX;
                 chosen = candidate;
                 best = (penalty, distance);
+                // The initial player and mixer both request the left edge.
+                // Moving the narrower one first keeps the remaining indices
+                // sorted, so even the seven-widget search includes this order.
+                if first
+                    && penalty == 0
+                    && anchors.0[order[0]] == Anchor::Left(0)
+                    && let Some(n) = order[..len].iter().position(|&i| {
+                        anchors.0[i] == Anchor::Left(0) && width[i] < width[order[0]]
+                    })
+                {
+                    order[..=n].rotate_right(1);
+                    probe = Some(n);
+                    continue;
+                }
             }
-            if best == (0, 0) || !advance(&mut order[..len]) {
+            if !advance(&mut order[..len]) {
                 break;
             }
         }

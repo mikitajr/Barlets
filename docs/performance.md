@@ -26,6 +26,7 @@ The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-u
 
 | Build and activity | Duration | Private p95 | Total p95 | Commit p95 | CPU time | Machine CPU |
 |:--|--:|--:|--:|--:|--:|--:|
+| 0.1.4 preview, simulated first-run layout | 600 s | 3.04 MiB | 19.29 MiB | 4.70 MiB | 0.719 s | 0.0100% |
 | 0.1.4 preview, seven widgets after the history redesign | 600 s | 5.25 MiB | 34.51 MiB | 7.53 MiB | 1.703 s | 0.0237% |
 | 0.1.4 preview, seven widgets with update history | 600 s | 5.63 MiB | 35.01 MiB | 8.18 MiB | 1.234 s | 0.0171% |
 | 0.1.4 preview, seven widgets and live traffic | 600 s | 5.01 MiB | 35.46 MiB | 7.14 MiB | 1.406 s | 0.0195% |
@@ -36,6 +37,8 @@ The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-u
 | 0.1.3, live taskbar | 600 s | 6.89 MiB | 35.94 MiB | 9.32 MiB | 0.219 s | 0.0030% |
 | 0.1.3, same process later | 600 s | 5.10 MiB | 34.06 MiB | 9.44 MiB | 0.188 s | 0.0026% |
 | 0.1.2, live taskbar | 600 s | 6.02 MiB | 34.90 MiB | 8.02 MiB | 0.516 s | 0.0072% |
+
+The `first-run` scenario loads the shipping defaults with a paused sample track, three quota records and simulated devices. It ran on an isolated Windows desktop with two taskbars and 12 logical processors. No physical devices, accounts or tray were polled. The private working set had a median of 2.82 MiB and a maximum of 3.07 MiB. The total working set had a median of 19.24 MiB. Live sessions can require additional memory.
 
 The three seven-widget runs used two 1920 × 1080 monitors at 100%, 12 logical processors and a locked primary taskbar. All seven widgets were visible, including the microphone, battery and live network rates. The traffic meter reads local counters once per second. No Cloudflare test ran during the measurements. The last run preceded a label change on the first update check. These samples cover the resident process with diagnostics and builds running separately.
 

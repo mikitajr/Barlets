@@ -23,20 +23,24 @@ pub(super) struct PlayerGeometry {
     compact: bool,
 }
 impl Ui {
-    fn title(&self) -> &str {
-        if self.track.title.trim().is_empty() {
+    fn primary_label(&self) -> &str {
+        if !self.cfg.player_title() {
+            self.artist_label()
+        } else if self.track.title.trim().is_empty() {
             crate::tr!(system_media)
         } else {
             &self.track.title
         }
     }
-    fn subtitle(&self) -> &str {
+    fn artist_label(&self) -> &str {
         if self.track.source.is_none() {
             crate::tr!(system_missing)
-        } else if self.track.artist.trim().is_empty() {
-            self.player_caption()
-        } else {
+        } else if !self.track.artist.trim().is_empty() {
             &self.track.artist
+        } else if self.track.name.trim().is_empty() {
+            crate::tr!(system_media)
+        } else {
+            self.player_caption()
         }
     }
     fn cover_rect(mode: Density) -> R {
@@ -47,6 +51,9 @@ impl Ui {
         }
     }
     pub(super) fn player_geometry(&self) -> PlayerGeometry {
+        self.player_geometry_on(None)
+    }
+    fn player_geometry_on(&self, canvas: Option<&Surface>) -> PlayerGeometry {
         let mode = self.cfg.density[Widget::Player as usize];
         let mut buttons = self.cfg.player_buttons();
         buttons.favorite = buttons.favorite && self.spotify_track();
@@ -58,21 +65,24 @@ impl Ui {
             Density::Compact => (40, 13, 22),
             Density::Mini => (0, 0, 25),
         };
-        let limit = i32::from(self.cfg.title_limit.clamp(72, 256));
-        let max = if compact {
-            (limit * 3 / 4).max(64)
-        } else {
-            limit
-        };
+        // The width picker is a DIP limit for the visible text, independent of line count.
+        let max = i32::from(self.cfg.title_limit.clamp(72, 256));
         let text_w = if mode == Density::Mini {
             0
         } else if fit {
-            let visible = if compact {
-                crate::canvas::label_width(self.title(), size, 600)
+            let visible = if let Some(s) = canvas {
+                let first = s.text_width(self.primary_label(), size, 600);
+                if compact {
+                    first
+                } else {
+                    first.max(s.text_width(self.artist_label(), 12, 500))
+                }
+            } else if compact {
+                crate::canvas::label_width(self.primary_label(), size, 600)
             } else {
                 let [title, artist] = crate::canvas::label_widths([
-                    (self.title(), size, 600),
-                    (self.subtitle(), 12, 500),
+                    (self.primary_label(), size, 600),
+                    (self.artist_label(), 12, 500),
                 ]);
                 title.max(artist)
             };
@@ -88,7 +98,8 @@ impl Ui {
         } else if mode == Density::Mini {
             39
         } else if fit {
-            text_end + (text_w + 9) / 10 + i32::from(self.cfg.control_gap.min(32))
+            let gap = canvas.and(self.gap_preview).unwrap_or(self.cfg.control_gap);
+            text_end + (text_w + 9) / 10 + i32::from(gap.min(32))
         } else {
             text_end + 4
         };
@@ -136,37 +147,79 @@ impl Ui {
         }
     }
     pub(super) fn now_playing(&self, p: &mut Paint) {
-        let t = p.t;
-        let track = &self.track;
         let g = self.player_geometry();
         p.bare(R(0, 0, g.controls, 40), Action::Open(Page::Media));
-        self.art(p, g.art, self.light_bar);
+        self.paint_player(p, &g, (0, 0), self.light_bar);
+    }
+
+    /// Reuse the strip renderer on the settings canvas. No additional window,
+    /// media polling, animation clock or active transport controls are needed.
+    pub(super) fn player_sample(&self, p: &mut Paint, area: R) {
+        let mut g = self.player_geometry_on(Some(p.s));
+        let inline = area.3 == 40;
+        if inline && g.width - g.text_w + if g.text_w > 0 { 74 } else { 0 } > area.2 {
+            // A narrow taskbar settings row can fit the artwork and the label.
+            // Keep the full set of buttons in the dedicated player preview.
+            g.buttons = PlayerButtons {
+                previous: false,
+                play: false,
+                next: false,
+                favorite: false,
+            };
+            g.width = (g.text_x + g.text_w).max(40);
+        }
+        let overflow = (g.width - area.2 + if inline { 0 } else { 16 })
+            .max(0)
+            .min(g.text_w.saturating_sub(12).max(0));
+        g.width -= overflow;
+        g.controls -= overflow;
+        g.text_w -= overflow;
+        let x = area.0
+            + if inline {
+                area.2 - g.width
+            } else {
+                (area.2 - g.width) / 2
+            };
+        let y = area.1 + (area.3 - 40) / 2;
+        if !inline {
+            p.s.fill(area, 16, p.t.surface);
+        }
+        let before = p.hits.0.len();
+        self.paint_player(p, &g, (x, y), self.cfg.light);
+        p.hits.0.truncate(before);
+    }
+
+    fn paint_player(&self, p: &mut Paint, g: &PlayerGeometry, (ox, oy): (i32, i32), light: bool) {
+        let t = p.t;
+        let track = &self.track;
+        let R(x, y, w, h) = g.art;
+        self.art(p, R(ox + x, oy + y, w, h), light);
         if g.text_w > 0 {
-            let title = if g.compact {
-                R(g.text_x, 10, g.text_w, 19)
+            let primary = if g.compact {
+                R(ox + g.text_x, oy + 10, g.text_w, 19)
             } else {
                 // Center the visible two-line block against the 34-DIP cover.
                 // The font's line boxes include space for ascenders and descenders.
-                R(g.text_x, 3, g.text_w, 19)
+                R(ox + g.text_x, oy + 3, g.text_w, 19)
             };
-            p.s.left(title, self.title(), g.size, 600, t.ink);
+            p.s.left(primary, self.primary_label(), g.size, 600, t.ink);
             if !g.compact {
                 p.s.left(
-                    R(g.text_x, 21, g.text_w, 17),
-                    self.subtitle(),
+                    R(ox + g.text_x, oy + 21, g.text_w, 17),
+                    self.artist_label(),
                     12,
                     500,
                     t.muted,
                 );
             }
         }
-        let mut x = g.controls;
+        let mut x = ox + g.controls;
         for action in transports(g.buttons) {
-            p.transport(track, R(x, 4, g.cell, 32), action);
+            p.transport(track, R(x, oy + 4, g.cell, 32), action);
             x += g.cell;
         }
         if g.buttons.favorite {
-            self.star(p, R(x, 4, g.cell, 32));
+            self.star(p, R(x, oy + 4, g.cell, 32));
         }
     }
 }
@@ -179,11 +232,11 @@ mod tests {
     const PLAYER: Option<Page> = Some(Page::Strip(Widget::Player));
 
     #[test]
-    fn player_defaults_keep_the_original_widths() {
+    fn player_sizes_respect_the_selected_text_width() {
         let mut ui = Ui::demo(0);
         for (mode, width) in [
             (Density::Full, 308),
-            (Density::Compact, 242),
+            (Density::Compact, 278),
             (Density::Mini, 66),
         ] {
             ui.cfg.density[Widget::Player as usize] = mode;
@@ -197,13 +250,13 @@ mod tests {
         ui.cfg.motion = false;
         ui.cfg.control_gap = 13;
         ui.track.title = "Long title ".repeat(6);
-        // The title fills its 144 or 108 DIP slot. No active buttons means
+        // The title fills its 144 DIP slot in both layouts. No active buttons means
         // no gap or breathing room, and a square cover-only Mini.
         for (mode, fit, start, cell, alone) in [
             (Density::Full, false, 194, 28, 192),
             (Density::Full, true, 218, 22, 192),
-            (Density::Compact, false, 152, 22, 150),
-            (Density::Compact, true, 172, 22, 150),
+            (Density::Compact, false, 188, 22, 186),
+            (Density::Compact, true, 212, 22, 186),
             (Density::Mini, true, 39, 25, 40),
         ] {
             ui.cfg.density[Widget::Player as usize] = mode;
@@ -258,6 +311,38 @@ mod tests {
     }
 
     #[test]
+    fn artist_only_uses_the_visible_label_for_width_and_paint() {
+        let mut ui = Ui::demo(0);
+        ui.cfg.motion = false;
+        ui.cfg.fit_title = true;
+        ui.cfg.control_gap = 11;
+        ui.cfg.set_player_title(false);
+        for (source, name, artist, label) in [
+            (Some(Kind::Spotify), "Spotify", "Луна", "Луна"),
+            (Some(Kind::Spotify), "Spotify", "   ", "Spotify"),
+            (Some(Kind::Browser), "", "", crate::tr!(system_media)),
+            (None, "", "", crate::tr!(system_missing)),
+        ] {
+            ui.track.source = source;
+            ui.track.name = name;
+            ui.track.title = "Hidden title ".repeat(20);
+            ui.track.artist = artist.into();
+            assert_eq!(ui.primary_label(), label);
+            let g = ui.player_geometry();
+            let width = (crate::canvas::label_width(label, 13, 600) + 2).clamp(12, 144);
+            assert_eq!(g.text_w, width);
+            assert_eq!(g.controls - g.text_x - width, (width + 9) / 10 + 11);
+            let mut s = Surface::new(g.width, 40, 144).unwrap();
+            ui.draw(&mut s, PLAYER, 0, None);
+            let pixels = s.pixels().to_vec();
+            ui.track.title = "X".into();
+            ui.draw(&mut s, PLAYER, 0, None);
+            assert_eq!(ui.player_geometry().width, g.width);
+            assert!(pixels == s.pixels());
+        }
+    }
+
+    #[test]
     fn player_type_is_centered_by_visible_ink() {
         let mut ui = Ui::demo(0);
         ui.cfg.motion = false;
@@ -268,8 +353,9 @@ mod tests {
             ("Северный ветер", "Линия"),
             ("Море", "Дайте танк (!)"),
         ];
-        for mode in [Density::Full, Density::Compact] {
-            ui.cfg.density[0] = mode;
+        for (artist, title) in [(true, true), (false, true), (true, false)] {
+            ui.cfg.set_player_artist(artist);
+            ui.cfg.set_player_title(title);
             let g = ui.player_geometry();
             for dpi in [96, 120, 144, 192] {
                 let mut s = Surface::new(g.width, 40, dpi).unwrap();
@@ -293,7 +379,7 @@ mod tests {
                 let center = centers / samples.len() as f32;
                 assert!(
                     (center - 20.).abs() <= 1.1,
-                    "{mode:?} at {dpi} dpi, center {center}"
+                    "artist={artist} title={title} at {dpi} dpi, center {center}"
                 );
             }
         }

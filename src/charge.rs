@@ -212,7 +212,7 @@ impl Design {
 }
 
 impl Settings {
-    /// Display applies a single size to all devices, including hidden ones.
+    /// Taskbar applies a single size to all devices, including hidden ones.
     pub(crate) fn set_battery_size(&mut self, size: Density) {
         self.density[Widget::Battery as usize] = size;
         for local in &mut self.charge.individual {
@@ -244,7 +244,10 @@ impl Settings {
         }
         common.apply(change);
         self.style = common.style;
-        self.density[Widget::Battery as usize] = common.size;
+        // Resetting the gallery should leave the shared Taskbar size alone.
+        if let Change::Size(size) = change {
+            self.density[Widget::Battery as usize] = size;
+        }
         c.weight = common.weight;
         c.icon = common.icon;
         c.space = common.space;

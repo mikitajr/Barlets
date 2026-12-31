@@ -15,13 +15,13 @@ impl Release {
         match self {
             Self::V014 => [
                 (Downloads, crate::tr!(release_014_downloads)),
-                (Display, crate::tr!(release_014_display)),
+                (Panel, crate::tr!(release_014_display)),
                 (Sound, crate::tr!(release_014_sound)),
                 (Limits, crate::tr!(release_014_ai)),
                 (Devices, crate::tr!(release_014_devices)),
             ],
             Self::V013 => [
-                (Display, crate::tr!(release_013_displays)),
+                (Panel, crate::tr!(release_013_displays)),
                 (Player, crate::tr!(release_013_music)),
                 (Devices, crate::tr!(release_013_battery)),
                 (Sound, crate::tr!(release_013_mixer)),

@@ -4,7 +4,7 @@
 
 **Preview of 0.1.4**
 
-Turn on Downloads in **Display** or assign a [shortcut](gallery.md#shortcuts). Open Downloads, paste a link and press Enter. Close the card and the ring around the arrow keeps moving. Reopen it for a preview, transfer speed and time remaining.
+Turn on Downloads in **Taskbar** or assign a [shortcut](gallery.md#shortcuts). Open Downloads, paste a link and press Enter. Close the card and the ring around the arrow keeps moving. Reopen it for a preview, transfer speed and time remaining.
 
 <p align="center">
   <img src="images/link.png" alt="A video link in the Downloads card" width="43%">

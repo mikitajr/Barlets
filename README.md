@@ -23,7 +23,7 @@
 >
 > The download links install 0.1.3. The screenshots use sample data from the upcoming version, including Downloads, more display options and eleven interface languages.
 
-Use **Display** to pick the controls, set their sizes and lock the layout. Drag the player to the left, keep batteries beside the clock or put AI limits on both screens. Each screen remembers its own layout. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
+In **Taskbar**, choose the widgets to show, preview their sizes and lock the layout. Click the player preview to choose a track title, artist or both. Drag the controls into place on each monitor. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
 
 Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute the microphone. Each action starts off.
 

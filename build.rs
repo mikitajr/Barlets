@@ -85,6 +85,8 @@ fn generate_controls() {
         ("Open", "arrow-up-right"),
         ("Back", "arrow-left"),
         ("Settings", "settings"),
+        ("Lock", "ui/lock"),
+        ("Unlock", "ui/unlock"),
         ("Close", "x"),
         ("Refresh", "refresh-cw"),
         ("Calendar", "calendar-days"),

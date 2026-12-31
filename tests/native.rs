@@ -229,7 +229,12 @@ impl Panel {
     }
     #[track_caller]
     fn tab(&self, section: Section) -> Self {
-        self.click(Action::Tab(section));
+        if let Some(parent) = section.parent() {
+            self.click(Action::Tab(parent));
+            Self::settings(self.hwnd, parent, Detail::Main).click(Action::GoTo(section));
+        } else {
+            self.click(Action::Tab(section));
+        }
         Self::settings(self.hwnd, section, Detail::Main)
     }
 }
@@ -261,6 +266,10 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
     sleep(Duration::from_millis(330));
     assert_eq!(position(fly), anchor);
     key(fly, VK_ESCAPE);
+    assert!(visible(fly), "escape should return to general");
+    Panel::settings(fly, Section::General, Detail::Main).click(Action::GoTo(Section::App));
+    app.click(Action::GoTo(Section::General));
+    key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
 }
 
@@ -272,7 +281,7 @@ fn mixer_drag_only_moves_the_widget_and_respects_layout_lock() {
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
     wait(|| visible(player));
     send(player, WM_RBUTTONUP, 0, 0);
-    let display = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Display);
+    let display = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Panel);
     display.click(Action::Mixer);
     let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
     wait(|| visible(mixer));
@@ -297,7 +306,7 @@ fn mixer_drag_only_moves_the_widget_and_respects_layout_lock() {
     wait(|| position(mixer) == origin);
     send(mixer, WM_RBUTTONUP, 0, 0);
     Panel::settings(fly, Section::Sound, Detail::Main)
-        .tab(Section::Display)
+        .tab(Section::Panel)
         .click(Action::Lock);
     key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
@@ -330,7 +339,7 @@ fn mixer_wheel_is_scoped_and_expires_without_opening_a_card() {
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
     wait(|| visible(player));
     send(player, WM_RBUTTONUP, 0, 0);
-    let display = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Display);
+    let display = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Panel);
     display.click(Action::Mixer);
     let mixer = find("Barlets.Smoke.v1.Mixer", &owned.0);
     wait(|| visible(mixer));
@@ -477,14 +486,20 @@ fn microphone_key_recorder_consumes_escape_and_accepts_a_function_key() {
     wait(|| visible(player));
     send(player, WM_RBUTTONUP, 0, 0);
     let sound = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Sound);
+    assert!(
+        !sound
+            .hits
+            .contains(Action::RecordHotkey(HotkeyAction::Microphone))
+    );
+    let keys = sound.tab(Section::Hotkeys);
     let anchor = position(fly);
-    sound.click(Action::RecordHotkey(HotkeyAction::Microphone));
+    keys.click(Action::RecordHotkey(HotkeyAction::Microphone));
     key(fly, VK_ESCAPE);
     send(fly, WM_KEYDOWN, VK_ESCAPE as usize, 1 << 30);
     sleep(Duration::from_millis(150));
     assert!(visible(fly));
     assert_eq!(position(fly), anchor);
-    sound.click(Action::RecordHotkey(HotkeyAction::Microphone));
+    keys.click(Action::RecordHotkey(HotkeyAction::Microphone));
     key(fly, VK_F8);
     sleep(Duration::from_millis(150));
     assert!(visible(fly));
@@ -505,7 +520,7 @@ fn charge_windows_keep_their_origin_while_the_strip_resizes() {
     let card = Panel::page(fly, Page::Battery);
     let common = Detail::Battery(Scope::Common);
     card.click(Action::Detail(common));
-    let gallery = Panel::settings(fly, Section::General, common);
+    let gallery = Panel::settings(fly, Section::Panel, common);
     let fixed = position(fly);
     let tune = |change| gallery.click(Action::Tune(change));
 
@@ -518,10 +533,13 @@ fn charge_windows_keep_their_origin_while_the_strip_resizes() {
     assert_eq!(position(fly), fixed);
     tune(Change::Icon(Icon::Third));
     tune(Change::Weight(Weight::Bold));
-    tune(Change::Size(Density::Mini));
+    gallery.click(Action::Detail(Detail::Main));
+    let panel = Panel::settings(fly, Section::Panel, Detail::Main);
+    panel.click(Action::Density(Widget::Battery, Density::Mini));
     wait(|| width(battery) < numeric);
-    tune(Change::Size(Density::Full));
+    panel.click(Action::Density(Widget::Battery, Density::Full));
     wait(|| width(battery) == numeric);
+    panel.click(Action::Detail(common));
     tune(Change::Space(Space::Airy));
     wait(|| width(battery) > numeric);
     tune(Change::Reset);
@@ -538,7 +556,7 @@ fn charge_windows_keep_their_origin_while_the_strip_resizes() {
     tune(Change::Style(BatteryStyle::Number));
     wait(|| width(battery) == numeric);
     key(fly, VK_ESCAPE);
-    let taskbar = Panel::settings(fly, Section::General, Detail::Main);
+    let taskbar = Panel::settings(fly, Section::Panel, Detail::Main);
     taskbar.click(Action::Detail(common));
     tune(Change::Style(BatteryStyle::Under));
     wait(|| width(battery) == initial);
@@ -561,16 +579,16 @@ fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() 
     let battery_before = (position(battery), width(battery));
     click(strip, 16, 20);
     Panel::page(fly, Page::Limits).click(Action::Open(Page::Settings));
-    let limits = Panel::settings(fly, Section::Limits, Detail::Main).tab(Section::Display);
+    let limits = Panel::settings(fly, Section::Limits, Detail::Main).tab(Section::Panel);
     let fixed = position(fly);
     limits.click(Action::Density(Widget::Limits, Density::Mini));
     wait(|| width(strip) < initial);
     limits.click(Action::Density(Widget::Limits, Density::Full));
     wait(|| width(strip) == initial);
-    let main = limits.tab(Section::General);
+    let main = limits.tab(Section::Panel);
     let common = Detail::LimitStyle(None);
     main.click(Action::Detail(common));
-    let gallery = Panel::settings(fly, Section::General, common);
+    let gallery = Panel::settings(fly, Section::Panel, common);
     let tune = |change| gallery.click(Action::Tune(change));
     sleep(Duration::from_millis(150));
     key(fly, VK_UP);
@@ -582,10 +600,12 @@ fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() 
     tune(Change::Style(BatteryStyle::Contour));
     wait(|| width(strip) < initial);
     let contour = width(strip);
-    tune(Change::Size(Density::Mini));
+    gallery.click(Action::Detail(Detail::Main));
+    main.click(Action::Density(Widget::Limits, Density::Mini));
     wait(|| width(strip) < contour);
-    tune(Change::Size(Density::Full));
+    main.click(Action::Density(Widget::Limits, Density::Full));
     wait(|| width(strip) == contour);
+    main.click(Action::Detail(common));
     gallery.click(Action::Detail(Detail::LimitStyle(Some(0))));
     tune(Change::Style(BatteryStyle::Number));
     wait(|| width(strip) > contour && width(strip) < initial);
@@ -609,7 +629,7 @@ fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() 
 
 #[test]
 #[ignore = "requires an interactive desktop with the Explorer taskbar"]
-fn bluetooth_switches_share_the_same_battery_card_setting() {
+fn bluetooth_switches_on_devices_and_opens_the_accessory_list() {
     let (_guard, owned) = synthetic();
     let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
@@ -636,8 +656,10 @@ fn bluetooth_switches_share_the_same_battery_card_setting() {
     devices_off.click(Action::Bluetooth);
     devices.click(Action::Detail(Detail::Bluetooth));
     let bluetooth = Panel::settings(fly, Section::Devices, Detail::Bluetooth);
-    bluetooth.click(Action::Bluetooth);
+    assert!(!bluetooth.hits.contains(Action::Bluetooth));
+    assert!(bluetooth.hits.contains(Action::ReadDevices));
     key(fly, VK_ESCAPE);
+    devices.click(Action::Bluetooth);
     devices_off.click(Action::Bluetooth);
     devices.click(Action::Open(Page::Battery));
     Panel::page(fly, Page::Battery).click(Action::Close);
@@ -678,7 +700,10 @@ fn language_choice_returns_focus_and_escape_dismisses_only_the_menu() {
     let general = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::General);
     let fixed = position(fly);
     general.click(Action::LanguageMenu);
-    let menu = Panel::prepared(fly, Page::Settings, |ui| ui.language_menu = true);
+    let menu = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::General;
+        ui.language_menu = true;
+    });
     for language in [Language::Es, Language::Ja, Language::System] {
         menu.click(Action::Language(language));
         // Enter should reopen the selector, whose Escape consumes only the menu.
@@ -698,6 +723,49 @@ fn language_choice_returns_focus_and_escape_dismisses_only_the_menu() {
     general.click(Action::Close);
     sleep(Duration::from_millis(150));
     assert!(visible(fly), "click passed through the language menu");
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn independent_player_labels_are_edited_only_in_player_via_the_taskbar_link() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let music = Panel::settings(fly, Section::Player, Detail::Main);
+    let anchor = position(fly);
+    let mut model = Ui::demo(SAMPLE_TIME);
+    let check = |ui: &Ui| {
+        let expected = scale(player, ui.size(Some(Page::Strip(Widget::Player))).0);
+        wait(|| visible(player) && (width(player) - expected).abs() <= 1);
+        assert!(visible(fly));
+        assert_eq!(position(fly), anchor);
+    };
+    check(&model);
+    music.click(Action::FitTitle);
+    model.cfg.fit_title = true;
+    check(&model);
+    for action in [
+        Action::PlayerTitle,
+        Action::PlayerArtist,
+        Action::PlayerTitle,
+        Action::PlayerArtist,
+    ] {
+        let panel = music.tab(Section::Panel);
+        assert!(!panel.hits.contains(Action::PlayerArtist));
+        assert!(!panel.hits.contains(Action::PlayerTitle));
+        panel.click(Action::WidgetSettings(Widget::Player));
+        music.click(action);
+        match action {
+            Action::PlayerTitle => model.cfg.set_player_title(!model.cfg.player_title()),
+            Action::PlayerArtist => model.cfg.set_player_artist(!model.cfg.player_artist()),
+            _ => unreachable!(),
+        }
+        check(&model);
+    }
     key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
 }
@@ -832,11 +900,11 @@ fn identify_every_monitor_without_stealing_focus() {
     wait(|| visible(player));
     send(player, WM_RBUTTONUP, 0, 0);
     Panel::settings(fly, Section::Player, Detail::Main)
-        .tab(Section::Display)
+        .tab(Section::Panel)
         .click(Action::Detail(Detail::Screens));
     let controls = Panel::prepared(fly, Page::Settings, |ui| {
         ui.detail = Detail::Screens;
-        ui.section = Section::Display;
+        ui.section = Section::Panel;
         ui.displays.push(barlets::screens::Display {
             id: 1,
             width: 1920,
@@ -907,14 +975,13 @@ fn dual_taskbars_route_mirror_and_drag_independently() {
     let home = position(fly);
     // Keep room for the second strip and its drag lane even on a short rail.
     let full = width(player);
-    music
-        .tab(Section::Display)
-        .click(Action::Density(Widget::Player, Density::Mini));
+    music.click(Action::PlayerArtist);
+    music.click(Action::PlayerTitle);
     wait(|| width(player) < full);
     music
-        .tab(Section::Display)
+        .tab(Section::Panel)
         .click(Action::Detail(Detail::Screens));
-    let screens = Panel::settings(fly, Section::Display, Detail::Screens);
+    let screens = Panel::settings(fly, Section::Panel, Detail::Screens);
     screens.click(Action::Route(Widget::Player, Route::Secondary));
     let other = find("Barlets.Smoke.v1.Second.Player", &owned.0);
     wait(|| visible(other) && !visible(player));
@@ -954,9 +1021,9 @@ fn dual_taskbars_route_mirror_and_drag_independently() {
     let fixed = position(fly);
     // Recompute the hit regions on the other monitor (possibly a different DPI).
     Panel::settings(fly, Section::Player, Detail::Main)
-        .tab(Section::Display)
+        .tab(Section::Panel)
         .click(Action::Detail(Detail::Screens));
-    let screens = Panel::settings(fly, Section::Display, Detail::Screens);
+    let screens = Panel::settings(fly, Section::Panel, Detail::Screens);
     screens.click(Action::NoticeScreen(NoticeScreen::Secondary));
     screens.click(Action::AllPrimary);
     wait(|| visible(player) && !visible(other) && !visible(copy));
@@ -1139,10 +1206,11 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     wait(|| width(strip) == original);
     let fixed = position(fly);
     ai.click(Action::SelectPriority(Priority::Weekly));
-    let general = ai.tab(Section::General);
+    let panel = ai.tab(Section::Panel);
     for accent in Accent::ALL {
-        general.click(Action::Accent(accent));
+        panel.click(Action::Accent(accent));
     }
+    let general = panel.tab(Section::General);
     for theme in [Appearance::Light, Appearance::System, Appearance::Dark] {
         general.click(Action::Theme(theme));
     }
@@ -1160,7 +1228,7 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     media.drag(Action::Seek(demo.track.revision));
     key(fly, VK_LEFT);
     media.click(Action::Open(Page::Settings));
-    let ai = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Display);
+    let ai = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Panel);
     ai.click(Action::Ai);
     wait(|| !visible(strip));
     ai.click(Action::Ai);
@@ -1204,7 +1272,9 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     key(fly, VK_RIGHT);
     audio.click(Action::Mute(channel));
     audio.click(Action::Open(Page::Settings));
-    Panel::settings(fly, Section::Sound, Detail::Main).click(Action::Theme(Appearance::Light));
+    Panel::settings(fly, Section::Sound, Detail::Main)
+        .tab(Section::General)
+        .click(Action::Theme(Appearance::Light));
     key(fly, VK_ESCAPE);
     wait(|| !visible(fly));
 
@@ -1382,7 +1452,7 @@ fn downloads_field_edits_a_link_and_opens_its_settings() {
     click(fly, 264, 83);
     click(fly, 301, 25);
     wait(|| width(fly) > scale(fly, 360));
-    let settings = Panel::settings(fly, Section::Downloads, Detail::Main).tab(Section::Display);
+    let settings = Panel::settings(fly, Section::Downloads, Detail::Main).tab(Section::Panel);
     settings.click(Action::Downloads);
     wait(|| !visible(icon));
     settings.click(Action::Downloads);

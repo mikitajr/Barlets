@@ -135,6 +135,13 @@ impl Ui {
         let d = &self.download;
         let t = p.t;
         let width = self.icon_strip_width(Widget::Downloads);
+        let icon = |side| {
+            Self::icon_rect(
+                R(0, 0, width, 40),
+                self.cfg.widget_size(Widget::Downloads),
+                side,
+            )
+        };
         let cx = width / 2;
         p.bare(R(0, 0, width, 40), Action::Open(Page::Downloads));
         if d.stage.active() {
@@ -179,13 +186,9 @@ impl Ui {
                 p.s.mark(R(cx - 7, 13, 14, 14), Mark::Download, color);
             }
         } else if d.unread && d.stage == Stage::Done {
-            p.s.mark(
-                R(cx - 11, 9, 22, 22),
-                Mark::Done,
-                progress_color(self.light_bar),
-            );
+            p.s.mark(icon(22), Mark::Done, progress_color(self.light_bar));
         } else {
-            p.s.mark(R(cx - 10, 10, 20, 20), Mark::Download, t.ink);
+            p.s.mark(icon(20), Mark::Download, t.ink);
             if d.unread && matches!(d.stage,Stage::Failed(e) if e!=download::Error::Cancelled) {
                 p.s.fill(R(width - 10, 8, 6, 6), 3, t.warning);
             }

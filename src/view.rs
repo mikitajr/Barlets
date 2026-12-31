@@ -114,6 +114,8 @@ pub enum Action {
     Ai,
     Motion(Option<Effect>),
     FitTitle,
+    PlayerArtist,
+    PlayerTitle,
     ControlGap(u8),
     TitleLimit(u16),
     MediaButton(crate::storage::MediaButton),
@@ -683,6 +685,16 @@ impl Ui {
     pub fn widths(&self, dpi: u32) -> Widths {
         self.strip_widths().map(|w| crate::canvas::px(w, dpi))
     }
+    /// Keep a generous pointer target even when the visible glyph is small.
+    fn icon_rect(area: R, density: Density, regular: i32) -> R {
+        let side = regular - if density == Density::Mini { 4 } else { 0 };
+        R(
+            area.0 + (area.2 - side) / 2,
+            area.1 + (area.3 - side) / 2,
+            side,
+            side,
+        )
+    }
     fn icon_strip_width(&self, widget: Widget) -> i32 {
         if self.cfg.widget_size(widget) == Density::Mini {
             28
@@ -1049,6 +1061,40 @@ mod tests {
         }
     }
     #[test]
+    fn mini_icons_shrink_the_visible_mark_without_sacrificing_the_hit_target() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.speed = true;
+        ui.cfg.show_rates = false;
+        ui.cfg.live_traffic = false;
+        ui.cfg.downloads = true;
+        ui.cfg.mixer = true;
+        ui.cfg.microphone = true;
+        for widget in [
+            Widget::Mixer,
+            Widget::Microphone,
+            Widget::Speed,
+            Widget::Downloads,
+        ] {
+            for dpi in [96, 144, 192] {
+                let mut previous = usize::MAX;
+                for mode in [Density::Full, Density::Mini] {
+                    ui.cfg.set_widget_size(widget, mode);
+                    let (surface, hits) = render(&ui, Some(Page::Strip(widget)), dpi);
+                    let width = ui.icon_strip_width(widget);
+                    assert!(width >= 28);
+                    assert!(hits.0.iter().any(|(rect, _)| *rect == R(0, 0, width, 40)));
+                    let ink = surface.pixels().iter().filter(|p| **p >> 24 > 48).count();
+                    assert!(
+                        ink > 6 && ink < previous,
+                        "{widget:?} {dpi} {mode:?} ink {ink}, previous {previous}"
+                    );
+                    previous = ink;
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_supported_size_shrinks_its_widget_but_keeps_details_and_controls() {
         let mut ui = Ui::demo(NOW);
         ui.cfg.fit_title = false;
@@ -1153,7 +1199,7 @@ mod tests {
                 controls
                     .0
                     .iter()
-                    .any(|e| e.1 == Action::GoTo(Section::Display))
+                    .any(|e| e.1 == Action::GoTo(Section::Panel))
             );
         }
         ui.cfg.battery = true;
@@ -1302,12 +1348,13 @@ mod tests {
         targets
     }
     #[test]
-    fn theme_icons_allow_direct_choice_in_both_sidebar_widths() {
+    fn theme_icons_allow_direct_choice_in_both_window_widths() {
         use crate::model::Appearance::{Dark, Light, System};
         let mut ui = Ui::demo(NOW);
         for width in [404, 706] {
             ui.max_width = width;
             for active in [Dark, Light, System] {
+                ui.section = Section::General;
                 ui.cfg.set_appearance(active, false);
                 let hits = disjoint_controls(&ui, 144);
                 for theme in [Dark, Light, System] {
@@ -1330,7 +1377,7 @@ mod tests {
     #[test]
     fn switch_motion_is_local_reversible_and_respects_reduced_motion() {
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::Display;
+        ui.section = Section::Panel;
         let page = Some(Page::Settings);
         for dpi in [96, 120, 144, 192] {
             ui.slide = None;
@@ -1552,7 +1599,7 @@ mod tests {
         assert_eq!(all, ui.music_sources().iter().collect::<Vec<_>>());
     }
     #[test]
-    fn taskbar_owns_the_two_indicator_galleries_and_only_ai_loses_compact() {
+    fn panel_owns_galleries_and_player_text_replaces_density() {
         let mut ui = Ui::demo(NOW);
         let battery = Action::Detail(Detail::Battery(crate::charge::Scope::Common));
         ui.cfg.speed = true;
@@ -1560,7 +1607,7 @@ mod tests {
         ui.cfg.mixer = true;
         for width in [404, 623, 624, 706] {
             ui.max_width = width;
-            ui.section = Section::Display;
+            ui.section = Section::Panel;
             let targets = disjoint_controls(&ui, 120);
             for widget in crate::layout::ALL {
                 for size in [Density::Full, Density::Compact, Density::Mini] {
@@ -1569,8 +1616,7 @@ mod tests {
                             .0
                             .iter()
                             .any(|e| e.1 == Action::Density(widget, size)),
-                        size != Density::Compact
-                            || matches!(widget, Widget::Player | Widget::Battery),
+                        widget != Widget::Player && size != Density::Compact,
                         "{widget:?} {size:?}"
                     );
                 }
@@ -1590,7 +1636,7 @@ mod tests {
             }
             ui.section = Section::Devices;
             assert!(!disjoint_controls(&ui, 120).0.iter().any(|e| e.1 == battery));
-            ui.section = Section::General;
+            ui.section = Section::Panel;
             let controls = disjoint_controls(&ui, 120);
             assert!(controls.0.iter().any(|e| e.1 == battery));
             assert!(
@@ -1605,7 +1651,7 @@ mod tests {
     fn limits_gallery_has_independent_scopes_live_previews_and_no_compact() {
         use crate::charge::{Change, Space, Weight};
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::General;
+        ui.section = Section::Panel;
         for width in [404, 474, 623, 624, 706] {
             ui.max_width = width;
             for scope in [None, Some(0), Some(2)] {
@@ -1624,7 +1670,11 @@ mod tests {
                         Change::Shine(false),
                         Change::Reset,
                     ] {
-                        assert!(has(Action::Tune(ch)), "{scope:?} {ch:?}");
+                        assert_eq!(
+                            has(Action::Tune(ch)),
+                            scope.is_some() || !matches!(ch, Change::Size(_)),
+                            "{scope:?} {ch:?}"
+                        );
                     }
                     assert!(!has(Action::Tune(Change::Size(Density::Compact))));
                     assert!(has(Action::Detail(Detail::Main)));
@@ -1652,7 +1702,7 @@ mod tests {
     #[test]
     fn hovering_icon_only_sources_previews_names_and_preserves_every_hit_region() {
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::General;
+        ui.section = Section::Panel;
         ui.detail = Detail::LimitStyle(None);
         ui.max_width = 404;
         ui.clients.push("DeepSeek");
@@ -1712,7 +1762,7 @@ mod tests {
     fn only_numeric_indicator_presets_are_offered_for_counts_and_balances() {
         use crate::charge::Change;
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::General;
+        ui.section = Section::Panel;
         ui.cfg
             .adjust_limit(None, Change::Style(BatteryStyle::Contour));
         for (i, sample) in [(0, "358"), (5, "41.02 USD")] {
@@ -1753,7 +1803,7 @@ mod tests {
     #[test]
     fn limit_gallery_reaches_every_available_client_by_controls_alone() {
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::General;
+        ui.section = Section::Panel;
         ui.max_width = 404;
         for &(id, _) in &CLIENTS[3..] {
             let mut s = ui.data[0].clone();
@@ -1782,7 +1832,7 @@ mod tests {
     fn both_galleries_follow_columns_with_the_arrow_keys() {
         use crate::charge::{Change, Scope};
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::General;
+        ui.section = Section::Panel;
         for detail in [Detail::LimitStyle(None), Detail::Battery(Scope::Common)] {
             ui.detail = detail;
             ui.max_width = 404;
@@ -1830,7 +1880,7 @@ mod tests {
     fn charge_gallery_has_all_variants_reachable_and_hover_preserves_configuration() {
         use crate::charge::{Change, Icon, Scope, Space, Weight};
         let mut ui = Ui::demo(NOW);
-        ui.section = Section::General;
+        ui.section = Section::Panel;
         for page in [Page::Battery, Page::Settings] {
             assert!(
                 render(&ui, Some(page), 96)
@@ -1864,8 +1914,10 @@ mod tests {
                         Change::Shine(false),
                         Change::Reset,
                     ] {
-                        assert!(has(Action::Tune(ch)), "{scope:?} {ch:?}");
+                        let shared_size = scope == Scope::Common && matches!(ch, Change::Size(_));
+                        assert_eq!(has(Action::Tune(ch)), !shared_size, "{scope:?} {ch:?}");
                     }
+                    assert!(!has(Action::GoTo(Section::Panel)));
                     assert!(has(Action::Detail(Detail::Main)));
                 }
             }
@@ -2376,7 +2428,7 @@ mod tests {
         use crate::shortcut::MicKey;
         let mut ui = Ui::demo(NOW);
         let mic = ui.audio.mic.as_ref().unwrap().id;
-        ui.section = Section::Sound;
+        ui.section = Section::Hotkeys;
         for width in [404, 706] {
             ui.max_width = width;
             for dpi in [96, 120, 144, 192] {
@@ -2400,6 +2452,10 @@ mod tests {
                 ui.recording = None;
             }
         }
+        ui.section = Section::Sound;
+        let sound = disjoint_controls(&ui, 144);
+        assert!(sound.contains(Action::Mute(mic)));
+        assert!(!sound.contains(Action::RecordHotkey(HotkeyAction::Microphone)));
         ui.mic_pending = MicPending::Shortcut;
         for page in [Page::Strip(Widget::Microphone), Page::Mixer, Page::Settings] {
             assert!(
@@ -2537,7 +2593,6 @@ mod tests {
         ui.section = Section::Sound;
         let (_, settings) = render(&ui, Some(Page::Settings), 96);
         for a in [
-            Action::RecordHotkey(HotkeyAction::Microphone),
             Action::ActiveOnly,
             Action::AudioStep(2),
             Action::Open(Page::Mixer),
@@ -3142,7 +3197,8 @@ mod tests {
                     );
                 }
                 assert!(targets.0.iter().any(|e| e.1 == Action::TestNotice));
-                for control in [Action::LowNotice, Action::ReleaseNotice] {
+                assert!(!targets.contains(Action::LowNotice));
+                for control in [Action::GoTo(Section::Devices), Action::ReleaseNotice] {
                     assert_eq!(targets.0.iter().filter(|e| e.1 == control).count(), 1);
                 }
                 let (_, hits) = render(&ui, Some(Page::Notice), dpi);
@@ -3194,7 +3250,10 @@ mod tests {
         let mut reachable = Vec::new();
         for width in [1920, 620, 450] {
             ui.max_width = width;
-            for section in Section::ALL {
+            for section in Section::ALL
+                .into_iter()
+                .chain([Section::Alerts, Section::App])
+            {
                 ui.section = section;
                 let (w, h) = ui.size(page);
                 assert!(w <= width && w <= 728 && h <= 560, "oversized {w} {h}");
@@ -3208,13 +3267,13 @@ mod tests {
                     }
                     assert_eq!(
                         targets.0.iter().any(|e| e.1 == Action::Mixer),
-                        section == Section::Display
+                        section == Section::Panel
                     );
                     assert_eq!(
                         targets.0.iter().any(|e| e.1 == Action::FitTitle),
                         section == Section::Player
                     );
-                    if section != Section::Display {
+                    if section != Section::Panel {
                         assert!(
                             !targets.0.iter().any(|e| matches!(
                                 e.1,
@@ -3299,7 +3358,7 @@ mod tests {
             ui.section = if detail == Detail::Main {
                 Section::Limits
             } else {
-                Section::General
+                Section::Panel
             };
             ui.detail = detail;
             for width in [404, 706] {
@@ -3647,6 +3706,13 @@ mod tests {
                     ("settings", Some(Page::Settings)),
                     ("settings-display", Some(Page::Settings)),
                     ("settings-display-mixed", Some(Page::Settings)),
+                    ("settings-general", Some(Page::Settings)),
+                    ("settings-general-narrow", Some(Page::Settings)),
+                    ("settings-panel", Some(Page::Settings)),
+                    ("settings-panel-narrow", Some(Page::Settings)),
+                    ("settings-artist", Some(Page::Settings)),
+                    ("settings-title", Some(Page::Settings)),
+                    ("settings-no-text", Some(Page::Settings)),
                     ("settings-display-narrow", Some(Page::Settings)),
                     ("settings-refresh", Some(Page::Settings)),
                     ("settings-hotkeys", Some(Page::Settings)),
@@ -3842,13 +3908,13 @@ mod tests {
                         "settings-ai-balance" => {
                             ui.clients.push("DeepSeek");
                             ui.detail = Detail::LimitStyle(Some(5));
-                            Section::General
+                            Section::Panel
                         }
                         "settings-ai-offline" => {
                             ui.clients.clear();
                             ui.data.clear();
                             ui.detail = Detail::LimitStyle(None);
-                            Section::General
+                            Section::Panel
                         }
                         "limits-profiles"
                         | "strip-profiles"
@@ -3925,7 +3991,7 @@ mod tests {
                                 }
                                 Section::Limits
                             } else {
-                                Section::General
+                                Section::Panel
                             }
                         }
                         "settings-level-colors"
@@ -3949,11 +4015,11 @@ mod tests {
                                 percent: 14,
                                 charging: false,
                             });
-                            Section::General
+                            Section::Panel
                         }
                         "settings-taskbar-narrow" => {
                             ui.max_width = 404;
-                            Section::General
+                            Section::Panel
                         }
                         "settings-ai-style"
                         | "settings-ai-style-narrow"
@@ -3986,7 +4052,7 @@ mod tests {
                                     .adjust_limit(provider, Change::Style(BatteryStyle::Cells));
                                 ui.cfg.adjust_limit(provider, Change::Size(Density::Mini));
                             }
-                            Section::General
+                            Section::Panel
                         }
                         "strip-ai" => {
                             use crate::charge::Change;
@@ -3996,7 +4062,7 @@ mod tests {
                                 .adjust_limit(Some(1), Change::Style(BatteryStyle::Cells));
                             ui.cfg
                                 .adjust_limit(Some(2), Change::Style(BatteryStyle::Stack));
-                            Section::General
+                            Section::Panel
                         }
                         "settings-accent" => {
                             ui.cfg.adjust_limit(
@@ -4005,7 +4071,7 @@ mod tests {
                             );
                             ui.cfg.accent = crate::model::Accent::Lilac;
                             ui.cfg.style = BatteryStyle::Contour;
-                            Section::General
+                            Section::Panel
                         }
                         "settings-bluetooth" => {
                             ui.detail = Detail::Bluetooth;
@@ -4024,7 +4090,7 @@ mod tests {
                         }
                         "settings-system" => {
                             ui.cfg.follow_windows = true;
-                            Section::General
+                            Section::Panel
                         }
                         "speed-empty" => {
                             ui.speed = Default::default();
@@ -4135,7 +4201,7 @@ mod tests {
                                 ui.cfg.toggle_screen(Widget::Limits, 3, &ui.displays);
                                 ui.cfg.set_notice_on(Some(3), &ui.displays);
                             }
-                            Section::Display
+                            Section::Panel
                         }
                         "settings-charge" | "settings-charge-narrow" | "settings-charge-device" => {
                             use crate::charge::{Change, Icon, Scope, Weight};
@@ -4155,7 +4221,7 @@ mod tests {
                                 ui.cfg.adjust(scope, Change::Weight(Weight::Fine));
                                 ui.cfg.adjust(scope, Change::Icon(Icon::Third));
                             }
-                            Section::General
+                            Section::Panel
                         }
                         "settings-devices" => Section::Devices,
                         "settings-edit" | "settings-edit-narrow" => {
@@ -4169,7 +4235,27 @@ mod tests {
                             ui.device_draft = Some(draft);
                             Section::Devices
                         }
-                        "settings-display-mixed" => Section::Display,
+                        "settings-display-mixed" => Section::Panel,
+                        "settings-general" | "settings-general-narrow" => {
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            Section::General
+                        }
+                        "settings-panel" | "settings-panel-narrow" => {
+                            ui.cfg = crate::storage::Settings::first_run();
+                            ui.cfg.light = light;
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            Section::Panel
+                        }
+                        "settings-artist" | "settings-title" | "settings-no-text" => {
+                            ui.cfg.set_player_artist(name == "settings-artist");
+                            ui.cfg.set_player_title(name == "settings-title");
+                            ui.cfg.fit_title = true;
+                            Section::Player
+                        }
                         "settings-display" | "settings-display-narrow" => {
                             ui.cfg.speed = true;
                             if name.ends_with("narrow") {
@@ -4179,7 +4265,7 @@ mod tests {
                             ui.cfg.microphone = true;
                             ui.cfg.set_widget_size(Widget::Microphone, Density::Mini);
                             ui.cfg.set_widget_size(Widget::Limits, Density::Mini);
-                            Section::Display
+                            Section::Panel
                         }
                         "settings-refresh" => {
                             ui.refreshes.example(Action::Rescan);
@@ -4246,22 +4332,16 @@ mod tests {
                                 action: HotkeyAction::Microphone,
                                 held: Default::default(),
                             });
-                            Section::Sound
+                            Section::Hotkeys
                         }
                         "meter" | "meter-digit" => {
                             ui.master_level = Some(68);
                             Section::Sound
                         }
                         "settings-limits" => Section::Limits,
-                        "settings-sound" => {
-                            ui.cfg.mic_key =
-                                crate::shortcut::MicKey::from_parts(true, false, true, b'K' as u16)
-                                    .unwrap();
-                            Section::Sound
-                        }
+                        "settings-sound" => Section::Sound,
                         "settings-sound-narrow" => {
                             ui.max_width = 404;
-                            ui.cfg.mic_key = crate::shortcut::MicKey::CtrlAltM;
                             Section::Sound
                         }
                         "toast-microphone" => {
@@ -4342,7 +4422,7 @@ mod tests {
                             ui.max_width = 450;
                             Section::Devices
                         }
-                        _ => Section::General,
+                        _ => Section::Panel,
                     };
                     ui.cfg.clock = name == "clock";
                     ui.light_bar = light;
