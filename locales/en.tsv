@@ -76,9 +76,9 @@ release_date	%m/%d/%Y
 release_title_014	Downloads and taskbar controls
 release_title_013	Displays and music
 release_014_downloads	Paste a link, track progress and open files from your download history.
-release_014_display	Choose which widgets appear, their size and which screens they use.
-release_014_sound	Scroll to change volume. Set a custom microphone shortcut.
-release_014_ai	Style all services together or give each its own indicator.
+release_014_display	Scale all widgets together. Pick the screens for each one.
+release_014_sound	Scroll over the mixer to change volume. Set a shortcut to mute your mic.
+release_014_ai	See multiple profiles side by side and spot quotas that reset soon.
 release_014_devices	The list only shows devices detected on this computer.
 release_013_displays	Place each widget on either taskbar or show it on both.
 release_013_music	Choose the apps and music sites the player controls.

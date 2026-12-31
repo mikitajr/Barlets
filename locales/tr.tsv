@@ -76,9 +76,9 @@ release_date	%d.%m.%Y
 release_title_014	İndirmeler ve görev çubuğu
 release_title_013	Ekranlar ve müzik
 release_014_downloads	Bağlantı yapıştırın, ilerlemeyi izleyin ve dosyaları geçmişten açın.
-release_014_display	Her aracın boyutunu, görünürlüğünü ve ekranlarını seçin.
-release_014_sound	Ses için tekerleği kaydırın. Mikrofona kısayol atayın.
-release_014_ai	Tüm hizmetlere aynı stili verin veya her göstergeyi ayrı ayarlayın.
+release_014_display	Tüm araçları birlikte boyutlandırın. Her birinin ekranlarını ayrı seçin.
+release_014_sound	Mikser üzerinde tekerlekle sesi ayarlayın. Mikrofonu kısayolla sessize alın.
+release_014_ai	Profilleri yan yana karşılaştırın. Saat simgesi yakında yenilenecek kotaları gösterir.
 release_014_devices	Listede yalnızca bu bilgisayarda algılanan cihazlar yer alır.
 release_013_displays	Her aracı bir veya iki görev çubuğunda birden gösterin.
 release_013_music	Oynatıcının yöneteceği uygulamaları ve müzik sitelerini seçin.

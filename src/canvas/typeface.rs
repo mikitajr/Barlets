@@ -128,6 +128,9 @@ fn text_locale(lang: Language) -> PCWSTR {
         Language::System => text_locale(lang.resolve()),
         Language::En => w!("en-US"),
         Language::Ru => w!("ru-RU"),
+        Language::Uk => w!("uk-UA"),
+        Language::Be => w!("be-BY"),
+        Language::Pl => w!("pl-PL"),
         Language::Es => w!("es-ES"),
         Language::De => w!("de-DE"),
         Language::Fr => w!("fr-FR"),
@@ -345,6 +348,9 @@ fn cached_formats_follow_language_changes_at_the_same_dpi() -> Result<()> {
     let mut engine = Engine::new()?;
     for (lang, expected) in [
         (Language::Ru, "ru-RU"),
+        (Language::Uk, "uk-UA"),
+        (Language::Be, "be-BY"),
+        (Language::Pl, "pl-PL"),
         (Language::Zh, "zh-CN"),
         (Language::Ja, "ja-JP"),
         (Language::Ko, "ko-KR"),

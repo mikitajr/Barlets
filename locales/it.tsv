@@ -76,9 +76,9 @@ release_date	%d/%m/%Y
 release_title_014	Download e barra delle applicazioni
 release_title_013	Schermi e musica
 release_014_downloads	Incolla un link, segui il download e apri i file dalla cronologia.
-release_014_display	Scegli visibilità, dimensioni e schermi di ciascun widget.
-release_014_sound	Regola il volume con la rotella. Crea una scorciatoia per il microfono.
-release_014_ai	Usa lo stesso stile per tutti i servizi o personalizza ogni indicatore.
+release_014_display	Ridimensiona tutti i widget insieme e scegli gli schermi per ciascuno.
+release_014_sound	Usa la rotella sul mixer per regolare il volume. Silenzia il microfono con una scorciatoia.
+release_014_ai	Confronta più profili. Un orologio indica quali quote si rinnoveranno a breve.
 release_014_devices	L’elenco mostra solo i dispositivi rilevati su questo PC.
 release_013_displays	Mostra ogni widget su una barra delle applicazioni o su entrambe.
 release_013_music	Scegli le app e i siti musicali da controllare con il lettore.

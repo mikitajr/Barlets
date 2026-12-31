@@ -1,0 +1,641 @@
+app_save_failed	Не ўдалося захаваць налады
+app_result_failed	Не ўдалося захаваць вынік
+app_site_denied	Сайт адхіліў каманду
+app_canceled	Змяніўся трэк або акно
+app_barlets_key_taken	Barlets ужо выкарыстоўвае гэта спалучэнне
+app_demo_offline	У прыкладзе запыты выключаны
+app_app_managed	Даныя перадае праграма
+app_key_busy	Спалучэнне занята. Выберыце іншае.
+app_no_paste	У прыкладзе ўстаўка выключана
+app_demo_library	У прыкладзе бібліятэка не змяняецца
+app_session_error	Сеанс Spotify недаступны
+app_copied	Скапіявана ў буфер абмену
+app_copy_error	Не ўдалося скапіяваць звесткі пра трэк
+app_port_copied	Порт скапіяваны
+app_port_failed	Не ўдалося скапіяваць порт
+app_no_store	Не ўдалося адкрыць краму пашырэнняў
+app_cooldown	Паспрабуйце зноў праз 30 секунд
+app_finish_action	Завяршыце бягучае дзеянне ў Barlets
+app_update_state	Не ўдалося захаваць стан абнаўлення
+app_demo_install	У прыкладзе спампоўка і ўсталёўка выключаны
+app_github_failed	Не ўдалося адкрыць GitHub
+app_notice	Апавяшчэнне Barlets
+app_details	Падрабязнасці пра Barlets
+app_no_sessions	Няма доступу да медыясеансаў
+app_media_unavailable	Змянілася крыніца або кіраванне недаступнае
+audio_mixer_offline	Мікшар недаступны
+audio_volume_failed	Не ўдалося змяніць гучнасць
+audio_mic_failed	Не ўдалося пераключыць мікрафон
+audio_outputs_failed	Не ўдалося загрузіць спіс выхадаў
+audio_switch_unavailable	Нельга змяніць выхад
+audio_outputs_changed	Спіс змяніўся. Зноў выберыце выхад.
+audio_switch_failed	Windows не пацвердзіла змену выхаду
+audio_switch_in_settings	Выберыце выхад у наладах Windows
+audio_settings_failed	Не ўдалося адкрыць налады гуку
+audio_mixer	Мікшар
+audio_output	Выхад
+audio_searching	Пошук прылад…
+audio_no_output	Няма прылады вываду
+audio_checking	Праверка…
+audio_off	Выкл
+audio_on	Укл
+audio_mic_unavailable	Мікрафон недаступны
+audio_active_apps	Актыўныя праграмы
+audio_apps	Праграмы
+audio_finding_apps	Пошук праграм…
+audio_no_active_apps	Няма актыўных праграм
+audio_no_sessions	Няма аўдыясеансаў
+audio_change_output	Змяніць прыладу вываду
+audio_unmute_mic	Уключыць мікрафон
+audio_mute_mic	Выключыць мікрафон
+audio_unmute	Уключыць гук
+audio_mute	Выключыць гук
+audio_wheel	Колца мышы змяняе гучнасць на {step}%
+audio_output_title	Вывад гуку
+audio_windows_output	Асноўны выхад Windows
+audio_no_outputs	Няма даступных выхадаў
+audio_checking_output	Праверка выхаду…
+audio_mic_unchanged	Мікрафон не зменіцца
+audio_sound_settings	Налады гуку Windows
+audio_system_sounds	Сістэмныя гукі
+audio_numbered_output	Прылада вываду {number}
+audio_microphone	Мікрафон
+audio_app	Праграма
+cfg_taskbar	Панэль задач
+cfg_player	Плэер
+cfg_devices	Прылады
+cfg_limits	Ліміты ШІ
+cfg_audio	Гук
+cfg_network	Хуткасць сеткі
+cfg_alerts	Апавяшчэнні
+cfg_updates	Абнаўленні
+release_history	Гісторыя абнаўленняў
+release_notes	Што новага
+release_preview	Тэставая версія
+release_date	%d.%m.%Y
+release_title_014	Спампоўкі і налады панэлі
+release_title_013	Маніторы і музыка
+release_014_downloads	Устаўце спасылку, сачыце за спампоўкай і адкрывайце файлы з гісторыі.
+release_014_display	Адзін маштаб для ўсіх віджэтаў. Экраны для кожнага выбірайце асобна.
+release_014_sound	Змяняйце гучнасць колцам мышы. Задайце клавішы для выключэння мікрафона.
+release_014_ai	Ліміты профіляў відаць побач. Гадзіннік пазначае тыя, што хутка адновяцца.
+release_014_devices	У спісе толькі прылады, знойдзеныя на гэтым ПК.
+release_013_displays	Паказвайце кожны віджэт на адным ці абодвух маніторах.
+release_013_music	Выберыце праграмы і музычныя сайты, якімі кіруе плэер.
+release_013_battery	Выберыце адзін з 12 індыкатараў зараду і вугал экрана для апавяшчэнняў.
+release_013_mixer	Змяняйце гучнасць кожнай праграмы і пераключайце аўдыявыхад.
+release_013_network	Правярайце хуткасць уручную і параўноўвайце вынікі ў гісторыі.
+cfg_size	Памер
+cfg_mini	Міні
+cfg_indicators	Індыкатары
+player_text	Тэкст трэка
+cfg_displays	Маніторы
+cfg_no_equipment	Няма сумяшчальных прылад
+cfg_assign_key	Задаць
+cfg_key_hint	Ctrl або Alt з літарай ці лічбай або F-клавіша
+cfg_refreshed	Абноўлена
+cfg_refresh_failed	Памылка
+cfg_updating	Абнаўленне
+cfg_sources	Крыніцы
+cfg_browser	У браўзеры
+cfg_primary	Усё на 1
+cfg_reset	Скінуць
+cfg_inherit	Як для ўсіх
+cfg_mixer	Мікшар
+cfg_test	Тэст
+cfg_open	Адкрыць
+cfg_check	Праверыць
+cfg_preview	Прыклад
+cfg_dark	Цёмная
+cfg_light	Светлая
+cfg_system	Сістэмная
+cfg_helper_missing	Няма модуля абнаўленняў
+cfg_checking	Праверка абнаўленняў…
+cfg_deferred	Усталёўка адкладзена
+cfg_downloading	Спампоўка абнаўлення…
+cfg_installing	Усталёўка абнаўлення…
+cfg_unchecked	Праверак яшчэ не было
+cfg_available	Даступная версія {v}
+cfg_current	Усталявана апошняя версія
+cfg_ahead	Ваша версія навейшая за {v}
+cfg_rolled_back	Адноўлена папярэдняя версія
+cfg_offline	Няма сувязі з GitHub
+cfg_unpublished	Няма даступных выпускаў
+cfg_invalid	Выпуск не прайшоў праверку
+cfg_failed	Не ўдалося абнавіць Barlets
+cfg_no_exe	Няма файла barlets-update.exe
+cfg_example	Прыклад даных
+cfg_last_check	Праверка  {time}
+cfg_update	Абнавіць
+cfg_release	Да выпуску
+cfg_check_auto	Правяраць аўтаматычна
+cfg_update_auto	Усталёўваць аўтаматычна
+cfg_open_bundle	Запусціце Barlets.exe з поўнага пакета.
+cfg_defer_finish	Спампоўка завершыцца без перазапуску.
+cfg_defer_retry	Паспрабуем зноў пры наступнай праверцы.
+cfg_defer_manual	Абнаўленне можна ўсталяваць пазней.
+cfg_defer	Адкласці ўсталёўку
+cfg_restart_after	Пасля праверкі файла Barlets перазапусціцца.
+cfg_verify_now	Barlets праверыць подпіс і перазапусціцца.
+cfg_retain_settings	Налады захаваюцца.
+cfg_repair	Аднавіце Barlets праз усталёўшчык
+cfg_extract	або распакуйце ўвесь архіў.
+cfg_low_devices	Нізкі зарад прылад
+cfg_threshold	Агульны парог
+cfg_show_time	Час паказу
+cfg_seconds_5	5 с
+cfg_seconds_8	8 с
+cfg_seconds_15	15 с
+cfg_corner	Вугал экрана
+cfg_top_left	Злева ўверсе
+cfg_top_right	Справа ўверсе
+cfg_bottom_left	Злева ўнізе
+cfg_bottom_right	Справа ўнізе
+cfg_update_notification	Абнаўленне Barlets
+cfg_color_threshold	Парог колеру
+cfg_dynamic	Зменная шырыня плэера
+cfg_max_width	Макс. шырыня
+cfg_width	Шырыня
+cfg_gap	Да кнопак
+cfg_media_buttons	Кнопкі
+cfg_off	Выкл
+cfg_wave	Хваля
+cfg_rhythm	Рытм
+cfg_flow	Плынь
+cfg_backdrop	Фон
+cfg_cover	Колеры вокладкі
+cfg_clear	Скінуць
+cfg_reset_name	Скінуць назву
+cfg_position	Пазіцыя
+cfg_low	Нізкі зарад
+cfg_default	Агульны
+cfg_common	Аўта
+cfg_level	Агульны парог {level}%
+cfg_cancel	Скасаваць
+cfg_done	Гатова
+cfg_enabled	Уключаны
+cfg_disabled	Выключаны
+cfg_show_disconnected	Паказваць прылады без сувязі
+cfg_remaining	Рэшта
+cfg_five_hours	5 гадзін
+cfg_week	Тыдзень
+cfg_minimum	Мінімум
+cfg_refresh	Абнаўленне
+cfg_manual	Уручную
+cfg_mins_10	10 хв
+cfg_mins_30	30 хв
+cfg_layout	Выгляд лімітаў
+cfg_rows	Радкі
+cfg_lines	Лініі
+cfg_cells	Блокі
+cfg_pairs	Пары
+cfg_numbers	Лікі
+cfg_no_clients	Праграм не знойдзена
+cfg_rescan	Пасля ўсталёўкі праграмы абнавіце спіс
+cfg_stale	Састарэла
+cfg_now	Цяпер
+cfg_minutes_ago	{n} хв таму
+cfg_waiting	Чакаем адказу
+cfg_no_data	Няма даных
+cfg_wheel	Крок колца
+cfg_active_only	Толькі актыўныя праграмы
+cfg_mic	Мікрафон
+cfg_muted	Выключаны
+cfg_unmuted	Уключаны
+cfg_checking_mic	Праверка…
+cfg_unmute	Уключыць
+cfg_mute	Выключыць
+cfg_finding_mic	Пошук мікрафона…
+cfg_missing_mic	Асноўны мікрафон недаступны
+cfg_hotkeys	Спалучэнні клавіш
+hotkey_settings	Налады
+hotkey_mic	Гук мікрафона
+hotkey_press	Націсніце клавішы
+hotkey_conflict	Ужо зададзена для «{action}»
+cfg_busy_shortcut	Спалучэнне занята. Выберыце іншае.
+cfg_indicator	Індыкатар
+cfg_icon	Значок
+cfg_traffic	Трафік
+cfg_test_size	Аб’ём даных
+cfg_mb_12	Да 12 МБ
+cfg_mb_40	Да 40 МБ
+cfg_record	Націсніце клавішы або Esc для скасавання
+cfg_paste	Уставіць
+cfg_color	Колер
+cfg_indicator_colors	Колер індыкатараў
+cfg_single_color	Адзін колер
+cfg_dynamic_color	Дынамічны
+cfg_lock	Замацаваць віджэты
+cfg_unlock	Адмацуйце віджэты, каб перамяшчаць іх
+cfg_drag_short	Shift без прывязкі, Esc для скасавання
+cfg_drag	Перацягвайце віджэты па панэлі. Утрымлівайце Shift для руху без прывязкі.
+cfg_bluetooth	Прылады Bluetooth
+cfg_show_battery	Спачатку ўключыце індыкатар зараду
+cfg_bt_off	Bluetooth у Barlets выключаны
+cfg_reading	Праверка зараду…
+cfg_empty	Няма даных пра зарад
+cfg_gallery	12 стыляў
+cfg_check_date	%d.%m   %H:%M
+cfg_rescan_list	Абнавіць
+charge_common	Агульны
+charge_mouse	Мыш
+charge_keyboard	Клавіятура
+charge_headset	Навушнікі
+charge_bluetooth	Bluetooth
+charge_icon	Значок
+charge_weight	Таўшчыня
+charge_fine	Тонкая
+charge_regular	Сярэдняя
+charge_bold	Тоўстая
+charge_spacing	Інтэрвал
+charge_tight	Вузкі
+charge_normal	Звычайны
+charge_airy	Шырокі
+charge_paused	Бляск (паўза)
+charge_shine	Бляск індыкатара
+charge_example	Прыклад
+charge_device_example	{device} (прыклад)
+charge_contour	Контур
+charge_frame	Рамка
+charge_arc	Дуга
+charge_fill	Заліўка
+charge_under	Лінія
+charge_cells	Сегменты
+charge_dots	Кропкі
+charge_side	Слупок
+charge_number	Лік
+charge_stack	Подпіс
+charge_bar	Шкала
+charge_ring	Кольца
+charge_wired	Падлучана праз кабель
+charge_charging	Зараджаецца
+charge_connected	Падлучана
+charge_estimated	{power}  {mv} мВ (прыблізна)
+charge_wireless	Без правадоў
+charge_absent	Не знойдзена
+charge_no_link	Няма сувязі
+charge_unavailable	Няма адказу
+charge_recent	менш за хвіліну
+charge_minutes	{count} хв
+charge_hours	{count} г
+charge_days	{count} д
+charge_last	{status}, даныя атрыманы {age} таму
+charge_no_receiver	Няма сувязі з прымачом
+charge_devices	Прылады
+charge_off	Выкл
+charge_windows	Bluetooth (даныя Windows)
+charge_disabled	Праверка выключана
+charge_gallery	Выгляд зараду
+limit_gallery	Выгляд лімітаў ШІ
+charge_reading	Праверка зараду прылад Bluetooth…
+charge_no_data	Няма даных пра зарад прылад Bluetooth
+charge_items	Зарад прылад Bluetooth ({count})
+device_mouse	Бесправадная мыш
+device_mic_off	Мікрафон выключаны
+device_mic_on	Мікрафон уключаны
+device_mic_unknown	Стан мікрафона невядомы
+device_low_charge	Нізкі зарад
+device_preview	Прыклад
+device_update	Абнаўленне Barlets
+device_version	Даступная версія {version}
+device_update_settings	Адкрыць налады абнаўленняў
+music_yandex	Яндэкс Музыка
+music_vk	VK Музыка
+music_all_players	Усе плэеры
+music_none_selected	Нічога не выбрана
+music_none_available	Няма даступных
+music_selected_count	Выбрана {count} з {total}
+music_site_name	{name} (сайт)
+music_sources	Крыніцы
+music_all	Усе
+music_count	{active} з {count}
+music_no_players	Плэераў не знойдзена
+music_refresh_hint	Уключыце музыку і абнавіце спіс
+music_source_web	Сайт у браўзеры
+music_source_app	Праграма
+music_playing	Гучыць
+music_paused	Паўза
+music_browser_music	Музыка з браўзера
+music_player_off	Плэер выключаны
+music_connecting	Падлучэнне…
+music_play_site	Уключыце музыку на сайце
+music_connected	Пашырэнне падлучана
+music_waiting	Чакаем пашырэння
+music_port_busy	Порт заняты
+music_configure	Наладзіць
+music_get_extension	1   Усталюйце WebNowPlaying
+music_browsers	Працуе ў Brave, Chrome і Edge.
+music_open_store	Адкрыць у Chrome Web Store
+music_add_adapter	2   Дадайце Barlets у пашырэнне
+music_port	Порт   {port}
+music_copy	Капіяваць
+music_play_step	3   Уключыце музыку
+music_choose_sites	Выберыце музычныя сайты ў пашырэнні.
+music_automatic_sites	Калі зайграе музыка, сайт з’явіцца ў спісе.
+music_manual_sites	Потым выберыце сайт у спісе крыніц.
+music_port_unavailable	Лакальны порт недаступны
+music_enable_player	Спачатку ўключыце плэер
+music_connection_off	Падлучэнне выключана
+music_media	Медыя
+music_open_spotify	Адкрыйце Spotify
+music_connect_browser	Падлучыце браўзер
+music_pick_player	Выберыце плэер
+music_play	Уключыце музыку
+music_untitled	Без назвы
+music_source_help	Налады ў раздзеле «Крыніцы»
+music_is_playing	Цяпер гучыць
+music_is_paused	На паўзе
+music_copy_track	Скапіяваць назву і выканаўцу  Ctrl+C
+music_demo	У прыкладзе кіраванне выключана
+music_checking	Праверка выбранага…
+music_source_choice	Выбраць крыніцы
+quota_title	Ліміты ШІ
+cfg_profiles	Профілі
+quota_active	Актыўны
+quota_detected	Знойдзена {n}
+quota_age_hours	{n} г таму
+quota_age_days	{n} д таму
+quota_name_invalid	У назве профілю ўжывайце літары ці лічбы
+quota_reset_at	Аднаўленне
+quota_reset_in	Засталося
+quota_reset_passed	Час мінуў
+quota_reset_date	%d.%m, %H:%M
+quota_under_minute	< 1 хв
+quota_minutes	{minutes} хв
+quota_hours	{hours} г
+quota_hours_minutes	{hours} г {minutes} хв
+quota_days	{days} д
+quota_days_hours	{days} д {hours} г
+quota_no_clients	Праграм ШІ не знойдзена
+quota_refresh_hint	Адкрыйце налады і абнавіце спіс
+quota_stale	Састарэла
+quota_now	Толькі што
+quota_age	{minutes} хв таму
+quota_request	Атрымаць
+quota_waiting	Чакаем statusLine
+quota_no_data	Няма даных
+quota_sample	Прыклад даных
+quota_five_hours	5 гадзін
+quota_day	Суткі
+quota_week	Тыдзень
+quota_month	Месяц
+quota_total	Ліміт
+quota_key	Ліміт ключа
+quota_month_code	Код за месяц
+quota_spend	Выдаткі
+quota_day_spend	Выдаткі за суткі
+quota_week_spend	Выдаткі за тыдзень
+quota_month_spend	Выдаткі за месяц
+quota_balance	Баланс API
+quota_primary	Асноўны
+quota_secondary	Дадатковы
+quota_plan	Тарыф
+quota_gemini_five	Gemini  5 г
+quota_gemini_week	Gemini  Тыдзень
+quota_gemini_seven	Gemini  7 д
+quota_other_week	Claude/GPT  Тыдзень
+quota_other_seven	Claude/GPT  7 д
+quota_model_input	{model} (увод)
+quota_model_output	{model} (вывад)
+screen_identify	Вызначыць
+screen_primary	Асноўны
+screen_secondary	Другі
+screen_disconnected	Не падлучаны
+screen_left	Злева
+screen_right	Справа
+screen_above	Зверху
+screen_below	Знізу
+screen_resolution	{width} × {height}
+screen_scaled	{width} × {height}   {scale}%
+screen_player	Плэер
+screen_limits	Ліміты ШІ
+screen_battery	Зарад
+screen_speed	Хуткасць
+screen_mixer	Мікшар
+screen_microphone	Мікрафон
+screen_off	выкл
+screen_both	Абодва
+screen_alerts	Абвесткі
+screen_notifications	Апавяшчэнні
+screen_cursor	Курсор
+screen_no_taskbar	На экране {display} няма панэлі задач.
+screen_fallback	Віджэты пакуль на экране 1.
+screen_no_room	На панэлі задач бракуе месца.
+setup_removing	Выдаляем Barlets
+setup_removing_detail	Прыбіраем індыкатары з панэлі задач і выдаляем цэтлікі.
+setup_installing	Усталёўваем Barlets
+setup_installing_detail	Рыхтуем файлы і правяраем запуск Barlets.
+setup_removed	Barlets выдалена
+setup_removed_detail	Налады захаваны для паўторнай усталёўкі.
+setup_done	Гатова
+setup_ready	Усё гатова
+setup_ready_detail	Barlets працуе. Выберыце, што паказваць на панэлі задач.
+setup_customize	Наладзіць
+setup_remove_title	Выдаліць Barlets?
+setup_remove_detail	Праграма закрыецца. Яе файлы і цэтлікі будуць выдалены.
+setup_remove	Выдаліць
+setup_update_title	Абнавіць Barlets
+setup_update_detail	Налады і парадак індыкатараў захаваюцца.
+setup_update	Абнавіць
+setup_repair_title	Аднавіць Barlets
+setup_repair_detail	Заменім файлы праграмы і захаваем налады.
+setup_repair	Аднавіць
+setup_install_title	Усталяваць Barlets
+setup_restart_detail	Barlets перазапусціцца з вашымі наладамі.
+setup_install	Усталяваць
+setup_install_detail	Толькі для вашага ўліковага запісу Windows.
+setup_finishing_removal	Завяршаем выдаленне
+setup_stay_open	Акно застанецца адкрытым, пакуль вы яго не закрыеце.
+setup_checking	Праверка ўсталёўкі
+setup_first_launch	Дачакайцеся першага запуску Barlets.
+setup_settings_kept	Налады захаваны на гэтым ПК
+setup_appearance_kept	Пасля пераўсталёўкі віджэты застануцца на месцы.
+setup_tip	Парада
+setup_open_settings	Для налад пстрыкніце індыкатар правай кнопкай.
+setup_keep_settings	Налады застануцца на гэтым ПК
+setup_keep_styles	Назвы і стылі прылад таксама захаваюцца.
+setup_startup	Запускаць разам з Windows
+setup_desktop	Стварыць цэтлік на працоўным стале
+setup_cancel	Скасаваць
+setup_retry	Паўтарыць
+setup_busy	Файлы заняты. Закрыйце іншыя вокны ўсталёўкі і паўтарыце спробу.
+setup_foreign	Іншая праграма выкарыстоўвае тэчку або цэтлік.
+setup_conflict	Закрыйце іншую копію Barlets і паўтарыце спробу.
+setup_launch_failed	Не ўдалося запусціць Barlets. Паўтарыце ўсталёўку.
+setup_invalid	Усталёўка пашкоджана. Праверце файлы.
+setup_shell_failed	Не ўдалося стварыць ці абнавіць цэтлікі Windows.
+setup_paused	Усталёўка прыпынена. Паспрабуйце пазней.
+setup_rolled_back	Новая версія не запусцілася. Адноўлена папярэдняя.
+setup_recovery_failed	Не ўдалося вярнуць папярэднюю версію. Паўтарыце ўсталёўку.
+setup_older	Ужо ўсталявана навейшая версія Barlets.
+setup_write_failed	Не ўдалося запісаць файлы. Праверце вольнае месца на дыску.
+setup_remove_caption	Выдаленне Barlets
+setup_install_caption	Усталёўка Barlets
+setup_remove_failed	Не ўдалося запусціць выдаленне. Праверце ўсталёўку Barlets.
+speed_date	%d.%m
+speed_seconds	{value} с
+speed_milliseconds	{value} мс
+speed_compact_g	{value}Г
+speed_compact_t	1Т
+speed_connecting	Злучэнне
+speed_download	Прыём
+speed_upload	Аддача
+speed_bps	Б/с
+speed_kbps	кБ/с
+speed_mbps	МБ/с
+speed_gbps	ГБ/с
+speed_tbps	ТБ/с
+history_title	Гісторыя
+speed_empty_history	Тут з’явяцца вынікі тэстаў
+speed_range	{first}–{last} з {total}
+speed_time	Час
+speed_down_header	↓ Мбіт/с
+speed_up_header	↑ Мбіт/с
+speed_ping	Пінг
+speed_jitter	Джытэр
+speed_title	Хуткасць сеткі
+speed_partial	Часткова
+speed_megabits	Мбіт/с
+speed_reconnecting	Паўторнае злучэнне…
+speed_waiting	Чакаем даных…
+speed_no_data	Новых даных няма
+speed_no_tests	Тэстаў яшчэ не было
+speed_retry_connection	Паўтараем спробу злучэння
+speed_bytes	{value} Б
+speed_kilobytes	{value} кБ
+speed_megabytes	{value} МБ
+speed_progress	{seconds} с   {pct}%
+speed_cancel	Скасаваць тэст
+speed_connect_timeout	Час чакання злучэння мінуў
+speed_download_timeout	Час прыёму мінуў
+speed_upload_timeout	Час аддачы мінуў
+speed_lost_connection	Сувязь страчана
+speed_lost_download	Прыём перапынены
+speed_lost_upload	Аддача перапынена
+speed_cancelled	Тэст скасаваны
+speed_limited	Зашмат запытаў
+speed_unavailable	Не ўдалося пачаць тэст
+speed_invalid	Няпоўны адказ
+speed_new_test	Новы тэст
+speed_after_retry	Гатова пасля паўтору
+speed_last_test	Апошні тэст
+speed_retry	Паўтарыць тэст
+speed_run	Пачаць тэст
+speed_extended	Пашыраны, да 40 МБ
+speed_quick	Хуткі, да 12 МБ
+speed_cli	Запусціце тэст хуткасці з панэлі Barlets.
+spotify_open_app	Адкрыйце праграму Spotify на гэтым ПК
+spotify_release_keys	Адпусціце клавішы і паўтарыце спробу
+spotify_focus_changed	Актыўнае акно змянілася
+spotify_restore_window	Аднавіце акно Spotify
+spotify_open_retry	Адкрыйце Spotify і паўтарыце спробу
+spotify_shortcut_failed	Не ўдалося перадаць спалучэнне клавіш у Spotify
+spotify_track_mismatch	Не ўдалося зверыць трэк са Spotify
+spotify_window_timeout	Акно Spotify не адкрылася своечасова
+spotify_shortcut_canceled	Акно змянілася. Каманда скасавана
+spotify_saved	У выбраным Spotify
+spotify_absent	Няма ў выбраным Spotify
+spotify_added	Дададзена ў выбранае Spotify
+spotify_removed	Выдалена з выбранага Spotify
+spotify_open_player	Адкрыйце Spotify на гэтым ПК
+spotify_button_unavailable	Кіраванне Spotify недаступнае
+spotify_canceled	Дзеянне скасавана
+system_language	Сістэма
+system_choose	Мова
+system_missing	Нічога не гучыць
+system_media	Медыя
+system_indicators	Індыкатары
+system_favorites	У выбраным Spotify
+system_absent	Няма ў выбраным
+system_unknown	Стан невядомы
+system_unconfirmed	Няма пацвярджэння. Націсніце яшчэ раз для праверкі
+dl_title	Спампоўкі
+dl_save	Спампаваць
+dl_url	Устаўце спасылку
+dl_choose	Выбраць тэчку
+dl_default	У «Спампоўкі»
+dl_show	Паказаць у тэчцы
+dl_path	Захоўваць у
+dl_ready	Можна спампаваць
+dl_wait	Праверка спасылкі…
+dl_joining	Аб’яднанне дарожак
+dl_active	Спампоўка
+dl_saved	Захавана
+dl_stopping	Спыняем…
+dl_stopped	Скасавана
+dl_again	Новая спампоўка
+dl_other	Іншая спасылка
+dl_files	Файлы
+dl_left	Засталося {time}
+dl_paste	Устаўце спасылку з буфера абмену
+dl_invalid	Увядзіце спасылку HTTP або HTTPS
+dl_unsafe	Адрас або тып файла забаронены
+dl_offline	Праверце падлучэнне да інтэрнэту
+dl_timeout	Сервер доўга не адказвае
+dl_missing	Файл не знойдзены
+dl_blocked	Сайт абмежаваў доступ
+dl_unsupported	Няма медыяфайлаў для спампоўкі
+dl_too_large	Завялікі файл або набор файлаў
+dl_incomplete	Злучэнне перапынілася
+dl_disk	Збой запісу. Праверце месца на дыску
+dl_folder	Выберыце іншую тэчку
+dl_busy	Спачатку завяршыце бягучую спампоўку
+dl_expired	Атрымайце новую спасылку для спампоўкі
+dl_speed	{rate}/с
+dl_filter	Выбраць файлы
+dl_all	Усе файлы
+dl_first	Першы файл
+dl_partial	Частка файлаў захавана
+dl_stop	Спыніць
+dl_pending	У чарзе
+dl_size_unknown	Памер невядомы
+dl_link	Спасылка
+dl_hls	Відэапаток
+dl_paused	На паўзе
+dl_pause	Паўза
+dl_resume	Працягнуць
+dl_history	Гісторыя спамповак
+dl_keep_history	Захоўваць гісторыю
+dl_history_empty	Спамповак яшчэ няма
+dl_history_clear	Ачысціць гісторыю
+dl_history_confirm	Ачысціць гісторыю спамповак?
+dl_history_keep_files	Файлы застануцца на дыску
+dl_clear	Ачысціць
+dl_open	Адкрыць файл
+dl_complete	Спампавана
+dl_deleted	Выдалена
+dl_changed	Файл зменены
+dl_unavailable	Недаступна
+dl_failed	Памылка
+dl_history_error	Не ўдалося захаваць гісторыю спамповак
+dl_open_error	Не ўдалося адкрыць файл
+dl_gallery	Галерэі
+dl_connection	Злучэнне
+dl_proxy	HTTP-проксі
+dl_proxy_hint	Толькі для спамповак
+dl_proxy_error	Укажыце адрас і порт без лагіна і пароля
+dl_proxy_apply	Ужыць
+dl_direct	Наўпрост
+dl_engines	Сродкі спампоўкі
+dl_not_installed	Не ўсталяваны
+dl_engine_hint	Выкарыстоўваць усталяваныя сродкі
+dl_engine_missing	Няма сумяшчальных сродкаў спампоўкі
+dl_proxy_fail	Няма сувязі з проксі
+dl_direct_link	Сайту патрэбна прамая спасылка на файл
+dl_source_disabled	Спампоўка недаступная
+dl_on_device	На гэтым ПК
+dl_select	Выбраць
+dl_system_path	Усталяваны
+dl_service	Сэрвіс
+setup_privacy	Прыватнасць
+setup_usage	Дасылаць статыстыку выкарыстання
+nav_panel	Панэль
+nav_general	Агульныя
+nav_network	Сетка
+panel_regular	Звычайны
+panel_artist	Выканаўца
+panel_title	Назва
+panel_theme	Тэма
+panel_check	Аўтаправерка
+panel_scale	Маштаб
+panel_mixed	Розныя памеры

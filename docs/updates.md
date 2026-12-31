@@ -6,11 +6,11 @@
 
 **Portable** — Extract the complete `Barlets-portable-x64.zip` into a writable folder and use the top-level `Barlets.exe`. The launcher, marker, `current.json` and version folders belong together. This layout supports in-place updates and rollback. A standalone executable outside the managed layout cannot update itself.
 
-**Privacy** — In the 0.1.4 preview, [Send usage statistics](privacy.md) is checked on a fresh install. Rerun setup to change it. Updates preserve your choice. Portable copies do not report usage.
+**Privacy** — [Send usage statistics](privacy.md) is checked on a fresh install. Rerun setup to change it. Updates preserve your choice. Portable copies do not report usage.
 
 ## Update controls
 
-In the preview, open **General → Updates**. Periodic checks are enabled by default and run every 30 minutes. Manual checks work with scheduling disabled. A check starts a short-lived worker.
+Open **General → Updates**. Periodic checks are enabled by default and run every 30 minutes. Manual checks work with scheduling disabled. A check starts a short-lived worker.
 
 - **Manual install** shows the available version and an Update button. Checking alone leaves the running version in place.
 - **Install automatically** appears when **Check automatically** is on in an installed or fully extracted portable copy. Turning checks off also clears the installation switch. Turning checks back on leaves installation manual until you opt in again.
@@ -20,13 +20,13 @@ In the preview, open **General → Updates**. Periodic checks are enabled by def
 
 **General → Updates** lists the two most recent versions included in the running build. Select a row to read the highlights in your interface language. Use the version arrows to browse older and newer notes. Esc returns to the list.
 
-A white star marks the running version. Dates refer to publication on GitHub. Preview builds have no release date. These notes work offline and describe changes across releases. They cannot start an update. A published version has a direct link to its GitHub release.
+A white star marks the running version. Dates refer to publication on GitHub. These notes work offline and describe changes across releases. They cannot start an update. A published version has a direct link to its GitHub release.
 
 <p align="center">
-  <img src="images/update-notes.png" alt="Five changes in the Barlets 0.1.4 preview and a button to read the 0.1.3 notes" width="706">
+  <img src="images/update-notes.png" alt="Barlets 0.1.4 highlights, a link to the full changelog and a button to read the 0.1.3 notes" width="706">
 </p>
 
-### Update changes in the 0.1.4 preview
+### Postponing an update
 
 You can defer installation while an update is downloading. The transfer may finish, but Barlets stays open. A manual offer remains available. Automatic installation waits for a new check.
 
@@ -38,7 +38,7 @@ When your copy is ahead of the signed stable release, Barlets shows that status 
 
 The updater uses [stable releases of this repository](https://github.com/mikitajr/Barlets/releases). It carries no GitHub credentials. A draft can be tested locally. Anonymous clients need the assets of a [public release](https://docs.github.com/en/rest/releases/assets#get-a-release-asset).
 
-The [manifest verifier](../delivery/src/manifest.rs) checks the Ed25519 signature against the embedded public key before accepting the payload. It checks the repository, channel, platform, version, timestamps, installer name and size. The helper verifies the offer again before downloading from the fixed release location. It verifies the installer length and SHA-256 before launch. The 0.1.4 preview scales the transfer time limit with the signed installer size up to 15 minutes. A stalled read has a separate 20-second timeout.
+The [manifest verifier](../delivery/src/manifest.rs) checks the Ed25519 signature against the embedded public key before accepting the payload. It checks the repository, channel, platform, version, timestamps, installer name and size. The helper verifies the offer again before downloading from the fixed release location. It verifies the installer length and SHA-256 before launch. Barlets scales the transfer time limit with the signed installer size up to 15 minutes. A stalled read has a separate 20-second timeout.
 
 Updates are staged in a separate version directory. The [installer transaction](../delivery/src/transaction.rs) checks whether the new process starts and responds. Failure restores the previous build and blocks the failed version. A fresh check can retry an interrupted transfer. Preferences survive both paths.
 

@@ -2,8 +2,6 @@
 
 # Follow a download from the taskbar
 
-**Preview of 0.1.4**
-
 Turn on Downloads in **Taskbar** or assign a [shortcut](gallery.md#shortcuts). Open Downloads, paste a link and press Enter. Close the card and the ring around the arrow keeps moving. Reopen it for a preview, transfer speed and time remaining.
 
 <p align="center">

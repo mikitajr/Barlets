@@ -706,7 +706,14 @@ fn language_choice_returns_focus_and_escape_dismisses_only_the_menu() {
         ui.section = Section::General;
         ui.language_menu = true;
     });
-    for language in [Language::Es, Language::Ja, Language::System] {
+    for language in [
+        Language::Uk,
+        Language::Be,
+        Language::Pl,
+        Language::Es,
+        Language::Ja,
+        Language::System,
+    ] {
         menu.click(Action::Language(language));
         // Enter should reopen the selector, whose Escape consumes only the menu.
         key(fly, VK_RETURN);

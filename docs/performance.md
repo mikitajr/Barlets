@@ -6,7 +6,7 @@ The resident Windows process uses Rust, Win32 child windows, DirectWrite for tex
 
 The player subscribes to media changes. Native position updates stop when the player card closes. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling over the mixer starts a short-lived volume worker. It combines pending wheel steps in constant space and checks the output before applying each change. After 115 ms of quiet it reads back the master volume. A mismatch gets up to two additional reads. The worker retires 500 ms after confirmation. The meter holds for 1.3 seconds after the last step and fades over 140 ms. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
 
-The 0.1.4 preview reuses cropped DirectWrite text masks for unchanged labels. Each drawing surface keeps at most 96 KiB of mask pixels. Text, language, font, layout and DPI changes invalidate the affected masks. Changing only a color reuses them. The animation updates a list of highlighted pixels without laying out text or allocating memory for each frame.
+Barlets reuses cropped DirectWrite text masks for unchanged labels. Each drawing surface keeps at most 96 KiB of mask pixels. Text, language, font, layout and DPI changes invalidate the affected masks. Changing only a color reuses them. The animation updates a list of highlighted pixels without laying out text or allocating memory for each frame.
 
 When [usage statistics](privacy.md) are disabled, the app creates no reporting timer, worker or journal. Participating installations use a one-shot timer and start a worker only when a report is due. Repeated interactions with the same widget during a UTC day only check a flag in memory. In a release-mode simulation of 16 days offline, the seven-day journal peaked at 1,807 bytes. This measured the local queue with simulated acknowledgements and no network traffic.
 
@@ -22,7 +22,7 @@ In a local release microbenchmark the first-run arrangement took 0.32–0.40 µs
 
 Run `cargo test --locked --bin barlets cards_fit_scaled_desktops` for window placement, including screens to the left and above the primary display. Run `cargo test --locked --lib layout::` for taskbar spacing and blocked regions. The calculations use synthetic work areas and leave Windows display settings unchanged.
 
-Run `cargo test --locked --lib viewport_tests -- --ignored --nocapture --test-threads=1` to exercise the Windows renderer without changing the desktop. It measures translated labels, checks control targets and saves sample panels and a CSV in `target/scaled`. The update history test measures the vertical centers of the rendered date, row and arrow across 11 languages, three window widths, two themes and ten scales from 100% to 300%. A separate interactive desktop test covers integration with Explorer.
+Run `cargo test --locked --lib viewport_tests -- --ignored --nocapture --test-threads=1` to exercise the Windows renderer without changing the desktop. It measures translated labels, checks control targets and saves sample panels and a CSV in `target/scaled`. The update history test measures the vertical centers of the rendered date, row and arrow across 14 languages, three window widths, two themes and ten scales from 100% to 300%. A separate interactive desktop test covers integration with Explorer.
 
 ## Measured on Windows 11 x64
 
@@ -79,7 +79,7 @@ The redraw uses the previous frame’s text masks. A new string still needs text
 
 The `dual-play` scenario shows a simulated track, battery outlines and AI readings on both taskbars. In a 45-second run of the 0.1.4 preview, p95 was 3.31 MiB private, 19.86 MiB total and 4.99 MiB committed. The process CPU counter did not advance between samples. The animation ran throughout, so this cannot establish zero CPU use. This scenario uses sample data and excludes live device queries and client commands.
 
-## Downloads in the preview
+## Downloads
 
 Direct files use a Rust worker only while active. A compatible H.264 and AAC pair can be combined locally without launching FFmpeg. Memory used for transfers, thumbnails and track indexes is separate from the idle measurement.
 
@@ -110,7 +110,7 @@ The 0.1.4 taskbar can show an icon, the last successful measurement in Mbps, or 
 
 Live rates use the [Windows interface counters](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getiftable2ex) for active hardware Ethernet, Wi-Fi and cellular adapters. The meter includes LAN transfers and skips virtual interfaces to avoid double counting. It reads no packets and sends no traffic. A dash means there is no reliable sample yet.
 
-In the 0.1.4 preview a single worker serves every display. It samples every second and calculates the rate from the actual elapsed time. It stops while all traffic indicators are hidden or a speed test is running. An earlier 45-second sample with the adaptive traffic interval used 4.86 MiB private at p95 and 0.041% of the machine's CPU.
+A single worker serves every display. It samples every second and calculates the rate from the actual elapsed time. It stops while all traffic indicators are hidden or a speed test is running. An earlier 45-second sample with the adaptive traffic interval used 4.86 MiB private at p95 and 0.041% of the machine's CPU.
 
 ## Repeat a measurement
 

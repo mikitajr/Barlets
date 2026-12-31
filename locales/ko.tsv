@@ -76,9 +76,9 @@ release_date	%Y.%m.%d
 release_title_014	다운로드 및 작업 표시줄 설정
 release_title_013	모니터 및 음악
 release_014_downloads	링크를 붙여넣고 진행 상황을 확인한 뒤 기록에서 파일을 여세요.
-release_014_display	위젯마다 표시 여부, 크기, 표시할 화면을 선택할 수 있습니다.
-release_014_sound	휠로 음량을 조절하고 마이크 단축키를 직접 지정하세요.
-release_014_ai	모든 서비스에 같은 스타일을 적용하거나 각각 설정하세요.
+release_014_display	모든 위젯의 크기를 한 번에 바꾸고 표시할 화면은 각각 선택하세요.
+release_014_sound	믹서 위에서 휠을 돌려 음량을 조절하고 단축키로 마이크를 음소거하세요.
+release_014_ai	여러 프로필을 나란히 비교하세요. 곧 초기화되는 한도에는 시계가 표시됩니다.
 release_014_devices	이 컴퓨터에서 감지한 장치만 목록에 표시합니다.
 release_013_displays	위젯을 한쪽 또는 양쪽 작업 표시줄에 표시할 수 있습니다.
 release_013_music	플레이어에서 제어할 앱과 음악 사이트를 선택하세요.

@@ -81,6 +81,24 @@ fn motif(lang: Language, x: f32, y: f32) -> u32 {
             }
         }
         Language::Ru => [WHITE, 0x1956b8, 0xe33436][(y * 3. / 16.) as usize],
+        Language::Uk => [0x0057b7, 0xffd700][(y / 8.) as usize],
+        Language::Be => {
+            const RED: u32 = 0xce1720;
+            if x < 3. {
+                // Three small embroidered diamonds stay legible in a 24 px flag.
+                let band = (x - 1.5).abs() + ((y - 0.5).rem_euclid(5.) - 2.5).abs() * 0.53;
+                if (0.53..1.15).contains(&band) {
+                    RED
+                } else {
+                    WHITE
+                }
+            } else if y < 32. / 3. {
+                RED
+            } else {
+                0x007c30
+            }
+        }
+        Language::Pl => [WHITE, 0xdc143c][(y / 8.) as usize],
         Language::De => [0x16171b, 0xdd1c2a, 0xffcf26][(y * 3. / 16.) as usize],
         Language::Fr => [0x163f97, WHITE, 0xed3445][(x / 8.) as usize],
         Language::It => [0x00955d, WHITE, 0xd72e3c][(x / 8.) as usize],
@@ -240,6 +258,21 @@ mod tests {
                 seen.push(pixels.to_vec());
             }
         }
+    }
+
+    #[test]
+    fn new_flags_keep_their_colors_in_the_right_order() {
+        for (locale, upper, lower) in [
+            (Language::Uk, 0x0057b7, 0xffd700),
+            (Language::Be, 0xce1720, 0x007c30),
+            (Language::Pl, WHITE, 0xdc143c),
+        ] {
+            assert_eq!(motif(locale, 12., 3.), upper);
+            assert_eq!(motif(locale, 12., 13.), lower);
+        }
+        assert_eq!(motif(Language::Be, 12., 10.), 0xce1720);
+        assert_eq!(motif(Language::Be, 1.5, 8.), WHITE);
+        assert_eq!(motif(Language::Be, 0.75, 8.), 0xce1720);
     }
 
     #[test]

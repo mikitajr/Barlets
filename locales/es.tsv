@@ -76,9 +76,9 @@ release_date	%d/%m/%Y
 release_title_014	Descargas y barra de tareas
 release_title_013	Pantallas y música
 release_014_downloads	Pega un enlace, sigue el progreso y abre archivos desde el historial.
-release_014_display	Elige el tamaño, la visibilidad y las pantallas de cada widget.
-release_014_sound	Ajusta el volumen con la rueda. Asigna un atajo al micrófono.
-release_014_ai	Usa un diseño común o personaliza el indicador de cada servicio.
+release_014_display	Ajusta el tamaño de todos los widgets a la vez y elige las pantallas de cada uno.
+release_014_sound	Gira la rueda sobre el mezclador para ajustar el volumen. Silencia el micro con un atajo.
+release_014_ai	Compara varios perfiles. Un reloj indica qué límites se renovarán pronto.
 release_014_devices	La lista solo muestra los dispositivos detectados en este equipo.
 release_013_displays	Muestra cada widget en una barra de tareas o en ambas.
 release_013_music	Elige las apps y los sitios de música que controla el reproductor.

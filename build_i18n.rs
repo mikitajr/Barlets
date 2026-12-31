@@ -7,8 +7,8 @@ use std::{
     path::PathBuf,
 };
 
-pub const LANGUAGES: [&str; 11] = [
-    "en", "ru", "es", "de", "fr", "pt", "it", "tr", "zh", "ja", "ko",
+pub const LANGUAGES: [&str; 14] = [
+    "en", "ru", "uk", "be", "pl", "es", "de", "fr", "pt", "it", "tr", "zh", "ja", "ko",
 ];
 
 type Messages = BTreeMap<String, Message>;

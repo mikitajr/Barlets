@@ -76,9 +76,9 @@ release_date	%d.%m.%Y
 release_title_014	Downloads und Taskleiste
 release_title_013	Monitore und Musik
 release_014_downloads	Link einfügen, Fortschritt verfolgen und Dateien aus dem Verlauf öffnen.
-release_014_display	Sichtbarkeit, Größe und Bildschirme für jedes Widget festlegen.
-release_014_sound	Lautstärke per Mausrad ändern und eigene Mikrofontasten festlegen.
-release_014_ai	Ein Design für alle Dienste oder eigene Anzeigen je Dienst wählen.
+release_014_display	Alle Widgets haben eine Größe. Wähle die Bildschirme für jedes Widget.
+release_014_sound	Lautstärke per Mausrad regeln. Mikrofon per Tastenkürzel stummschalten.
+release_014_ai	Profile vergleichen und bevorstehende Rücksetzungen am Uhrsymbol erkennen.
 release_014_devices	Die Liste zeigt nur Geräte, die auf diesem PC erkannt wurden.
 release_013_displays	Jedes Widget auf einer oder auf beiden Taskleisten anzeigen.
 release_013_music	Apps und Musikseiten für die Wiedergabesteuerung auswählen.

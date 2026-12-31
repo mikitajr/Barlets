@@ -19,10 +19,6 @@
 
 ![Playback controls, three AI quotas, wireless batteries, live network traffic, mixer, microphone and a download in progress](docs/images/taskbar.gif)
 
-> **Stable release 0.1.3 / Preview 0.1.4**
->
-> The download links install 0.1.3. The screenshots use sample data from the upcoming version, including Downloads, more display options and eleven interface languages.
-
 Choose which widgets to show in **Taskbar**. One scale fits the whole bar. Hover over **Mini** to preview it, then click to apply. Open **Player** to show the artist, title or both. Drag the controls into place on each monitor. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
 
 Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute the microphone. Each action starts off.
@@ -39,7 +35,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Control music and sound
 
-**Music** follows the [players you choose](docs/music.md). Pause, skip, seek or copy the track and artist. Enable YouTube Music in your browser while leaving regular YouTube out.
+**Music** follows the [players you choose](docs/music.md). Pause, skip, seek or copy the track and artist. The star adds or removes [Spotify favorites](docs/music.md#spotify-favorites) through the desktop app. Enable YouTube Music in your browser while leaving regular YouTube out.
 
 **Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Scroll over the mixer icon to adjust output volume. Give your microphone a taskbar button or record your own shortcut.
 
@@ -51,7 +47,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Check usage and network speed
 
-**AI limits** show five-hour and weekly windows. In the 0.1.4 preview, [keep work and personal profiles side by side](docs/providers.md#profiles-on-this-computer). A small clock flags a window with more than half its quota left and less than a day to use it.
+**AI limits** show five-hour and weekly windows. [Keep work and personal profiles side by side](docs/providers.md#profiles-on-this-computer). A small clock flags a window with more than half its quota left and less than a day to use it.
 
 **Network** shows live transfers in one line. Start a Cloudflare test on demand and compare download, upload, ping and jitter across previous runs.
 
@@ -69,7 +65,7 @@ By default, the indicator changes color as the battery drains. You can also choo
 
 ---
 
-**Windows 11 x64** &nbsp; / &nbsp; **Native Rust** &nbsp; / &nbsp; [**11 languages in 0.1.4**](docs/gallery.md#in-your-language)
+**Windows 11 x64** &nbsp; / &nbsp; **Native Rust** &nbsp; / &nbsp; [**14 languages**](docs/gallery.md#in-your-language)
 
 <details>
 <summary>Build locally</summary>

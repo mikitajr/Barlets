@@ -2,7 +2,7 @@
 
 # Pick the music you want to hear
 
-Open **Player → Sources**. In the 0.1.4 preview, check **All players** or select individual players. Leave only Spotify checked to keep the controls on Spotify while other apps play. In 0.1.3, the **Only** action selects a single source.
+Open **Player → Sources**. Check **All players** or select individual players. Leave only Spotify checked to keep the controls on Spotify while other apps play.
 
 <p align="center"><img src="images/sources.png" alt="Music source picker" width="706"></p>
 
@@ -12,7 +12,7 @@ Barlets looks for known local installations when you open the picker. It also pi
 
 The recognition list covers Spotify, Yandex Music, Apple Music, YouTube Music desktop clients, SoundCloud, VK Music, Deezer, TIDAL, Amazon Music, AIMP, VLC, foobar2000, Media Player, Screenbox, MusicBee and Winamp. Detection and transport controls depend on the app version and the session it publishes. A detected installation alone cannot supply artwork, a timeline or controls.
 
-Barlets sends controls to the session that supplied the track. The 0.1.4 preview skips stopped sessions and sessions marked as video. When artwork is missing, a recognized source supplies its icon. Use the copy button or `Ctrl+C` in the open player to copy the artist and track name.
+Barlets sends controls to the session that supplied the track. Barlets skips stopped sessions and sessions marked as video. When artwork is missing, a recognized source supplies its icon. Use the copy button or `Ctrl+C` in the open player to copy the artist and track name.
 
 ## Player text and buttons
 
@@ -52,7 +52,7 @@ While both the player and browser music are enabled, a Rust worker waits on `127
 
 The mixer controls the default multimedia output and the [Windows audio sessions](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audio-sessions) on that output. Some apps publish several sessions. Multiple tabs sharing a session have one slider. The mic control toggles the default capture device without opening an audio stream.
 
-In the 0.1.4 preview, turn on **Mixer** or **Microphone** independently in **Taskbar**. Click the mixer icon to open the mixer. Scroll over it to adjust the default output in steps of 1, 2, 5 or 10 percentage points. Choose the wheel step in **Sound**.
+Turn on **Mixer** or **Microphone** independently in **Taskbar**. Click the mixer icon to open the mixer. Scroll over it to adjust the default output in steps of 1, 2, 5 or 10 percentage points. Choose the wheel step in **Sound**.
 
 The icon changes to a number as you scroll. A slim meter fades in above it and fades out after the last step. Scrolling still works when the layout is locked. Drag an unlocked mixer icon to move it. Hold Shift to skip snapping.
 

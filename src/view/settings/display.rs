@@ -2,6 +2,26 @@
 use super::*;
 use crate::i18n::Language;
 
+const LANGUAGE_COLUMNS: usize = 2;
+
+impl Hits {
+    /// System spans both columns. Up and Down stay in one column, while
+    /// Tab, Left and Right follow the reading order.
+    pub fn adjacent_language(&self, index: usize, down: bool) -> Option<usize> {
+        let (_, Action::Language(_)) = self.0.get(index)? else {
+            return None;
+        };
+        let count = self.0.len();
+        Some(match (index, down) {
+            (0, false) => count - 1,
+            (0, true) => 1,
+            (_, false) => index.saturating_sub(LANGUAGE_COLUMNS),
+            (_, true) if index + LANGUAGE_COLUMNS < count => index + LANGUAGE_COLUMNS,
+            _ => 0,
+        })
+    }
+}
+
 impl Ui {
     pub(super) fn general_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
@@ -33,6 +53,11 @@ impl Ui {
             },
             t.muted,
         );
+        // The picker owns this part of the page. Avoid fragments of labels
+        // or switches showing around its rounded corners on narrow screens.
+        if self.language_menu {
+            return;
+        }
         let theme = c.appearance();
         let area = b.end(143, r.2);
         let mode = match p.hover {
@@ -389,29 +414,31 @@ impl Ui {
         // A popup owns the hit map. No underlying toggle can fire through it.
         p.hits = Hits::default();
         p.s.finish();
-        let short = h < 396;
-        let rows = if short { 6 } else { 12 };
-        let cols = 12 / rows;
-        let step = ((h - 24) / rows).min(31);
-        let width = if short {
-            (w - 30).min(520)
-        } else {
-            (b.w - 100).clamp(237, 246)
-        };
-        let height = rows * step + 12;
+        let rows = 1 + (Language::ALL.len() - 1).div_ceil(LANGUAGE_COLUMNS) as i32;
+        let gap = if h < 232 { 4 } else { 10 };
+        let step = ((h - 24 - gap) / rows).min(36);
+        let width = b.w.max(368).min(w - 20);
+        let height = rows * step + gap + 12;
         let x = (b.x + b.w - width).max(10).min(w - width - 10);
         let y = (b.y + 129).min(h - height - 6).max(6);
         let menu = R(x, y, width, height);
         p.s.fill(menu, 17, blend(t.bg, t.ink, 0.25));
         p.s.fill(menu.inset(1), 16, t.bg);
+        let cols = LANGUAGE_COLUMNS as i32;
+        let cell = (width - 12 - (cols - 1) * 6) / cols;
+        p.rule(x + 14, y + 6 + step + gap / 2, width - 28);
         for (i, option) in Language::ALL.into_iter().enumerate() {
-            let item_w = (width - 12) / cols;
-            let r = R(
-                x + 6 + (i as i32 / rows) * item_w,
-                y + 6 + (i as i32 % rows) * step,
-                item_w,
-                step,
-            );
+            let r = if option == Language::System {
+                R(x + 6, y + 6, width - 12, step)
+            } else {
+                let slot = i as i32 - 1;
+                R(
+                    x + 6 + slot % cols * (cell + 6),
+                    y + 6 + gap + (1 + slot / cols) * step,
+                    cell,
+                    step,
+                )
+            };
             let name = option.native_name();
             let action = Action::Language(option);
             let active = self.cfg.language == option;
@@ -537,5 +564,58 @@ impl Ui {
             );
             p.switch(b.end(y, 42), Action::BluetoothDevice(d.key), on);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::{language, set_language};
+
+    #[test]
+    fn language_popup_fits_every_choice_and_owns_all_hits() {
+        let previous = language();
+        let mut ui = Ui::demo(1_798_538_400);
+        ui.section = Section::General;
+        ui.language_menu = true;
+        for (w, h, dpi) in [
+            (404, 174, 96),
+            (404, 300, 144),
+            (624, 432, 120),
+            (706, 536, 192),
+        ] {
+            ui.max_width = w;
+            ui.max_height = h;
+            let mut s = Surface::new(w, h, dpi).unwrap();
+            for choice in [Language::System, Language::Uk, Language::Be, Language::Pl] {
+                ui.cfg.language = choice;
+                set_language(choice);
+                let hits = ui.draw(&mut s, Some(Page::Settings), 1_798_538_400, None);
+                assert_eq!(hits.0.len(), Language::ALL.len());
+                for (i, &lang) in Language::ALL.iter().enumerate() {
+                    let (R(x, y, width, height), action) = hits.0[i];
+                    assert_eq!(action, Action::Language(lang));
+                    assert!(x >= 0 && y >= 0 && x + width <= w && y + height <= h);
+                    assert!(height >= 18, "{w}x{h} {lang:?}");
+                    assert!(s.text_width(lang.native_name(), 13, 650) <= width - 71);
+                    for (dx, dy) in [(1, 1), (width / 2, height / 2), (width - 1, height - 1)] {
+                        assert_eq!(hits.hit(x + dx, y + dy), Some(action));
+                    }
+                    for down in [true, false] {
+                        let j = hits.adjacent_language(i, down).unwrap();
+                        let next = hits.0[j].0;
+                        if i != 0 && j != 0 {
+                            assert_eq!(next.0, x);
+                            assert_eq!(next.1 > y, down);
+                        }
+                    }
+                }
+                assert_eq!(hits.adjacent_language(0, true), Some(1));
+                assert_eq!(hits.adjacent_language(1, false), Some(0));
+                assert_eq!(hits.adjacent_language(2, false), Some(0));
+                assert_eq!(hits.adjacent_language(hits.0.len() - 1, true), Some(0));
+            }
+        }
+        set_language(previous);
     }
 }

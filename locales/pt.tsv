@@ -76,9 +76,9 @@ release_date	%d/%m/%Y
 release_title_014	Downloads e barra de tarefas
 release_title_013	Telas e música
 release_014_downloads	Cole um link, acompanhe o progresso e abra os arquivos pelo histórico.
-release_014_display	Escolha o tamanho, a visibilidade e as telas de cada widget.
-release_014_sound	Ajuste o volume com a roda do mouse. Crie um atalho para o microfone.
-release_014_ai	Use um estilo para todos os serviços ou personalize cada indicador.
+release_014_display	Ajuste o tamanho de todos os widgets de uma vez e escolha as telas de cada um.
+release_014_sound	Role no mixer para ajustar o volume. Use um atalho para silenciar o microfone.
+release_014_ai	Compare vários perfis. Um relógio indica as cotas que serão renovadas em breve.
 release_014_devices	A lista só mostra os dispositivos detectados neste computador.
 release_013_displays	Exiba cada widget em uma ou nas duas barras de tarefas.
 release_013_music	Escolha os aplicativos e sites de música que o player controla.

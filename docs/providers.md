@@ -8,7 +8,7 @@ A detected app alone never creates a percentage. A stale report keeps its age, a
 
 ## Choose a taskbar style
 
-In the 0.1.4 preview, open **Taskbar → AI limits**. Hover over a preset for a preview. Choose a service for an individual style or select **All** to apply a change to every service. Selecting **Regular** under **All** clears every weight override, even if Regular is already highlighted. Individual choices for spacing or style stay in place. Choose **Inherit** to restore all shared choices for one service.
+Open **Taskbar → AI limits**. Hover over a preset for a preview. Choose a service for an individual style or select **All** to apply a change to every service. Selecting **Regular** under **All** clears every weight override, even if Regular is already highlighted. Individual choices for spacing or style stay in place. Choose **Inherit** to restore all shared choices for one service.
 
 Adjust the stroke weight, spacing and shimmer in the gallery. A percentage can appear in any of the twelve styles. For a balance or request count, choose **Number** beside the logo or **Stacked** underneath. Both show the actual value without assuming a maximum.
 
@@ -41,8 +41,8 @@ A clock appears when **more than 50% remains** and **less than 24 hours** are le
 ## Automatic sources
 
 - **Codex** uses `account/rateLimits/read` from the local [app server](https://developers.openai.com/codex/app-server/).
-- **Antigravity** reads the local [usage command](https://antigravity.google/docs/cli/commands/usage/) or a configured [status line](https://antigravity.google/docs/cli/statusline/). The 0.1.4 preview gives the absolute reset time priority over a countdown when both are available.
-- **Claude Code** can supply [status line data](https://code.claude.com/docs/en/statusline) containing `rate_limits`. In the 0.1.4 preview, a managed account can also report [spend limits](https://code.claude.com/docs/en/statusline#spend-limit-fields) and overages. The client must be configured by its owner.
+- **Antigravity** reads the local [usage command](https://antigravity.google/docs/cli/commands/usage/) or a configured [status line](https://antigravity.google/docs/cli/statusline/). Barlets uses the absolute reset time when both a timestamp and a countdown are available.
+- **Claude Code** can supply [status line data](https://code.claude.com/docs/en/statusline) containing `rate_limits`. A managed account can also report [spend limits](https://code.claude.com/docs/en/statusline#spend-limit-fields) and overages. The client must be configured by its owner.
 
 The default refresh interval for supported commands is ten minutes. You can switch to thirty minutes or manual refresh. Commands run sequentially and close after each check. A status line can still send updates when scheduled checks are off. [Process measurements](performance.md)
 

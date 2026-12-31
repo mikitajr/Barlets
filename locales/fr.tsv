@@ -76,9 +76,9 @@ release_date	%d/%m/%Y
 release_title_014	Téléchargements et barre des tâches
 release_title_013	Écrans et musique
 release_014_downloads	Collez un lien, suivez le transfert et ouvrez les fichiers depuis l’historique.
-release_014_display	Choisissez la taille, la visibilité et les écrans de chaque widget.
-release_014_sound	Réglez le volume à la molette. Créez un raccourci micro.
-release_014_ai	Appliquez un style commun ou personnalisez chaque indicateur.
+release_014_display	Une seule taille pour tous les widgets. Choisissez les écrans de chacun.
+release_014_sound	Réglez le volume à la molette sur le mixeur. Coupez le micro avec un raccourci.
+release_014_ai	Comparez plusieurs profils. Une horloge signale les quotas bientôt renouvelés.
 release_014_devices	Seuls les appareils détectés sur ce PC figurent dans la liste.
 release_013_displays	Placez chaque widget sur une barre des tâches ou sur les deux.
 release_013_music	Choisissez les applis et les sites musicaux à piloter depuis le lecteur.

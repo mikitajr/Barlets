@@ -2,7 +2,7 @@
 
 # A closer look
 
-These previews use the native 0.1.4 renderer with sample tracks, devices, screens and usage data. The [stable release](https://github.com/mikitajr/Barlets/releases/latest) is 0.1.3.
+These screenshots show [Barlets 0.1.4](https://github.com/mikitajr/Barlets/releases/tag/v0.1.4) with sample tracks, devices, screens and usage data.
 
 ## Give each screen a job
 
@@ -128,11 +128,11 @@ Choose a line, dots, a number or one of nine other indicators. Give each device 
 
 ## In your language
 
-Barlets follows your Windows display language by default. Choose English, Russian, Spanish, German, French, Brazilian Portuguese, Italian, Turkish, Simplified Chinese, Japanese or Korean in **General → Language**. The language changes as soon as you select it.
+Barlets follows your Windows display language by default. Choose English, Russian, Ukrainian, Belarusian, Polish, Spanish, German, French, Brazilian Portuguese, Italian, Turkish, Simplified Chinese, Japanese or Korean in **General → Language**. The language changes as soon as you select it.
 
 <p align="center">
   <img src="images/general.png" alt="General settings with the language, theme, notification options and updates" width="48%">
-  <img src="images/language.png" alt="Language picker showing the system default and eleven languages" width="48%">
+  <img src="images/language.png" alt="Language picker showing the system default and fourteen languages" width="48%">
 </p>
 
 ## Updates
@@ -141,5 +141,5 @@ Open **General → Updates** in an installed or portable copy. Read [update hist
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
-  <img src="images/updates.png" alt="An available update, the automatic installation controls and two entries in update history" width="55%">
+  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.4 and 0.1.3" width="55%">
 </p>

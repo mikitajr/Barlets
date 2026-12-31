@@ -19,7 +19,7 @@ impl Release {
 
     pub fn published(self) -> Option<NaiveDate> {
         match self {
-            Self::V014 => None,
+            Self::V014 => NaiveDate::from_ymd_opt(2026, 12, 31),
             Self::V013 => NaiveDate::from_ymd_opt(2026, 12, 29),
         }
     }

@@ -1,0 +1,641 @@
+app_save_failed	Nie udało się zapisać ustawień
+app_result_failed	Nie udało się zapisać wyniku
+app_site_denied	Witryna odrzuciła polecenie
+app_canceled	Anulowano po zmianie utworu lub okna
+app_barlets_key_taken	Barlets już używa tego skrótu
+app_demo_offline	W podglądzie żądania są wyłączone
+app_app_managed	Dane z aplikacji
+app_key_busy	Skrót jest zajęty. Wybierz inny.
+app_no_paste	Wklejanie w podglądzie jest wyłączone
+app_demo_library	Podgląd nie zmienia zawartości biblioteki
+app_session_error	Sesja Spotify jest niedostępna
+app_copied	Skopiowano do schowka
+app_copy_error	Nie udało się skopiować danych utworu
+app_port_copied	Skopiowano numer portu
+app_port_failed	Nie udało się skopiować numeru portu
+app_no_store	Nie udało się otworzyć sklepu z rozszerzeniami
+app_cooldown	Spróbuj ponownie za 30 sekund
+app_finish_action	Dokończ bieżącą czynność w Barlets
+app_update_state	Nie udało się zapisać stanu aktualizacji
+app_demo_install	W podglądzie nie można pobierać ani instalować
+app_github_failed	Nie udało się otworzyć serwisu GitHub
+app_notice	Powiadomienie Barlets
+app_details	Szczegóły Barlets
+app_no_sessions	Brak dostępu do sesji multimedialnych
+app_media_unavailable	Zmiana źródła lub brak dostępu do sterowania
+audio_mixer_offline	Mikser niedostępny
+audio_volume_failed	Nie udało się zmienić głośności
+audio_mic_failed	Nie udało się zmienić stanu mikrofonu
+audio_outputs_failed	Nie udało się wczytać listy wyjść
+audio_switch_unavailable	Nie można zmienić wyjścia audio
+audio_outputs_changed	Lista się zmieniła. Wybierz wyjście ponownie.
+audio_switch_failed	System Windows nie potwierdził zmiany
+audio_switch_in_settings	Wybierz wyjście w ustawieniach systemu Windows
+audio_settings_failed	Nie udało się otworzyć ustawień dźwięku
+audio_mixer	Mikser
+audio_output	Wyjście
+audio_searching	Wyszukiwanie urządzeń…
+audio_no_output	Brak urządzenia wyjściowego
+audio_checking	Sprawdzanie…
+audio_off	Wył.
+audio_on	Wł.
+audio_mic_unavailable	Mikrofon niedostępny
+audio_active_apps	Aktywne aplikacje
+audio_apps	Aplikacje
+audio_finding_apps	Wyszukiwanie aplikacji…
+audio_no_active_apps	Brak aktywnych aplikacji
+audio_no_sessions	Brak sesji audio
+audio_change_output	Zmień urządzenie wyjściowe
+audio_unmute_mic	Włącz mikrofon
+audio_mute_mic	Wycisz mikrofon
+audio_unmute	Włącz dźwięk
+audio_mute	Wycisz
+audio_wheel	Obróć kółko, aby zmienić głośność o {step}%
+audio_output_title	Wyjście audio
+audio_windows_output	Domyślne wyjście systemu Windows
+audio_no_outputs	Brak dostępnych wyjść
+audio_checking_output	Sprawdzanie wyjścia…
+audio_mic_unchanged	Mikrofon bez zmian
+audio_sound_settings	Ustawienia dźwięku systemu Windows
+audio_system_sounds	Dźwięki systemowe
+audio_numbered_output	Urządzenie wyjściowe {number}
+audio_microphone	Mikrofon
+audio_app	Aplikacja
+cfg_taskbar	Pasek zadań
+cfg_player	Odtwarzacz
+cfg_devices	Urządzenia
+cfg_limits	Limity AI
+cfg_audio	Dźwięk
+cfg_network	Szybkość sieci
+cfg_alerts	Powiadomienia
+cfg_updates	Aktualizacje
+release_history	Historia aktualizacji
+release_notes	Co nowego
+release_preview	Wersja zapoznawcza
+release_date	%d.%m.%Y
+release_title_014	Pobieranie i pasek zadań
+release_title_013	Monitory i muzyka
+release_014_downloads	Wklej link, śledź postęp i otwieraj pliki z historii pobierania.
+release_014_display	Ustaw wspólną skalę widżetów i wybierz ekrany dla każdego z nich.
+release_014_sound	Zmieniaj głośność kółkiem w mikserze. Ustaw skrót do wyciszania mikrofonu.
+release_014_ai	Porównuj limity profili. Zegar oznacza, że limit wkrótce się odnowi.
+release_014_devices	Na liście są tylko urządzenia wykryte na tym komputerze.
+release_013_displays	Wyświetlaj widżety na jednym pasku zadań lub na obu.
+release_013_music	Wybierz aplikacje i serwisy muzyczne, którymi steruje odtwarzacz.
+release_013_battery	Wybierz jeden z 12 wskaźników baterii i róg ekranu dla alertów.
+release_013_mixer	Reguluj głośność aplikacji i przełączaj wyjścia audio.
+release_013_network	Uruchom test szybkości i porównaj wyniki w historii.
+cfg_size	Rozmiar
+cfg_mini	Mini
+cfg_indicators	Wskaźniki
+player_text	Opis utworu
+cfg_displays	Monitory
+cfg_no_equipment	Brak zgodnych urządzeń
+cfg_assign_key	Przypisz
+cfg_key_hint	Ctrl lub Alt z literą lub cyfrą albo klawisz funkcyjny
+cfg_refreshed	Odświeżono
+cfg_refresh_failed	Błąd
+cfg_updating	Odświeżanie
+cfg_sources	Źródła
+cfg_browser	W przeglądarce
+cfg_primary	Wszystko na 1
+cfg_reset	Resetuj
+cfg_inherit	Wspólne
+cfg_mixer	Mikser
+cfg_test	Test
+cfg_open	Otwórz
+cfg_check	Sprawdź
+cfg_preview	Podgląd
+cfg_dark	Ciemny
+cfg_light	Jasny
+cfg_system	Systemowy
+cfg_helper_missing	Brak modułu aktualizacji
+cfg_checking	Sprawdzanie aktualizacji…
+cfg_deferred	Odroczono instalację
+cfg_downloading	Pobieranie aktualizacji…
+cfg_installing	Instalowanie aktualizacji…
+cfg_unchecked	Jeszcze nie sprawdzano
+cfg_available	Dostępna wersja {v}
+cfg_current	Masz najnowszą wersję
+cfg_ahead	Wersja nowsza niż {v}
+cfg_rolled_back	Przywrócono poprzednią wersję
+cfg_offline	Brak połączenia z serwisem GitHub
+cfg_unpublished	Brak dostępnych wydań
+cfg_invalid	Błąd weryfikacji
+cfg_failed	Błąd aktualizacji
+cfg_no_exe	Brak pliku barlets-update.exe
+cfg_example	Przykładowe dane
+cfg_last_check	Ostatnio sprawdzono  {time}
+cfg_update	Aktualizuj
+cfg_release	Wydanie
+cfg_check_auto	Sprawdzaj automatycznie
+cfg_update_auto	Instaluj automatycznie
+cfg_open_bundle	Uruchom Barlets.exe z pełnego pakietu.
+cfg_defer_finish	Pobieranie zakończy się bez ponownego uruchamiania.
+cfg_defer_retry	Spróbujemy przy następnej kontroli.
+cfg_defer_manual	Możesz zainstalować aktualizację później.
+cfg_defer	Odłóż instalację
+cfg_restart_after	Po sprawdzeniu pliku Barlets uruchomi się ponownie.
+cfg_verify_now	Barlets sprawdzi podpis i uruchomi się ponownie.
+cfg_retain_settings	Ustawienia zostaną zachowane.
+cfg_repair	Napraw Barlets za pomocą instalatora
+cfg_extract	lub rozpakuj całe archiwum.
+cfg_low_devices	Niski poziom baterii
+cfg_threshold	Próg alertu
+cfg_show_time	Czas trwania
+cfg_seconds_5	5 s
+cfg_seconds_8	8 s
+cfg_seconds_15	15 s
+cfg_corner	Róg ekranu
+cfg_top_left	Lewy górny
+cfg_top_right	Prawy górny
+cfg_bottom_left	Lewy dolny
+cfg_bottom_right	Prawy dolny
+cfg_update_notification	Aktualizacja Barlets
+cfg_color_threshold	Próg koloru
+cfg_dynamic	Dopasuj szerokość do tekstu
+cfg_max_width	Maks. szerokość
+cfg_width	Szerokość
+cfg_gap	Odstęp
+cfg_media_buttons	Przyciski
+cfg_off	Wył.
+cfg_wave	Fala
+cfg_rhythm	Rytm
+cfg_flow	Przepływ
+cfg_backdrop	Efekt tła
+cfg_cover	Kolory okładki
+cfg_clear	Resetuj
+cfg_reset_name	Przywróć nazwę
+cfg_position	Położenie
+cfg_low	Niski poziom
+cfg_default	Domyślny
+cfg_common	Auto
+cfg_level	Domyślny próg {level}%
+cfg_cancel	Anuluj
+cfg_done	Gotowe
+cfg_enabled	Wł.
+cfg_disabled	Wył.
+cfg_show_disconnected	Pokaż odłączone urządzenia
+cfg_remaining	Pozostało
+cfg_five_hours	5 godzin
+cfg_week	Tydzień
+cfg_minimum	Minimum
+cfg_refresh	Odśwież
+cfg_manual	Ręcznie
+cfg_mins_10	Co 10 min
+cfg_mins_30	Co 30 min
+cfg_layout	Układ limitów
+cfg_rows	Wiersze
+cfg_lines	Linie
+cfg_cells	Bloki
+cfg_pairs	Pary
+cfg_numbers	Liczby
+cfg_no_clients	Nie wykryto aplikacji
+cfg_rescan	Po instalacji aplikacji odśwież listę
+cfg_stale	Nieaktualne
+cfg_now	Teraz
+cfg_minutes_ago	{n} min temu
+cfg_waiting	Oczekiwanie
+cfg_no_data	Brak danych
+cfg_wheel	Kółko myszy
+cfg_active_only	Tylko aktywne aplikacje
+cfg_mic	Mikrofon
+cfg_muted	Wyciszony
+cfg_unmuted	Aktywny
+cfg_checking_mic	Sprawdzanie…
+cfg_unmute	Włącz
+cfg_mute	Wycisz
+cfg_finding_mic	Wyszukiwanie mikrofonu…
+cfg_missing_mic	Domyślny mikrofon jest niedostępny
+cfg_hotkeys	Skróty
+hotkey_settings	Ustawienia
+hotkey_mic	Wyciszanie mikrofonu
+hotkey_press	Naciśnij klawisze
+hotkey_conflict	Skrót przypisany do „{action}”
+cfg_busy_shortcut	Skrót jest zajęty. Wybierz inny.
+cfg_indicator	Wskaźnik
+cfg_icon	Ikona
+cfg_traffic	Transfer
+cfg_test_size	Rozmiar testu
+cfg_mb_12	Do 12 MB
+cfg_mb_40	Do 40 MB
+cfg_record	Użyj skrótu lub anuluj klawiszem Esc
+cfg_paste	Wklej
+cfg_color	Kolor
+cfg_indicator_colors	Kolor wskaźników
+cfg_single_color	Jeden kolor
+cfg_dynamic_color	Dynamiczny
+cfg_lock	Zablokuj układ
+cfg_unlock	Odblokuj układ, aby przesuwać widżety
+cfg_drag_short	Shift wyłącza przyciąganie, Esc anuluje
+cfg_drag	Przeciągnij widżet. Przytrzymaj Shift, aby wyłączyć przyciąganie.
+cfg_bluetooth	Urządzenia Bluetooth
+cfg_show_battery	Najpierw włącz wskaźnik baterii
+cfg_bt_off	Bluetooth jest wyłączony w Barlets
+cfg_reading	Sprawdzanie poziomu baterii…
+cfg_empty	Brak danych o poziomie baterii
+cfg_gallery	12 stylów
+cfg_check_date	%d.%m   %H:%M
+cfg_rescan_list	Odśwież
+charge_common	Wszystkie
+charge_mouse	Mysz
+charge_keyboard	Klawiatura
+charge_headset	Słuchawki
+charge_bluetooth	Bluetooth
+charge_icon	Ikona
+charge_weight	Grubość
+charge_fine	Mała
+charge_regular	Średnia
+charge_bold	Duża
+charge_spacing	Odstęp
+charge_tight	Mały
+charge_normal	Średni
+charge_airy	Duży
+charge_paused	Połysk (wstrzymany)
+charge_shine	Połysk wskaźnika
+charge_example	Podgląd
+charge_device_example	{device} (podgląd)
+charge_contour	Kontur
+charge_frame	Ramka
+charge_arc	Łuk
+charge_fill	Wypełnienie
+charge_under	Linia
+charge_cells	Segmenty
+charge_dots	Kropki
+charge_side	Słupek
+charge_number	Liczba
+charge_stack	Podpis
+charge_bar	Skala
+charge_ring	Pierścień
+charge_wired	Połączono kablem
+charge_charging	Ładowanie
+charge_connected	Połączono
+charge_estimated	{power}  {mv} mV (szacunkowo)
+charge_wireless	Bezprzewodowo
+charge_absent	Nie znaleziono
+charge_no_link	Rozłączono
+charge_unavailable	Brak odpowiedzi
+charge_recent	niecałą minutę
+charge_minutes	{count} min
+charge_hours	{count} h
+charge_days	{count} d
+charge_last	{status}, ostatni odczyt {age} temu
+charge_no_receiver	Odbiornik odłączony
+charge_devices	Urządzenia
+charge_off	Wył.
+charge_windows	Bluetooth (dane z Windows)
+charge_disabled	Monitorowanie wyłączone
+charge_gallery	Styl wskaźnika baterii
+limit_gallery	Styl limitów AI
+charge_reading	Odczyt poziomu baterii urządzeń Bluetooth…
+charge_no_data	Brak danych o bateriach urządzeń Bluetooth
+charge_items	Baterie urządzeń Bluetooth ({count})
+device_mouse	Mysz bezprzewodowa
+device_mic_off	Mikrofon wyciszony
+device_mic_on	Mikrofon włączony
+device_mic_unknown	Stan mikrofonu niedostępny
+device_low_charge	Niski poziom baterii
+device_preview	Podgląd
+device_update	Aktualizacja Barlets
+device_version	Dostępna jest wersja {version}
+device_update_settings	Otwórz ustawienia aktualizacji
+music_yandex	Yandex Music
+music_vk	VK Music
+music_all_players	Wszystkie odtwarzacze
+music_none_selected	Nic nie wybrano
+music_none_available	Brak dostępnych
+music_selected_count	Wybrano {count} z {total}
+music_site_name	{name} (witryna)
+music_sources	Źródła
+music_all	Wszystkie
+music_count	{active} z {count}
+music_no_players	Nie znaleziono odtwarzaczy
+music_refresh_hint	Włącz muzykę i odśwież listę
+music_source_web	Witryna
+music_source_app	Aplikacja klasyczna
+music_playing	Odtwarzanie
+music_paused	Wstrzymano
+music_browser_music	Muzyka z przeglądarki
+music_player_off	Odtwarzacz wyłączony
+music_connecting	Łączenie…
+music_play_site	Włącz muzykę w witrynie
+music_connected	Połączono z rozszerzeniem
+music_waiting	Oczekiwanie na rozszerzenie
+music_port_busy	Port zajęty
+music_configure	Skonfiguruj
+music_get_extension	1   Zainstaluj WebNowPlaying
+music_browsers	Działa w Brave, Chrome i Edge.
+music_open_store	Otwórz w Chrome Web Store
+music_add_adapter	2   Dodaj Barlets do rozszerzenia
+music_port	Port   {port}
+music_copy	Kopiuj
+music_play_step	3   Włącz muzykę
+music_choose_sites	Wybierz serwisy muzyczne w rozszerzeniu.
+music_automatic_sites	Gdy włączysz muzykę, witryna pojawi się na liście.
+music_manual_sites	Następnie wybierz witrynę w sekcji „Źródła”.
+music_port_unavailable	Port lokalny niedostępny
+music_enable_player	Najpierw włącz odtwarzacz
+music_connection_off	Połączenie wyłączone
+music_media	Multimedia
+music_open_spotify	Otwórz Spotify
+music_connect_browser	Połącz przeglądarkę
+music_pick_player	Wybierz odtwarzacz
+music_play	Włącz muzykę
+music_untitled	Bez tytułu
+music_source_help	Zmień ustawienia w sekcji „Źródła”
+music_is_playing	Teraz odtwarzane
+music_is_paused	Wstrzymano
+music_copy_track	Kopiuj tytuł i wykonawcę  Ctrl+C
+music_demo	Sterowanie w podglądzie jest wyłączone
+music_checking	Sprawdzanie polubionych utworów…
+music_source_choice	Wybierz źródła
+quota_title	Limity AI
+cfg_profiles	Profile
+quota_active	Aktywny
+quota_detected	Wykryto {n}
+quota_age_hours	{n} h temu
+quota_age_days	{n} d temu
+quota_name_invalid	W nazwie profilu użyj liter lub cyfr
+quota_reset_at	Czas resetu
+quota_reset_in	Do resetu
+quota_reset_passed	Po resecie
+quota_reset_date	%d.%m, %H:%M
+quota_under_minute	< 1 min
+quota_minutes	{minutes} min
+quota_hours	{hours} h
+quota_hours_minutes	{hours} h {minutes} min
+quota_days	{days} d
+quota_days_hours	{days} d {hours} h
+quota_no_clients	Nie znaleziono aplikacji AI
+quota_refresh_hint	Otwórz ustawienia i odśwież listę
+quota_stale	Nieaktualne
+quota_now	Przed chwilą
+quota_age	{minutes} min temu
+quota_request	Pobierz limity
+quota_waiting	Oczekiwanie na statusLine
+quota_no_data	Brak danych
+quota_sample	Przykładowe dane
+quota_five_hours	5 godzin
+quota_day	Dzień
+quota_week	Tydzień
+quota_month	Miesiąc
+quota_total	Limit
+quota_key	Limit klucza
+quota_month_code	Kod na miesiąc
+quota_spend	Wydatki
+quota_day_spend	Wydatki dzienne
+quota_week_spend	Wydatki tygodniowe
+quota_month_spend	Wydatki miesięczne
+quota_balance	Saldo API
+quota_primary	Główny
+quota_secondary	Dodatkowy
+quota_plan	Plan
+quota_gemini_five	Gemini  5 h
+quota_gemini_week	Gemini  Tydzień
+quota_gemini_seven	Gemini  7 dni
+quota_other_week	Claude/GPT  Tydzień
+quota_other_seven	Claude/GPT  7 dni
+quota_model_input	{model} (wejście)
+quota_model_output	{model} (wyjście)
+screen_identify	Identyfikuj
+screen_primary	Główny
+screen_secondary	Drugi
+screen_disconnected	Odłączony
+screen_left	Z lewej
+screen_right	Z prawej
+screen_above	U góry
+screen_below	Na dole
+screen_resolution	{width} × {height}
+screen_scaled	{width} × {height}   {scale}%
+screen_player	Odtwarzacz
+screen_limits	Limity AI
+screen_battery	Bateria
+screen_speed	Szybkość
+screen_mixer	Mikser
+screen_microphone	Mikrofon
+screen_off	wył.
+screen_both	Oba
+screen_alerts	Alerty
+screen_notifications	Powiadomienia
+screen_cursor	Kursor
+screen_no_taskbar	Na ekranie {display} nie ma paska zadań.
+screen_fallback	Widżety są tymczasowo na ekranie 1.
+screen_no_room	Za mało miejsca na pasku zadań.
+setup_removing	Odinstalowywanie Barlets
+setup_removing_detail	Usuwanie skrótów i wskaźników z paska zadań.
+setup_installing	Instalowanie Barlets
+setup_installing_detail	Przygotowywanie plików i próba uruchomienia Barlets.
+setup_removed	Odinstalowano Barlets
+setup_removed_detail	Zachowano ustawienia na wypadek ponownej instalacji.
+setup_done	Gotowe
+setup_ready	Wszystko gotowe
+setup_ready_detail	Barlets już działa. Wybierz, co wyświetlać na pasku zadań.
+setup_customize	Dostosuj
+setup_remove_title	Odinstalować Barlets?
+setup_remove_detail	Barlets zostanie zamknięty, a jego pliki i skróty usunięte.
+setup_remove	Odinstaluj
+setup_update_title	Aktualizuj Barlets
+setup_update_detail	Ustawienia i kolejność wskaźników pozostaną bez zmian.
+setup_update	Aktualizuj
+setup_repair_title	Napraw Barlets
+setup_repair_detail	Instalator zastąpi pliki aplikacji i zachowa ustawienia.
+setup_repair	Napraw
+setup_install_title	Zainstaluj Barlets
+setup_restart_detail	Barlets uruchomi się ponownie z bieżącymi ustawieniami.
+setup_install	Zainstaluj
+setup_install_detail	Tylko dla Twojego konta Windows.
+setup_finishing_removal	Kończenie odinstalowywania
+setup_stay_open	To okno pozostanie otwarte, aż je zamkniesz.
+setup_checking	Sprawdzanie instalacji
+setup_first_launch	Poczekaj na pierwsze uruchomienie Barlets.
+setup_settings_kept	Ustawienia zachowano na komputerze
+setup_appearance_kept	Po ponownej instalacji wróci poprzedni układ.
+setup_tip	Wskazówka
+setup_open_settings	Kliknij wskaźnik prawym przyciskiem myszy.
+setup_keep_settings	Ustawienia pozostaną na komputerze
+setup_keep_styles	Zachowamy też nazwy urządzeń i wybrane style.
+setup_startup	Uruchamiaj z systemem Windows
+setup_desktop	Utwórz skrót na pulpicie
+setup_cancel	Anuluj
+setup_retry	Ponów próbę
+setup_busy	Pliki są zajęte. Zamknij inne okna instalatora i ponów próbę.
+setup_foreign	Inna aplikacja używa tego folderu lub skrótu.
+setup_conflict	Zamknij drugą kopię Barlets i spróbuj ponownie.
+setup_launch_failed	Nie udało się uruchomić Barlets. Ponów instalację.
+setup_invalid	Instalacja jest uszkodzona. Sprawdź pliki.
+setup_shell_failed	Nie udało się utworzyć lub zmienić skrótów Windows.
+setup_paused	Wstrzymano instalację. Spróbuj ponownie później.
+setup_rolled_back	Nowa wersja nie uruchomiła się. Przywrócono poprzednią.
+setup_recovery_failed	Nie przywrócono poprzedniej wersji. Uruchom instalator ponownie.
+setup_older	Na komputerze jest już nowsza wersja Barlets.
+setup_write_failed	Nie udało się zapisać plików. Sprawdź wolne miejsce na dysku.
+setup_remove_caption	Odinstaluj Barlets
+setup_install_caption	Instalator Barlets
+setup_remove_failed	Nie udało się uruchomić dezinstalatora. Sprawdź instalację Barlets.
+speed_date	%d.%m
+speed_seconds	{value} s
+speed_milliseconds	{value} ms
+speed_compact_g	{value}G
+speed_compact_t	1T
+speed_connecting	Łączenie
+speed_download	Pobieranie
+speed_upload	Wysyłanie
+speed_bps	B/s
+speed_kbps	kB/s
+speed_mbps	MB/s
+speed_gbps	GB/s
+speed_tbps	TB/s
+history_title	Historia
+speed_empty_history	Tutaj pojawią się wyniki testów
+speed_range	{first}–{last} z {total}
+speed_time	Czas
+speed_down_header	↓ Mb/s
+speed_up_header	↑ Mb/s
+speed_ping	Ping
+speed_jitter	Jitter
+speed_title	Szybkość sieci
+speed_partial	Częściowy
+speed_megabits	Mb/s
+speed_reconnecting	Ponowne łączenie…
+speed_waiting	Oczekiwanie na dane…
+speed_no_data	Brak nowych danych
+speed_no_tests	Brak testów
+speed_retry_connection	Ponawianie połączenia
+speed_bytes	{value} B
+speed_kilobytes	{value} kB
+speed_megabytes	{value} MB
+speed_progress	{seconds} s   {pct}%
+speed_cancel	Anuluj test
+speed_connect_timeout	Upłynął limit czasu połączenia
+speed_download_timeout	Upłynął limit czasu pobierania
+speed_upload_timeout	Upłynął limit czasu wysyłania
+speed_lost_connection	Utracono połączenie
+speed_lost_download	Przerwano pobieranie
+speed_lost_upload	Przerwano wysyłanie
+speed_cancelled	Anulowano test
+speed_limited	Zbyt wiele żądań
+speed_unavailable	Nie udało się rozpocząć testu
+speed_invalid	Niepełna odpowiedź
+speed_new_test	Nowy test
+speed_after_retry	Ukończono po ponowieniu
+speed_last_test	Ostatni test
+speed_retry	Powtórz test
+speed_run	Rozpocznij test
+speed_extended	Rozszerzony, do 40 MB
+speed_quick	Szybki, do 12 MB
+speed_cli	Uruchom test szybkości w panelu Barlets.
+spotify_open_app	Otwórz aplikację Spotify na tym komputerze
+spotify_release_keys	Zwolnij klawisze i spróbuj ponownie
+spotify_focus_changed	Zmieniło się aktywne okno
+spotify_restore_window	Przywróć okno Spotify
+spotify_open_retry	Otwórz Spotify i spróbuj ponownie
+spotify_shortcut_failed	Nie udało się wysłać skrótu do Spotify
+spotify_track_mismatch	Nie udało się dopasować utworu w Spotify
+spotify_window_timeout	Okno Spotify nie otworzyło się na czas
+spotify_shortcut_canceled	Zmieniło się okno. Anulowano skrót
+spotify_saved	W polubionych utworach
+spotify_absent	Brak w polubionych utworach
+spotify_added	Dodano do polubionych utworów
+spotify_removed	Usunięto z polubionych utworów
+spotify_open_player	Otwórz Spotify na tym komputerze
+spotify_button_unavailable	Sterowanie Spotify jest niedostępne
+spotify_canceled	Anulowano działanie
+system_language	System
+system_choose	Język
+system_missing	Nic nie jest odtwarzane
+system_media	Multimedia
+system_indicators	Wskaźniki
+system_favorites	W polubionych utworach
+system_absent	Brak w polubionych utworach
+system_unknown	Stan niedostępny
+system_unconfirmed	Brak potwierdzenia. Kliknij, by sprawdzić.
+dl_title	Pobieranie
+dl_save	Pobierz
+dl_url	Wklej link
+dl_choose	Wybierz folder
+dl_default	Folder Pobrane
+dl_show	Pokaż w folderze
+dl_path	Zapisz w
+dl_ready	Gotowe do pobrania
+dl_wait	Sprawdzanie linku…
+dl_joining	Łączenie ścieżek
+dl_active	Pobieranie
+dl_saved	Zapisano
+dl_stopping	Zatrzymywanie…
+dl_stopped	Anulowano
+dl_again	Nowe pobieranie
+dl_other	Inny link
+dl_files	Pliki
+dl_left	Pozostało {time}
+dl_paste	Wklej link ze schowka
+dl_invalid	Wpisz link HTTP lub HTTPS
+dl_unsafe	Niedozwolony adres lub typ pliku
+dl_offline	Sprawdź połączenie z internetem
+dl_timeout	Serwer nie odpowiedział na czas
+dl_missing	Nie znaleziono pliku
+dl_blocked	Witryna ogranicza dostęp
+dl_unsupported	Nie znaleziono plików do pobrania
+dl_too_large	Plik lub zbiór plików jest za duży
+dl_incomplete	Przerwano połączenie
+dl_disk	Błąd zapisu. Sprawdź wolne miejsce na dysku
+dl_folder	Wybierz inny folder
+dl_busy	Najpierw zakończ bieżące pobieranie
+dl_expired	Uzyskaj nowy link do pobrania
+dl_speed	{rate}/s
+dl_filter	Wybierz pliki
+dl_all	Wszystkie pliki
+dl_first	Pierwszy plik
+dl_partial	Zapisano część plików
+dl_stop	Zatrzymaj
+dl_pending	W kolejce
+dl_size_unknown	Rozmiar nieznany
+dl_link	Link
+dl_hls	Strumień wideo
+dl_paused	Wstrzymano
+dl_pause	Wstrzymaj
+dl_resume	Wznów
+dl_history	Historia pobierania
+dl_keep_history	Zapisuj historię pobierania
+dl_history_empty	Jeszcze nic nie pobrano
+dl_history_clear	Wyczyść historię
+dl_history_confirm	Wyczyścić historię pobierania?
+dl_history_keep_files	Pliki pozostaną na dysku
+dl_clear	Wyczyść
+dl_open	Otwórz plik
+dl_complete	Pobrano
+dl_deleted	Usunięto
+dl_changed	Plik zmieniony
+dl_unavailable	Niedostępny
+dl_failed	Błąd
+dl_history_error	Nie udało się zapisać historii pobierania
+dl_open_error	Nie udało się otworzyć pliku
+dl_gallery	Galerie
+dl_connection	Połączenie
+dl_proxy	Proxy HTTP
+dl_proxy_hint	Tylko do pobierania
+dl_proxy_error	Podaj adres i port bez loginu i hasła
+dl_proxy_apply	Zastosuj
+dl_direct	Bez proxy
+dl_engines	Narzędzia do pobierania
+dl_not_installed	Nie zainstalowano
+dl_engine_hint	Używaj zainstalowanych narzędzi do pobierania
+dl_engine_missing	Brak zgodnych narzędzi do pobierania
+dl_proxy_fail	Nie udało się połączyć z serwerem proxy
+dl_direct_link	Ta witryna wymaga bezpośredniego linku do pliku
+dl_source_disabled	Pobieranie niedostępne
+dl_on_device	Na tym komputerze
+dl_select	Wybierz
+dl_system_path	Zainstalowano
+dl_service	Usługa
+setup_privacy	Prywatność
+setup_usage	Wysyłaj statystyki użytkowania
+nav_panel	Pasek
+nav_general	Ogólne
+nav_network	Sieć
+panel_regular	Standard
+panel_artist	Wykonawca
+panel_title	Tytuł
+panel_theme	Motyw
+panel_check	Sprawdza w tle
+panel_scale	Skala
+panel_mixed	Różne rozmiary

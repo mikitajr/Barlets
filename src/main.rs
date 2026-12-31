@@ -1872,7 +1872,12 @@ impl Host {
                 let idx = hits.iter().position(|(_, a)| Some(*a) == self.fly.focus);
                 let vertical = idx
                     .filter(|_| matches!(key as u16, VK_UP | VK_DOWN))
-                    .and_then(|i| self.fly.hits.adjacent_style(i, !back));
+                    .and_then(|i| {
+                        self.fly
+                            .hits
+                            .adjacent_language(i, !back)
+                            .or_else(|| self.fly.hits.adjacent_style(i, !back))
+                    });
                 let next = if let Some(i) = vertical {
                     i
                 } else if back {

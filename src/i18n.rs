@@ -15,6 +15,9 @@ pub enum Language {
     System,
     En,
     Ru,
+    Uk,
+    Be,
+    Pl,
     Es,
     De,
     Fr,
@@ -27,10 +30,13 @@ pub enum Language {
 }
 
 impl Language {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::System,
         Self::En,
         Self::Ru,
+        Self::Uk,
+        Self::Be,
+        Self::Pl,
         Self::Es,
         Self::De,
         Self::Fr,
@@ -47,6 +53,9 @@ impl Language {
             Self::System => text(Key::system_language),
             Self::En => "English",
             Self::Ru => "Русский",
+            Self::Uk => "Українська",
+            Self::Be => "Беларуская",
+            Self::Pl => "Polski",
             Self::Es => "Español",
             Self::De => "Deutsch",
             Self::Fr => "Français",
@@ -71,6 +80,9 @@ impl Language {
         // PRIMARYLANGID from winnt.h. Regional variants share one UI catalog.
         match id & 0x03ff {
             0x19 => Self::Ru,
+            0x22 => Self::Uk,
+            0x23 => Self::Be,
+            0x15 => Self::Pl,
             0x0a => Self::Es,
             0x07 => Self::De,
             0x0c => Self::Fr,
@@ -100,6 +112,9 @@ pub fn language() -> Language {
 pub fn decimal_separator() -> char {
     match language() {
         Language::Ru
+        | Language::Uk
+        | Language::Be
+        | Language::Pl
         | Language::Es
         | Language::De
         | Language::Fr
@@ -205,11 +220,32 @@ mod tests {
             (0x0411, Language::Ja),
             (0x0412, Language::Ko),
             (0x0409, Language::En),
-            (0x0415, Language::En),
+            (0x0422, Language::Uk),
+            (0x0423, Language::Be),
+            (0x0415, Language::Pl),
+            (0x0413, Language::En),
             (0, Language::En),
         ] {
             assert_eq!(Language::from_ui_language(id), expected);
         }
+    }
+
+    #[test]
+    fn new_windows_languages_keep_native_names_and_decimal_commas() {
+        let saved = language();
+        for (id, tag, native) in [
+            (0x0422, "uk", "Українська"),
+            (0x0423, "be", "Беларуская"),
+            (0x0415, "pl", "Polski"),
+        ] {
+            let item = Language::from_ui_language(id);
+            assert_eq!(item.native_name(), native);
+            assert_eq!(serde_json::to_value(item).unwrap(), tag);
+            assert!(Language::ALL.contains(&item));
+            set_language(item);
+            assert_eq!(number(3.75, 2), "3,75");
+        }
+        set_language(saved);
     }
 
     #[test]

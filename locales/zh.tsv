@@ -76,9 +76,9 @@ release_date	%Y/%m/%d
 release_title_014	下载与任务栏设置
 release_title_013	显示器与音乐
 release_014_downloads	粘贴链接即可查看下载进度，并从历史记录打开文件。
-release_014_display	单独设置各个组件的大小、可见性和显示屏幕。
-release_014_sound	滚动滚轮即可调节音量，还可以自定义麦克风快捷键。
-release_014_ai	可以统一设置所有服务的样式，也可以分别设置。
+release_014_display	统一调整所有组件的大小，分别选择各组件显示在哪些屏幕上。
+release_014_sound	在混音器上滚动滚轮调节音量，用快捷键将麦克风静音。
+release_014_ai	并排比较多个账号的额度。时钟图标会提示哪些额度即将重置。
 release_014_devices	列表只显示此电脑上检测到的设备。
 release_013_displays	可以将组件放在任一任务栏上，或同时显示在两个任务栏上。
 release_013_music	选择要用播放器控制的应用和音乐网站。
