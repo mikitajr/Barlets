@@ -1841,6 +1841,100 @@ fn multiple_players_and_glyph_weights_are_reversible_in_settings() {
 }
 
 #[test]
+#[ignore = "isolated popup motion on Windows synthetic taskbars"]
+fn popup_motion_enters_from_below_and_returns_without_stealing_focus() {
+    let (_guard, owned) = synthetic();
+    let mut enabled = 1i32;
+    // Read the same accessibility preference as the application, never change it.
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) };
+    let card = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    wait(|| visible(player));
+    sleep(Duration::from_millis(150));
+    let trace = |window, bottom, opening| {
+        let start = Instant::now();
+        let mut ys = Vec::new();
+        while visible(window)
+            && start.elapsed() < Duration::from_millis(if opening { 400 } else { 720 })
+        {
+            let r = rect(window);
+            assert!(
+                r.bottom <= bottom,
+                "the animated edge must stay clear of the taskbar"
+            );
+            assert_ne!(unsafe { GetForegroundWindow() }, window);
+            if ys.last() != Some(&r.top) {
+                ys.push(r.top);
+            }
+            sleep(Duration::from_millis(5));
+        }
+        assert_eq!(visible(window), opening);
+        eprintln!(
+            "opening={opening}, system motion enabled={}, y={ys:?}",
+            enabled != 0
+        );
+        if enabled != 0 {
+            assert!(
+                ys.len() >= 4,
+                "expected intermediate native positions: {ys:?}"
+            );
+            assert!(
+                ys.windows(2)
+                    .all(|p| if opening { p[0] > p[1] } else { p[0] < p[1] }),
+                "unexpected direction change: {ys:?}"
+            );
+        } else {
+            assert!(ys.len() <= 1, "Windows motion disabled: {ys:?}");
+        }
+    };
+    let enter = || {
+        send(
+            player,
+            WM_MOUSEMOVE,
+            0,
+            point(scale(player, 8), scale(player, 20)),
+        )
+    };
+    enter();
+    let mini = find("Barlets.Smoke.v1.Glance", &owned.0);
+    wait(|| visible(mini));
+    trace(mini, rect(player).top, true);
+    let settled = position(mini);
+    if enabled != 0 {
+        send(player, 0x02a3, 0, 0);
+        wait(|| visible(mini) && position(mini).1 > settled.1);
+        enter();
+        wait(|| visible(mini) && position(mini) == settled);
+        sleep(Duration::from_millis(260));
+        assert!(
+            visible(mini),
+            "a stale dismissal must not close a re-entered card"
+        );
+    }
+    send(player, 0x02a3, 0, 0);
+    trace(mini, rect(player).top, false);
+    send(player, WM_RBUTTONUP, 0, 0);
+    let alerts = Panel::settings(card, Section::Player, Detail::Main).tab(Section::Alerts);
+    alerts.click(Action::TestNotice);
+    let toast = find("Barlets.Smoke.v1.Notification", &owned.0);
+    wait(|| visible(toast));
+    let limit = work_area(toast).bottom;
+    trace(toast, limit, true);
+    send(toast, WM_RBUTTONUP, 0, 0);
+    trace(toast, limit, false);
+    // Duplicate close messages may arrive while the exit is in flight or
+    // after it completes. They must never destroy the shared HWND.
+    send(toast, WM_CLOSE, 0, 0);
+    alerts.click(Action::TestNotice);
+    wait(|| visible(toast));
+    send(toast, WM_CLOSE, 0, 0);
+    send(toast, WM_CLOSE, 0, 0);
+    wait(|| !visible(toast));
+    assert_ne!(unsafe { IsWindow(toast) }, 0);
+    assert!(visible(card));
+}
+
+#[test]
 #[ignore = "synthetic Windows hover stress, only queries the child process"]
 fn instant_hover_reuses_the_popup_and_releases_old_graphics_objects() {
     use std::os::windows::io::AsRawHandle;

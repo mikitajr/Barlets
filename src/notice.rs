@@ -79,25 +79,8 @@ impl Notice {
     }
 }
 
-/// Return opacity and the next one-shot wakeup. A static notice needs only one timer.
-pub fn fade(elapsed: u64, total: u32, motion: bool) -> Option<(u8, u32)> {
-    if elapsed >= u64::from(total) {
-        return None;
-    }
-    let left = total - elapsed as u32;
-    const EDGE: u32 = 160;
-    if !motion || total < 2 * EDGE {
-        return Some((255, left));
-    }
-    let d = (elapsed as u32).min(left);
-    if d < EDGE {
-        let t = f64::from(d) / f64::from(EDGE);
-        let alpha = (255. * t * t * (3. - 2. * t)).round() as u8;
-        Some((alpha, 16.min(left)))
-    } else {
-        Some((255, left.saturating_sub(EDGE).max(1)))
-    }
-}
+pub mod motion;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,21 +91,6 @@ mod tests {
         assert_eq!(got, [(-1904, -64), (-336, -64), (-1904, 816), (-336, 816)]);
         for c in Corner::ALL {
             assert_eq!(c.origin((5, 7, 300, 90), (320, 120), 18), (5, 7));
-        }
-    }
-    #[test]
-    fn fade_timers_are_idle_between_the_edges_and_reduced_motion_is_static() {
-        let phase = |ms| fade(ms, 8000, true);
-        assert!(phase(0).unwrap().0 < 16);
-        assert!(phase(75).unwrap().0 > 0);
-        assert_eq!(phase(4000), Some((255, 3840)));
-        assert!(phase(7960).unwrap().0 < 192);
-        assert_eq!(phase(8000), None);
-        assert_eq!(phase(u64::MAX), None);
-        assert_eq!(fade(0, 8000, false), Some((255, 8000)));
-        for elapsed in 0..8000 {
-            let (_, next) = phase(elapsed).unwrap();
-            assert!(next > 0 && next <= 8000);
         }
     }
     #[test]

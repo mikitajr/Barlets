@@ -77,7 +77,9 @@ The redraw uses the previous frame’s text masks. A new string still needs text
 
 ## Player and hover preview
 
-The preview uses a single taskbar window per player group. Its animation updates the playing sections of that window. Paused sessions retain their own controls. Moving between two items with no hover delay keeps the same popup open.
+The preview uses a single taskbar window per player group. Its animation updates the playing sections of that window. Paused sessions retain their own controls. Moving between nearby items with no hover delay keeps the same popup open.
+
+Notifications and hover cards share a 240 ms entrance and a 176 ms exit. Barlets reuses the rendered pixels during motion. It submits position, visible height and opacity together through [UpdateLayeredWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatelayeredwindow). The visible edge stays clear of the taskbar. The animation uses elapsed time and a temporary [window timer](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-settimer). At rest, a notification schedules just one wake-up for dismissal. Disabling animations in Windows skips both transitions.
 
 These are optimized Windows x64 builds on a 12-thread machine. The synthetic runs use a separate desktop with two test taskbars. First run, single player and two screens were measured before the last settings changes. Three players uses the final group layout. Private and total working sets and commit are 95th percentiles.
 
@@ -87,11 +89,23 @@ These are optimized Windows x64 builds on a 12-thread machine. The synthetic run
 | One playing track | 100 s | 3.15 MiB | 19.43 MiB | 4.84 MiB | 0.0352% | 17.3 M |
 | Three playing tracks | 120 s | 3.67 MiB | 20.09 MiB | 5.36 MiB | Below resolution | 22.9 M |
 | One track on two screens | 100 s | 3.32 MiB | 19.73 MiB | 5.02 MiB | 0.0443% | 30.2 M |
-| Live desktop, group enabled, instant hover | 600 s | 4.65 MiB | 33.26 MiB | 6.73 MiB | 0.0069% | 7.6 M |
+| Live desktop, group enabled, instant appearance | 600 s | 4.65 MiB | 33.26 MiB | 6.73 MiB | 0.0069% | 7.6 M |
+| Live desktop, group enabled, slide and fade | 600 s | 4.50 MiB | 32.82 MiB | 6.42 MiB | 0.0132% | 7.0 M |
 
-The live run sampled the main process on a two-screen Windows desktop every five seconds. Two media sessions were available at launch. Activity can change during a real run.
+Both live runs sampled the main process every five seconds on a two-screen Windows desktop with zero hover delay. Two media sessions were available at launch. Activity can change during a real run. See the [controlled hover comparison](#frequent-hover-changes) for the cost of opening cards repeatedly.
 
 The raw process time counter can miss short bursts. During the three-player run it reported no increase while the app drew 3,095 animation frames. Use the cycle column when comparing these workloads on the same machine.
+
+### Frequent hover changes
+
+A separate desktop test alternated between a player and an AI profile once per second. Each card received a pointer leave after 460 ms. The two builds ran in A, B, B, A order, with 60 open and close cycles per run. Each row covers two runs. CPU and cycles are time-weighted averages for the Barlets process. The private memory column gives the higher of the two 95th percentiles.
+
+| Hover at 0 ms | Opens | Machine CPU | Cycles per second | Private memory | GDI / USER objects at start and end |
+|:--|--:|--:|--:|--:|--:|
+| A, instant appearance | 120 | 0.070% | 40.4 M | 3.36 MiB | 14 / 14 |
+| B, slide and fade | 120 | 0.089% | 66.5 M | 3.38 MiB | 14 / 14 |
+
+The moving card passed through a median of 23 distinct vertical positions per open and close cycle. The 200 ms grace period lets the pointer cross from the taskbar into the card. The card reverses direction if the pointer returns before the exit completes.
 
 Run `cargo test --locked --lib translated_glances_fit -- --ignored --nocapture` to check the card labels in every locale. The desktop test `instant_hover_reuses_the_popup_and_releases_old_graphics_objects` switches between providers 128 times and compares the process's GDI and USER object counts.
 

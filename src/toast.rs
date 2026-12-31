@@ -3,9 +3,12 @@
 use super::*;
 use barlets::{
     canvas::px,
-    notice::{Notice, fade},
+    notice::{
+        Notice,
+        motion::{Landing, Slide},
+    },
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) const T_NOTICE: usize = 18;
 
@@ -13,6 +16,7 @@ pub(super) const T_NOTICE: usize = 18;
 pub(super) struct Toast {
     pub window: Option<Window>,
     started: Option<Instant>,
+    slide: Option<Slide>,
     down: Option<Action>,
     pointer: Option<POINT>,
 }
@@ -28,11 +32,16 @@ impl Host {
         let Some(win) = &mut self.toast.window else {
             return;
         };
-        let animate = self.system_motion;
-        win.opacity(if animate { 1 } else { 255 });
+        let now = Instant::now();
+        win.focus = None;
+        win.hits = Default::default();
+        if let Some(slide) = &mut self.toast.slide {
+            // Rapid microphone toggles replace the content without blinking.
+            slide.set_open(true, now, self.system_motion);
+        }
         self.ui.notice = Some(notice);
         self.toast.pointer = None;
-        self.toast.started = Some(Instant::now());
+        self.toast.started = Some(now);
         self.toast.down = None;
         self.place_notice();
         self.tick_notice();
@@ -72,7 +81,32 @@ impl Host {
             (px(size.0, dpi), px(size.1, dpi)),
             px(16, dpi),
         );
-        window.show(POINT { x, y }, size, dpi, false);
+        let home = Landing {
+            x,
+            y,
+            gap: (a.bottom - y - px(size.1, dpi)).max(0),
+            travel: px(if size.1 < 60 { 20 } else { 30 }, dpi),
+        };
+        let now = Instant::now();
+        let slide = self
+            .toast
+            .slide
+            .get_or_insert_with(|| Slide::new(home, now, self.system_motion));
+        slide.place(home, now, false);
+        if let Some((frame, _)) = slide.frame(now) {
+            window.show_popup(frame, dpi);
+        }
+    }
+    pub(super) fn dismiss_notice(&mut self) {
+        if let Some(slide) = &mut self.toast.slide {
+            if !slide.closing() {
+                slide.set_open(false, Instant::now(), self.system_motion);
+                self.toast.down = None;
+                self.tick_notice();
+            }
+        } else {
+            self.hide_notice();
+        }
     }
     pub(super) fn hide_notice(&mut self) {
         if self.ui.notice.take().is_none() {
@@ -88,6 +122,7 @@ impl Host {
             window.hide();
         }
         self.toast.started = None;
+        self.toast.slide = None;
         self.toast.down = None;
     }
     pub(super) fn tick_notice(&mut self) {
@@ -99,13 +134,12 @@ impl Host {
             Some(Notice::Microphone { muted: None }) => 3500,
             _ => u32::from(self.ui.cfg.notice_secs.clamp(5, 15)) * 1000,
         };
-        if let Some((alpha, ms)) = fade(
-            start.elapsed().as_millis() as u64,
-            total,
-            self.system_motion,
-        ) {
+        let end = start + Duration::from_millis(u64::from(total));
+        if let Some(slide) = &mut self.toast.slide
+            && let Some((frame, ms)) = slide.timed(Instant::now(), end, self.system_motion)
+        {
             if let Some(window) = &mut self.toast.window {
-                window.opacity(alpha.max(1));
+                window.move_popup(frame);
             }
             if unsafe { SetTimer(self.control.raw, T_NOTICE, ms, None) } != 0 {
                 return;
@@ -118,6 +152,8 @@ impl Host {
         match msg {
             native::RENDER => win.paint(&self.ui, Some(Page::Notice), now()),
             WM_MOUSEACTIVATE => return Some(MA_NOACTIVATE as isize),
+            WM_RBUTTONUP | WM_CLOSE => self.dismiss_notice(),
+            _ if self.toast.slide.as_ref().is_some_and(Slide::closing) => return None,
             WM_LBUTTONDOWN => {
                 self.toast.down = win.hit(l);
                 watch_leave(win.raw);
@@ -129,7 +165,6 @@ impl Host {
                     self.action(action);
                 }
             }
-            WM_RBUTTONUP | WM_CLOSE => self.hide_notice(),
             WM_MOUSEMOVE => {
                 let hit = win.hit(l);
                 if hit != win.focus {
@@ -147,7 +182,7 @@ impl Host {
                 win.repaint();
             }
             WM_DPICHANGED | WM_DISPLAYCHANGE => self.place_notice(),
-            WM_KEYDOWN if w == VK_ESCAPE as usize => self.hide_notice(),
+            WM_KEYDOWN if w == VK_ESCAPE as usize => self.dismiss_notice(),
             _ => return None,
         }
         Some(0)

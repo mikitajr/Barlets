@@ -611,7 +611,7 @@ impl Host {
         self.leave_download_options();
         self.ui.accounts.edit = None;
         self.end_slide();
-        self.hide_notice();
+        self.dismiss_notice();
         self.ui.device_draft = None;
         self.ui.detail = Detail::Main;
         self.ui.recording = None;
@@ -1564,13 +1564,13 @@ impl Host {
                 return;
             }
             Action::HideNotice => {
-                self.hide_notice();
+                self.dismiss_notice();
                 return;
             }
             Action::ReadNotice => {
                 match self.ui.notice.as_ref() {
                     Some(barlets::notice::Notice::Battery { preview: true, .. }) => {
-                        self.hide_notice()
+                        self.dismiss_notice()
                     }
                     Some(barlets::notice::Notice::Battery { .. }) => self.open(Page::Battery),
                     Some(barlets::notice::Notice::Microphone { .. }) => {
@@ -2379,6 +2379,8 @@ impl Host {
                     self.system_motion = native::system_motion();
                     if !self.system_motion {
                         self.end_slide();
+                        self.tick_notice();
+                        self.tick_glance();
                     }
                 }
                 unsafe {

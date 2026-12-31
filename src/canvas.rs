@@ -666,6 +666,19 @@ impl Surface {
         window: windows_sys::Win32::Foundation::HWND,
         opacity: u8,
     ) -> bool {
+        unsafe { self.present_layer(window, opacity, None, 0) }
+    }
+    /// Submit geometry and opacity together so the compositor never sees
+    /// a relocated window with the preceding frame's alpha or dimensions.
+    /// # Safety
+    /// The window must belong to this thread and have WS_EX_LAYERED set.
+    pub unsafe fn present_layer(
+        &self,
+        window: windows_sys::Win32::Foundation::HWND,
+        opacity: u8,
+        at: Option<windows_sys::Win32::Foundation::POINT>,
+        trim: u32,
+    ) -> bool {
         use windows_sys::Win32::{
             Foundation::{POINT, SIZE},
             UI::WindowsAndMessaging::{ULW_ALPHA, UpdateLayeredWindow},
@@ -673,7 +686,7 @@ impl Surface {
         let origin = POINT::default();
         let size = SIZE {
             cx: self.w as i32,
-            cy: self.h as i32,
+            cy: self.h.saturating_sub(trim as usize).max(1) as i32,
         };
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -685,7 +698,7 @@ impl Surface {
             UpdateLayeredWindow(
                 window,
                 null_mut(),
-                std::ptr::null(),
+                at.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
                 &size,
                 self.dc,
                 &origin,

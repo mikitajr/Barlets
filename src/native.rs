@@ -4,6 +4,7 @@ pub(crate) mod placement;
 use barlets::{
     canvas::{PageSlide, Surface, dip, px},
     model::anchor,
+    notice::motion::Frame,
     storage::wide,
     view::{Action, Hits, Page, Ui},
 };
@@ -27,7 +28,7 @@ pub struct Window {
     canvas: Option<Surface>,
     turn: Option<Box<(PageSlide, std::time::Instant)>>,
     queued: Cell<bool>,
-    opacity: u8,
+    popup: Option<Frame>,
     pub dock_width: i32,
     embedded: bool,
     class: String,
@@ -94,7 +95,7 @@ impl Window {
             canvas: None,
             turn: None,
             queued: Cell::new(false),
-            opacity: 255,
+            popup: None,
             dock_width: 0,
             embedded: false,
             class: class.into(),
@@ -120,7 +121,7 @@ impl Window {
             canvas: None,
             turn: None,
             queued: Cell::new(false),
-            opacity: 255,
+            popup: None,
             dock_width: 0,
             embedded: true,
             class,
@@ -207,6 +208,7 @@ impl Window {
         self.raw = null_mut();
         self.queued.set(false);
         self.turn = None;
+        self.popup = None;
         self.canvas = None;
         self.hits = Hits::default();
     }
@@ -260,6 +262,7 @@ impl Window {
             }
         }
         self.turn = None;
+        self.popup = None;
         self.canvas = None;
         self.hits = Hits::default();
         self.focus = None;
@@ -268,7 +271,7 @@ impl Window {
         self.queued.get()
     }
     pub fn repaint(&self) {
-        if !self.queued.get() && self.visible() {
+        if !self.queued.get() && (self.popup.is_some() || self.visible()) {
             self.queued
                 .set(unsafe { PostMessageW(self.raw, RENDER, 0, 0) != 0 });
         }
@@ -346,7 +349,7 @@ impl Window {
                 .0
                 .frame(s, turn.1.elapsed().as_millis().min(1000) as u32);
             // The UI thread owns both handles. No text layout on animation ticks.
-            return unsafe { s.present_alpha(self.raw, self.opacity) } && running;
+            return unsafe { s.present(self.raw) } && running;
         }
         false
     }
@@ -376,17 +379,36 @@ impl Window {
         }
         self.repaint();
     }
-    pub fn opacity(&mut self, value: u8) {
-        if self.opacity == value {
+    /// Prepare a card while hidden. The first complete frame is submitted
+    /// before showing the window, so the previous item's pixels cannot flash.
+    pub fn show_popup(&mut self, frame: Frame, dpi: u32) {
+        self.dpi = dpi;
+        self.popup = Some(frame);
+        self.repaint();
+    }
+    pub fn move_popup(&mut self, frame: Frame) {
+        if self.popup.is_none() || self.popup == Some(frame) {
             return;
         }
-        self.opacity = value;
-        if self.visible()
-            && let Some(s) = self.canvas.as_ref()
+        self.popup = Some(frame);
+        if !self.queued.get()
+            && let Some(surface) = self.canvas.as_ref()
         {
-            // The backing surface is unchanged throughout the entire fade.
-            unsafe {
-                s.present_alpha(self.raw, value);
+            // Reuse the original DIB. Only the screen point, bottom edge
+            // and constant opacity change during a transition.
+            if !Self::submit(self.raw, surface, Some(frame)) {
+                self.repaint();
+            }
+        }
+    }
+    fn submit(hwnd: HWND, surface: &Surface, frame: Option<Frame>) -> bool {
+        // Both taskbar children and top-level cards are layered and owned by this thread.
+        unsafe {
+            match frame {
+                Some(Frame { x, y, alpha, trim }) => {
+                    surface.present_layer(hwnd, alpha, Some(POINT { x, y }), trim)
+                }
+                None => surface.present(hwnd),
             }
         }
     }
@@ -418,7 +440,8 @@ impl Window {
         draw: impl FnOnce(&mut Surface, Option<Action>) -> Hits,
     ) {
         self.queued.set(false);
-        if !self.visible() {
+        let visible = self.visible();
+        if !visible && self.popup.is_none() {
             return;
         }
         let expected = (px(w, self.dpi) as usize, px(h, self.dpi) as usize);
@@ -440,12 +463,24 @@ impl Window {
                 turn.0
                     .frame(s, turn.1.elapsed().as_millis().min(1000) as u32);
             }
-            // Both the card and the taskbar elements are always layered, owned by this thread.
-            if !unsafe { s.present_alpha(self.raw, self.opacity) } {
+            if !Self::submit(self.raw, s, self.popup) {
                 eprintln!(
                     "Barlets could not present a native surface: {}",
                     std::io::Error::last_os_error()
                 );
+            } else if !visible {
+                // UpdateLayeredWindow already applied the cropped size and physical position.
+                unsafe {
+                    SetWindowPos(
+                        self.raw,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE,
+                    );
+                }
             }
         }
     }

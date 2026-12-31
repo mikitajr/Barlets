@@ -12,6 +12,17 @@ Point at a profile, device, download or player to see its card. The card opens i
   <img src="images/glances.png" alt="Hover cards for one Antigravity profile, one track, a headset and a download, with three grouped players below" width="648">
 </p>
 
+<details>
+<summary>Watch notifications and hover cards in motion</summary>
+
+<p align="center">
+  <img src="images/preview-motion.gif" alt="A low battery alert slides up. The pointer moves between two AI profiles and a mouse, and the card follows." width="520">
+</p>
+
+Cards rise from the taskbar and slide back down when dismissed. Move the pointer back during dismissal to keep a card open. Barlets follows the Windows animation setting.
+
+</details>
+
 ## Give each screen a job
 
 On a fresh profile the player and mixer use the left edge. AI limits, battery indicators and the microphone sit on the right. Network speed and Downloads start hidden. The interface follows the Windows language and theme.

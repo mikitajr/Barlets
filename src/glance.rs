@@ -1,11 +1,14 @@
 //! A single lazy, non-activating preview shared by all taskbars. Dwell time is
 //! attached to the specific item, so movement within a long title is harmless.
 use super::*;
-use barlets::{canvas::dip, view::Glance};
+use barlets::{
+    canvas::{dip, px},
+    notice::motion::{Landing, Slide},
+    view::Glance,
+};
 use std::time::{Duration, Instant};
 pub(super) const T_GLANCE: usize = 26;
 const CROSSING: Duration = Duration::from_millis(200);
-const FADE_MS: u32 = 120;
 
 struct Target {
     screen: usize,
@@ -13,7 +16,7 @@ struct Target {
     key: Glance,
     started: Instant,
     dwell: Duration,
-    opened: Option<Instant>,
+    opened: Option<Slide>,
     leave: Option<Instant>,
 }
 impl Target {
@@ -41,7 +44,7 @@ pub(super) struct Preview {
 impl Preview {
     pub(super) fn player(&self) -> Option<u64> {
         let t = self.target.as_ref()?;
-        t.opened?;
+        t.opened.as_ref()?;
         if let Glance::Player(id) = t.key {
             Some(id)
         } else {
@@ -79,16 +82,42 @@ impl Host {
             }
         }
     }
+    fn advance_glance(&mut self, now: Instant) {
+        let Some(t) = &mut self.glance.target else {
+            return;
+        };
+        let crossing = t.pending(now);
+        let Some(slide) = &mut t.opened else { return };
+        if !self.system_motion {
+            slide.finish();
+        }
+        if t.leave.is_some() && crossing.is_none() {
+            slide.set_open(false, now, self.system_motion);
+        }
+        let Some((frame, next)) = slide.frame(now) else {
+            self.hide_glance();
+            return;
+        };
+        if let Some(win) = &mut self.glance.window {
+            win.move_popup(frame);
+        }
+        // While the pointer crosses the gap, let any unfinished entrance
+        // continue. The crossing deadline never creates a permanent timer.
+        if let Some(ms) = next.into_iter().chain(crossing).min() {
+            self.glance_timer(ms);
+        }
+    }
     fn enter_glance(&mut self) {
         if let Some(t) = &mut self.glance.target
             && t.leave.take().is_some()
+            && let Some(slide) = &mut t.opened
         {
             unsafe {
                 KillTimer(self.control.raw, T_GLANCE);
             }
-            if let Some(win) = &mut self.glance.window {
-                win.opacity(255);
-            }
+            let now = Instant::now();
+            slide.set_open(true, now, self.system_motion);
+            self.advance_glance(now);
         }
     }
     fn leave_glance(&mut self) {
@@ -98,9 +127,23 @@ impl Host {
                 return;
             }
             if t.leave.is_none() {
-                t.leave = Some(Instant::now());
-                self.glance_timer(CROSSING.as_millis() as u32);
+                let now = Instant::now();
+                t.leave = Some(now);
+                self.advance_glance(now);
             }
+        }
+    }
+    fn dismiss_glance(&mut self) {
+        if let Some(t) = &mut self.glance.target
+            && let Some(slide) = &mut t.opened
+        {
+            let now = Instant::now();
+            t.leave = Some(now);
+            slide.set_open(false, now, self.system_motion);
+            self.glance.down = None;
+            self.advance_glance(now);
+        } else {
+            self.hide_glance();
         }
     }
     pub(super) fn hover_item(&mut self, screen: usize, widget: Widget, msg: u32, l: LPARAM) {
@@ -112,11 +155,11 @@ impl Host {
                     && self.ui.notice.is_none() =>
             {
                 let slot = self.widget_at(screen, widget);
-                let Some((_, key)) = slot.hits.glance(
+                let Some((item, key)) = slot.hits.glance(
                     dip(l as i16 as i32, slot.dpi),
                     dip((l >> 16) as i16 as i32, slot.dpi),
                 ) else {
-                    self.hide_glance();
+                    self.leave_glance();
                     return;
                 };
                 if self
@@ -131,14 +174,24 @@ impl Host {
                 let key = key.clone();
                 let raw = slot.raw;
                 let delay = u32::from(self.ui.cfg.hover_delay_ms);
-                // Keep the popup and its backing surface when moving between
-                // adjacent items in one strip. Never keep the last item's clicks.
+                // A short trip to a neighbouring widget can continue the same
+                // motion. A jump across the screen should start at its new anchor.
+                let next_is_near = self.glance.target.as_ref().is_some_and(|t| {
+                    t.widget == widget
+                        || self.glance_anchor().is_some_and(|(previous, _)| {
+                            let before = previous.left + (previous.right - previous.left) / 2;
+                            let after = slot.rect().left + px(item.0 + item.2 / 2, slot.dpi);
+                            before.abs_diff(after) <= px(192, slot.dpi) as u32
+                        })
+                });
                 if delay == 0
+                    && next_is_near
                     && let Some(target) = self.glance.target.as_mut()
                     && target.screen == screen
-                    && target.widget == widget
                     && target.opened.is_some()
                 {
+                    let update_clock = widget == Widget::Player || target.widget == Widget::Player;
+                    target.widget = widget;
                     target.key = key;
                     self.glance.down = None;
                     if let Some(win) = &mut self.glance.window {
@@ -150,7 +203,7 @@ impl Host {
                         watch_leave(raw);
                     }
                     self.refresh_glance(screen, widget);
-                    if widget == Widget::Player {
+                    if update_clock {
                         self.playback_clock();
                     }
                     return;
@@ -226,81 +279,66 @@ impl Host {
 
     fn position_glance(&mut self, area: RECT, size: (i32, i32)) {
         let (point, dpi) = native::flyout_position(area, size);
-        if let Some(win) = self.glance.window.as_mut() {
-            let r = win.rect();
-            if !win.visible()
-                || win.dpi != dpi
-                || r.left != point.x
-                || r.top != point.y
-                || r.right - r.left != barlets::canvas::px(size.0, dpi)
-                || r.bottom - r.top != barlets::canvas::px(size.1, dpi)
-            {
-                win.show(point, size, dpi, false);
+        let Some(t) = &mut self.glance.target else {
+            return;
+        };
+        let Some(win) = &mut self.glance.window else {
+            self.hide_glance();
+            return;
+        };
+        let bottom = point.y + px(size.1, dpi);
+        // Keep even the first translucent frame outside the taskbar hit area.
+        let home = Landing {
+            x: point.x,
+            y: point.y,
+            gap: if bottom <= area.top {
+                area.top - bottom
             } else {
-                win.repaint();
-            }
+                px(8, dpi)
+            },
+            travel: px(22, dpi),
+        };
+        let now = Instant::now();
+        let slide = t
+            .opened
+            .get_or_insert_with(|| Slide::new(home, now, self.system_motion));
+        let nearby = win.dpi == dpi && slide.home.x.abs_diff(home.x) <= px(size.0, dpi) as u32;
+        slide.place(home, now, nearby && self.system_motion);
+        if let Some((frame, _)) = slide.frame(now) {
+            win.show_popup(frame, dpi);
         }
+        self.advance_glance(now);
     }
 
     pub(super) fn tick_glance(&mut self) {
         let Some(t) = self.glance.target.as_ref() else {
             return;
         };
-        let instant = Instant::now();
-        if let Some(wait) = t.pending(instant) {
-            self.glance_timer(wait);
+        let now = Instant::now();
+        if t.opened.is_some() {
+            self.advance_glance(now);
             return;
         }
-        if t.leave.is_some() {
-            self.hide_glance();
+        if let Some(wait) = t.pending(now) {
+            self.glance_timer(wait);
             return;
         }
         let Some((area, size)) = self.glance_anchor() else {
             self.hide_glance();
             return;
         };
-        // Instant mode paints the first frame at full opacity, including a
-        // direct move from one profile or player to the next.
-        let animate = self.system_motion && !t.dwell.is_zero();
-        let start = if let Some(start) = t.opened {
-            start
-        } else {
-            if !self.over_source(area) {
-                self.hide_glance();
-                return;
-            }
-            let media = t.widget == Widget::Player;
-            if self.glance.window.is_none() {
-                self.glance.window =
-                    Window::notification(&format!("{}.Glance", self.mode.class), Some(procedure));
-            }
-            let Some(win) = &mut self.glance.window else {
-                self.hide_glance();
-                return;
-            };
-            win.opacity(if animate { 1 } else { 255 });
-            if let Some(t) = &mut self.glance.target {
-                t.opened = Some(instant);
-            }
-            self.position_glance(area, size);
-            if media {
-                self.playback_clock();
-            }
-            instant
-        };
-        if animate {
-            let elapsed = instant
-                .saturating_duration_since(start)
-                .as_millis()
-                .min(FADE_MS as u128) as u32;
-            let inverse = FADE_MS - elapsed;
-            let alpha = 255 - 254 * inverse * inverse / (FADE_MS * FADE_MS);
-            if let Some(win) = &mut self.glance.window {
-                win.opacity(alpha as u8);
-            }
-            if inverse > 0 {
-                self.glance_timer(inverse.min(16));
-            }
+        if !self.over_source(area) {
+            self.hide_glance();
+            return;
+        }
+        let media = t.widget == Widget::Player;
+        if self.glance.window.is_none() {
+            self.glance.window =
+                Window::notification(&format!("{}.Glance", self.mode.class), Some(procedure));
+        }
+        self.position_glance(area, size);
+        if media {
+            self.playback_clock();
         }
     }
     pub(super) fn refresh_glance(&mut self, screen: usize, widget: Widget) {
@@ -343,6 +381,10 @@ impl Host {
             win.paint_glance(&self.ui, active.map(|t| &t.key), now());
             return Some(0);
         }
+        if msg == WM_CLOSE || msg == WM_RBUTTONUP {
+            self.dismiss_glance();
+            return Some(0);
+        }
         let target = active?;
         match msg {
             WM_MOUSEACTIVATE => return Some(MA_NOACTIVATE as isize),
@@ -383,7 +425,7 @@ impl Host {
                 }
                 self.leave_glance();
             }
-            WM_RBUTTONUP | WM_CLOSE | WM_CANCELMODE => self.hide_glance(),
+            WM_CANCELMODE => self.hide_glance(),
             WM_ERASEBKGND => return Some(1),
             _ => return None,
         }
@@ -419,7 +461,16 @@ mod tests {
         assert!(!target.matches(1, Widget::Limits, &Glance::Limit(1, Some("second".into()))));
         assert!(!target.matches(1, Widget::Limits, &Glance::Limit(2, Some("demo".into()))));
         assert!(!target.matches(0, Widget::Limits, &target.key));
-        target.opened = Some(ms(1000));
+        target.opened = Some(Slide::new(
+            Landing {
+                x: 0,
+                y: 0,
+                gap: 8,
+                travel: 22,
+            },
+            ms(1000),
+            true,
+        ));
         target.leave = Some(ms(1450));
         assert_eq!(target.pending(ms(1610)), Some(40));
         assert_eq!(target.pending(ms(1650)), None);
