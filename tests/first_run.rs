@@ -3,10 +3,11 @@
 use barlets::{
     charge::{Space, Weight},
     layout::{Anchor::*, Widget::*},
-    model::{Appearance, BatteryStyle, Effect, Priority},
+    model::{Accent, Appearance, BatteryStyle, Density, Effect, Filter, Priority, QuotaStyle},
+    notice::Corner,
     quota::CLIENTS,
     shortcut::{Hotkey, HotkeyAction},
-    storage,
+    storage::{self, PlayerButtons},
 };
 use std::{env, fs, process::Command};
 
@@ -63,36 +64,61 @@ fn first_run_and_upgrade() {
     assert_eq!(
         cfg.positions.0,
         [
-            Left(0),
-            Before(Battery),
-            Before(Microphone),
-            Left(364),
-            Left(0),
+            After(Mixer),
+            Right(108),
             Right(0),
-            After(Player)
+            Before(Battery),
+            Left(0),
+            Left(0),
+            Left(0)
         ]
     );
-    assert!(!cfg.locked && cfg.media && cfg.ai && cfg.battery && cfg.bluetooth);
-    assert!(cfg.microphone && cfg.mixer && !cfg.speed && !cfg.downloads);
-    assert_eq!(cfg.appearance(), Appearance::System);
-    assert!(cfg.level_colors);
+    assert!(!cfg.locked && cfg.media && cfg.ai && cfg.battery && cfg.mixer);
+    assert!(!cfg.microphone && !cfg.speed && !cfg.downloads && !cfg.clock);
+    assert_eq!(cfg.panel_scale(), Some(Density::Full));
+    assert_eq!(cfg.appearance(), Appearance::Dark);
+    assert_eq!(cfg.accent, Accent::White);
+    assert!(cfg.level_colors && !cfg.thin_icons);
+    assert_eq!(cfg.hover_delay_ms, 0);
     assert_eq!(
         (cfg.title_limit, cfg.control_gap, cfg.effect),
-        (200, 7, Effect::Rhythm)
+        (144, 0, Effect::Light)
     );
-    assert!(cfg.fit_title && cfg.artwork_colors && !cfg.motion);
-    assert!(cfg.active_only && cfg.audio_step == 5 && cfg.extended && cfg.live_traffic);
-    assert_eq!(cfg.style, BatteryStyle::Under);
-    assert_eq!(cfg.priority, Priority::Weekly);
-    assert_eq!(cfg.limit_look(None).style, BatteryStyle::Arc);
-    for (i, (id, _)) in CLIENTS.iter().enumerate() {
-        let look = cfg.limit_look(Some(i));
-        assert_eq!(look.style, BatteryStyle::Arc);
-        if *id == "antigravity" {
-            assert_eq!((look.weight, look.space), (Weight::Bold, Space::Airy));
-        } else {
-            assert_eq!(look, cfg.limit_look(None));
+    assert!(cfg.fit_title && cfg.artwork_colors && cfg.motion && cfg.media_progress);
+    assert!(cfg.player_artist() && cfg.player_title() && !cfg.multiple_players);
+    assert_eq!(cfg.filter, Filter::All);
+    assert!(cfg.music_selection.is_none() && !cfg.web_music);
+    assert_eq!(
+        cfg.buttons.regular,
+        PlayerButtons {
+            previous: true,
+            play: true,
+            next: true,
+            favorite: true
         }
+    );
+    assert_eq!(cfg.buttons.mini, PlayerButtons::PLAY_ONLY);
+    assert!(!cfg.active_only && cfg.audio_step == 2);
+    assert!(!cfg.extended && !cfg.live_traffic && cfg.show_rates);
+    assert!(cfg.download_all && cfg.download_history);
+    assert!(cfg.show_offline && !cfg.bluetooth && cfg.enabled_devices == [true; 3]);
+    assert!(cfg.low_notice && cfg.release_notice);
+    assert_eq!(
+        (cfg.low_level, cfg.notice_secs, cfg.corner),
+        (20, 8, Corner::BottomRight)
+    );
+    assert_eq!(cfg.style, BatteryStyle::Under);
+    assert_eq!(cfg.charge, Default::default());
+    assert_eq!(
+        (cfg.priority, cfg.quota_style, cfg.refresh_mins),
+        (Priority::Short, QuotaStyle::Ink, 10)
+    );
+    let look = cfg.limit_look(None);
+    assert_eq!(look.style, BatteryStyle::Number);
+    assert_eq!((look.weight, look.space), (Weight::Regular, Space::Normal));
+    assert!(look.shine);
+    for i in 0..CLIENTS.len() {
+        assert_eq!(cfg.limit_look(Some(i)), look);
     }
     assert!(cfg.check_updates && !cfg.auto_install);
     assert_eq!(cfg.language, barlets::i18n::Language::System);
@@ -115,6 +141,30 @@ fn first_run_and_upgrade() {
     assert!(!root.join(active).exists());
     storage::save("settings", &cfg).unwrap();
     assert_eq!(storage::settings(), cfg);
+
+    // A profile saved by 0.1.5 keeps even that version's original preset.
+    // Applying a fresh layout during an update would move users' widgets.
+    let earlier = storage::Settings {
+        positions: barlets::layout::Anchors([
+            Left(0),
+            Before(Battery),
+            Before(Microphone),
+            Left(364),
+            Left(0),
+            Right(0),
+            After(Player),
+        ]),
+        follow_windows: true,
+        microphone: true,
+        bluetooth: true,
+        priority: Priority::Weekly,
+        title_limit: 200,
+        control_gap: 7,
+        auto_install: true,
+        ..cfg.clone()
+    };
+    storage::save("settings", &earlier).unwrap();
+    assert_eq!(storage::settings(), earlier);
 
     // A previous client rejects an entire settings file if positions or
     // routes have a seventh slot. Keep it able to recover after rollback.

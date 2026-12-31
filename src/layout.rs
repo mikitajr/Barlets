@@ -352,7 +352,7 @@ impl Rail {
                 let first = best.0 == u8::MAX;
                 chosen = candidate;
                 best = (penalty, distance);
-                // The initial player and mixer both request the left edge.
+                // Saved layouts can request the left edge for multiple items.
                 // Moving the narrower one first keeps the remaining indices
                 // sorted, so even the seven-widget search includes this order.
                 if first

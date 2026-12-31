@@ -16,7 +16,9 @@ Global shortcuts use Windows hotkey registration. Disabled assignments hold no k
 
 When two widgets target the same edge, Barlets first checks whether the preferred placement already gives the best possible result. Ambiguous cases still go through the full layout search.
 
-In a local release microbenchmark the first-run arrangement took 0.32–0.40 µs per placement, down from 12.33–13.32 µs. The test used a 1920 × 1080 taskbar at 100%, five visible widgets and two reserved spans. These times measure layout computation alone.
+In a local optimized build, the four-widget starting layout took a median of 0.15 µs to place. With a wide group of devices the layout needed to move AI limits farther left and took 2.41 µs. The earlier five-widget layout took 0.34 µs on the same machine.
+
+The test ran seven batches of 25,000 placements on a simulated 1920 × 1080 taskbar at 100% scale with two reserved spans. It measured layout computation alone.
 
 ## Display checks
 

@@ -159,40 +159,25 @@ impl Settings {
     /// the migration baseline for partial profiles written by older clients.
     /// No inventory, OS display IDs, paths, accounts or shortcuts belong here.
     pub fn first_run() -> Self {
-        use crate::charge::{Change, Space, Weight};
         use crate::layout::{Anchor::*, Anchors, Widget::*};
-        let mut cfg = Self {
+        Self {
+            // Offsets are measured in DIPs from the free taskbar edges.
+            // The player follows the mixer even as its title changes width.
             positions: Anchors([
-                Left(0),
-                Before(Battery),
-                Before(Microphone),
-                Left(364),
-                Left(0),
+                After(Mixer),
+                Right(108),
                 Right(0),
-                After(Player),
+                Before(Battery),
+                Left(0),
+                Left(0),
+                Left(0),
             ]),
-            follow_windows: true,
             level_colors: true,
-            control_gap: 7,
-            title_limit: 200,
-            effect: Effect::Rhythm,
-            motion: false,
+            bluetooth: false,
             mixer: true,
-            microphone: true,
-            audio_step: 5,
-            active_only: true,
-            extended: true,
-            live_traffic: true,
             downloads: false,
-            priority: Priority::Weekly,
             ..Self::default()
-        };
-        cfg.adjust_limit(None, Change::Style(BatteryStyle::Arc));
-        if let Some(i) = CLIENTS.iter().position(|&(id, _)| id == "antigravity") {
-            cfg.adjust_limit(Some(i), Change::Weight(Weight::Bold));
-            cfg.adjust_limit(Some(i), Change::Space(Space::Airy));
         }
-        cfg
     }
 
     pub fn widget_size(&self, widget: Widget) -> Density {

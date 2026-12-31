@@ -25,7 +25,7 @@ Cards rise from the taskbar and slide back down when dismissed. Move the pointer
 
 ## Give each screen a job
 
-On a fresh profile the player and mixer use the left edge. AI limits, battery indicators and the microphone sit on the right. Network speed and Downloads start hidden. The interface follows the Windows language and theme.
+On a fresh profile the mixer and player sit together on the left. AI limits and batteries appear on the right. The microphone, network speed and Downloads start hidden. Barlets starts in dark mode and uses your Windows display language. Updates keep your existing layout.
 
 Open **Taskbar** and hover over **Regular** or **Mini** to preview every widget at once. Click once to apply the scale across all monitors. Widgets that you turn on later use the same scale. The microphone can stay on the taskbar even when the mixer is hidden.
 

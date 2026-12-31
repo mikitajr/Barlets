@@ -66,6 +66,7 @@ fn first_run_preserves_exact_slots_across_taskbars_and_scales() {
             ] {
                 let rail = Rail::new(width, dpi, GAP.into(), blocked.to_vec());
                 for dips in [
+                    [264, 100, 86, 0, 36, 0, 0],
                     [264, 100, 86, 0, 36, 34, 0],
                     [264, 100, 86, 0, 38, 38, 0],
                     [264, 100, 86, 164, 36, 34, 36],
@@ -94,9 +95,51 @@ fn first_run_preserves_exact_slots_across_taskbars_and_scales() {
 }
 
 #[test]
+fn fresh_layout_tracks_the_mixer_and_keeps_wide_device_groups_at_the_tray() {
+    use Widget::*;
+    let anchors = Settings::first_run().positions;
+    for dpi in [96, 120, 144, 168, 192, 240, 288] {
+        let scale = |v| px(v, dpi);
+        let rail = Rail::new(
+            scale(1920),
+            dpi,
+            GAP.into(),
+            vec![
+                Span(scale(720), scale(1180)),
+                Span(scale(1680), scale(1920)),
+            ],
+        );
+        let (left, right) = rail.edges();
+        for devices in [0, 42, 84, 126, 210] {
+            for mixer in [0, 36] {
+                let sizes = [264, 100, devices, 0, mixer, 0, 0].map(scale);
+                let slots = rail.arrange(sizes, anchors);
+                let at = |w: Widget| slots[w as usize];
+                assert_eq!(at(Mixer), (mixer != 0).then_some(left));
+                let offset = if mixer == 0 {
+                    0
+                } else {
+                    scale(mixer) + rail.gap
+                };
+                assert_eq!(at(Player), Some(left + offset));
+                assert_eq!(
+                    at(Battery),
+                    (devices != 0).then_some(right - scale(devices))
+                );
+                let room = scale(108).max(scale(devices) + rail.gap);
+                assert_eq!(at(Limits), Some(right - room - scale(100)));
+                assert!(at(Speed).is_none() && at(Microphone).is_none() && at(Downloads).is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn shared_edge_keeps_the_first_winner_for_ties_and_cycles() {
     let rail = Rail::new(1920, 96, 4, vec![Span(680, 1190), Span(1584, 1920)]);
-    let anchors = Settings::first_run().positions;
+    // Older profiles can still have the player and mixer on the same edge.
+    let mut anchors = Preset::Edges.anchors();
+    anchors.0[Widget::Mixer as usize] = Anchor::Left(0);
     let mut cycle = anchors;
     cycle.0[Widget::Battery as usize] = Anchor::After(Widget::Limits);
     for positions in [anchors, cycle] {
