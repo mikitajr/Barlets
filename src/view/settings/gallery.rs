@@ -202,15 +202,12 @@ impl Ui {
         let mut edge = r.0 + r.2;
         let top = r.1 + (r.3 - 40) / 2;
         if widget == Widget::Limits {
-            let mut items = self.limit_previews(p.now);
+            let mut items = self.limit_previews(p.now, size);
             let mut set = [None; 3];
             for item in &mut set {
-                let Some((i, mut gauge, value, tag)) = items.next() else {
+                let Some((i, gauge, value, tag)) = items.next() else {
                     break;
                 };
-                if let Some(size) = size {
-                    gauge.look.size = size;
-                }
                 let w = gauge.width() + tag.width();
                 if edge - w < r.0 {
                     break;

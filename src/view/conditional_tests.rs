@@ -650,6 +650,7 @@ fn scale_hover_previews_all_changes_without_editing_preferences_or_hit_targets()
     ui.cfg = crate::storage::Settings::first_run();
     ui.cfg.speed = true;
     ui.cfg.downloads = true;
+    ui.cfg.microphone = true;
     let page = Some(Page::Settings);
     for width in [404, 706] {
         ui.max_width = width;
@@ -675,10 +676,19 @@ fn scale_hover_previews_all_changes_without_editing_preferences_or_hit_targets()
             ui.cfg.set_panel_scale(end);
             let actual = ui.draw(&mut s, page, NOW, None);
             assert_eq!(actual.0, preview.0);
-            assert!(
-                s.pixels()[body] == sample,
-                "scale preview must match committed appearance"
-            );
+            for (row, (actual, preview)) in s.pixels()[body]
+                .chunks_exact(40 * w as usize)
+                .zip(sample.chunks_exact(40 * w as usize))
+                .enumerate()
+            {
+                let changed = actual.iter().zip(preview).filter(|(a, b)| a != b).count();
+                assert_eq!(
+                    changed,
+                    0,
+                    "scale preview differs from applied {end:?} for {:?} at width {width}",
+                    crate::layout::ALL[row]
+                );
+            }
         }
     }
 }

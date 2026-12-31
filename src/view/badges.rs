@@ -103,7 +103,7 @@ struct Strip<'a> {
 }
 
 impl Ui {
-    fn limit_strip(&self) -> Strip<'_> {
+    fn limit_strip(&self, preview_scale: Option<Density>) -> Strip<'_> {
         // Reserve one place for each service before taking more accounts. A
         // user with four Codex profiles should still see the Antigravity icon.
         let mut slots: [Option<Slot<'_>>; MAX_BADGES] = std::array::from_fn(|_| None);
@@ -112,12 +112,21 @@ impl Ui {
         for (i, s) in self.visible_snapshots() {
             let first = last != Some(i);
             last = Some(i);
-            if first && services < MAX_BADGES {
+            let index = if first && services < MAX_BADGES {
                 slots[services..].rotate_right(1);
-                slots[services] = Some(Slot::new(i, s, self.cfg.limit_look(Some(i))));
                 services += 1;
-            } else if total < MAX_BADGES {
-                slots[total] = Some(Slot::new(i, s, self.cfg.limit_look(Some(i))));
+                services - 1
+            } else {
+                total
+            };
+            if index < MAX_BADGES {
+                let mut look = self.cfg.limit_look(Some(i));
+                // Both percentage and balance gauges cache their text width
+                // when constructed. Apply the hover scale before measuring.
+                if let Some(size) = preview_scale {
+                    look.size = size;
+                }
+                slots[index] = Some(Slot::new(i, s, look));
             }
             total += 1;
         }
@@ -145,8 +154,9 @@ impl Ui {
     pub(super) fn limit_previews(
         &self,
         now: i64,
+        scale: Option<Density>,
     ) -> impl Iterator<Item = (usize, Gauge, Value<'_>, ProfileTag)> {
-        self.limit_strip()
+        self.limit_strip(scale)
             .slots
             .into_iter()
             .flatten()
@@ -158,7 +168,7 @@ impl Ui {
 
     pub(super) fn ai_width(&self) -> i32 {
         if self.cfg.ai {
-            self.limit_strip().width
+            self.limit_strip(None).width
         } else {
             0
         }
@@ -172,7 +182,7 @@ impl Ui {
             slots,
             extra,
             width,
-        } = self.limit_strip();
+        } = self.limit_strip(None);
         if width == 0 {
             return 0;
         }
@@ -333,6 +343,33 @@ mod tests {
     use crate::{quota::Profile, view::tests::render};
     const NOW: i64 = 1_798_538_400;
     const STRIP: Option<Page> = Some(Page::Strip(Widget::Limits));
+
+    #[test]
+    fn preview_measures_percentages_counts_and_balances_at_the_target_scale() {
+        let mut ui = Ui::demo(NOW);
+        ui.data.truncate(1);
+        ui.data[0].rows.truncate(1);
+        for amount in [None, Some("128"), Some("12.50 USD")] {
+            let row = &mut ui.data[0].rows[0];
+            row.percent = amount.is_none().then_some(66.);
+            row.amount = amount.map(str::to_owned);
+            for style in indicators::STYLES {
+                ui.cfg
+                    .adjust_limit(None, crate::charge::Change::Style(style));
+                for (from, to) in [
+                    (Density::Full, Density::Mini),
+                    (Density::Mini, Density::Full),
+                ] {
+                    ui.cfg.set_panel_scale(from);
+                    let preview = ui.limit_previews(NOW, Some(to)).next().unwrap().1;
+                    ui.cfg.set_panel_scale(to);
+                    let applied = ui.limit_strip(None).slots[0].as_ref().unwrap().width;
+                    assert_eq!(preview.width(), applied, "{style:?} {to:?} {amount:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn imminent_reset_is_visible_even_without_motion_and_never_changes_geometry() {
         let mut ui = Ui::demo(NOW);
@@ -378,7 +415,7 @@ mod tests {
             profile.profile = Profile::new(&format!("p{n:02}"), "Team");
             ui.data.push(profile.clone());
         }
-        let strip = ui.limit_strip();
+        let strip = ui.limit_strip(None);
         assert_eq!(strip.extra, 18 - MAX_BADGES);
         assert!(strip.slots.iter().flatten().any(|slot| slot.provider == 1));
         assert!(
