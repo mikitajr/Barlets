@@ -6,7 +6,7 @@ mod notify;
 mod policy;
 mod wasapi;
 pub(crate) use app_icon::Icon;
-pub use master::MasterVolume;
+pub use master::{MasterVolume, WheelSteps};
 use std::borrow::Cow;
 pub use wasapi::Audio;
 

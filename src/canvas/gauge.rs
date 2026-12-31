@@ -1,6 +1,9 @@
 //! Open and closed gauges share one centreline. A quarter of a rounded
 //! square consists of a straight, a circular turn and another straight.
-use super::{Color, Path, PathBuilder, R, Surface};
+use super::{Color, R, Surface};
+#[cfg(test)]
+use super::{Path, PathBuilder};
+#[cfg(test)]
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -12,6 +15,7 @@ pub(crate) enum Profile {
 
 // One cubic per corner, never a long series of short line segments.
 // tx,ty is the unit tangent at the start; its right normal is (-ty,tx).
+#[cfg(test)]
 fn turn(p: &mut PathBuilder, center: (f32, f32), r: f32, tangent: (f32, f32), radians: f32) {
     let (x, y) = center;
     let (tx, ty) = tangent;
@@ -33,6 +37,7 @@ fn turn(p: &mut PathBuilder, center: (f32, f32), r: f32, tangent: (f32, f32), ra
     );
 }
 
+#[cfg(test)]
 fn perimeter(area: R, width: f32, kind: Profile, percent: u8) -> Option<Path> {
     let R(x, y, w, h) = area;
     if percent == 0 || width <= 0. || !width.is_finite() || w.min(h) as f32 <= width {
@@ -107,6 +112,27 @@ fn perimeter(area: R, width: f32, kind: Profile, percent: u8) -> Option<Path> {
 
 impl Surface {
     pub(crate) fn perimeter(
+        &mut self,
+        r: R,
+        width: f32,
+        profile: Profile,
+        pct: u8,
+        track: Color,
+        ink: Color,
+    ) {
+        if !width.is_finite() || width <= 0. || width >= r.2.min(r.3) as f32 {
+            return;
+        }
+        if profile == Profile::Rounded {
+            self.frame_gauge(r, width, pct, track, ink);
+        } else {
+            self.round_gauge(r, width, profile == Profile::Open, pct, track, ink);
+        }
+    }
+
+    // Keep an independent Bézier reference for coverage tests only.
+    #[cfg(test)]
+    pub(super) fn vector_perimeter(
         &mut self,
         r: R,
         width: f32,

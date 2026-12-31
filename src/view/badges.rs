@@ -1,10 +1,49 @@
-//! Quota strips and their settings samples share a renderer, never their data.
+//! Taskbar links mirror the strip. Only the labelled gallery uses samples.
 //! Measuring a strip does not format numbers or sort quota windows.
 use super::indicators::Gauge;
 use super::*;
 use crate::charge::Look;
 
+#[derive(Clone, Copy, Default)]
+pub(super) struct ProfileTag {
+    rank: Option<usize>,
+    active: bool,
+}
+impl ProfileTag {
+    pub(super) fn width(self) -> i32 {
+        match self.rank {
+            None => 0,
+            Some(n) if n >= 10 => 21,
+            Some(_) => 15,
+        }
+    }
+    pub(super) fn paint(self, p: &mut Paint, r: R) -> R {
+        let Some(n) = self.rank else { return r };
+        let labels = [
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+            "17",
+        ];
+        let span = self.width();
+        let badge = R(r.0 + 1, r.1 + 13, span - 2, 14);
+        let (bg, ink) = if self.active {
+            (p.t.ink, p.t.bg)
+        } else {
+            (blend(p.t.bg, p.t.ink, 0.18), p.t.ink)
+        };
+        p.s.indicator_box(badge, 7, bg);
+        p.s.center(
+            badge,
+            labels.get(n - 1).copied().unwrap_or("+"),
+            10,
+            700,
+            ink,
+        );
+        R(r.0 + span, r.1, r.2 - span, r.3)
+    }
+}
+
 struct Slot<'a> {
+    tag: ProfileTag,
     provider: usize,
     snapshot: &'a Snapshot,
     gauge: Gauge,
@@ -31,11 +70,21 @@ impl<'a> Slot<'a> {
             (percentage, percentage.width())
         };
         Self {
+            tag: ProfileTag::default(),
             provider,
             snapshot,
             gauge,
             width,
         }
+    }
+
+    fn display(&self, now: i64, priority: Priority) -> (Gauge, Value<'a>) {
+        let row = self.reading(now, priority);
+        let gauge = match row.and_then(|q| q.amount.as_deref()) {
+            Some(amount) => Gauge::amount(self.gauge.look, amount.len()),
+            None => self.gauge,
+        };
+        (gauge, row.map_or(Value::Unavailable, Value::Live))
     }
 
     fn reading(&self, now: i64, priority: Priority) -> Option<&'a Quota> {
@@ -55,15 +104,34 @@ struct Strip<'a> {
 
 impl Ui {
     fn limit_strip(&self) -> Strip<'_> {
-        let mut providers = self.visible_snapshots();
+        // Reserve one place for each service before taking more accounts. A
+        // user with four Codex profiles should still see the Antigravity icon.
+        let mut slots: [Option<Slot<'_>>; MAX_BADGES] = std::array::from_fn(|_| None);
+        let (mut services, mut total) = (0, 0usize);
+        let mut last = None;
+        for (i, s) in self.visible_snapshots() {
+            let first = last != Some(i);
+            last = Some(i);
+            if first && services < MAX_BADGES {
+                slots[services..].rotate_right(1);
+                slots[services] = Some(Slot::new(i, s, self.cfg.limit_look(Some(i))));
+                services += 1;
+            } else if total < MAX_BADGES {
+                slots[total] = Some(Slot::new(i, s, self.cfg.limit_look(Some(i))));
+            }
+            total += 1;
+        }
         let mut width = 0;
-        let slots = std::array::from_fn(|_| {
-            let (i, snapshot) = providers.next()?;
-            let slot = Slot::new(i, snapshot, self.cfg.limit_look(Some(i)));
+        slots.sort_by_key(|s| s.as_ref().map_or(usize::MAX, |s| s.provider));
+        for slot in slots.iter_mut().flatten() {
+            slot.tag = ProfileTag {
+                rank: self.profile_number(slot.snapshot),
+                active: slot.snapshot.profile.as_ref().is_some_and(|p| p.active),
+            };
+            slot.width += slot.tag.width();
             width += slot.width;
-            Some(slot)
-        });
-        let extra = providers.count();
+        }
+        let extra = total.saturating_sub(MAX_BADGES);
         if extra != 0 {
             width += OVERFLOW;
         }
@@ -72,6 +140,20 @@ impl Ui {
             extra,
             width,
         }
+    }
+
+    pub(super) fn limit_previews(
+        &self,
+        now: i64,
+    ) -> impl Iterator<Item = (usize, Gauge, Value<'_>, ProfileTag)> {
+        self.limit_strip()
+            .slots
+            .into_iter()
+            .flatten()
+            .map(move |slot| {
+                let (gauge, value) = slot.display(now, self.cfg.priority);
+                (slot.provider, gauge, value, slot.tag)
+            })
     }
 
     pub(super) fn ai_width(&self) -> i32 {
@@ -99,19 +181,20 @@ impl Ui {
         let mut x = 0;
         for slot in slots.into_iter().flatten() {
             let i = slot.provider;
-            let row = slot.reading(p.now, self.cfg.priority);
-            let gauge = match row.and_then(|q| q.amount.as_deref()) {
-                Some(amount) => Gauge::amount(slot.gauge.look, amount.len()),
-                None => slot.gauge,
-            };
-            let r = R(x, 0, slot.width, 40);
-            let value = row.map_or(Value::Unavailable, Value::Live);
+            let (gauge, value) = slot.display(p.now, self.cfg.priority);
+            let r = slot.tag.paint(p, R(x, 0, slot.width, 40));
             let (tile, color) = p.limit_tile(r, gauge, Some(i), value, self.light_bar);
             // Capture the already painted logo / stroke here. Text is submitted
             // separately at finish() and never becomes part of the animation.
-            if animate && gauge.look.shine && row.is_some() {
-                let offset = (i * 14) as u8;
-                if !tile.track_sheen(
+            if animate && gauge.look.shine && matches!(value, Value::Live(_)) {
+                let offset = (i * 14 + slot.tag.rank.unwrap_or(0) * 7) as u8;
+                let soon = matches!(value,Value::Live(q) if q.reset_soon(p.now));
+                if soon {
+                    // A distinct sweep across the agent logo uses the existing
+                    // ambient mask. No extra clock is polled on the render path.
+                    let flash = if self.light_bar { 0x076582 } else { 0x8be4ff };
+                    p.s.sheen(tile.icon, None, flash, 0.72, offset);
+                } else if !tile.track_sheen(
                     p.s,
                     gauge.look,
                     color,
@@ -119,7 +202,12 @@ impl Ui {
                     offset,
                     value.level() != Some(0),
                 ) {
-                    p.s.sheen(tile.icon, None, p.t.accent, 0.27, offset);
+                    let shine = if p.t.levels.is_some() {
+                        color
+                    } else {
+                        p.t.accent
+                    };
+                    p.s.sheen(tile.icon, None, shine, 0.27, offset);
                 }
             }
             x += slot.width;
@@ -171,8 +259,8 @@ impl Paint<'_> {
         let tile = gauge.tile(r);
         let color = match value {
             Value::Unavailable => self.t.dim,
-            _ if pct.is_some_and(|v| v <= 10) => self.t.warning,
-            _ => self.t.accent,
+            Value::Live(q) if self.t.levels.is_some() => self.t.quota_ink(q.percent, self.t.accent),
+            _ => self.t.quota_ink(pct.map(f64::from), self.t.accent),
         };
         self.indicator_track(r, &tile, look, pct, color);
         if look.style == BatteryStyle::Fill && pct.is_some() {
@@ -185,7 +273,7 @@ impl Paint<'_> {
                 crate::charge::Weight::Bold => 1,
             };
             let plate = tile.icon.inset(-padding);
-            self.s.fill(plate, plate.2 / 3, self.t.bg);
+            self.s.indicator_box(plate, plate.2 / 3, self.t.bg);
         }
         if let Some(i) = provider {
             self.s
@@ -205,7 +293,7 @@ impl Paint<'_> {
             let caption;
             let text = match value {
                 Value::Live(q) => {
-                    caption = q.display_value(self.now);
+                    caption = self.t.quota_text(q, self.now);
                     &caption
                 }
                 Value::Example(n) => {
@@ -220,6 +308,86 @@ impl Paint<'_> {
             };
             self.indicator_caption(&tile, look, text, color);
         }
+        if matches!(value, Value::Live(q) if q.reset_soon(self.now)) {
+            // Fixed on the upper corner of the glyph even on a narrow stacked
+            // preset. Adding the clock never changes the taskbar hit rectangle.
+            let R(x, y, w, _) = tile.icon;
+            let x = (x + w - 8).min(r.0 + r.2 - 12);
+            let y = (y - 6).max(r.1 + 1);
+            self.s.reset_clock(R(x, y, 11, 11), self.t.ink, self.t.bg);
+        }
         (tile, color)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{quota::Profile, view::tests::render};
+    const NOW: i64 = 1_798_538_400;
+    const STRIP: Option<Page> = Some(Page::Strip(Widget::Limits));
+    #[test]
+    fn imminent_reset_is_visible_even_without_motion_and_never_changes_geometry() {
+        let mut ui = Ui::demo(NOW);
+        ui.data.truncate(1);
+        ui.data[0].rows.truncate(1);
+        ui.data[0].rows[0].percent = Some(66.);
+        for style in indicators::STYLES {
+            ui.cfg
+                .adjust_limit(None, crate::charge::Change::Style(style));
+            for (dpi, light) in [(96, false), (144, true)] {
+                ui.light_bar = light;
+                ui.reduced = true;
+                ui.data[0].captured = NOW;
+                ui.data[0].rows[0].reset = Some(NOW + 86_400);
+                let before = render(&ui, STRIP, dpi).0;
+                ui.data[0].rows[0].reset = Some(NOW + 86_399);
+                let after = render(&ui, STRIP, dpi).0;
+                assert_eq!(before.size(), after.size());
+                assert!(before.pixels() != after.pixels(), "{style:?} {dpi}");
+                assert!(!after.has_sheen());
+                ui.reduced = false;
+                let mut animated = render(&ui, STRIP, dpi).0;
+                assert!(animated.has_sheen());
+                assert!((1..64).any(|frame| {
+                    animated.shimmer(frame);
+                    animated.pixels() != after.pixels()
+                }));
+                ui.data[0].captured = NOW - 3601;
+                let old = render(&ui, STRIP, dpi).0;
+                ui.data[0].rows[0].reset = Some(NOW + 86_400);
+                assert!(old.pixels() == render(&ui, STRIP, dpi).0.pixels());
+                assert!(!old.has_sheen());
+            }
+        }
+    }
+
+    #[test]
+    fn several_profiles_never_crowd_out_the_other_available_services() {
+        let mut ui = Ui::demo(NOW);
+        ui.data.truncate(2);
+        let mut profile = ui.data[0].clone();
+        for n in 0..16 {
+            profile.profile = Profile::new(&format!("p{n:02}"), "Team");
+            ui.data.push(profile.clone());
+        }
+        let strip = ui.limit_strip();
+        assert_eq!(strip.extra, 18 - MAX_BADGES);
+        assert!(strip.slots.iter().flatten().any(|slot| slot.provider == 1));
+        assert!(
+            strip
+                .slots
+                .iter()
+                .flatten()
+                .filter(|slot| slot.provider == 0)
+                .count()
+                >= 2
+        );
+        assert_eq!(ui.profile_number(ui.data.last().unwrap()), Some(17));
+        let (_, hits) = render(&ui, STRIP, 120);
+        assert_eq!(
+            hits.hit(strip.width - 2, 20),
+            Some(Action::Open(Page::Limits))
+        );
     }
 }

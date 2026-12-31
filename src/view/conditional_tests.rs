@@ -86,6 +86,38 @@ fn notification_options_follow_the_actual_sources() {
 }
 
 #[test]
+fn level_colors_hide_only_the_unused_controls() {
+    let mut ui = Ui::demo(NOW);
+    for width in [404, 624, 706] {
+        ui.max_width = width;
+        for enabled in [false, true, false] {
+            ui.section = Section::General;
+            ui.cfg.level_colors = enabled;
+            let hits = disjoint_controls(&ui, 144);
+            for mode in [false, true] {
+                let action = Action::LevelColors(mode);
+                assert!(hits.contains(action));
+                assert_eq!(hits.slide(action, None).is_some(), mode != enabled);
+            }
+            for color in crate::model::Accent::ALL {
+                assert_eq!(hits.contains(Action::Accent(color)), !enabled);
+            }
+            assert!(hits.contains(Action::Detail(Detail::Battery(
+                crate::charge::Scope::Common
+            ))));
+            assert!(hits.contains(Action::Detail(Detail::LimitStyle(None))));
+            ui.section = Section::Alerts;
+            for notify in [false, true] {
+                ui.cfg.low_notice = notify;
+                let alerts = options(&ui);
+                assert_eq!(alerts.contains(&Action::Low(30)), notify || !enabled);
+                assert!(alerts.contains(&Action::TestNotice));
+            }
+        }
+    }
+}
+
+#[test]
 fn a_hidden_widget_has_no_size_targets_and_keeps_its_switch() {
     let mut ui = Ui::demo(NOW);
     ui.section = Section::Display;

@@ -41,6 +41,7 @@ pub enum Action {
     More,
     Refresh(usize),
     ShowProvider(usize),
+    Account(AccountAction),
     NextProviders,
     SelectPriority(Priority),
     QuotaLayout(crate::model::QuotaStyle),
@@ -117,6 +118,7 @@ pub enum Action {
     MediaButton(crate::storage::MediaButton),
     Artwork,
     Accent(crate::model::Accent),
+    LevelColors(bool),
     Density(Widget, Density),
     Lock,
     RefreshInterval(u16),
@@ -154,6 +156,8 @@ pub struct Ui {
     pub cfg: Settings,
     pub audio: crate::mixer::Snapshot,
     pub master_level: Option<u8>,
+    /// A short transition local to the mixer on the display in use.
+    pub master_phase: Option<u8>,
     pub audio_page: usize,
     pub outputs: Option<OutputMenu>,
     pub loading_audio: bool,
@@ -183,6 +187,7 @@ pub struct Ui {
     pub commands: [bool; 2],
     pub group: usize,
     pub provider_page: usize,
+    pub accounts: AccountPanel,
     pub max_height: i32,
     pub max_width: i32,
     pub scroll: i32,
@@ -211,6 +216,7 @@ pub use downloads::DownloadAction;
 mod badges;
 mod equipment;
 mod indicators;
+mod levels;
 mod limits;
 mod mixer;
 pub use mixer::{MicPending, OutputMenu};
@@ -220,7 +226,7 @@ pub mod sample;
 mod selector;
 pub use selector::Slide;
 mod settings;
-pub use settings::{Detail, Section};
+pub use settings::{ACCOUNT_ROWS, AccountAction, AccountEdit, AccountPanel, Detail, Section};
 mod speed;
 mod strip;
 use crate::canvas::{Color, Mark, blend};
@@ -241,12 +247,14 @@ struct Theme {
     muted: Color,
     dim: Color,
     accent: Color,
+    levels: Option<levels::Palette>,
     warning: Color,
     contrast: Color,
 }
 fn theme(light: bool) -> Theme {
     if light {
         Theme {
+            levels: None,
             bg: 0xf6f6f6,
             surface: 0xffffff,
             raised: 0xe9e9e9,
@@ -260,6 +268,7 @@ fn theme(light: bool) -> Theme {
         }
     } else {
         Theme {
+            levels: None,
             bg: 0x222222,
             surface: 0x2d2d2d,
             raised: 0x393939,
@@ -379,6 +388,7 @@ impl Ui {
             reset: Some(now + offset),
         };
         let snapshot = |id: &str, rows| Snapshot {
+            profile: None,
             provider: id.into(),
             captured: now - 120,
             rows,
@@ -521,7 +531,11 @@ impl Ui {
             {
                 return None;
             }
-            let capture = self.snapshot(i).map_or(0, |s| s.captured);
+            // A manual import for another account cannot delay the active CLI.
+            let capture = self
+                .provider_snapshots(i)
+                .find(|s| self.profile_can_refresh(i, Some(s)))
+                .map_or(0, |s| s.captured);
             let last = [capture, attempts[i]]
                 .into_iter()
                 .filter(|v| *v <= now && *v > 0)
@@ -552,11 +566,69 @@ impl Ui {
     fn snapshot(&self, i: usize) -> Option<&Snapshot> {
         self.data.iter().find(|s| s.provider == CLIENTS[i].0)
     }
-    fn ordered(&self, i: usize) -> Vec<&Quota> {
-        let mut rows: Vec<_> = self
-            .snapshot(i)
-            .map(|s| s.rows.iter().collect())
-            .unwrap_or_default();
+    fn provider_snapshots(&self, i: usize) -> impl Iterator<Item = &Snapshot> {
+        self.data.iter().enumerate().filter_map(move |(n, s)| {
+            if s.provider != CLIENTS[i].0 {
+                return None;
+            }
+            // Existing data can contain duplicate anonymous snapshots.
+            let key = s.profile.as_ref().map(|p| p.id.as_str());
+            (!self.data[..n].iter().any(|other| {
+                s.provider == other.provider && other.profile.as_ref().map(|p| p.id.as_str()) == key
+            }))
+            .then_some(s)
+        })
+    }
+
+    fn profile_number(&self, snapshot: &Snapshot) -> Option<usize> {
+        let i = CLIENTS
+            .iter()
+            .position(|&(id, _)| id == snapshot.provider)?;
+        let key = snapshot.profile.as_ref().map(|p| p.id.as_str());
+        let mut rank = 1;
+        let mut total = 0;
+        let mut assigned = 0;
+        let fixed = snapshot.profile.as_ref().and_then(|p| p.local_number());
+        for other in self.provider_snapshots(i) {
+            total += 1;
+            if let Some(n) = other.profile.as_ref().and_then(|p| p.local_number()) {
+                assigned = assigned.max(n);
+            } else if other.profile_id() < key {
+                rank += 1;
+            }
+        }
+        (total > 1).then_some(fixed.unwrap_or(assigned + rank))
+    }
+
+    fn reading_age(s: &Snapshot, now: i64) -> String {
+        match now.saturating_sub(s.captured).max(0) / 60 {
+            0 => crate::tr!(quota_now).into(),
+            minutes @ 1..=59 => crate::tr!(quota_age, minutes = minutes),
+            minutes @ 60..=1439 => crate::tr!(quota_age_hours, n = minutes / 60),
+            minutes => crate::tr!(quota_age_days, n = minutes / 1440),
+        }
+    }
+
+    fn profile_label<'a>(&'a self, s: &'a Snapshot) -> Option<&'a str> {
+        let name = self.cfg.accounts.label(s)?;
+        let profile = s.profile.as_ref()?;
+        (profile.local_number().is_none() || name != profile.label).then_some(name)
+    }
+
+    fn profile_can_refresh(&self, i: usize, snapshot: Option<&Snapshot>) -> bool {
+        if self.commands.get(i) != Some(&true) {
+            return false;
+        }
+        match snapshot.and_then(|s| s.profile.as_ref()) {
+            Some(p) => p.active,
+            None => !self.data.iter().any(|s| {
+                s.provider == CLIENTS[i].0 && s.profile.as_ref().is_some_and(|p| p.active)
+            }),
+        }
+    }
+
+    fn ordered(snapshot: &Snapshot) -> Vec<&Quota> {
+        let mut rows: Vec<_> = snapshot.rows.iter().collect();
         rows.sort_by_key(|row| quota_pick::period_rank(row));
         rows
     }
@@ -565,12 +637,10 @@ impl Ui {
         quota_pick::badge(self.snapshot(provider)?, self.cfg.priority, now)
     }
     fn visible_snapshots(&self) -> impl Iterator<Item = (usize, &Snapshot)> + '_ {
-        // Every snapshot qualifies for discovery. Stop once all have been
-        // found, even when some are hidden on the strip.
         (0..CLIENTS.len())
-            .filter_map(|i| self.snapshot(i).map(|s| (i, s)))
-            .take(self.data.len())
-            .filter(|&(i, _)| self.cfg.provider_visible(CLIENTS[i].0))
+            .filter(|&i| self.cfg.provider_visible(CLIENTS[i].0))
+            .flat_map(|i| self.provider_snapshots(i).map(move |s| (i, s)))
+            .filter(|(_, s)| self.cfg.accounts.visible(s))
     }
     #[cfg(test)]
     fn visible_providers(&self) -> impl Iterator<Item = usize> + '_ {
@@ -644,13 +714,20 @@ impl Ui {
         hover: Option<Action>,
     ) -> Hits {
         let strip = matches!(page, None | Some(Page::Strip(_)));
-        let t = if strip {
+        let mut t = if strip {
             let mut t = theme(self.light_bar);
             t.accent = self.cfg.accent.rgb(self.light_bar);
             t
         } else {
             window_theme(self.cfg.light)
         };
+        if self.cfg.level_colors {
+            t.levels = Some(levels::Palette::new(if strip {
+                self.light_bar
+            } else {
+                self.cfg.light
+            }));
+        }
         // Alpha 1 keeps the transparent area clickable without covering the taskbar material.
         s.clear(if strip { 0x01000000 } else { 0 });
         if let Some(Page::Strip(part)) = page
@@ -2057,6 +2134,7 @@ mod tests {
         assert!(ui.providers().is_empty());
         for &(name, _) in &CLIENTS {
             ui.data.push(Snapshot {
+                profile: None,
                 provider: name.to_owned(),
                 captured: NOW,
                 rows: vec![Quota {
@@ -2170,7 +2248,7 @@ mod tests {
         ui.data[1].rows[0].label = "gemini-weekly".into();
         ui.data[1].rows[1].label = "gemini-5h".into();
         ui.data[1].rows[2].label = "3p-weekly".into();
-        let rows = ui.ordered(1);
+        let rows = Ui::ordered(ui.snapshot(1).unwrap());
         assert_eq!(rows[0].label, "gemini-5h");
         assert_eq!(caption(&rows[2].label), "Claude/GPT  Неделя");
     }
@@ -3534,6 +3612,23 @@ mod tests {
                     ("settings-ai-balance", Some(Page::Settings)),
                     ("settings-ai-offline", Some(Page::Settings)),
                     ("settings-taskbar-narrow", Some(Page::Settings)),
+                    ("settings-level-colors", Some(Page::Settings)),
+                    ("settings-level-colors-narrow", Some(Page::Settings)),
+                    ("settings-level-gallery", Some(Page::Settings)),
+                    ("battery-levels", Some(Page::Battery)),
+                    ("limits-levels", Some(Page::Limits)),
+                    ("strip-levels", None),
+                    ("limits-profiles", Some(Page::Limits)),
+                    ("strip-profiles", Some(Page::Strip(Widget::Limits))),
+                    ("strip-profiles-mini", Some(Page::Strip(Widget::Limits))),
+                    ("settings-profiles", Some(Page::Settings)),
+                    ("accounts", Some(Page::Settings)),
+                    ("accounts-auto", Some(Page::Settings)),
+                    ("limits-auto", Some(Page::Limits)),
+                    ("limits-aged", Some(Page::Limits)),
+                    ("accounts-narrow", Some(Page::Settings)),
+                    ("accounts-edit", Some(Page::Settings)),
+                    ("accounts-entry", Some(Page::Settings)),
                     ("settings-ai-style", Some(Page::Settings)),
                     ("settings-ai-style-provider", Some(Page::Settings)),
                     ("settings-ai-style-narrow", Some(Page::Settings)),
@@ -3697,6 +3792,107 @@ mod tests {
                             ui.clients.clear();
                             ui.data.clear();
                             ui.detail = Detail::LimitStyle(None);
+                            Section::General
+                        }
+                        "limits-profiles"
+                        | "strip-profiles"
+                        | "settings-profiles"
+                        | "accounts"
+                        | "accounts-auto"
+                        | "limits-auto"
+                        | "limits-aged"
+                        | "accounts-narrow"
+                        | "accounts-edit"
+                        | "accounts-entry"
+                        | "strip-profiles-mini" => {
+                            use crate::quota::Profile;
+                            ui.cfg.level_colors = true;
+                            ui.demo = false;
+                            ui.clients.truncate(2);
+                            ui.data.truncate(2);
+                            let ru = language == crate::i18n::Language::Ru;
+                            ui.data[0].profile =
+                                Profile::new("one", if ru { "Личный" } else { "Personal" });
+                            ui.data[0].profile.as_mut().unwrap().active = true;
+                            let mut extra = ui.data[0].clone();
+                            extra.profile =
+                                Profile::new("two", if ru { "Работа" } else { "Studio" });
+                            extra.captured = NOW - 17 * 60;
+                            extra.rows[0].percent = Some(34.);
+                            extra.rows[0].reset = Some(NOW + 2040);
+                            extra.rows[1].percent = Some(84.);
+                            extra.rows[1].reset = Some(NOW + 18 * 3600 + 5 * 60);
+                            ui.data.insert(1, extra);
+                            ui.cfg.priority = Priority::Short;
+                            ui.cfg.adjust_limit(
+                                None,
+                                crate::charge::Change::Style(BatteryStyle::Number),
+                            );
+                            if name.ends_with("mini") {
+                                ui.cfg
+                                    .adjust_limit(None, crate::charge::Change::Size(Density::Mini));
+                                ui.cfg.adjust_limit(
+                                    None,
+                                    crate::charge::Change::Style(BatteryStyle::Under),
+                                );
+                            }
+                            if matches!(name, "accounts-auto" | "limits-auto" | "limits-aged") {
+                                for (i, s) in ui.data.iter_mut().take(2).enumerate() {
+                                    s.profile = Profile::new(
+                                        &format!("local-{i:032x}"),
+                                        &format!("#{}", i + 1),
+                                    );
+                                }
+                                ui.data[0].profile.as_mut().unwrap().active = true;
+                                if name == "limits-aged" {
+                                    ui.data[1].captured = NOW - 7200;
+                                }
+                            }
+                            if name.starts_with("accounts") {
+                                ui.data[2].profile =
+                                    Profile::new("third", if ru { "Основной" } else { "Personal" });
+                                if name == "accounts-auto" {
+                                    ui.data[2].profile = Profile::new(
+                                        "local-00000000000000000000000000000009",
+                                        "#1",
+                                    );
+                                }
+                                ui.data[2].profile.as_mut().unwrap().active = true;
+                                if name != "accounts-entry" {
+                                    ui.detail = Detail::Accounts;
+                                }
+                                if name.ends_with("narrow") {
+                                    ui.max_width = 404;
+                                }
+                                if name.ends_with("edit") {
+                                    ui.accounts.edit = AccountEdit::new(&ui, 1);
+                                }
+                                Section::Limits
+                            } else {
+                                Section::General
+                            }
+                        }
+                        "settings-level-colors"
+                        | "settings-level-colors-narrow"
+                        | "settings-level-gallery"
+                        | "limits-levels"
+                        | "battery-levels"
+                        | "strip-levels" => {
+                            ui.cfg.level_colors = true;
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            if name.ends_with("gallery") {
+                                ui.detail = Detail::Battery(crate::charge::Scope::Common);
+                            }
+                            ui.devices.0[0].sample.battery = Some(Battery {
+                                percent: 36,
+                                charging: false,
+                            });
+                            ui.devices.0[2].sample.battery = Some(Battery {
+                                percent: 14,
+                                charging: false,
+                            });
                             Section::General
                         }
                         "settings-taskbar-narrow" => {

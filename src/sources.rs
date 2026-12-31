@@ -72,12 +72,71 @@ pub fn executable(provider: &str) -> Option<PathBuf> {
                 candidate("APPDATA", &format!("{vendor}/{sub}/codex.exe"));
             }
             candidate("USERPROFILE", ".local/bin/codex.exe");
+            candidate("LOCALAPPDATA", "Programs/OpenAI/Codex/bin/codex.exe");
         }
         "antigravity" => candidate("LOCALAPPDATA", "agy/bin/agy.exe"),
         _ => return None,
     }
     paths.into_iter().find(|p| p.is_file())
 }
+/// The first-party client chooses its own current profile. If Windows also
+/// has its standard local home, allow a second independent read there. No
+/// directory traversal, credential-file checks or client settings changes.
+pub fn alternate_codex_home() -> Option<PathBuf> {
+    let current = PathBuf::from(env::var_os("CODEX_HOME")?);
+    let default = PathBuf::from(env::var_os("USERPROFILE")?).join(".codex");
+    secondary_home(&current, default)
+}
+
+fn secondary_home(current: &std::path::Path, default: PathBuf) -> Option<PathBuf> {
+    let same = current
+        .to_string_lossy()
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+        == default.to_string_lossy().to_lowercase();
+    if !current.is_absolute() || same || !crate::download::folder::local_directory(&default) {
+        return None;
+    }
+    ["config.toml", "version.json"]
+        .iter()
+        .any(|marker| {
+            default
+                .join(marker)
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+        })
+        .then_some(default)
+}
+
+#[test]
+fn only_an_existing_and_distinct_default_is_an_automatic_second_source() {
+    use std::path::Path;
+    let parent = std::env::temp_dir().join(format!("barlets-alt-{}", std::process::id()));
+    let default = parent.join(".codex");
+    let selected = parent.join("current");
+    assert_eq!(secondary_home(&selected, default.clone()), None);
+    std::fs::create_dir_all(&default).unwrap();
+    assert_eq!(secondary_home(&selected, default.clone()), None);
+    let marker = default.join("version.json");
+    std::fs::write(&marker, []).unwrap();
+    for path in [
+        Path::new(""),
+        Path::new("relative"),
+        &default,
+        &parent.join(".CODEX/"),
+    ] {
+        assert_eq!(secondary_home(path, default.clone()), None);
+    }
+    assert_eq!(
+        secondary_home(&selected, default.clone()),
+        Some(default.clone())
+    );
+    std::fs::remove_file(marker).unwrap();
+    std::fs::remove_dir(default).unwrap();
+    std::fs::remove_dir(parent).unwrap();
+}
+
 pub fn automatic() -> [bool; 2] {
     ["codex", "antigravity"].map(|id| executable(id).is_some())
 }

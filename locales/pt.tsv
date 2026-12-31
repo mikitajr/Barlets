@@ -77,7 +77,7 @@ release_title_014	Downloads e barra de tarefas
 release_title_013	Telas e música
 release_014_downloads	Cole um link, acompanhe o progresso e abra os arquivos pelo histórico.
 release_014_display	Escolha o tamanho, a visibilidade e as telas de cada widget.
-release_014_sound	Ajuste o volume com a roda do mouse ou arrastando. Crie um atalho para o microfone.
+release_014_sound	Ajuste o volume com a roda do mouse. Crie um atalho para o microfone.
 release_014_ai	Use um estilo para todos os serviços ou personalize cada indicador.
 release_014_devices	A lista só mostra os dispositivos detectados neste computador.
 release_013_displays	Exiba cada widget em uma ou nas duas barras de tarefas.
@@ -221,11 +221,12 @@ cfg_record	Pressione o atalho ou Esc para cancelar
 cfg_paste	Colar
 cfg_color	Cor
 cfg_indicator_colors	Cor dos indicadores
+cfg_single_color	Cor única
+cfg_by_level	Por nível
 cfg_lock	Bloquear posições
 cfg_unlock	Desbloqueie para mover os widgets
 cfg_drag_short	Shift para mover livremente, Esc para cancelar
 cfg_drag	Arraste para mover. Shift evita o encaixe, Esc cancela.
-cfg_drag_mixer	Arraste para o volume. Shift move o mixer.
 cfg_bluetooth	Dispositivos Bluetooth
 cfg_show_battery	Ative o indicador de bateria primeiro
 cfg_bt_off	Bluetooth desativado no Barlets
@@ -350,6 +351,12 @@ music_demo	Controles desativados na demonstração
 music_checking	Conferindo Músicas Curtidas…
 music_source_choice	Escolher fontes
 quota_title	Limites de IA
+cfg_profiles	Perfis
+quota_active	Ativo
+quota_detected	{n} detectados
+quota_age_hours	Há {n} h
+quota_age_days	Há {n} d
+quota_name_invalid	Use letras ou números no nome do perfil
 quota_reset_at	Renovação
 quota_reset_in	Renova em
 quota_reset_passed	Prazo atingido

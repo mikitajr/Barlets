@@ -34,39 +34,65 @@ impl Ui {
             t.muted,
         );
         p.rule(b.x, b.y + 141, b.w);
-        let selected = if let Some(Action::Accent(color)) = p.hover {
-            color
-        } else {
-            c.accent
-        };
-        let gap = ((b.w - 105) / 6).clamp(30, 42);
-        let y = b.y + 176;
+        let modes = b.end(158, r.2);
+        let label = R(b.x, modes.1, b.w - modes.2 - 8, modes.3);
+        let name = crate::tr!(cfg_indicator_colors);
         p.s.left(
-            R(b.x, y - 18, b.w - gap * 6 - 4, 36),
-            if b.w < 389 {
-                crate::tr!(cfg_color)
+            label,
+            if p.s.text_width(name, b.text(), 550) <= label.2 {
+                name
             } else {
-                crate::tr!(cfg_indicator_colors)
+                crate::tr!(cfg_color)
             },
             b.text(),
             550,
             t.ink,
         );
-        for (i, color) in Accent::ALL.into_iter().enumerate() {
-            let r = R(b.x + b.w - gap * (6 - i as i32), y - 18, gap, 36);
-            let x = r.0 + r.2 / 2;
-            let ink = color.rgb(c.light);
-            p.target(r, Action::Accent(color));
-            if color == c.accent {
-                p.s.fill(R(x - 15, y - 15, 30, 30), 15, ink);
-                p.s.fill(R(x - 13, y - 13, 26, 26), 13, t.bg);
+        p.choices(
+            modes,
+            &[
+                (crate::tr!(cfg_single_color), Action::LevelColors(false)),
+                (crate::tr!(cfg_by_level), Action::LevelColors(true)),
+            ],
+            Some(Action::LevelColors(c.level_colors)),
+        );
+
+        let selected = if let Some(scale) = t.levels {
+            let start = b.x + 19;
+            let span = b.w - 38;
+            for (n, label) in levels::TICKS {
+                let x = start + (span * i32::from(n) + 50) / 100;
+                p.s.center(R(x - 21, b.y + 206, 42, 23), label, 13, 600, scale.ink(n));
             }
-            let a = if color == selected { 11 } else { 10 };
-            p.s.fill(R(x - a, y - a, 2 * a, 2 * a), a, ink);
-            if color == c.accent {
-                p.s.mark(R(x - 7, y - 7, 14, 14), Mark::Check, t.contrast);
+            p.s.color_ramp(R(start - 4, b.y + 233, span + 8, 8), scale.stops());
+            c.accent
+        } else {
+            let selected = if let Some(Action::Accent(color)) = p.hover {
+                color
+            } else {
+                c.accent
+            };
+            let y = b.y + 224;
+            let colors = Accent::ALL;
+            let n = colors.len() as i32;
+            for (i, color) in colors.into_iter().enumerate() {
+                let left = b.x + i as i32 * b.w / n;
+                let right = b.x + (i as i32 + 1) * b.w / n;
+                let x = (left + right) / 2;
+                let ink = color.rgb(c.light);
+                p.target(R(left, y - 20, right - left, 40), Action::Accent(color));
+                if color == c.accent {
+                    p.s.fill(R(x - 16, y - 16, 32, 32), 16, ink);
+                    p.s.fill(R(x - 14, y - 14, 28, 28), 14, t.bg);
+                }
+                let a = if color == selected { 12 } else { 11 };
+                p.s.fill(R(x - a, y - a, 2 * a, 2 * a), a, ink);
+                if color == c.accent {
+                    p.s.mark(R(x - 7, y - 7, 14, 14), Mark::Check, t.contrast);
+                }
             }
-        }
+            selected
+        };
         self.indicator_links(p, b, selected);
     }
     // Both pages share widget order, names, icons and settings.
@@ -169,8 +195,6 @@ impl Ui {
                 476,
                 if c.locked {
                     crate::tr!(cfg_unlock)
-                } else if c.mixer {
-                    crate::tr!(cfg_drag_mixer)
                 } else if p.s.text_width(crate::tr!(cfg_drag), 12, 500) > b.w - 4 {
                     crate::tr!(cfg_drag_short)
                 } else {
@@ -332,7 +356,11 @@ impl Ui {
                 &format!("{}%", d.percent),
                 13,
                 600,
-                ink,
+                if on {
+                    t.levels.map_or(ink, |scale| scale.ink(d.percent))
+                } else {
+                    ink
+                },
             );
             p.switch(b.end(y, 42), Action::BluetoothDevice(d.key), on);
         }

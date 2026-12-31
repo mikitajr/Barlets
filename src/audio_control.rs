@@ -67,7 +67,7 @@ impl Host {
         &mut self,
         epoch: usize,
         serial: u64,
-        snapshot: mixer::Snapshot,
+        mut snapshot: mixer::Snapshot,
         ok: bool,
     ) {
         let failed_open = !ok && serial == 0 && self.ui.loading_audio;
@@ -91,6 +91,15 @@ impl Host {
             // A refresh may have queued during startup. The failed worker
             // cannot answer it, so this initial error is terminal for its epoch.
             self.controls.worker = None;
+        }
+        // The session callback may still carry a pre-scroll master value.
+        // Leave app sliders and a newly selected output completely independent.
+        if self.controls.drag.is_none()
+            && let Some(level) = self.master.pending_level()
+            && let (Some(old), Some(incoming)) = (&self.ui.audio.output, &mut snapshot.output)
+            && old.id == incoming.id
+        {
+            incoming.volume = level;
         }
         self.ui.receive_audio(snapshot, ok);
         if dragged

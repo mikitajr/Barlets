@@ -51,19 +51,21 @@ The download ring stays visible after the card closes. Select the destination fo
 
 ## Taskbar indicators
 
-In **Taskbar**, open **AI limits** or **Battery** to pick a style. Try an outline for Codex and a segmented bar for Antigravity. In **AI limits**, selecting a value under **All** applies that property to every service. Use **Inherit** to restore all shared settings for one service or device type.
+In **Taskbar**, choose **By level** for a continuous color scale shared by batteries and AI quotas. **Single color** restores your chosen accent.
+
+Open **AI limits** or **Battery** to pick a style. Try an outline for Codex and a segmented bar for Antigravity. In **AI limits**, selecting a value under **All** applies that property to every service. Use **Inherit** to restore all shared settings for one service or device type.
 
 <p align="center">
-  <img src="images/indicators.png" alt="Taskbar settings with a color palette and a preview for each indicator group" width="48%">
+  <img src="images/indicators.png" alt="Taskbar settings with a color scale and live battery and AI previews" width="48%">
   <img src="images/ai-indicators.png" alt="Twelve AI indicator styles and a Mini segmented bar for Antigravity" width="48%">
 </p>
 
 ## Usage and speed
 
-Check the time left in each quota window. Run a speed test when you need one and compare earlier results in the same card.
+[Name each profile](providers.md#profiles-on-this-computer) and decide which ones to keep on the taskbar. A clock marks any quota window with more than half remaining in its last day. Run a speed test when you need one and compare earlier results in the same card.
 
 <p align="center">
-  <img src="images/limits.png" alt="Codex, Antigravity and Claude Code quota windows with time to reset" width="48%">
+  <img src="images/limits.png" alt="Two Codex accounts and Antigravity with remaining limits and reset times" width="48%">
   <img src="images/speed.png" alt="Network test with two graphs and a scrollable history of runs" width="44%">
 </p>
 
@@ -77,7 +79,7 @@ Choose between a single icon, the last test in Mbps and current transfers in byt
 
 ## Your audio mix
 
-Turn down a game while keeping chat audible. Scroll over the mixer icon to adjust the main output and see the confirmed volume. In **Sound** you can choose the wheel step and record a [microphone shortcut](music.md#mixer-and-microphone) that works even with the mixer closed.
+Turn down a game while keeping chat audible. Scroll over the mixer icon to change the main output. The icon briefly shows the level, with a slim meter above it. In **Sound** you can choose the wheel step and record a [microphone shortcut](music.md#mixer-and-microphone) that works even with the mixer closed.
 
 <p align="center">
   <img src="images/sound.png" alt="Sound settings with the volume step and a custom microphone shortcut" width="706">

@@ -5,15 +5,85 @@ use std::{
     process::{Command, Stdio},
 };
 fn feed(dir: &Path, provider: &str, data: &[u8]) -> bool {
+    pipe(dir, &["--stdin", provider], data)
+}
+fn pipe(dir: &Path, args: &[&str], data: &[u8]) -> bool {
     let mut child = Command::new(env!("CARGO_BIN_EXE_barlets-feed"))
-        .args(["--stdin", provider])
+        .args(args)
         .env("LOCALAPPDATA", dir)
         .stdin(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
     let _ = child.stdin.take().unwrap().write_all(data);
     child.wait().unwrap().success()
+}
+#[test]
+fn named_pipe_imports_never_replace_another_profile_or_the_primary_file() {
+    let dir = std::env::temp_dir().join(format!("barlets-profiles-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let data = br#"{"profile":{"id":"spoof","active":true},"rate_limits":{"five_hour":{"used_percentage":15}}}"#;
+    assert!(feed(&dir, "claude", data));
+    let root = dir.join("Barlets");
+    let main = fs::read_to_string(root.join("claude.json")).unwrap();
+    assert!(!main.contains("profile"));
+    let home = root.join("profiles/claude.home.json");
+    let work = root.join("profiles/claude.work.json");
+    assert!(pipe(
+        &dir,
+        &["--stdin", "claude", "--profile-id", "home"],
+        data
+    ));
+    let first = fs::read_to_string(&home).unwrap();
+    assert!(!first.contains("spoof"));
+    // Identical usage in another profile must not suppress the status-line write.
+    assert!(pipe(
+        &dir,
+        &[
+            "--statusline",
+            "claude",
+            "--profile-id",
+            "work",
+            "--profile-label",
+            "Работа"
+        ],
+        data
+    ));
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&work).unwrap()).unwrap();
+    assert_eq!(
+        saved["profile"],
+        serde_json::json!({"id":"work","label":"Работа"})
+    );
+    let older =
+        br#"{"capturedAt":1700000000,"windows":[{"period":"weekly","remainingPercent":63}]}"#;
+    assert!(!pipe(
+        &dir,
+        &["--snapshot", "claude", "--profile-id", "home"],
+        older
+    ));
+    assert!(pipe(
+        &dir,
+        &["--snapshot", "claude", "--profile-id", "lab"],
+        older
+    ));
+    assert!(root.join("profiles/claude.lab.json").is_file());
+    assert!(!pipe(
+        &dir,
+        &["--stdin", "claude", "--profile-id", "home"],
+        b"{}"
+    ));
+    for id in ["../escape", "HOME"] {
+        assert!(!pipe(
+            &dir,
+            &["--stdin", "claude", "--profile-id", id],
+            data
+        ));
+    }
+    assert_eq!(fs::read_to_string(&home).unwrap(), first);
+    assert_eq!(fs::read_to_string(root.join("claude.json")).unwrap(), main);
+    assert!(!root.join("profiles/claude.spoof.json").exists());
+    fs::remove_dir_all(&dir).unwrap();
 }
 #[test]
 fn rejected_input_cannot_replace_the_last_success_or_escape_provider_folder() {
@@ -151,4 +221,111 @@ fn a_newer_snapshot_survives_an_older_external_update() {
     ));
     assert_eq!(first, fs::read_to_string(file).unwrap());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[ignore = "compiles an offline client fixture with rustc and runs it in a temporary profile"]
+fn native_clients_discover_switches_and_independent_defaults_without_saved_paths() {
+    use serde_json::Value;
+    let base = std::env::temp_dir().join(format!("barlets-source-{}", std::process::id()));
+    fs::create_dir(&base).unwrap();
+    let codex = base.join(".local/bin/codex.exe");
+    let agy = base.join("agy/bin/agy.exe");
+    for path in [&codex, &agy] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+    }
+    assert!(
+        Command::new("rustc")
+            .args(["--edition", "2024", "tests/fixtures/quota-client.rs", "-o"])
+            .arg(&codex)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::copy(&codex, &agy).unwrap();
+    let root = base.join("Barlets");
+    let run = |mode: &str, id: &str, case: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_barlets-feed"));
+        cmd.args([mode, id])
+            .env("LOCALAPPDATA", &base)
+            .env("APPDATA", &base)
+            .env("USERPROFILE", &base)
+            .env_remove("CODEX_HOME")
+            .env("BARLETS_QUOTA_FIXTURE", case)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if case == "pair" {
+            cmd.env("CODEX_HOME", base.join("selected"));
+        }
+        cmd.status().unwrap().success()
+    };
+    let read = |file: &Path| -> Value {
+        let text = fs::read_to_string(file).unwrap();
+        for marker in [
+            "@example.org",
+            "fixture-person",
+            "fixture-Home",
+            "fixture-Studio",
+            "workspaceName",
+            "CODEX_HOME",
+            "selected",
+            "accountId",
+        ] {
+            assert!(!text.contains(marker));
+        }
+        serde_json::from_str(&text).unwrap()
+    };
+    let count = |id: &str| {
+        fs::read_dir(root.join("profiles"))
+            .unwrap()
+            .flatten()
+            .filter(|f| f.file_name().to_string_lossy().starts_with(id))
+            .count()
+    };
+    for (provider, full) in [("codex", "--sync"), ("antigravity", "--refresh")] {
+        let main = root.join(format!("{provider}.json"));
+        // A recent single-account cache from an earlier release must not
+        // postpone initial identification until the next 10-minute poll.
+        assert!(pipe(
+            &base,
+            &["--snapshot", provider],
+            br#"{"windows":[{"period":"5h","remainingPercent":11}]}"#
+        ));
+        assert!(read(&main)["profile"].is_null());
+        assert!(run("--check-switch", provider, "first"));
+        assert_eq!(read(&main)["profile"]["label"], "#1");
+        assert!(run(full, provider, "first"));
+        assert_eq!(count(provider), 1);
+        let first = read(&main);
+        assert_eq!(first["profile"]["label"], "#1");
+        assert!(run("--check-switch", provider, "unchanged"));
+        assert_eq!(read(&main), first);
+        assert!(run("--check-switch", provider, "second"));
+        assert_eq!(count(provider), 2);
+        let second = read(&main);
+        assert_ne!(first["profile"]["id"], second["profile"]["id"]);
+        assert_eq!(second["profile"]["label"], "#2");
+        assert_ne!(first["rows"], second["rows"]);
+        assert!(run("--check-switch", provider, "first"));
+        assert_eq!(read(&main)["profile"], first["profile"]);
+        if provider == "codex" {
+            let previous = read(&main);
+            assert!(!run(full, provider, "race"));
+            assert_eq!(read(&main), previous);
+            let dir = base.join(".codex");
+            fs::create_dir(&dir).unwrap();
+            fs::write(dir.join("version.json"), "{}").unwrap();
+            fs::create_dir(base.join("selected")).unwrap();
+            let key = second["profile"]["id"].as_str().unwrap();
+            let copy = root.join(format!("profiles/codex.{key}.json"));
+            fs::remove_file(&copy).unwrap();
+            assert!(run(full, provider, "pair"));
+            assert_eq!(read(&copy)["rows"], second["rows"]);
+            assert_eq!(read(&main)["profile"], first["profile"]);
+        }
+        assert_eq!(count(provider), 2);
+    }
+    assert!(!root.join("settings.json").exists());
+    fs::remove_dir_all(&base).unwrap();
 }

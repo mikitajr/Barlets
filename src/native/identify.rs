@@ -15,7 +15,13 @@ impl Drop for Label {
 }
 
 impl Label {
-    pub(crate) fn new(class: &str, title: &str, point: POINT, surface: &Surface) -> Option<Self> {
+    pub(crate) fn new(
+        class: &str,
+        title: &str,
+        point: POINT,
+        surface: &Surface,
+        alpha: u8,
+    ) -> Option<Self> {
         let class = wide(class);
         let instance = unsafe { GetModuleHandleW(null()) };
         let wc = WNDCLASSW {
@@ -56,7 +62,8 @@ impl Label {
             return None;
         }
         let label = Self(raw);
-        if !label.paint(surface) {
+        // Supply the first frame's opacity before the window can be shown.
+        if !label.paint(surface, alpha) {
             return None;
         }
         unsafe {
@@ -64,9 +71,9 @@ impl Label {
         }
         Some(label)
     }
-    pub(crate) fn paint(&self, surface: &Surface) -> bool {
-        // Both the window and the surface belong to the controller thread.
-        unsafe { surface.present(self.0) }
+    pub(crate) fn paint(&self, surface: &Surface, alpha: u8) -> bool {
+        // This layered window and surface both belong to the controller thread.
+        unsafe { surface.present_alpha(self.0, alpha) }
     }
 }
 
@@ -88,7 +95,8 @@ pub(crate) fn show(class: &str, screens: &[Display], light: bool) -> Vec<Label> 
             x: d.x + margin,
             y: d.y + margin,
         };
-        if let Some(label) = Label::new(&class, &format!("Barlets {number}"), point, &surface) {
+        if let Some(label) = Label::new(&class, &format!("Barlets {number}"), point, &surface, 255)
+        {
             labels.push(label);
         }
     }

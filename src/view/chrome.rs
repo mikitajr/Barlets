@@ -4,6 +4,7 @@ use super::*;
 pub(super) fn window_theme(light: bool) -> Theme {
     if light {
         Theme {
+            levels: None,
             bg: 0xf9f8f5,
             surface: 0xefeeeb,
             raised: 0xe4e3df,
@@ -17,6 +18,7 @@ pub(super) fn window_theme(light: bool) -> Theme {
         }
     } else {
         Theme {
+            levels: None,
             bg: 0x101013,
             surface: 0x1a1a1f,
             raised: 0x343338,

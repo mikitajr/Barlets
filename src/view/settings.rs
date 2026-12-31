@@ -3,6 +3,8 @@
 use super::*;
 use crate::model::{Accent, QuotaStyle};
 
+mod accounts;
+pub use accounts::{ACCOUNT_ROWS, AccountAction, AccountEdit, AccountPanel};
 mod display;
 mod downloads;
 mod flags;
@@ -17,6 +19,7 @@ pub enum Detail {
     Screens,
     Battery(crate::charge::Scope),
     LimitStyle(Option<usize>),
+    Accounts,
     Bluetooth,
     History,
     Release(crate::updates::Release),
@@ -356,6 +359,7 @@ impl Ui {
             let name = match self.detail {
                 Detail::Battery(_) => crate::tr!(charge_gallery),
                 Detail::LimitStyle(_) => crate::tr!(cfg_limits),
+                Detail::Accounts => crate::tr!(cfg_profiles),
                 Detail::Bluetooth => "Bluetooth",
                 Detail::Screens => crate::tr!(cfg_displays),
                 Detail::Music => crate::tr!(cfg_sources),
@@ -365,6 +369,9 @@ impl Ui {
                 Detail::Main => unreachable!(),
             };
             let refresh = match self.detail {
+                Detail::Accounts if self.commands.iter().any(|v| *v) => {
+                    Some((Action::Refresh(usize::MAX), self.refreshing))
+                }
                 Detail::Music => Some((Action::RefreshMusic, false)),
                 Detail::Bluetooth if self.cfg.battery && self.cfg.bluetooth => {
                     Some((Action::ReadDevices, self.probing))
@@ -434,22 +441,16 @@ impl Ui {
             }
         } else {
             let (title, _, page) = self.section.info();
-            p.s.left(
-                R(
-                    b.x,
-                    offset + 16,
-                    b.w - if self.section == Section::Devices {
-                        if b.w < 405 { 188 } else { 264 }
-                    } else {
-                        144
-                    },
-                    40,
-                ),
-                title,
-                if w < 500 { 19 } else { 22 },
-                700,
-                t.ink,
-            );
+            let profiles = self.section == Section::Limits && self.offers_accounts();
+            let reserved = if self.section == Section::Devices || profiles {
+                if b.w < 405 { 188 } else { 264 }
+            } else {
+                144
+            };
+            let area = R(b.x, offset + 16, b.w - reserved, 40);
+            let font =
+                indicators::caption_size(p.s, title, area.2, if w < 500 { 19 } else { 22 }, 700);
+            p.s.left(area, title, font, 700, t.ink);
             if self.section == Section::Display {
                 p.link(
                     R(close.0 - 117, offset + 20, 105, 32),
@@ -464,8 +465,16 @@ impl Ui {
                     Page::Speed => (crate::tr!(cfg_test), 87),
                     _ => (crate::tr!(cfg_open), 103),
                 };
-                let compact_open = page == Page::Battery && b.w < 405;
+                let compact_open = (page == Page::Battery || profiles) && b.w < 405;
                 let width = if compact_open { 32 } else { ww };
+                if profiles {
+                    p.link(
+                        R(close.0 - width - 132, offset + 20, 111, 32),
+                        Action::Detail(Detail::Accounts),
+                        crate::tr!(cfg_profiles),
+                        Mark::Right,
+                    );
+                }
                 if page == Page::Battery && self.cfg.battery {
                     self.refresh_button(
                         p,
@@ -511,6 +520,7 @@ impl Ui {
             Detail::Music => self.music_options(p, b),
             Detail::Sites => self.site_help(p, b),
             Detail::Bluetooth => self.bluetooth_options(p, b),
+            Detail::Accounts => self.account_options(p, b),
             Detail::History => self.download_history(p, b),
             Detail::Release(release) => self.release_details(p, b, release),
             Detail::Main => match self.section {
@@ -715,6 +725,9 @@ impl Ui {
                 Action::LowNotice,
                 c.low_notice,
             );
+        }
+        let threshold = c.low_notice || !c.level_colors;
+        if c.battery && threshold {
             p.row(
                 b,
                 130,
@@ -731,7 +744,13 @@ impl Ui {
                 Action::Low(c.low_level),
             );
         }
-        let b = if c.battery { b } else { b.shifted(-90) };
+        let b = if !c.battery {
+            b.shifted(-90)
+        } else if !threshold {
+            b.shifted(-45)
+        } else {
+            b
+        };
         p.row(
             b,
             175,
@@ -1037,27 +1056,30 @@ impl Ui {
         } else {
             b.y -= 46;
         }
-        p.row(
-            b,
-            399,
-            crate::tr!(cfg_low),
-            &[
-                (
-                    if b.w >= 360 {
-                        crate::tr!(cfg_default)
-                    } else {
-                        crate::tr!(cfg_common)
-                    },
-                    Action::DeviceLow(None),
-                ),
-                ("10%", Action::DeviceLow(Some(10))),
-                ("20%", Action::DeviceLow(Some(20))),
-                ("30%", Action::DeviceLow(Some(30))),
-            ],
-            Action::DeviceLow(draft.low),
-        );
-        let y = 456;
-        if b.w >= 380 {
+        let threshold = self.cfg.low_notice || !self.cfg.level_colors;
+        if threshold {
+            p.row(
+                b,
+                399,
+                crate::tr!(cfg_low),
+                &[
+                    (
+                        if b.w >= 360 {
+                            crate::tr!(cfg_default)
+                        } else {
+                            crate::tr!(cfg_common)
+                        },
+                        Action::DeviceLow(None),
+                    ),
+                    ("10%", Action::DeviceLow(Some(10))),
+                    ("20%", Action::DeviceLow(Some(20))),
+                    ("30%", Action::DeviceLow(Some(30))),
+                ],
+                Action::DeviceLow(draft.low),
+            );
+        }
+        let y = if threshold { 456 } else { 410 };
+        if threshold && b.w >= 380 {
             p.s.left(
                 R(b.x, b.y + y, b.w - 208, 36),
                 &crate::tr!(cfg_level, level = self.cfg.low_level),

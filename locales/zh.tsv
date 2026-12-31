@@ -77,7 +77,7 @@ release_title_014	下载与任务栏设置
 release_title_013	显示器与音乐
 release_014_downloads	粘贴链接即可查看下载进度，并从历史记录打开文件。
 release_014_display	单独设置各个组件的大小、可见性和显示屏幕。
-release_014_sound	滚动或拖动即可调节音量，还可以自定义麦克风快捷键。
+release_014_sound	滚动滚轮即可调节音量，还可以自定义麦克风快捷键。
 release_014_ai	可以统一设置所有服务的样式，也可以分别设置。
 release_014_devices	列表只显示此电脑上检测到的设备。
 release_013_displays	可以将组件放在任一任务栏上，或同时显示在两个任务栏上。
@@ -221,11 +221,12 @@ cfg_record	请按下快捷键，按 Esc 取消
 cfg_paste	粘贴
 cfg_color	颜色
 cfg_indicator_colors	指示器颜色
+cfg_single_color	单色
+cfg_by_level	按余量
 cfg_lock	锁定布局
 cfg_unlock	解锁后即可移动小组件
 cfg_drag_short	按住 Shift 自由移动，按 Esc 取消
 cfg_drag	拖动小组件即可移动。按住 Shift 暂停吸附，按 Esc 取消。
-cfg_drag_mixer	拖动调节音量，按住 Shift 拖动可移动混音器。
 cfg_bluetooth	Bluetooth 设备
 cfg_show_battery	请先启用电量指示器
 cfg_bt_off	Barlets 已关闭 Bluetooth 功能
@@ -350,6 +351,12 @@ music_demo	演示模式下无法操作
 music_checking	正在检查点赞状态…
 music_source_choice	选择来源
 quota_title	AI 额度
+cfg_profiles	个人资料
+quota_active	当前
+quota_detected	已发现 {n} 个
+quota_age_hours	{n} 小时前
+quota_age_days	{n} 天前
+quota_name_invalid	名称中请使用字母或数字
 quota_reset_at	重置时间
 quota_reset_in	重置倒计时
 quota_reset_passed	已过重置时间

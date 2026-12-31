@@ -51,6 +51,7 @@ impl Ui {
                         p.s.mark(mark, Mark::Bluetooth, t.muted);
                     }
                     p.s.left(R(48, top, 194, 26), item.label(), 14, 550, t.ink);
+                    let tone = t.levels.map_or(tone, |scale| scale.ink(item.percent));
                     p.s.right(R(249, top, 58, 26), &item.value(), 14, 680, tone);
                     p.meter(R(48, top + 32, w - 67, 5), item.percent, tone, false);
                 }

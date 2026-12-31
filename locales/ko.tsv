@@ -77,7 +77,7 @@ release_title_014	다운로드 및 작업 표시줄 설정
 release_title_013	모니터 및 음악
 release_014_downloads	링크를 붙여넣고 진행 상황을 확인한 뒤 기록에서 파일을 여세요.
 release_014_display	위젯마다 표시 여부, 크기, 표시할 화면을 선택할 수 있습니다.
-release_014_sound	휠이나 드래그로 음량을 조절하고 마이크 단축키를 직접 지정하세요.
+release_014_sound	휠로 음량을 조절하고 마이크 단축키를 직접 지정하세요.
 release_014_ai	모든 서비스에 같은 스타일을 적용하거나 각각 설정하세요.
 release_014_devices	이 컴퓨터에서 감지한 장치만 목록에 표시합니다.
 release_013_displays	위젯을 한쪽 또는 양쪽 작업 표시줄에 표시할 수 있습니다.
@@ -221,11 +221,12 @@ cfg_record	단축키 입력, Esc로 취소
 cfg_paste	붙여넣기
 cfg_color	색상
 cfg_indicator_colors	표시기 색상
+cfg_single_color	단색
+cfg_by_level	잔량별
 cfg_lock	배치 잠금
 cfg_unlock	이동하려면 잠금을 해제하세요
 cfg_drag_short	Shift로 자유 이동, Esc로 취소
 cfg_drag	위젯을 드래그하세요. Shift로 자유 이동, Esc로 취소합니다.
-cfg_drag_mixer	드래그로 음량 조절, Shift 키를 누르고 믹서 이동
 cfg_bluetooth	Bluetooth 장치
 cfg_show_battery	먼저 배터리 표시기를 켜세요
 cfg_bt_off	Barlets의 Bluetooth 기능이 꺼져 있습니다
@@ -350,6 +351,12 @@ music_demo	데모에서는 조작할 수 없습니다
 music_checking	좋아요 표시한 곡 확인 중…
 music_source_choice	소스 선택
 quota_title	AI 한도
+cfg_profiles	프로필
+quota_active	사용 중
+quota_detected	{n}개 감지됨
+quota_age_hours	{n}시간 전
+quota_age_days	{n}일 전
+quota_name_invalid	프로필 이름에 문자나 숫자를 사용하세요
 quota_reset_at	초기화 시각
 quota_reset_in	초기화까지
 quota_reset_passed	초기화 시각 지남

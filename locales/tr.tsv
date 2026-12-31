@@ -77,7 +77,7 @@ release_title_014	İndirmeler ve görev çubuğu
 release_title_013	Ekranlar ve müzik
 release_014_downloads	Bağlantı yapıştırın, ilerlemeyi izleyin ve dosyaları geçmişten açın.
 release_014_display	Her aracın boyutunu, görünürlüğünü ve ekranlarını seçin.
-release_014_sound	Ses için kaydırın veya sürükleyin. Mikrofona kısayol atayın.
+release_014_sound	Ses için tekerleği kaydırın. Mikrofona kısayol atayın.
 release_014_ai	Tüm hizmetlere aynı stili verin veya her göstergeyi ayrı ayarlayın.
 release_014_devices	Listede yalnızca bu bilgisayarda algılanan cihazlar yer alır.
 release_013_displays	Her aracı bir veya iki görev çubuğunda birden gösterin.
@@ -221,11 +221,12 @@ cfg_record	Kısayola basın. İptal için Esc.
 cfg_paste	Yapıştır
 cfg_color	Renk
 cfg_indicator_colors	Gösterge rengi
+cfg_single_color	Tek renk
+cfg_by_level	Seviyeye göre
 cfg_lock	Düzeni kilitle
 cfg_unlock	Taşımak için kilidi açın
 cfg_drag_short	Serbest taşıma için Shift, iptal için Esc
 cfg_drag	Bileşeni sürükleyin. Serbest taşıma için Shift, iptal için Esc.
-cfg_drag_mixer	Sesi ayarlamak için sürükleyin. Shift ile mikseri taşıyın.
 cfg_bluetooth	Bluetooth cihazları
 cfg_show_battery	Önce pil göstergesini açın
 cfg_bt_off	Barlets’te Bluetooth kapalı
@@ -350,6 +351,12 @@ music_demo	Demoda denetimler kapalı
 music_checking	Beğeniler denetleniyor…
 music_source_choice	Kaynak seç
 quota_title	AI kotaları
+cfg_profiles	Profiller
+quota_active	Etkin
+quota_detected	{n} bulundu
+quota_age_hours	{n} sa. önce
+quota_age_days	{n} gün önce
+quota_name_invalid	Profil adında harf veya rakam kullanın
 quota_reset_at	Sıfırlama
 quota_reset_in	Kalan süre
 quota_reset_passed	Süre doldu

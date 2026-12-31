@@ -45,7 +45,7 @@ pub enum Update {
     Traffic(usize, Option<barlets::traffic::Rates>),
     Mixer(usize, u64, barlets::mixer::Snapshot, bool),
     MicResult(Option<bool>),
-    Master(u64, Option<u8>),
+    Master(u64, Option<u8>, bool),
     Outputs(
         usize,
         u64,
@@ -60,6 +60,8 @@ pub enum Update {
     Reported(barlets::usage::Submission),
     Message(barlets::i18n::Key),
     Refreshed(bool),
+    CheckedAccounts,
+    Quotas(Vec<barlets::quota::Snapshot>),
     Release(crate::updater::Task, barlets::updates::Reply),
     Discovered(Vec<&'static str>, [bool; 2]),
     DesktopFavorite(crate::spotify::local::Reply),
@@ -111,6 +113,15 @@ impl Relay {
         }
     }
 
+    pub fn load_quotas(&self) -> bool {
+        let relay = self.clone();
+        thread::Builder::new()
+            .name("quota-cache".into())
+            .spawn(move || {
+                relay.post(Update::Quotas(barlets::storage::snapshots()));
+            })
+            .is_ok()
+    }
     pub fn discover(&self) -> bool {
         let relay = self.clone();
         thread::Builder::new()
@@ -123,11 +134,23 @@ impl Relay {
             })
             .is_ok()
     }
-    pub fn refresh(&self, providers: Vec<&'static str>) -> bool {
+    pub fn refresh(&self, providers: Vec<&'static str>, check_switch: bool) -> bool {
         let relay = self.clone();
         thread::Builder::new()
             .name("quota-read".into())
             .spawn(move || {
+                // An explicit refresh takes priority. A card-open probe is
+                // dispensable if another request is already in progress.
+                static CLIENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let _guard = if check_switch {
+                    let Ok(g) = CLIENT.try_lock() else {
+                        relay.post(Update::CheckedAccounts);
+                        return;
+                    };
+                    g
+                } else {
+                    CLIENT.lock().unwrap_or_else(|e| e.into_inner())
+                };
                 // Sequential helpers keep the CLI memory peaks from overlapping.
                 let mut ok = true;
                 for provider in providers {
@@ -135,7 +158,16 @@ impl Relay {
                         .ok()
                         .and_then(|path| {
                             Command::new(path.with_file_name("barlets-feed.exe"))
-                                .args(["--refresh", provider])
+                                .args([
+                                    if check_switch {
+                                        "--check-switch"
+                                    } else if provider == "codex" {
+                                        "--sync"
+                                    } else {
+                                        "--refresh"
+                                    },
+                                    provider,
+                                ])
                                 .stdin(Stdio::null())
                                 .stdout(Stdio::null())
                                 .stderr(Stdio::null())
@@ -145,7 +177,11 @@ impl Relay {
                         })
                         .is_some_and(|s| s.success());
                 }
-                relay.post(Update::Refreshed(ok));
+                relay.post(if check_switch {
+                    Update::CheckedAccounts
+                } else {
+                    Update::Refreshed(ok)
+                });
             })
             .is_ok()
     }

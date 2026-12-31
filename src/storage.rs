@@ -1,7 +1,9 @@
 mod buttons;
+mod profiles;
 use crate::layout::Widget;
 use crate::model::{Accent, Appearance, BatteryStyle, Density, Effect, Filter, Priority};
 pub use buttons::{ButtonSets, MediaButton, PlayerButtons};
+pub use profiles::{Publication, publish_snapshot, snapshot, snapshots};
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -28,6 +30,8 @@ pub struct Settings {
     pub effect: Effect,
     pub artwork_colors: bool,
     pub accent: Accent,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub level_colors: bool,
     #[serde(default, deserialize_with = "soft_setting")]
     pub buttons: ButtonSets,
     pub light: bool,
@@ -107,6 +111,12 @@ pub struct Settings {
     #[serde(default, deserialize_with = "crate::charge::LimitDesign::read")]
     pub limit_design: crate::charge::LimitDesign,
     pub hidden_providers: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "soft_setting",
+        skip_serializing_if = "crate::quota::accounts::Accounts::is_empty"
+    )]
+    pub accounts: crate::quota::accounts::Accounts,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SpeedView {
@@ -227,6 +237,7 @@ impl Default for Settings {
             effect: Effect::Light,
             artwork_colors: true,
             accent: Accent::White,
+            level_colors: false,
             buttons: Default::default(),
             light: false,
             follow_windows: false,
@@ -271,6 +282,7 @@ impl Default for Settings {
             quota_style: Default::default(),
             limit_design: Default::default(),
             hidden_providers: Vec::new(),
+            accounts: Default::default(),
         }
     }
 }
@@ -442,6 +454,7 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     }
     cfg.hidden_bluetooth.retain(|key| *key != 0);
     cfg.hidden_bluetooth.truncate(128);
+    cfg.accounts.normalize();
     if !matches!(cfg.notice_secs, 5 | 8 | 15) {
         cfg.notice_secs = 8;
     }
@@ -453,9 +466,6 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     }
     cfg
 }
-pub fn snapshot(provider: &str) -> Option<Snapshot> {
-    read::<Snapshot>(provider).filter(|s| valid_snapshot(provider, s))
-}
 fn valid_snapshot(provider: &str, s: &Snapshot) -> bool {
     let line = |text: &str, limit| {
         text.len() <= limit
@@ -465,7 +475,14 @@ fn valid_snapshot(provider: &str, s: &Snapshot) -> bool {
                 .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
     };
     s.provider == provider
-        && (1..253402300800).contains(&s.captured)
+        && CLIENTS.iter().any(|c| c.0 == provider)
+        && s.profile.as_ref().is_none_or(|p| {
+            crate::quota::Profile::valid(&p.id, &p.label)
+                && p.hint
+                    .as_deref()
+                    .is_none_or(crate::quota::Profile::local_id)
+        })
+        && (1..=chrono::Utc::now().timestamp() + 60).contains(&s.captured)
         && (1..=64).contains(&s.rows.len())
         && s.rows.iter().all(|q| {
             line(&q.label, 200)
@@ -486,6 +503,29 @@ pub fn wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn level_colors_are_opt_in_and_keep_the_existing_palette_and_alert_settings() {
+        let mut input = serde_json::json!({"accent":"lilac","low_level":30,"low_notice":false});
+        let mut expected = decode_settings(input.clone());
+        assert_eq!(expected.accent, Accent::Lilac);
+        assert!(!expected.level_colors);
+        for bad in [
+            serde_json::json!("false"),
+            serde_json::json!(12),
+            serde_json::Value::Null,
+        ] {
+            input["level_colors"] = bad;
+            assert_eq!(decode_settings(input.clone()), expected);
+        }
+        input["level_colors"] = true.into();
+        expected.level_colors = true;
+        let active = decode_settings(input);
+        assert_eq!(active, expected);
+        assert_eq!(
+            decode_settings(serde_json::to_value(active).unwrap()),
+            expected
+        );
+    }
     #[test]
     fn copied_or_legacy_preferences_cannot_enable_usage_statistics() {
         let cfg = decode_settings(serde_json::json!({"usage_reports":true,"check_updates":true}));
@@ -618,6 +658,7 @@ mod tests {
     fn normalized_readings_are_unambiguous_and_single_line() {
         let good = Snapshot {
             provider: "codex".into(),
+            profile: None,
             captured: 1735000000,
             rows: vec![crate::quota::Quota {
                 label: "5 часов".into(),

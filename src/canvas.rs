@@ -6,7 +6,9 @@ mod ambient;
 mod brands;
 mod effect;
 mod gauge;
+mod indicator;
 mod labels;
+mod roll;
 mod selector;
 mod slide;
 pub(crate) use gauge::Profile;
@@ -62,7 +64,7 @@ pub fn px(dip: i32, dpi: u32) -> i32 {
 pub fn dip(pixel: i32, dpi: u32) -> i32 {
     (pixel as f64 * 96.0 / dpi.max(1) as f64).floor() as i32
 }
-pub fn blend(a: Color, b: Color, fraction: f32) -> Color {
+pub const fn blend(a: Color, b: Color, fraction: f32) -> Color {
     let t = (fraction.clamp(0.0, 1.0) * 256.) as u32;
     let rb = ((a & 0xff00ff) * (256 - t) + (b & 0xff00ff) * t) >> 8;
     let g = ((a & 0xff00) * (256 - t) + (b & 0xff00) * t) >> 8;
@@ -99,7 +101,12 @@ pub struct Surface {
     effect: Option<effect::Layer>,
     sheen: ambient::Sheen,
     pill: Option<Box<selector::Layer>>,
+    roll: Option<Box<roll::Layers>>,
 }
+fn dib_color(v: Color) -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba8(v as u8, (v >> 8) as u8, (v >> 16) as u8, 255)
+}
+
 impl Surface {
     pub fn new(w: i32, h: i32, dpi: u32) -> Option<Self> {
         if !(48..=768).contains(&dpi) || !(1..=8192).contains(&w) || !(1..=8192).contains(&h) {
@@ -158,6 +165,7 @@ impl Surface {
                 effect: None,
                 sheen: Default::default(),
                 pill: None,
+                roll: None,
             })
         }
     }
@@ -247,25 +255,20 @@ impl Surface {
         stroke: f32,
         gradient: Option<(f32, f32, Color)>,
     ) {
-        let (w, h) = (self.w as u32, self.h as u32);
         let mut paint = Paint {
             anti_alias: true,
             ..Default::default()
         };
         // The DIB stores B,G,R,A. Swapping the paint channels lets tiny-skia draw into it directly.
         paint.set_color_rgba8(c as u8, (c >> 8) as u8, (c >> 16) as u8, 255);
-        let ratio = self.dpi as f32 / 96.;
         if let Some((start, end, ink)) = gradient {
             use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
-            let rgb = |v: u32| {
-                tiny_skia::Color::from_rgba8(v as u8, (v >> 8) as u8, (v >> 16) as u8, 255)
-            };
             if let Some(shader) = LinearGradient::new(
                 Point::from_xy(0., start),
                 Point::from_xy(0., end),
                 vec![
-                    GradientStop::new(0., rgb(c)),
-                    GradientStop::new(1., rgb(ink)),
+                    GradientStop::new(0., dib_color(c)),
+                    GradientStop::new(1., dib_color(ink)),
                 ],
                 SpreadMode::Pad,
                 Transform::identity(),
@@ -273,6 +276,46 @@ impl Surface {
                 paint.shader = shader;
             }
         }
+        self.raster_path(path, stroke, &paint);
+    }
+
+    /// A single antialiased, round-ended stroke with equally spaced colour stops.
+    pub(crate) fn color_ramp(&mut self, R(x, y, w, h): R, colors: &[Color]) {
+        use tiny_skia::{GradientStop, LinearGradient, Point, SpreadMode};
+        if colors.len() < 2 || w <= h || h <= 0 {
+            return;
+        }
+        let radius = h as f32 * 0.5;
+        let y = y as f32 + radius;
+        let a = Point::from_xy(x as f32 + radius, y);
+        let b = Point::from_xy((x + w) as f32 - radius, y);
+        let stops = colors
+            .iter()
+            .enumerate()
+            .map(|(i, &color)| {
+                GradientStop::new(i as f32 / (colors.len() - 1) as f32, dib_color(color))
+            })
+            .collect();
+        let Some(shader) = LinearGradient::new(a, b, stops, SpreadMode::Pad, Transform::identity())
+        else {
+            return;
+        };
+        let paint = Paint {
+            shader,
+            anti_alias: true,
+            ..Default::default()
+        };
+        let mut path = PathBuilder::new();
+        path.move_to(a.x, y);
+        path.line_to(b.x, y);
+        if let Some(path) = path.finish() {
+            self.raster_path(&path, h as f32, &paint);
+        }
+    }
+
+    fn raster_path(&mut self, path: &Path, stroke: f32, paint: &Paint<'_>) {
+        let (w, h) = (self.w as u32, self.h as u32);
+        let ratio = self.dpi as f32 / 96.;
         let tr = Transform::from_scale(ratio, ratio);
         // No simultaneous GDI access. A u32 pixel is exactly four adjacent bytes.
         let pixels =
@@ -283,7 +326,7 @@ impl Surface {
         if stroke > 0. {
             map.stroke_path(
                 path,
-                &paint,
+                paint,
                 &Stroke {
                     width: stroke,
                     line_cap: LineCap::Round,
@@ -294,7 +337,7 @@ impl Surface {
                 None,
             );
         } else {
-            map.fill_path(path, &paint, FillRule::Winding, tr, None);
+            map.fill_path(path, paint, FillRule::Winding, tr, None);
         }
     }
     pub fn fill(&mut self, r: R, radius: i32, c: Color) {
@@ -642,6 +685,9 @@ impl Surface {
     }
 }
 fn over(dst: u32, fg: u32, alpha: u32) -> u32 {
+    if alpha == 0 {
+        return dst;
+    }
     if alpha == 255 {
         return fg | 0xff000000;
     }

@@ -260,6 +260,9 @@ impl Window {
         self.hits = Hits::default();
         self.focus = None;
     }
+    pub fn render_pending(&self) -> bool {
+        self.queued.get()
+    }
     pub fn repaint(&self) {
         if !self.queued.get() && self.visible() {
             self.queued

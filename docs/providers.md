@@ -14,6 +14,30 @@ Use **Full** or **Mini**, then adjust the stroke weight, spacing and shimmer. A 
 
 Set the shared size in **Display → AI limits**. Pick a layout for the details card at the bottom of **Taskbar → AI limits → All**. The **AI limits** section controls the usage window, refresh interval and visible sources. **Refresh** spins during a scan and shows the result for three seconds.
 
+## Profiles on this computer
+
+Use your apps as usual. When a client reports a different account, Barlets adds a separate row and keeps the previous reading with its age. Open **AI limits → Profiles** to rename a profile or hide its taskbar indicator. Hiding an indicator keeps the reading in the details card. Small numbers match accounts on the taskbar to the same accounts in the card. The four available slots go to distinct services first. Open the card to see any additional accounts.
+
+<p align="center">
+  <img src="images/profiles.png" alt="Profile names and separate taskbar switches for two Codex accounts and Antigravity" width="706">
+</p>
+
+Numbers follow the order in which the accounts were found. Switching back to an earlier account keeps its number and any custom name. When automatic checks are enabled, opening **AI limits** or **Profiles** can check the current client identity. Reopening within 20 seconds reuses the check. If the identity is unchanged, Barlets skips the extra quota request. **Refresh** asks the available clients for new readings immediately.
+
+Barlets checks the current account before and after each native quota request. If the account changes during a check, Barlets discards that reply. A local alias identifies the account without saving the account email in the reports. Different conversations under one account share its quota.
+
+- **Codex** uses the first-party [account and rate-limit methods](https://developers.openai.com/codex/app-server/). Barlets recognises each account automatically and distinguishes workspaces when the client reports the quota owner. If the running environment sets a separate [Codex home](https://learn.chatgpt.com/docs/config-file/environment-variables), Barlets also checks an existing standard home during a full refresh. It never searches for other directories.
+- **Antigravity** uses [`agy login --status`](https://antigravity.google/docs/cli/reference/) to identify the current account. The previous account keeps its last report. Barlets cannot refresh an inactive account that the client does not expose.
+- **Claude Code** status lines from separate [`CLAUDE_CONFIG_DIR` locations](https://code.claude.com/docs/en/settings) get separate local labels. You can also name an import explicitly.
+
+The client decides which accounts it can report. When it only exposes the current account, a previously unseen inactive account cannot be listed. The earlier reading stays visible after switching. After one hour the taskbar clears its percentage and the card dims the previous reading and shows its age. A stale report never triggers a reset reminder.
+
+Barlets does not depend on a session manager, switch accounts, read chats or copy login files. A first-party client may contact its own service to refresh a reading.
+
+## Reset reminders
+
+A clock appears when **more than 50% remains** and **less than 24 hours** are left before reset. The taskbar uses the selected window. The card checks each window separately. The logo catches a brief highlight when shimmer and system animations are enabled. The clock stays visible with motion disabled.
+
 ## Automatic sources
 
 - **Codex** uses `account/rateLimits/read` from the local [app server](https://developers.openai.com/codex/app-server/).
@@ -36,6 +60,12 @@ For a client status line, pipe the JSON to `barlets-feed.exe --statusline claude
 
 The `--stdin` importer accepts quota data for `codex`, `antigravity`, `claude`, `grok`, `kimi`, `deepseek`, `gemini` and `openrouter`. Imports require a source of your own. The [DeepSeek balance](https://api-docs.deepseek.com/api/get-user-balance/) stays in USD or CNY.
 
+## Separate imports
+
+For a custom integration that sends multiple independent reports, each source can supply a stable profile ID. For example, pipe a quota report into `./barlets-feed.exe --snapshot codex --profile-id studio --profile-label Studio`. The same options work with `--stdin`, `--statusline` and an explicit `--refresh` of the currently signed-in client. A profile name labels a reading. It never selects a login.
+
+Use up to 80 lowercase ASCII letters, digits, hyphens or underscores for the ID. Begin and end with a letter or digit. The optional label defaults to the ID and must fit in 32 characters. Use a short label for a longer ID. Barlets keeps up to 16 named reports per provider. Reusing an ID updates that report.
+
 ## A quota-only snapshot
 
 For other supported clients, pass the actual quota JSON to `barlets-feed.exe --snapshot <provider>`. Use an ID from the [provider catalog](../src/providers.rs). This example illustrates the format. Importing it would replace an existing reading.
@@ -51,4 +81,4 @@ For other supported clients, pass the actual quota JSON to `barlets-feed.exe --s
 
 Supply one to five distinct periods from `5h`, `daily`, `weekly`, `monthly` and `total`. Each needs either a percentage from 0 to 100 or a nonnegative integer count. Optional `capturedAt` and `resetsAt` accept RFC 3339 or Unix seconds or milliseconds. Use the balance importer for DeepSeek.
 
-Input is limited to 256 KiB. Only normalized readings and timestamps are saved under `%LOCALAPPDATA%\Barlets`. Keep credentials and conversation content out of the input.
+Input is limited to 256 KiB. Local reports under `%LOCALAPPDATA%\Barlets` contain normalized readings, timestamps and optional profile labels and IDs. Profile preferences contain only local identifiers, optional names and taskbar visibility. Keep credentials and conversation content out of the input.

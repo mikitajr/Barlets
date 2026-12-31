@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 //! UI thread, window events, visibility and scheduling.
+mod account_control;
 mod audio_control;
 mod control_gap;
 mod device_edit;
@@ -451,15 +452,17 @@ impl Host {
         if self.mode.demo {
             return;
         }
-        self.ui.data = if self.ui.cfg.ai {
-            CLIENTS
-                .iter()
-                .filter_map(|(id, _)| storage::snapshot(id))
-                .collect()
+        if !self.ui.cfg.ai {
+            self.scans.reload_queued = false;
+            self.ui.data.clear();
+            self.ui.group = 0;
+        } else if self.scans.loading {
+            // Several profile writers may signal together. Follow the in-flight
+            // scan with one final read so an older result cannot win the race.
+            self.scans.reload_queued = true;
         } else {
-            vec![]
-        };
-        self.ui.group = 0;
+            self.scans.loading = self.tx.load_quotas();
+        }
     }
     fn open(&mut self, page: Page) {
         self.opened(page);
@@ -467,6 +470,7 @@ impl Host {
         self.ui.language_menu = false;
         self.labels.clear();
         self.leave_download_options();
+        self.ui.accounts.edit = None;
         self.end_slide();
         self.hide_notice();
         self.ui.device_draft = None;
@@ -508,7 +512,9 @@ impl Host {
             }
         }
         if page == Page::Limits {
+            self.ui.group = 0;
             self.reload();
+            self.check_accounts();
         }
         self.place_card(true);
         if page == Page::Media && self.ui.favorite != Favorite::Unconfirmed {
@@ -554,6 +560,7 @@ impl Host {
         self.ui.language_menu = false;
         self.labels.clear();
         self.leave_download_options();
+        self.ui.accounts.edit = None;
         self.end_slide();
         self.hide_notice();
         self.ui.device_draft = None;
@@ -603,6 +610,7 @@ impl Host {
             && !self.ui.saving
             && !self.ui.recording_mic
             && self.ui.device_draft.is_none()
+            && self.ui.accounts.edit.is_none()
             && self.ui.download_panel.proxy.is_none()
     }
     fn save(&mut self) {
@@ -638,6 +646,7 @@ impl Host {
         unsafe {
             KillTimer(self.control.raw, T_IMPORT);
             if !self.mode.isolated()
+                && !self.scans.loading
                 && let Some(delay) = self
                     .ui
                     .refresh_delays(now(), self.attempts)
@@ -656,7 +665,8 @@ impl Host {
             let t = now();
             let mut next = None;
             let showing_limits = self.page == Some(Page::Limits)
-                || (self.page == Some(Page::Settings) && self.ui.section == Section::Limits);
+                || (self.page == Some(Page::Settings)
+                    && matches!(self.ui.section, Section::Limits | Section::General));
             if self.ui.cfg.ai && (self.any_visible(Widget::Limits) || showing_limits) {
                 for s in &self.ui.data {
                     if showing_limits && s.fresh(t) {
@@ -667,7 +677,7 @@ impl Host {
                     for reset in s
                         .rows
                         .iter()
-                        .filter_map(|q| q.reset)
+                        .flat_map(|q| q.reset.into_iter().chain(q.reminder_at()))
                         .chain([s.captured.saturating_add(3601)])
                     {
                         if reset > t {
@@ -845,7 +855,9 @@ impl Host {
                     self.output_update(epoch, ticket, list, result)
                 }
                 Update::MicResult(muted) => self.mic_result(muted),
-                Update::Master(serial, level) => self.master_result(serial, level),
+                Update::Master(serial, level, settled) => {
+                    self.master_result(serial, level, settled)
+                }
                 Update::Mixer(epoch, serial, snapshot, ok) => {
                     self.audio_update(epoch, serial, snapshot, ok)
                 }
@@ -900,12 +912,62 @@ impl Host {
                     self.confirm_favorite(revision, confirmed);
                     changed = true;
                 }
+                Update::Quotas(data) => {
+                    self.scans.loading = false;
+                    if std::mem::take(&mut self.scans.reload_queued) {
+                        self.reload();
+                    }
+                    if self.ui.cfg.ai && !self.mode.demo {
+                        // Never jump back to the first group when a helper finishes.
+                        if self.ui.data != data {
+                            if self.ui.detail == Detail::Accounts {
+                                // Mouse buttons must not change targets underneath the pointer.
+                                self.down = None;
+                                if let Some(edit) = self.ui.accounts.edit.as_ref() {
+                                    if let Some(n) = data
+                                        .iter()
+                                        .filter(|s| s.profile.is_some())
+                                        .position(|s| edit.matches(s))
+                                    {
+                                        self.ui.accounts.page = n / barlets::view::ACCOUNT_ROWS;
+                                    } else {
+                                        self.ui.accounts.edit = None;
+                                    }
+                                }
+                            }
+                            self.ui.data = data;
+                            changed = true;
+                        } else {
+                            self.schedule();
+                        }
+                        if !self.scans.loading && std::mem::take(&mut self.scans.check_on_load) {
+                            self.check_accounts();
+                        }
+                    }
+                }
+                Update::CheckedAccounts => {
+                    // A change has already sent the normal cache notification.
+                    self.scans.checking_accounts = false;
+                }
                 Update::Discovered(clients, commands) => {
                     self.scans.ai = false;
-                    self.ui.refreshes.finish(Action::Rescan, true);
-                    self.reload();
                     self.ui.clients = clients;
                     self.ui.commands = commands;
+                    if self.scans.user_scan {
+                        if self.ui.cfg.ai
+                            && self.ui.commands.iter().any(|v| *v)
+                            && !self.ui.refreshing
+                        {
+                            self.refresh(Some(usize::MAX));
+                        }
+                        if !self.ui.refreshing {
+                            self.scans.user_scan = false;
+                            self.ui.refreshes.finish(Action::Rescan, true);
+                        }
+                    } else {
+                        self.scans.check_on_load = true;
+                    }
+                    self.reload();
                     changed = true;
                 }
                 Update::Release(task, result) => {
@@ -916,6 +978,9 @@ impl Host {
                 }
                 Update::Refreshed(ok) => {
                     self.ui.refreshing = false;
+                    if !self.scans.ai && std::mem::take(&mut self.scans.user_scan) {
+                        self.ui.refreshes.finish(Action::Rescan, ok);
+                    }
                     self.reload();
                     if let Some(i) = self.scans.quota.take() {
                         self.ui.refreshes.finish(Action::Refresh(i), ok);
@@ -936,7 +1001,11 @@ impl Host {
         }
         self.ui.device_draft = None;
         self.leave_download_options();
+        self.ui.accounts.edit = None;
         self.ui.section = section;
+        if section == Section::Limits {
+            self.check_accounts();
+        }
         if section == Section::Downloads {
             self.discover_tools();
         }
@@ -1119,6 +1188,10 @@ impl Host {
                 }
             }
             Action::Clock => cfg.clock = !cfg.clock,
+            Action::Account(a) => {
+                self.account_action(a);
+                return;
+            }
             Action::ShowProvider(i) => cfg.toggle_provider(CLIENTS[i].0),
             Action::NextProviders => {
                 self.ui.provider_page = (self.ui.provider_page + 1) % self.ui.provider_pages();
@@ -1224,10 +1297,16 @@ impl Host {
                 let origin = self.ui.detail.indicator_link();
                 let from = self.ui.detail;
                 self.leave_download_options();
+                self.ui.accounts.edit = None;
                 match detail {
                     Detail::History => self.ui.section = Section::Downloads,
                     Detail::Release(_) => self.ui.section = Section::App,
                     Detail::Bluetooth => self.ui.section = Section::Devices,
+                    Detail::Accounts => {
+                        self.ui.section = Section::Limits;
+                        self.ui.accounts.page = 0;
+                        self.check_accounts();
+                    }
                     Detail::Battery(_) | Detail::LimitStyle(_) => {
                         self.ui.section = Section::General
                     }
@@ -1287,7 +1366,7 @@ impl Host {
                         }
                     }
                     Detail::Release(_) => Some(Action::Detail(Detail::Main)),
-                    Detail::Bluetooth | Detail::Music | Detail::History => None,
+                    Detail::Bluetooth | Detail::Music | Detail::History | Detail::Accounts => None,
                     Detail::Sites => None,
                     Detail::Screens => None,
                 };
@@ -1452,6 +1531,7 @@ impl Host {
             }
             Action::Artwork => cfg.artwork_colors = !cfg.artwork_colors,
             Action::Accent(v) => cfg.accent = v,
+            Action::LevelColors(v) => cfg.level_colors = v,
             Action::Density(widget, v) => cfg.set_widget_size(widget, v),
             Action::Route(w, r) => cfg.route_on(w, r, &self.ui.displays),
             Action::ToggleScreen(w, index) => {
@@ -1598,7 +1678,8 @@ impl Host {
             T_TIME => {
                 self.repaint_widget(Widget::Limits);
                 if matches!(self.page, Some(Page::Limits | Page::Battery))
-                    || (self.page == Some(Page::Settings) && self.ui.section == Section::Limits)
+                    || (self.page == Some(Page::Settings)
+                        && matches!(self.ui.section, Section::Limits | Section::General))
                 {
                     self.fly.repaint();
                 }
@@ -1825,6 +1906,28 @@ impl Host {
             return Some(0);
         }
         let card = hwnd == self.fly.raw;
+        // A click can open/close a menu and the next key can arrive before
+        // its posted paint. Resolve input against the current controls once.
+        // Leave wheel, pointer motion and ordinary typing fully coalesced.
+        let key_needs_hits = msg == WM_KEYDOWN
+            && matches!(
+                w as u16,
+                VK_RETURN | VK_SPACE | VK_TAB | VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT
+            );
+        if card
+            && (msg == native::RENDER
+                || matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONUP)
+                || key_needs_hits)
+        {
+            if self.fly.render_pending() {
+                self.card_paints += 1;
+                self.fly.paint(&self.ui, self.page, now());
+                self.refresh_clock();
+            }
+            if msg == native::RENDER {
+                return Some(0);
+            }
+        }
         if msg == self.created && msg != 0 && hwnd == self.control.raw {
             self.shell_events = ShellEvents::attach();
             unsafe {
@@ -1839,7 +1942,6 @@ impl Host {
         }
         if self.changed != 0 && msg == self.changed && self.ui.cfg.ai {
             self.reload();
-            self.arrange();
             return Some(0);
         }
         let found = (0..self.slots.len()).find_map(|s| {
@@ -1864,11 +1966,8 @@ impl Host {
                     return Some(0);
                 }
                 WM_MOUSEMOVE | WM_LBUTTONUP if part.is_some() => {
-                    // For a quick volume slide, button-up can contain the only
-                    // movement sample. Placement moves its own coordinate origin.
-                    if msg == WM_MOUSEMOVE || self.drag.as_ref().is_some_and(drag::Drag::is_volume)
-                    {
-                        let at = if self.mode.smoke || msg == WM_LBUTTONUP {
+                    if msg == WM_MOUSEMOVE {
+                        let at = if self.mode.smoke {
                             let r = self.widget_at(screen, part.unwrap()).rect();
                             POINT {
                                 x: r.left + l as i16 as i32,
@@ -1925,27 +2024,14 @@ impl Host {
         };
         match msg {
             native::RENDER => {
-                if card {
-                    self.card_paints += 1;
-                } else {
-                    self.strip_paints += 1;
-                }
+                self.strip_paints += 1;
                 if part == Some(Widget::Mixer) {
                     self.ui.master_level = self.master.level(screen);
+                    self.ui.master_phase = self.master.digit_phase(screen);
                 }
-                win.paint(
-                    &self.ui,
-                    if card {
-                        self.page
-                    } else {
-                        part.map(Page::Strip)
-                    },
-                    now(),
-                );
+                win.paint(&self.ui, part.map(Page::Strip), now());
                 self.ui.master_level = None;
-                if card {
-                    self.refresh_clock();
-                }
+                self.ui.master_phase = None;
                 if matches!(part, Some(Widget::Battery | Widget::Limits)) {
                     self.motion();
                 }
@@ -1958,7 +2044,7 @@ impl Host {
                     watch_leave(hwnd);
                 }
                 if let Some(item) = part {
-                    self.press(screen, item, w, l);
+                    self.press(screen, item, l);
                 }
             }
             WM_LBUTTONUP => {
@@ -2055,6 +2141,14 @@ impl Host {
                 }
                 return Some(0);
             }
+            WM_CHAR if card && self.ui.accounts.edit.is_some() => {
+                if let Some(edit) = &mut self.ui.accounts.edit
+                    && edit.name.input(w as u16)
+                {
+                    self.fly.repaint();
+                }
+            }
+            WM_KEYDOWN if card && self.account_key(w as u16) => {}
             WM_CHAR if card && self.ui.device_draft.is_some() => self.profile_char(w as u16),
             WM_KEYDOWN if card && self.profile_key(w as u16) => {}
             WM_KEYDOWN if card => self.keyboard(w as u32),
@@ -2112,6 +2206,8 @@ impl Host {
                                 || (!self.mode.isolated() && !self.ui.program.installed))
                             && self.ui.program.activity == barlets::updates::Activity::Idle
                             && self.ui.device_draft.is_none()
+                            && self.ui.accounts.edit.is_none()
+                            && self.ui.download_panel.proxy.is_none()
                             && !self.ui.recording_mic
                             && !self.ui.mic_busy()
                             && !self.ui.saving

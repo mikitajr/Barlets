@@ -1,6 +1,8 @@
 use super::*;
 use crate::model::QuotaStyle;
 mod looks;
+#[cfg(test)]
+mod tests;
 use crate::quota::countdown;
 use chrono::{DateTime, Local};
 
@@ -26,8 +28,10 @@ fn each_catalog_has_a_valid_local_reset_date() {
 }
 const FOOT: i32 = 8;
 #[derive(Clone, Copy)]
-struct Group {
+struct Group<'a> {
     provider: usize,
+    snapshot: Option<&'a Snapshot>,
+    can_refresh: bool,
     start: usize,
     count: usize,
 }
@@ -58,7 +62,7 @@ impl QuotaStyle {
 impl Ui {
     // One page normally fits every installed provider. Only paginate on small displays
     // or when a provider reports many independent model pools.
-    fn pages(&self) -> Vec<Vec<Group>> {
+    fn pages(&self) -> Vec<Vec<Group<'_>>> {
         let mut pages = vec![Vec::new()];
         let limit = if self.max_height < 220 {
             670
@@ -68,30 +72,37 @@ impl Ui {
         let style = self.cfg.quota_style;
         let body = limit - style.header() - FOOT - 32;
         let mut used = 0;
-        for i in self.providers() {
-            let n = self.snapshot(i).map_or(0, |s| s.rows.len());
-            let mut start = 0;
-            loop {
-                let remain = n - start;
-                let need = style.height(remain);
-                if used > 0 && need + used > body {
-                    pages.push(Vec::new());
-                    used = 0;
-                }
-                let mut count = remain;
-                while count > 1 && style.height(count) > body {
-                    count -= 1;
-                }
-                let g = Group {
-                    provider: i,
-                    start,
-                    count,
-                };
-                pages.last_mut().unwrap().push(g);
-                used += style.height(g.count);
-                start += count;
-                if start == n {
-                    break;
+        for provider in self.provider_ids() {
+            let mut profiles = self.provider_snapshots(provider);
+            // A discovered client without any data still has a header and can
+            // request its first reading. An imported profile has its own rows.
+            let mut refresh_assigned = false;
+            for snapshot in std::iter::once(profiles.next()).chain(profiles.map(Some)) {
+                let can_refresh = !refresh_assigned && self.profile_can_refresh(provider, snapshot);
+                refresh_assigned |= can_refresh;
+                let n = snapshot.map_or(0, |s| s.rows.len());
+                let mut start = 0;
+                loop {
+                    let mut count = n - start;
+                    if used > 0 && style.height(count) + used > body {
+                        pages.push(Vec::new());
+                        used = 0;
+                    }
+                    while count > 1 && style.height(count) > body {
+                        count -= 1;
+                    }
+                    pages.last_mut().unwrap().push(Group {
+                        provider,
+                        snapshot,
+                        can_refresh,
+                        start,
+                        count,
+                    });
+                    used += style.height(count);
+                    start += count;
+                    if start == n {
+                        break;
+                    }
                 }
             }
         }

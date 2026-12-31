@@ -61,7 +61,8 @@ impl Ui {
                 let tile = indicators::Gauge::device(look).tile(r);
                 let offset = (i * 17 + 8) as u8;
                 if !tile.track_sheen(s, look, color, self.light_bar, offset, b.percent > 0) {
-                    s.sheen(tile.icon, Some(t.ink), t.accent, 0.35, offset);
+                    let shine = if t.levels.is_some() { color } else { t.accent };
+                    s.sheen(tile.icon, Some(t.ink), shine, 0.35, offset);
                 }
             }
         }

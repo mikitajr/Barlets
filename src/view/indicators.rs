@@ -220,7 +220,7 @@ impl Paint<'_> {
     pub(super) fn meter(&mut self, r: R, pct: u8, ink: Color, cells: bool) {
         let R(x, y, w, h) = r;
         let n = if cells { 5 } else { 1 };
-        let bg = blend(self.t.bg, self.t.ink, 0.21);
+        let bg = self.t.track_ink(blend(self.t.bg, self.t.ink, 0.21), ink);
         let width = if pct == 0 {
             0
         } else {
@@ -229,10 +229,10 @@ impl Paint<'_> {
         for j in 0..n {
             let start = (w + 1) * j / n;
             let end = (w + 1) * (j + 1) / n - 1;
-            self.s.fill(R(x + start, y, end - start, h), 2, bg);
+            self.s.indicator_box(R(x + start, y, end - start, h), 2, bg);
             if width > start {
                 self.s
-                    .fill(R(x + start, y, (width.min(end) - start).max(0), h), 2, ink)
+                    .indicator_box(R(x + start, y, (width.min(end) - start).max(0), h), 2, ink)
             }
         }
     }
@@ -247,7 +247,7 @@ impl Paint<'_> {
     ) -> Option<(f32, Color)> {
         let R(x, y, w, _) = r;
         let t = self.t;
-        let track = blend(t.bg, t.ink, 0.22);
+        let track = t.track_ink(blend(t.bg, t.ink, 0.22), color);
         let stroke = match look.weight {
             Weight::Fine => 1.45,
             Weight::Regular => 2.1,
@@ -266,7 +266,7 @@ impl Paint<'_> {
                 let box_area = tile.rim;
                 let at = box_area.1 as f32 + box_area.3 as f32 * (1. - f32::from(v) / 100.);
                 self.s
-                    .tank(box_area, box_area.2 / 3, track, Some((at, color)));
+                    .level_box(box_area, box_area.2 / 3, track, Some((at, color)));
                 let luma =
                     ((color >> 16) & 255) * 299 + ((color >> 8) & 255) * 587 + (color & 255) * 114;
                 let inverse = if luma > 142_000 { 0x101013 } else { 0xffffff };
@@ -280,7 +280,7 @@ impl Paint<'_> {
                 match look.style {
                     BatteryStyle::Side => {
                         let at = top as f32 + height as f32 * (1. - f32::from(v) / 100.);
-                        self.s.tank(rail, width, track, Some((at, color)));
+                        self.s.level_box(rail, width, track, Some((at, color)));
                     }
                     BatteryStyle::Dots => {
                         let step = (width + 2) / 5;
@@ -295,7 +295,7 @@ impl Paint<'_> {
                             } else {
                                 blend(track, color, (amount as f32 / 100.).max(0.35))
                             };
-                            self.s.fill(
+                            self.s.indicator_box(
                                 R(cx + step * (j - 2) - dot / 2, top, dot, dot),
                                 dot,
                                 shade,
@@ -307,7 +307,8 @@ impl Paint<'_> {
             }
         } else if tile.value.is_none() {
             // An unknown reading is never drawn as an empty battery.
-            self.s.fill(R(x + w / 2 - 4, y + 32, 8, 2), 1, t.dim);
+            self.s
+                .indicator_box(R(x + w / 2 - 4, y + 32, 8, 2), 1, t.dim);
         }
 
         lower

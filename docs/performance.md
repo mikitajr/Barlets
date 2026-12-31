@@ -4,7 +4,7 @@
 
 The resident Windows process uses Rust, Win32 child windows, DirectWrite for text and tiny-skia for vector drawing. It sleeps between messages. Only visible indicators need animation frames. Battery and AI highlights reuse the existing pixels. Windows reduced motion turns off decorative effects.
 
-The player subscribes to media changes. Native position updates stop when the player card closes. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling or dragging the mixer starts a short-lived volume worker. It shares one COM connection across the gesture and checks the current output before applying a change. The worker exits after 500 ms without input. The volume meter closes 1.3 seconds after the last wheel step or pointer release. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
+The player subscribes to media changes. Native position updates stop when the player card closes. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling over the mixer starts a short-lived volume worker. It combines pending wheel steps in constant space and checks the output before applying each change. After 115 ms of quiet it reads back the master volume. A mismatch gets up to two additional reads. The worker retires 500 ms after confirmation. The meter holds for 1.3 seconds after the last step and fades over 140 ms. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
 
 The 0.1.4 preview reuses cropped DirectWrite text masks for unchanged labels. Each drawing surface keeps at most 96 KiB of mask pixels. Text, language, font, layout and DPI changes invalidate the affected masks. Changing only a color reuses them. The animation updates a list of highlighted pixels without laying out text or allocating memory for each frame.
 
@@ -86,7 +86,7 @@ A standalone Rust test measured the listener and a simulated local player. The t
 
 ## Temporary work
 
-Client commands have their own process costs. In earlier individual runs on this PC, Codex peaked at 20.36 MiB of private working set and Antigravity at 88.32 MiB. Both exited after refreshing the quota. These peaks are outside the resident figures above. Use manual refresh or a supported [status line](providers.md) to avoid scheduled client launches.
+Client commands have their own process costs. In a read-only 0.1.4 test, the installed Codex client peaked at 20.32 MiB of private working set during a full read and Antigravity at 103.39 MiB. The Rust bridge stayed below 0.7 MiB in that run. Rechecking an unchanged account took 1.17 s for Codex and 0.44 s for Antigravity. These checks ran off the UI thread, one client at a time. The clients exited after the check. The resident figures above exclude these peaks. Manual refresh disables both scheduled and card-open account checks. A configured [status line](providers.md) can still deliver reports.
 
 The [Cloudflare speed test](https://github.com/cloudflare/speedtest) starts only on request. The Rust helper transfers synthetic data. Quick and extended runs budget up to 12 MB and 40 MB of payload respectively, before network overhead. A bounded retry can use the remaining budget. The helper has 42 seconds and the parent enforces a 46-second limit.
 

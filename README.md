@@ -39,7 +39,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 **Music** follows the [players you choose](docs/music.md). Pause, skip, seek or copy the track and artist. Enable YouTube Music in your browser while leaving regular YouTube out.
 
-**Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Scroll or drag across the mixer to adjust output volume. Give your microphone a taskbar button or record your own shortcut.
+**Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Scroll over the mixer icon to adjust output volume. Give your microphone a taskbar button or record your own shortcut.
 
 <p align="center">
   <img src="docs/images/player.png" alt="Now playing with album art and playback controls" width="38%">
@@ -49,7 +49,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Check usage and network speed
 
-**AI limits** show remaining usage across five-hour and weekly windows. Switch between a countdown and the local reset time. In the 0.1.4 preview, [choose a taskbar style for each service](docs/gallery.md#taskbar-indicators). [Supported providers](docs/providers.md)
+**AI limits** show five-hour and weekly windows. In the 0.1.4 preview, [keep work and personal profiles side by side](docs/providers.md#profiles-on-this-computer). A small clock flags a window with more than half its quota left and less than a day to use it.
 
 **Network** shows live transfers in one line. Start a Cloudflare test on demand and compare download, upload, ping and jitter across previous runs.
 
@@ -61,9 +61,9 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Twelve ways to read a battery
 
-![Twelve live battery styles move from 68 percent to a low level and back](docs/images/styles.gif)
+![Twelve battery styles change color from 84 percent down to 14 percent and back](docs/images/styles.gif)
 
-Use one look across your devices or pick an icon, size and indicator for each. A wired keyboard stays in the device list. [Supported hardware and alerts](docs/devices.md)
+Choose a fixed color or let it follow the remaining charge. Pick an icon, size and indicator for each device. A wired keyboard stays in the device list. [Supported hardware and alerts](docs/devices.md)
 
 ---
 

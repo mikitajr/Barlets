@@ -21,6 +21,7 @@ struct Row<'a> {
     pct: Option<f64>,
     color: Color,
     active: bool,
+    soon: bool,
 }
 fn short_label(label: &str) -> Cow<'_, str> {
     if label.starts_with("gemini-") {
@@ -116,10 +117,41 @@ fn localized_windows_preserve_the_model_name_and_unknown_labels() {
     assert_eq!(short_label("codex_other  15 мин"), "codex_other  15 мин");
 }
 impl Ui {
+    fn profile_heading(&self, p: &mut Paint, area: R, name: &str, snapshot: Option<&Snapshot>) {
+        let R(mut x, y, mut width, h) = area;
+        let center = y + h / 2;
+        let profile = snapshot.and_then(|s| s.profile.as_ref());
+        if let Some(number) = snapshot.and_then(|s| self.profile_number(s)) {
+            let text = number.to_string();
+            let badge = R(
+                x,
+                center - 9,
+                (p.s.text_width(&text, 11, 700) + 10).max(18),
+                18,
+            );
+            let (bg, ink) = if profile.is_some_and(|profile| profile.active) {
+                (p.t.ink, p.t.bg)
+            } else {
+                (blend(p.t.bg, p.t.ink, 0.12), p.t.ink)
+            };
+            p.s.fill(badge, 9, bg);
+            p.s.center(badge, &text, 11, 700, ink);
+            x += badge.2 + 7;
+            width -= badge.2 + 7;
+        }
+        if let Some(label) = snapshot.and_then(|s| self.profile_label(s)) {
+            p.s.left(R(x, center - 17, width, 17), name, 13, 650, p.t.ink);
+            p.s.left(R(x, center, width, 16), label, 12, 500, p.t.muted);
+        } else {
+            let font = if self.cfg.quota_style == Grid { 14 } else { 15 };
+            p.s.left(R(x, y, width, h), name, font, 650, p.t.ink);
+        }
+    }
+
     pub(super) fn styled_limits(
         &self,
         p: &mut Paint,
-        groups: &[Group],
+        groups: &[Group<'_>],
         index: usize,
         pages: usize,
     ) {
@@ -222,14 +254,13 @@ impl Ui {
         for g in groups {
             let provider = g.provider;
             let (id, name) = CLIENTS[provider];
-            let snapshot = self.snapshot(provider);
+            let snapshot = g.snapshot;
             let fresh = snapshot.is_some_and(|s| s.fresh(p.now));
             let age = snapshot.map(|s| p.now.saturating_sub(s.captured).max(0) / 60);
-            let can = self.commands.get(provider) == Some(&true);
-            let note = match age {
-                Some(_) if !fresh => crate::tr!(quota_stale).into(),
-                Some(0) => crate::tr!(quota_now).into(),
-                Some(n) => crate::tr!(quota_age, minutes = n),
+            let can = g.can_refresh;
+            let note = match snapshot {
+                Some(s) if !fresh && s.profile.is_none() => crate::tr!(quota_stale).into(),
+                Some(s) => Self::reading_age(s, p.now),
                 None if can => crate::tr!(quota_request).into(),
                 None if id == "claude" => crate::tr!(quota_waiting).into(),
                 None => crate::tr!(quota_no_data).into(),
@@ -242,18 +273,15 @@ impl Ui {
             let center = y + if style == Grid { 20 } else { 23 };
             let icon = if style == Grid { 16 } else { 20 };
             p.s.brand(R(18, center - icon / 2, icon, icon), id, self.cfg.light);
-            p.s.left(
-                R(18 + icon + 9, center - 13, 160, 26),
-                name,
-                if style == Grid { 14 } else { 15 },
-                650,
-                t.ink,
-            );
             let refresh = Action::Refresh(provider);
-            let expanded = self.refreshes.showing(refresh);
-            if !expanded {
+            let expanded = can && self.refreshes.showing(refresh);
+            let right = if expanded {
+                w - 13 - 112
+            } else {
+                let note_end = w - if can { 49 } else { 19 };
+                let width = (p.s.text_width(&note, 12, 500) + 2).min(if can { 130 } else { 160 });
                 p.s.right(
-                    R(w - 179, center - 12, if can { 130 } else { 160 }, 24),
+                    R(note_end - width, center - 12, width, 24),
                     &note,
                     12,
                     500,
@@ -263,8 +291,11 @@ impl Ui {
                         t.dim
                     },
                 );
-            }
-            if can || expanded {
+                note_end - width
+            };
+            let x = 18 + icon + 9;
+            self.profile_heading(p, R(x, center - 13, right - x - 8, 26), name, snapshot);
+            if can {
                 let width = if expanded { 112 } else { 30 };
                 self.refresh_button(
                     p,
@@ -274,7 +305,7 @@ impl Ui {
                     self.refreshing,
                 );
             }
-            let rows = self.ordered(provider);
+            let rows = snapshot.map(Ui::ordered).unwrap_or_default();
             for (j, &q) in rows.iter().skip(g.start).take(g.count).enumerate() {
                 let active = fresh && q.reset.is_none_or(|v| v > p.now);
                 let end = match q.reset {
@@ -285,19 +316,22 @@ impl Ui {
                 };
                 let color = if !active {
                     t.dim
-                } else if q.percent.is_some_and(|n| n <= 10.) {
-                    t.warning
                 } else {
-                    brand
+                    t.quota_ink(q.percent, brand)
                 };
                 let label = short_label(&q.label);
                 let item = Row {
                     label: &label,
                     end,
-                    value: q.display_value(p.now),
+                    value: if active {
+                        t.quota_text(q, p.now)
+                    } else {
+                        q.display_value(p.now)
+                    },
                     pct: q.percent,
                     color,
                     active,
+                    soon: active && q.reset_soon(p.now),
                 };
                 match style {
                     Slate => item.long(p, w, y + 40 + j as i32 * 41),
@@ -335,6 +369,41 @@ impl Ui {
     }
 }
 impl Row<'_> {
+    fn reset_time(&self, p: &mut Paint, mut area: R, right: bool) {
+        let mut size = 12;
+        if self.soon {
+            // Keep the clock next to the reset even for a short countdown.
+            area.2 -= 16;
+            size = fitted_size(p.s, &self.end, area.2, size, 500);
+            let offset = if right {
+                (area.2 - p.s.text_width(&self.end, size, 500) - 2).max(0)
+            } else {
+                0
+            };
+            p.s.mark(
+                R(area.0 + offset, area.1 + (area.3 - 13) / 2, 13, 13),
+                Mark::Clock,
+                p.t.accent,
+            );
+            area.0 += 16;
+        }
+        if right {
+            p.s.right(area, &self.end, size, 500, p.t.dim);
+        } else {
+            p.s.left(area, &self.end, size, 500, p.t.dim);
+        }
+    }
+
+    fn value_ink(&self, t: Theme) -> Color {
+        if !self.active {
+            t.dim
+        } else if t.levels.is_some() {
+            self.color
+        } else {
+            t.ink
+        }
+    }
+
     fn meter(&self, p: &mut Paint, r: R, segments: bool) {
         let Some(pct) = self.pct else { return };
         let R(x, y, width, height) = r;
@@ -345,10 +414,11 @@ impl Row<'_> {
         };
         let count = if segments { 20 } else { 1 };
         let rad = if segments { 1 } else { height };
+        let empty = p.t.track_ink(p.t.raised, self.color);
         for i in 0..count {
             let l = i * (width + 2) / count;
             let w = (i + 1) * (width + 2) / count - 2 - l;
-            p.s.fill(R(x + l, y, w, height), rad, p.t.raised);
+            p.s.fill(R(x + l, y, w, height), rad, empty);
             if fill > l {
                 p.s.fill(R(x + l, y, (fill - l).min(w), height), rad, self.color);
             }
@@ -358,7 +428,7 @@ impl Row<'_> {
         let t = p.t;
         let grid = style == Grid;
         let h = if grid { 24 } else { 26 };
-        let ink = if self.active { t.ink } else { t.dim };
+        let ink = self.value_ink(t);
         let size = fitted_size(p.s, self.label, 113, if grid { 12 } else { 13 }, 550);
         p.s.left(R(18, y, 113, h), self.label, size, 550, t.muted);
         let x = if style == Paper { 196 } else { 135 };
@@ -372,11 +442,11 @@ impl Row<'_> {
         let value = R(right - number, y, number, h);
         let time = R(w - 108, y, 90, h);
         if style == Paper && self.pct.is_some() {
-            p.s.right(R(w - 107, y, 89, h), &self.end, 12, 500, t.dim);
+            self.reset_time(p, R(w - 107, y, 89, h), true);
             p.s.right(R(130, y, 54, h), &self.value, 14, 700, ink);
         } else {
             p.s.right(value, &self.value, if grid { 13 } else { 14 }, 700, ink);
-            p.s.right(time, &self.end, 12, 500, t.dim);
+            self.reset_time(p, time, true);
         }
     }
     fn long(&self, p: &mut Paint, w: i32, y: i32) {
@@ -386,19 +456,17 @@ impl Row<'_> {
         let n = (p.s.text_width(label, 13, 550) + 5).min(140);
         let right = if self.pct.is_some() { 55 } else { 114 };
         p.s.left(R(margin, y, n, 21), label, 13, 550, t.muted);
-        p.s.left(
+        self.reset_time(
+            p,
             R(margin + n + 4, y, w - n - margin * 2 - right - 4, 21),
-            &self.end,
-            12,
-            500,
-            t.dim,
+            false,
         );
         p.s.right(
             R(w - margin - right, y, right, 21),
             &self.value,
             14,
             700,
-            if self.active { t.ink } else { t.dim },
+            self.value_ink(t),
         );
         self.meter(p, R(margin, y + 26, w - margin * 2, 5), false);
     }
@@ -410,7 +478,7 @@ impl Row<'_> {
         let span = if full { w - 28 } else { unit };
         let x = left + 12;
         p.s.fill(R(left, y, span, 70), 10, t.surface);
-        let ink = if self.active { t.ink } else { t.dim };
+        let ink = self.value_ink(t);
         p.s.left(R(x, y + 5, span - 24, 20), self.label, 12, 550, t.muted);
         p.s.left(
             R(
@@ -425,13 +493,7 @@ impl Row<'_> {
             ink,
         );
         if self.pct.is_some() {
-            p.s.right(
-                R(left + span - 104, y + 25, 92, 25),
-                &self.end,
-                12,
-                500,
-                t.dim,
-            );
+            self.reset_time(p, R(left + span - 104, y + 25, 92, 25), true);
         }
         self.meter(p, R(x, y + 55, span - 24, 5), false);
     }

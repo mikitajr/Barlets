@@ -1,3 +1,4 @@
+pub mod accounts;
 use crate::providers::CATALOG;
 use chrono::DateTime;
 use serde::{Deserialize, Serialize};
@@ -12,9 +13,76 @@ pub const CLIENTS: [(&str, &str); CATALOG.len()] = {
     result
 };
 
+/// The stable key is independent of the display label. Only the provider's
+/// primary file can establish which profile was last active.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    pub id: String,
+    pub label: String,
+    /// Salted public account context, only for detecting a client switch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(skip)]
+    pub active: bool,
+}
+impl Profile {
+    pub fn new(id: &str, label: &str) -> Option<Self> {
+        Self::valid(id, label).then(|| Self {
+            id: id.into(),
+            label: label.into(),
+            hint: None,
+            active: false,
+        })
+    }
+
+    pub fn local_id(id: &str) -> bool {
+        id.strip_prefix("local-").is_some_and(|s| {
+            s.len() == 32
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    }
+
+    pub(crate) fn local_number(&self) -> Option<usize> {
+        if !Self::local_id(&self.id) {
+            return None;
+        }
+        let digits = self.label.strip_prefix('#')?;
+        // A 4-digit bridge placeholder is not a user-facing ordinal.
+        if digits.len() > 2 {
+            return None;
+        }
+        digits
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=16).contains(n))
+    }
+
+    pub(crate) fn valid_id(id: &str) -> bool {
+        // A single lowercase ASCII spelling prevents Windows filename aliases.
+        let alnum = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+        (1..=80).contains(&id.len())
+            && alnum(id.as_bytes()[0])
+            && alnum(id.as_bytes()[id.len() - 1])
+            && id.bytes().all(|c| alnum(c) || matches!(c, b'-' | b'_'))
+    }
+
+    pub(crate) fn valid(id: &str, label: &str) -> bool {
+        Self::valid_id(id)
+            && (1..=32).contains(&label.chars().count())
+            && label.trim() == label
+            && label.chars().any(char::is_alphanumeric)
+            && label.chars().all(|c| {
+                c.is_alphanumeric() || matches!(c, ' ' | '.' | '_' | '-' | '(' | ')' | '#')
+            })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Profile>,
     pub captured: i64,
     pub rows: Vec<Quota>,
 }
@@ -105,6 +173,10 @@ pub(crate) fn timestamp(v: &Value) -> Option<i64> {
     (s > 0 && s < 253402300800).then_some(s)
 }
 impl Snapshot {
+    pub fn profile_id(&self) -> Option<&str> {
+        self.profile.as_ref().map(|p| p.id.as_str())
+    }
+
     /// Minimal import contract for a user-configured client. Only the data
     /// types understood by the UI are copied to disk. A half-valid upload must
     /// never erase windows from a previously good snapshot.
@@ -163,6 +235,7 @@ impl Snapshot {
         }
         Ok(Self {
             provider: provider.into(),
+            profile: None,
             captured,
             rows,
         })
@@ -189,6 +262,7 @@ impl Snapshot {
             .collect();
         Ok(Self {
             provider: provider.into(),
+            profile: None,
             captured: now,
             rows,
         })
@@ -232,6 +306,19 @@ pub fn countdown(seconds: i64) -> String {
     }
 }
 impl Quota {
+    /// Start at the first whole second strictly inside the final 24 hours.
+    /// No warning is inferred for an amount, an unknown denominator or a stale report.
+    pub fn reminder_at(&self) -> Option<i64> {
+        (self.amount.is_none() && self.percent.is_some_and(|p| p > 50. && p <= 100.))
+            .then_some(())?;
+        Some(self.reset?.saturating_sub(86_399))
+    }
+
+    pub fn reset_soon(&self, now: i64) -> bool {
+        self.reminder_at().is_some_and(|start| start <= now)
+            && self.reset.is_some_and(|reset| now < reset)
+    }
+
     pub fn display_value(&self, now: i64) -> String {
         let value = self.value(now);
         if self.amount.is_some() {
@@ -259,6 +346,87 @@ impl Quota {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_a_real_remaining_majority_in_the_final_day_has_a_marker() {
+        let now = 1_798_538_400;
+        let mut q = Quota {
+            label: "weekly".into(),
+            percent: Some(50.01),
+            amount: None,
+            reset: Some(now + 86_400),
+        };
+        assert_eq!(q.reminder_at(), Some(now + 1));
+        for (delta, expected) in [
+            (-1, false),
+            (0, false),
+            (1, true),
+            (86_399, true),
+            (86_400, false),
+            (86_401, false),
+        ] {
+            q.reset = Some(now + delta);
+            assert_eq!(q.reset_soon(now), expected);
+        }
+        q.reset = Some(now + 100);
+        for p in [f64::NAN, f64::INFINITY, 100.01, 50., 49.99, 0.] {
+            q.percent = Some(p);
+            assert!(!q.reset_soon(now));
+            assert_eq!(q.reminder_at(), None);
+        }
+        q.percent = Some(100.);
+        assert!(q.reset_soon(now));
+        q.amount = Some("10".into());
+        assert!(!q.reset_soon(now));
+        q.amount = None;
+        q.reset = None;
+        assert!(!q.reset_soon(now));
+    }
+    #[test]
+    fn legacy_snapshots_stay_unnamed_and_active_is_never_imported_or_persisted() {
+        let legacy = json!({"provider":"codex","captured":123,"rows":[]});
+        let mut item: Snapshot = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(item.profile, None);
+        assert_eq!(serde_json::to_value(&item).unwrap(), legacy);
+        let mut profile = Profile::new("office-2", "Работа 2").unwrap();
+        profile.active = true;
+        item.profile = Some(profile);
+        let mut saved = serde_json::to_value(item).unwrap();
+        assert!(saved["profile"].get("active").is_none());
+        saved["profile"]["active"] = true.into();
+        let loaded: Snapshot = serde_json::from_value(saved).unwrap();
+        assert!(!loaded.profile.unwrap().active);
+    }
+
+    #[test]
+    fn profile_keys_and_display_labels_have_separate_bounds() {
+        for id in [
+            "",
+            ".",
+            "../other",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "USER",
+            "a.b",
+            "-test",
+            "профиль",
+            &"a".repeat(81),
+        ] {
+            assert!(Profile::new(id, "Test").is_none(), "{id}");
+        }
+        for label in [
+            "",
+            " ",
+            "name\nother",
+            "x\u{202e}exe",
+            "a@b",
+            &"я".repeat(33),
+        ] {
+            assert!(Profile::new("foo", label).is_none());
+        }
+        assert!(Profile::new("client-work_2", "Личный (2)").is_some());
+    }
 
     #[test]
     fn language_changes_only_the_display_of_a_saved_quota() {

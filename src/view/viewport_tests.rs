@@ -19,6 +19,7 @@ fn settings_pages() -> impl Iterator<Item = (Section, Detail)> {
             ),
             (Section::General, Detail::LimitStyle(None)),
             (Section::Devices, Detail::Bluetooth),
+            (Section::Limits, Detail::Accounts),
             (Section::Player, Detail::Music),
             (Section::Downloads, Detail::History),
         ])
@@ -38,6 +39,8 @@ fn translated_control_widths() {
         i18n::set_language(language);
         let mut ui = Ui::demo(NOW);
         ui.cfg.mixer = true;
+        ui.data[0].profile =
+            crate::quota::Profile::new("local-00000000000000000000000000000000", "#1");
         for (limit, dpi) in [(404, 96), (624, 120), (706, 144)] {
             ui.max_width = limit;
             let (w, h) = ui.size(Some(Page::Settings));
@@ -141,6 +144,10 @@ fn conditional_control_widths() {
                     );
                 }
             };
+            ui.cfg.level_colors = true;
+            ui.section = Section::General;
+            check(&ui, Page::Settings, "level colors");
+            ui.cfg.level_colors = false;
             ui.cfg.battery = false;
             ui.cfg.media = false;
             ui.cfg.speed = false;
@@ -157,6 +164,9 @@ fn conditional_control_widths() {
             ui.cfg.low_notice = false;
             ui.section = Section::Alerts;
             check(&ui, Page::Settings, "threshold");
+            ui.cfg.level_colors = true;
+            check(&ui, Page::Settings, "hidden threshold");
+            ui.cfg.level_colors = false;
             ui.section = Section::Display;
             ui.detail = Detail::Screens;
             for total in [1usize, 3, 4, 5] {
@@ -182,6 +192,18 @@ fn conditional_control_widths() {
             for mode in [Density::Mini, Density::Full] {
                 ui.cfg.set_widget_size(Widget::Player, mode);
                 check(&ui, Page::Settings, "player buttons");
+            }
+            ui.cfg.fit_title = true;
+            ui.cfg.buttons.regular = crate::storage::PlayerButtons::PLAY_ONLY;
+            ui.cfg.buttons.regular.play = false;
+            check(&ui, Page::Settings, "no player buttons");
+            for mode in [Density::Full, Density::Mini] {
+                ui.cfg.set_widget_size(Widget::Limits, mode);
+                ui.cfg.ai = true;
+                ui.cfg.level_colors = true;
+                ui.data[0].rows[0].percent = Some(19.9);
+                ui.data[0].rows[1].percent = Some(39.9);
+                check(&ui, Page::Strip(Widget::Limits), "fractional quota");
             }
         }
     }

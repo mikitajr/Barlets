@@ -77,7 +77,7 @@ release_title_014	Downloads und Taskleiste
 release_title_013	Monitore und Musik
 release_014_downloads	Link einfügen, Fortschritt verfolgen und Dateien aus dem Verlauf öffnen.
 release_014_display	Sichtbarkeit, Größe und Bildschirme für jedes Widget festlegen.
-release_014_sound	Lautstärke per Mausrad oder Ziehen ändern und eigene Mikrofontasten festlegen.
+release_014_sound	Lautstärke per Mausrad ändern und eigene Mikrofontasten festlegen.
 release_014_ai	Ein Design für alle Dienste oder eigene Anzeigen je Dienst wählen.
 release_014_devices	Die Liste zeigt nur Geräte, die auf diesem PC erkannt wurden.
 release_013_displays	Jedes Widget auf einer oder auf beiden Taskleisten anzeigen.
@@ -221,11 +221,12 @@ cfg_record	Kürzel drücken oder mit Esc abbrechen
 cfg_paste	Einfügen
 cfg_color	Farbe
 cfg_indicator_colors	Anzeigefarbe
+cfg_single_color	Einfarbig
+cfg_by_level	Nach Stand
 cfg_lock	Anordnung sperren
 cfg_unlock	Zum Verschieben entsperren
 cfg_drag_short	Mit Shift frei bewegen, mit Esc abbrechen
 cfg_drag	Widgets ziehen. Shift zum freien Bewegen, Esc zum Abbrechen.
-cfg_drag_mixer	Ziehen regelt den Ton. Shift bewegt den Mixer.
 cfg_bluetooth	Bluetooth-Geräte
 cfg_show_battery	Zuerst die Akkuanzeige aktivieren
 cfg_bt_off	Bluetooth ist in Barlets deaktiviert
@@ -350,6 +351,12 @@ music_demo	Steuerung in der Demo deaktiviert
 music_checking	Lieblingssongs werden geprüft…
 music_source_choice	Quellen wählen
 quota_title	KI-Limits
+cfg_profiles	Profile
+quota_active	Aktiv
+quota_detected	{n} erkannt
+quota_age_hours	vor {n} Std.
+quota_age_days	vor {n} T.
+quota_name_invalid	Für den Namen Buchstaben oder Zahlen nutzen
 quota_reset_at	Reset am
 quota_reset_in	Reset in
 quota_reset_passed	Reset erfolgt

@@ -233,7 +233,7 @@ fn is_directory(path: &Path) -> Result<bool, Error> {
         .map_err(|_| Error::Folder)
 }
 
-fn local_directory(path: &Path) -> bool {
+pub(crate) fn local_directory(path: &Path) -> bool {
     matches!(is_directory(path), Ok(true))
 }
 

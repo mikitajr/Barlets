@@ -62,6 +62,7 @@ mod tests {
 
     fn snapshot(id: &str) -> Snapshot {
         Snapshot {
+            profile: None,
             provider: id.into(),
             captured: 1,
             rows: Vec::new(),

@@ -77,7 +77,7 @@ release_title_014	Загрузки и настройка панели
 release_title_013	Мониторы и музыка
 release_014_downloads	Вставьте ссылку, следите за загрузкой и открывайте файлы из истории.
 release_014_display	Выберите размер, видимость и экраны для каждого виджета.
-release_014_sound	Меняйте громкость мышью. Назначьте сочетание клавиш для микрофона.
+release_014_sound	Меняйте громкость колёсиком. Назначьте свою комбинацию для микрофона.
 release_014_ai	Настройте индикаторы для всех сервисов сразу или для каждого отдельно.
 release_014_devices	В списке видны только устройства, найденные на этом ПК.
 release_013_displays	Показывайте виджеты на одном или на обоих мониторах.
@@ -221,11 +221,12 @@ cfg_record	Нажмите сочетание или Esc для отмены
 cfg_paste	Вставить
 cfg_color	Цвет
 cfg_indicator_colors	Цвет индикаторов
+cfg_single_color	Один цвет
+cfg_by_level	По уровню
 cfg_lock	Закрепить расположение
 cfg_unlock	Снимите блокировку для перетаскивания
 cfg_drag_short	Shift без привязки, Esc для отмены
 cfg_drag	Перетаскивайте виджеты на панели. Shift без привязки, Esc для отмены
-cfg_drag_mixer	Тяните для громкости, Shift для переноса микшера
 cfg_bluetooth	Устройства Bluetooth
 cfg_show_battery	Включите показ заряда на панели
 cfg_bt_off	Bluetooth выключен в Barlets
@@ -350,6 +351,12 @@ music_demo	Управление в примере отключено
 music_checking	Проверяем избранное…
 music_source_choice	Выбор источников
 quota_title	Лимиты AI
+cfg_profiles	Профили
+quota_active	Активен
+quota_detected	Найдено {n}
+quota_age_hours	{n} ч назад
+quota_age_days	{n} дн. назад
+quota_name_invalid	Используйте буквы или цифры в имени профиля
 quota_reset_at	Сброс
 quota_reset_in	До сброса
 quota_reset_passed	Сброс прошёл

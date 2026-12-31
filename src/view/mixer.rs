@@ -93,42 +93,44 @@ impl Ui {
     pub(super) fn mixer_strip(&self, p: &mut Paint) {
         let r = R(0, 0, self.icon_strip_width(Widget::Mixer), 40);
         p.bare(r, Action::Open(Page::Mixer));
-        if let Some(level) = self.master_level {
-            let digits = level.min(100).to_string();
-            let size = if level >= 100 && r.2 <= 28 { 13 } else { 15 };
-            p.s.center(r, &digits, size, 700, p.t.ink);
+        let phase = if self.reduced {
+            255
         } else {
-            p.s.mark(R(r.2 / 2 - 10, 10, 20, 20), Mark::Mix, p.t.ink);
-        }
+            self.master_phase.unwrap_or(255)
+        };
+        let ink = p.t.ink;
+        let glyph = |surface: &mut Surface, level: Option<u8>| {
+            if let Some(level) = level {
+                let digits = level.min(100).to_string();
+                let size = if level >= 100 && r.2 <= 28 { 13 } else { 15 };
+                surface.center(r, &digits, size, 700, ink);
+            } else {
+                surface.mark(R(r.2 / 2 - 10, 10, 20, 20), Mark::Mix, ink);
+            }
+        };
+        p.s.roll_glyph(ink, self.master_level, phase, glyph);
     }
 
-    pub const METER_SIZE: (i32, i32) = (32, 124);
-    /// A short-lived, click-through volume meter above the mixer.
+    pub const METER_SIZE: (i32, i32) = (18, 108);
+    /// The frame is two DIPs on each side. Preserve the previous 104-DIP scale.
     pub fn draw_master_meter(&self, surface: &mut Surface, level: u8) {
         let t = window_theme(self.light_bar);
         let (w, h) = Self::METER_SIZE;
         surface.clear(0);
         let frame = R(0, 0, w, h);
-        surface.fill(frame, 16, t.edge);
-        surface.fill(frame.inset(1), 15, t.bg);
-        let track = R(9, 10, w - 18, h - 20);
+        let track = frame.inset(2);
         let split = (track.1 + track.3) as f32 - track.3 as f32 * f32::from(level.min(100)) / 100.;
-        let color = self.cfg.accent.rgb(self.light_bar);
-        surface.tank(track, 7, blend(t.bg, t.ink, 0.16), Some((split, color)));
-        for i in 1..4 {
-            let y = track.1 + i * track.3 / 4;
-            surface.fill(
-                R(13, y, 6, 1),
-                1,
-                if (y as f32) >= split {
-                    blend(color, t.bg, 0.46)
-                } else {
-                    t.dim
-                },
-            );
-        }
+        surface.fill(frame, w / 2, t.bg);
+        let ink = self.cfg.accent.rgb(self.light_bar);
+        surface.tank(
+            track,
+            track.2 / 2,
+            blend(t.bg, t.ink, 0.18),
+            Some((split, ink)),
+        );
         surface.finish();
     }
+
     fn channels(&self) -> impl Iterator<Item = &Channel> {
         self.audio
             .sessions
@@ -446,6 +448,24 @@ impl Ui {
 mod tests {
     use super::*;
     #[test]
+    fn slim_volume_outline_keeps_a_fourteen_dip_column() {
+        let ui = Ui::demo(0);
+        let (w, h) = Ui::METER_SIZE;
+        assert_eq!(w, 18);
+        for dpi in [96, 120, 144, 192, 240] {
+            let mut s = Surface::new(w, h, dpi).unwrap();
+            ui.draw_master_meter(&mut s, 100);
+            let ink = ui.cfg.accent.rgb(ui.light_bar);
+            let (width, height) = s.size();
+            let lane = &s.pixels()[height / 2 * width..(height / 2 + 1) * width];
+            let colored = lane.iter().filter(|&&c| c == ink | 0xff000000).count();
+            assert!(colored.abs_diff(crate::canvas::px(14, dpi) as usize) <= 1);
+            assert!(lane.first().is_some_and(|c| c >> 24 != 0));
+            assert_eq!(s.pixels()[0], 0);
+        }
+    }
+
+    #[test]
     fn vertical_master_meter_fills_from_the_bottom_in_both_themes() {
         for light in [false, true] {
             let ui = Ui {
@@ -468,7 +488,7 @@ mod tests {
                 assert_ne!(full, empty);
                 for level in [1, 25, 50, 75, 99] {
                     let actual = lane(level);
-                    let top = (114. - 104. * level as f32 / 100.) * dpi as f32 / 96.;
+                    let top = (106. - 104. * level as f32 / 100.) * dpi as f32 / 96.;
                     for (y, &pixel) in actual.iter().enumerate() {
                         if (y as f32 - top).abs() > 2. {
                             let expected = if (y as f32) < top { &empty } else { &full };

@@ -4,6 +4,8 @@
 
 In the 0.1.4 preview, open **Taskbar → Battery** to choose from twelve indicator styles. Each style determines where the percentage appears, if shown. Adjust the icon, size, weight, spacing and shimmer. Each device type inherits any settings you leave untouched. Select its tab and choose **Inherit** to restore the shared look. In **Display**, enable the battery indicator and choose its shared size. Use **Devices** to rename or hide individual devices and set their alert thresholds.
 
+**Taskbar → Indicator color → By level** follows the remaining percentage. Each percentage has its own shade. Mint shifts to blue, orange and red, with a deeper red below 20%. The light and dark themes use different shades for contrast. Notification thresholds remain independent. Choose **Single color** to return to the saved accent.
+
 ![Animated battery layout examples](images/styles.gif)
 
 The taskbar shows wireless devices. Wired devices stay in the list. A USB radio receiver can still report a wireless device. A missing reading stays unknown, and `≈` marks an estimate. A disconnected device can show its last reading and age for up to seven days. Only the latest reading is kept.

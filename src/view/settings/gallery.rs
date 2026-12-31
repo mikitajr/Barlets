@@ -110,7 +110,9 @@ impl Example {
 }
 
 fn preview_theme(p: &mut Paint, accent: Accent, light: bool, bg: Color) {
+    let levels = p.t.levels.map(|_| levels::Palette::new(light));
     p.t = theme(light);
+    p.t.levels = levels;
     p.t.bg = bg;
     p.t.accent = accent.rgb(light);
 }
@@ -138,8 +140,8 @@ impl Detail {
     /// Entry point in Taskbar and its vertical extent, for keyboard return.
     pub fn indicator_link(self) -> Option<(Self, std::ops::Range<i32>)> {
         match self {
-            Self::LimitStyle(_) => Some((Self::LimitStyle(None), 211..284)),
-            Self::Battery(_) => Some((Self::Battery(Scope::Common), 292..365)),
+            Self::LimitStyle(_) => Some((Self::LimitStyle(None), 262..335)),
+            Self::Battery(_) => Some((Self::Battery(Scope::Common), 343..416)),
             _ => None,
         }
     }
@@ -179,19 +181,33 @@ impl Ui {
     }
 
     pub(super) fn indicator_links(&self, p: &mut Paint, b: Body, accent: Accent) {
-        let mut providers = self
-            .provider_ids()
-            .filter(|&i| self.cfg.provider_visible(CLIENTS[i].0));
+        #[derive(Clone, Copy)]
+        enum Reading<'a> {
+            Device(Option<Peripheral>, DeviceState),
+            Limit(usize, Value<'a>, badges::ProfileTag),
+        }
+        impl Reading<'_> {
+            fn gap(&self) -> i32 {
+                match self {
+                    Self::Limit(_, _, t) => t.width(),
+                    Self::Device(..) => 0,
+                }
+            }
+        }
+        let mut limits = self.limit_previews(p.now);
         let ai: [_; 3] = std::array::from_fn(|_| {
-            providers
+            limits
                 .next()
-                .map(|i| self.limit_subject(i).sample(self.cfg.limit_look(Some(i))))
+                .map(|(i, gauge, value, tag)| (gauge, Reading::Limit(i, value, tag)))
         });
         let mut battery = self.devices_visible();
         let devices = std::array::from_fn(|_| {
-            battery
-                .next()
-                .map(|(d, _, _)| Subject::Device(d).sample(self.cfg.look(Scope::from_device(d))))
+            battery.next().map(|(d, state, _)| {
+                (
+                    Gauge::device(self.cfg.look(Scope::from_device(d))),
+                    Reading::Device(d, state),
+                )
+            })
         });
         for (title, action, style, examples) in [
             (
@@ -221,7 +237,7 @@ impl Ui {
             let mixed = examples
                 .iter()
                 .flatten()
-                .any(|sample| sample.gauge.look.style != style);
+                .any(|(gauge, _)| gauge.look.style != style);
             let subtitle = if mixed || examples[0].is_none() {
                 crate::tr!(cfg_gallery)
             } else {
@@ -236,11 +252,11 @@ impl Ui {
             let room = right - area.0 - text_w - 22;
             let mut used = 0;
             let mut count = 0;
-            for sample in examples.into_iter().flatten() {
-                if used + sample.width() > room {
+            for (gauge, reading) in examples.into_iter().flatten() {
+                if used + gauge.width() + reading.gap() > room {
                     break;
                 }
-                used += sample.width();
+                used += gauge.width() + reading.gap();
                 count += 1;
             }
             let mut x = right - used;
@@ -265,28 +281,24 @@ impl Ui {
                 t.surface
             };
             preview_theme(p, accent, self.cfg.light, bg);
-            let mut readings = self.devices_visible();
-            for (i, sample) in examples.into_iter().flatten().take(count).enumerate() {
-                if let Subject::Device(device) = sample.subject
-                    && let Some((_, state, _)) = readings.next()
-                {
-                    let color = equipment::charge_color(
-                        p.t,
-                        state,
-                        self.cfg.profiles.threshold(device, self.cfg.low_level),
-                        self.cfg.light,
-                    );
-                    p.device_tile(
-                        R(x, area.1 + 16, sample.width(), 40),
-                        device,
-                        state,
-                        sample.gauge.look,
-                        color,
-                    );
-                } else {
-                    sample.draw(p, x, area.1 + 16, self.cfg.light, [86, 54, 72][i], 0);
+            for (gauge, reading) in examples.into_iter().flatten().take(count) {
+                let r = R(x, area.1 + 16, gauge.width() + reading.gap(), 40);
+                match reading {
+                    Reading::Device(device, state) => {
+                        let color = equipment::charge_color(
+                            p.t,
+                            state,
+                            self.cfg.profiles.threshold(device, self.cfg.low_level),
+                            self.cfg.light,
+                        );
+                        p.device_tile(r, device, state, gauge.look, color);
+                    }
+                    Reading::Limit(i, value, tag) => {
+                        let r = tag.paint(p, r);
+                        p.limit_tile(r, gauge, Some(i), value, self.cfg.light);
+                    }
                 }
-                x += sample.width();
+                x += r.2;
             }
             p.t = t;
         }
@@ -641,7 +653,7 @@ impl Ui {
                 start + i * w,
                 r.1 + (r.3 - 40) / 2,
                 light,
-                [92, 53, 9][index],
+                [92, 34, 9][index],
                 low,
             );
         }
@@ -732,6 +744,58 @@ impl Ui {
             sample.draw(p, x, top, light, 68, 0);
         }
         p.t = t;
+    }
+}
+
+#[test]
+fn taskbar_links_use_current_levels_and_never_substitute_a_gallery_example() {
+    const NOW: i64 = 1798538400;
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::General;
+    ui.cfg.level_colors = true;
+    ui.cfg.light = false;
+    ui.cfg
+        .adjust_limit(None, Change::Style(BatteryStyle::Under));
+    ui.data.truncate(1);
+    ui.data[0].rows.truncate(1);
+    let links = |ui: &Ui| {
+        let (s, hits) = crate::view::tests::render(ui, Some(Page::Settings), 96);
+        let R(x, y, w, h) = hits
+            .0
+            .into_iter()
+            .find(|(_, a)| *a == Action::Detail(Detail::LimitStyle(None)))
+            .unwrap()
+            .0;
+        let width = s.size().0;
+        let mut pixels = Vec::new();
+        for row in y + 2..y + h - 2 {
+            let at = row as usize * width + x as usize;
+            pixels.extend_from_slice(&s.pixels()[at + (w / 2) as usize..at + w as usize]);
+        }
+        pixels
+    };
+    let palette = levels::Palette::new(false);
+    for percent in [19, 20, 40, 70] {
+        ui.data[0].rows[0].percent = Some(f64::from(percent));
+        let p = links(&ui);
+        for n in [19, 20, 40, 70] {
+            let ink = palette.ink(n);
+            assert_eq!(
+                p.contains(&(0xff000000 | ink)),
+                ink == palette.ink(percent),
+                "level {percent}"
+            );
+        }
+    }
+    ui.data[0].captured = NOW - 86400;
+    let old = links(&ui);
+    ui.data[0].rows[0].percent = Some(12.);
+    assert!(old == links(&ui));
+    ui.data.clear();
+    let missing = links(&ui);
+    for n in [0, 12, 19, 20, 40, 70] {
+        let ink = 0xff000000 | palette.ink(n);
+        assert!(!old.contains(&ink) && !missing.contains(&ink));
     }
 }
 

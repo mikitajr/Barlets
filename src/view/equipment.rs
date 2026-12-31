@@ -104,6 +104,9 @@ pub(super) fn icon_mark(device: Option<Peripheral>, icon: Icon) -> Mark {
 }
 
 pub(super) fn charge_color(t: Theme, d: DeviceState, low: u8, light: bool) -> Color {
+    if let (Some(palette), Some(b)) = (t.levels, d.sample.battery) {
+        return palette.ink(b.percent);
+    }
     match d.sample.battery {
         Some(b) if b.charging => {
             if light {
@@ -288,7 +291,11 @@ impl Ui {
                 if on { &value } else { crate::tr!(charge_off) },
                 15,
                 700,
-                if on && fresh { t.ink } else { t.dim },
+                if on && fresh {
+                    if t.levels.is_some() { color } else { t.ink }
+                } else {
+                    t.dim
+                },
             );
             let status = if device.is_none() {
                 crate::tr!(charge_windows).to_string()
@@ -379,7 +386,8 @@ impl Paint<'_> {
             .styled_mark(tile.icon, icon_mark(device, look.icon), icon, factor, lower);
         if tile.value.is_some() {
             let ink = if live
-                && (charging
+                && (t.levels.is_some()
+                    || charging
                     || color == t.warning
                     || (look.border() == Border::Off && tile.rail.is_none()))
             {
@@ -541,6 +549,34 @@ mod customization_tests {
                             first - edge - 1
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn level_colors_follow_the_remaining_charge_instead_of_the_notification_threshold() {
+        let mut ui = Ui::demo(0);
+        ui.reduced = true;
+        ui.cfg.level_colors = true;
+        ui.cfg.accent = Accent::Rose;
+        ui.cfg.enabled_devices = [true, false, false];
+        ui.cfg.bluetooth = false;
+        ui.cfg.style = BatteryStyle::Bar;
+        let page = Some(Page::Strip(Widget::Battery));
+        for light in [false, true] {
+            ui.light_bar = light;
+            let (w, h) = ui.size(page);
+            let mut s = Surface::new(w, h, 144).unwrap();
+            for charging in [true, false] {
+                for percent in [11, 19, 20, 25, 30, 39, 40, 69, 70, 100] {
+                    ui.devices.0[0].sample.battery = Some(Battery { percent, charging });
+                    ui.cfg.low_level = 10;
+                    ui.draw(&mut s, page, 0, None);
+                    let before = s.pixels().to_vec();
+                    ui.cfg.low_level = 30;
+                    ui.draw(&mut s, page, 0, None);
+                    assert!(before == s.pixels(), "at {percent}%, charging={charging}");
                 }
             }
         }

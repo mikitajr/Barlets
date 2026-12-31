@@ -265,7 +265,7 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
 
 #[test]
 #[ignore = "requires an interactive desktop with the Explorer taskbar"]
-fn mixer_drag_stays_in_place_shows_the_meter_until_release_and_respects_layout_lock() {
+fn mixer_drag_only_moves_the_widget_and_respects_layout_lock() {
     let (_guard, owned) = synthetic();
     let player = find("Barlets.Smoke.v1.Player", &owned.0);
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
@@ -284,25 +284,11 @@ fn mixer_drag_stays_in_place_shows_the_meter_until_release_and_respects_layout_l
     send(mixer, WM_MOUSEMOVE, 1, at(1, 1));
     sleep(Duration::from_millis(100));
     assert!(meter().is_none());
-    send(mixer, WM_MOUSEMOVE, 1, at(-45, -45));
-    wait(|| meter().is_some_and(visible));
-    sleep(Duration::from_millis(1450));
-    assert!(meter().is_some_and(visible), "keep feedback while held");
-    send(mixer, WM_MOUSEMOVE, 1, at(30, 30));
-    send(mixer, WM_MOUSEMOVE, 1, at(0, 0));
-    send(mixer, WM_LBUTTONUP, 0, at(0, 0));
-    sleep(Duration::from_millis(100));
-    assert!(meter().is_some_and(visible));
-    assert!(!visible(fly));
-    assert_eq!(position(mixer), origin);
-    wait(|| meter().is_none());
-    // Shift temporarily chooses placement. Cancelling leaves the indicator
-    // where it started without a volume command or a mixer click.
-    send(mixer, WM_LBUTTONDOWN, 1 | 4, at(0, 0));
-    send(mixer, WM_MOUSEMOVE, 1 | 4, at(-340, 0));
+    // A diagonal drag is placement only, just like any other indicator.
+    send(mixer, WM_MOUSEMOVE, 1, at(-340, -45));
     sleep(Duration::from_millis(120));
     if position(mixer) == origin {
-        send(mixer, WM_MOUSEMOVE, 1 | 4, at(340, 0));
+        send(mixer, WM_MOUSEMOVE, 1, at(340, 45));
     }
     wait(|| position(mixer) != origin);
     assert!(meter().is_none());
@@ -316,18 +302,21 @@ fn mixer_drag_stays_in_place_shows_the_meter_until_release_and_respects_layout_l
     wait(|| !visible(fly));
     send(mixer, WM_LBUTTONDOWN, 1, at(0, 0));
     send(mixer, WM_MOUSEMOVE, 1, at(48, 0));
+    sleep(Duration::from_millis(160));
+    assert!(meter().is_none());
+    assert_eq!(position(mixer), origin);
+    send(mixer, WM_LBUTTONUP, 0, at(48, 0));
+    assert!(!visible(fly));
+    let r = rect(mixer);
+    send(
+        mixer,
+        WM_MOUSEWHEEL,
+        120 << 16,
+        point((r.left + r.right) / 2, (r.top + r.bottom) / 2),
+    );
     wait(|| meter().is_some_and(visible));
     assert_eq!(position(mixer), origin);
-    send(mixer, WM_CANCELMODE, 0, 0);
-    send(mixer, WM_LBUTTONUP, 0, at(0, 0));
     wait(|| meter().is_none());
-    assert!(!visible(fly));
-    // The last sample may be delivered by button-up alone.
-    send(mixer, WM_LBUTTONDOWN, 1, at(0, 0));
-    send(mixer, WM_LBUTTONUP, 0, at(-54, 25));
-    wait(|| meter().is_some_and(visible));
-    assert_eq!(position(mixer), origin);
-    assert!(!visible(fly));
     click(mixer, 12, 18);
     Panel::page(fly, Page::Mixer);
 }
