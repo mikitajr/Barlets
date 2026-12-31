@@ -53,7 +53,7 @@ cargo build --locked --release --features local-preview --target-dir target/prev
 ./target/preview-build/release/barlets.exe
 ```
 
-This build uses `%LOCALAPPDATA%\Barlets Preview`, a separate window class and its own quota feed. It skips release checks and usage reporting. It yields to the stable app and installer when idle. Use the feed built alongside it for development. The normal packaging command builds without this feature.
+This build uses `%LOCALAPPDATA%\Barlets Preview`, a separate window class and its own quota feed. It skips release checks and usage reporting. **General → Updates** identifies the preview and shows release history. Open the installed or portable copy to update it. The preview yields to the stable app and installer when idle. Use the feed built alongside it for development. The normal packaging command builds without this feature.
 
 ## Build and verify
 

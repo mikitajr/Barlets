@@ -123,7 +123,11 @@ impl Ui {
             15 => crate::tr!(cfg_seconds_15),
             _ => crate::tr!(cfg_seconds_8),
         };
-        let release = concat!("Barlets ", env!("CARGO_PKG_VERSION"));
+        let release = if crate::storage::PREVIEW {
+            concat!("Barlets ", env!("CARGO_PKG_VERSION"), " Preview")
+        } else {
+            concat!("Barlets ", env!("CARGO_PKG_VERSION"))
+        };
         for (dy, section, desc, detail) in [
             (320, Section::Alerts, corner, duration),
             (

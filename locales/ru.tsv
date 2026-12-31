@@ -72,6 +72,7 @@ cfg_updates	Обновления
 release_history	История обновлений
 release_notes	Что нового
 release_preview	Предварительная версия
+cfg_preview_updates	Обновления в стабильной версии
 release_date	%d.%m.%Y
 release_title_015	Плееры и мини-карточки
 release_015_player	Соберите плееры в группу. Под обложками виден ход трека.

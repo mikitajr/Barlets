@@ -72,6 +72,7 @@ cfg_updates	Actualizaciones
 release_history	Historial de actualizaciones
 release_notes	Novedades
 release_preview	Versión preliminar
+cfg_preview_updates	Actualiza desde la versión estable
 release_date	%d/%m/%Y
 release_title_015	Grupos de reproducción y vistas previas
 release_015_player	Agrupa reproductores y mira el progreso bajo cada portada.

@@ -72,6 +72,7 @@ cfg_updates	更新
 release_history	更新历史
 release_notes	更新内容
 release_preview	预览版
+cfg_preview_updates	请在稳定版中更新
 release_date	%Y/%m/%d
 release_title_015	播放器分组和悬停预览
 release_015_player	将多个播放器组合在一起，在各张封面下方查看播放进度。

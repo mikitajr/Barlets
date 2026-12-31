@@ -72,6 +72,7 @@ cfg_updates	Aggiornamenti
 release_history	Cronologia aggiornamenti
 release_notes	Novità
 release_preview	Versione di anteprima
+cfg_preview_updates	Aggiorna dalla versione stabile
 release_date	%d/%m/%Y
 release_title_015	Lettori e anteprime
 release_015_player	Raggruppa i lettori e segui i brani sotto le copertine.

@@ -72,6 +72,7 @@ cfg_updates	更新
 release_history	更新履歴
 release_notes	新機能
 release_preview	プレビュー版
+cfg_preview_updates	更新は安定版で行えます
 release_date	%Y/%m/%d
 release_title_015	プレーヤーのグループ化とプレビュー
 release_015_player	複数のプレーヤーをまとめ、各カバーの下に再生位置を表示できます。

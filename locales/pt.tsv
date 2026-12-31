@@ -72,6 +72,7 @@ cfg_updates	Atualizações
 release_history	Histórico de atualizações
 release_notes	Novidades
 release_preview	Versão de prévia
+cfg_preview_updates	Atualize na versão estável
 release_date	%d/%m/%Y
 release_title_015	Players em grupo e prévias
 release_015_player	Agrupe players e veja o progresso sob cada capa.

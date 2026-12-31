@@ -586,10 +586,14 @@ impl Ui {
         let y = b.y;
         let w = b.w;
         let slim = w < 380;
+        // A local preview deliberately has no release helper. Keep simulated
+        // updates available in the gallery and real repair advice in stable.
+        let preview = crate::storage::PREVIEW && !u.helper;
         let can_check = u.helper && u.activity == Activity::Idle;
         let can_configure = u.configurable();
         let offer = u.record.offer().filter(|_| can_check);
         let (mark, headline, alert) = match (u.helper, u.activity, u.record.status) {
+            (false, _, _) if preview => (Mark::Package, crate::tr!(release_preview).into(), false),
             (false, _, _) => (Mark::Package, crate::tr!(cfg_helper_missing).into(), false),
             (_, Activity::Checking, _) => (Mark::Refresh, crate::tr!(cfg_checking).into(), false),
             (_, Activity::Downloading, _) if self.defer_install => {
@@ -621,7 +625,9 @@ impl Ui {
             mark,
             if alert { t.warning } else { t.ink },
         );
-        let stamp = if !u.helper {
+        let stamp = if preview {
+            Some(crate::tr!(cfg_preview_updates).into())
+        } else if !u.helper {
             Some(crate::tr!(cfg_no_exe).into())
         } else if self.demo {
             Some(crate::tr!(cfg_example).into())
@@ -669,6 +675,10 @@ impl Ui {
             p.s.center(r, label, 13, 650, t.contrast);
         }
         let base = 103 + row;
+        if preview {
+            self.release_history(p, b, base);
+            return;
+        }
         if can_configure {
             p.check(
                 b,

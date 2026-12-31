@@ -72,6 +72,7 @@ cfg_updates	Mises à jour
 release_history	Historique des mises à jour
 release_notes	Nouveautés
 release_preview	Version préliminaire
+cfg_preview_updates	Mises à jour dans la version stable
 release_date	%d/%m/%Y
 release_title_015	Lecteurs groupés et aperçus
 release_015_player	Groupez les lecteurs et suivez la lecture sous chaque pochette.

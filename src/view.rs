@@ -3880,6 +3880,8 @@ mod tests {
                     ("settings-alerts-no-charge", Some(Page::Settings)),
                     ("settings-updates", Some(Page::Settings)),
                     ("settings-updates-current", Some(Page::Settings)),
+                    ("settings-updates-no-helper", Some(Page::Settings)),
+                    ("settings-updates-no-helper-narrow", Some(Page::Settings)),
                     ("settings-updates-manual", Some(Page::Settings)),
                     ("settings-updates-auto", Some(Page::Settings)),
                     ("settings-update-notes", Some(Page::Settings)),
@@ -4503,6 +4505,14 @@ mod tests {
                             Section::App
                         }
                         "settings-updates-current" => Section::App,
+                        "settings-updates-no-helper" | "settings-updates-no-helper-narrow" => {
+                            ui.program = Default::default();
+                            ui.demo = false;
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                            }
+                            Section::App
+                        }
                         "settings-updates-manual" | "settings-updates-auto" => {
                             let auto = name == "settings-updates-auto";
                             ui.cfg.check_updates = auto;

@@ -55,6 +55,38 @@ fn disabling_checks_keeps_manual_actions_and_closes_the_gap_in_history() {
 }
 
 #[test]
+fn updater_repair_is_reserved_for_incomplete_stable_copies() {
+    let mut ui = Ui::demo(NOW);
+    ui.demo = false;
+    ui.program = Default::default();
+    ui.section = Section::App;
+    ui.cfg.check_updates = true;
+    ui.cfg.auto_install = true;
+    for (width, dpi) in [(404, 96), (624, 144), (706, 192)] {
+        ui.max_width = width;
+        for light in [false, true] {
+            ui.cfg.light = light;
+            let hits = disjoint_controls(&ui, dpi);
+            for action in [
+                Action::CheckNow,
+                Action::UpdateChecks,
+                Action::Automatic,
+                Action::InstallUpdate,
+                Action::DeferUpdate,
+                Action::OpenRelease,
+            ] {
+                assert!(!hits.contains(action));
+            }
+            assert!(hits.contains(Action::Detail(Detail::Release(Release::ALL[0]))));
+            let (link, _) = hits.0.iter().find(|e| e.1 == Action::Releases).unwrap();
+            // Preview history follows the card directly. Only a genuinely
+            // incomplete package needs room for the repair instructions.
+            assert_eq!(link.1 < 250, crate::storage::PREVIEW);
+        }
+    }
+}
+
+#[test]
 fn notification_options_follow_the_actual_sources() {
     let mut ui = Ui::demo(NOW);
     ui.section = Section::Alerts;

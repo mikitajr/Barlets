@@ -72,6 +72,7 @@ cfg_updates	Updates
 release_history	Updateverlauf
 release_notes	Neuerungen
 release_preview	Vorschauversion
+cfg_preview_updates	Updates in der stabilen Version
 release_date	%d.%m.%Y
 release_title_015	Playergruppen und Vorschau
 release_015_player	Player gruppieren und den Fortschritt unter jedem Cover sehen.

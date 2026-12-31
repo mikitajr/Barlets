@@ -72,6 +72,7 @@ cfg_updates	Güncellemeler
 release_history	Güncelleme geçmişi
 release_notes	Yenilikler
 release_preview	Önizleme sürümü
+cfg_preview_updates	Güncellemeler kararlı sürümde
 release_date	%d.%m.%Y
 release_title_015	Gruplu oynatıcılar ve önizlemeler
 release_015_player	Oynatıcıları gruplayın. İlerlemeyi her kapağın altında görün.

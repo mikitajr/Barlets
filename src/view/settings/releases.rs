@@ -194,6 +194,28 @@ mod tests {
     use crate::i18n::{self, Language};
 
     #[test]
+    fn preview_status_fits_the_narrowest_card_in_every_language() {
+        let previous = i18n::language();
+        let width = 404 - super::super::NARROW - 32 - 76;
+        for dpi in [96, 120, 144, 192] {
+            let s = Surface::new(404, 64, dpi).unwrap();
+            for language in Language::ALL {
+                i18n::set_language(language);
+                for (label, font, weight) in [
+                    (crate::tr!(release_preview), 14, 660),
+                    (crate::tr!(cfg_preview_updates), 12, 520),
+                ] {
+                    assert!(
+                        s.text_width(label, font, weight) < width,
+                        "{language:?} {dpi} {label}"
+                    );
+                }
+            }
+        }
+        i18n::set_language(previous);
+    }
+
+    #[test]
     fn release_notes_keep_twelve_point_text_at_minimum_width() {
         let baseline = i18n::language();
         let mut too_long = std::collections::BTreeSet::new();

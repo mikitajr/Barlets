@@ -72,6 +72,7 @@ cfg_updates	Aktualizacje
 release_history	Historia aktualizacji
 release_notes	Co nowego
 release_preview	Wersja zapoznawcza
+cfg_preview_updates	Aktualizacje w wersji stabilnej
 release_date	%d.%m.%Y
 release_title_015	Grupy odtwarzaczy i podgląd
 release_015_player	Grupuj odtwarzacze i śledź postęp pod każdą okładką.
