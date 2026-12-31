@@ -21,20 +21,58 @@ pub(super) fn usable(item: &IUIAutomationElement, pid: u32) -> WinResult<bool> {
     }
 }
 
-// Chromium sometimes exposes only the legacy default action and an expand
-// pattern for the very same button. Pick one before acting, never retry.
+// The Spotify playback button can advertise both legacy "press" and
+// ExpandCollapse. Its legacy action can return success without doing anything.
+// Choose exactly once, before dispatch. Never turn a failed press into a toggle.
+fn choose_song_press<T>(
+    direct: Option<T>,
+    popup: Option<(ExpandCollapseState, T)>,
+    legacy: impl FnOnce() -> Option<T>,
+) -> Result<Option<T>, Outcome> {
+    match popup {
+        Some((state, expand)) if state == ExpandCollapseState_Collapsed => {
+            Ok(direct.or(Some(expand)))
+        }
+        Some((state, _)) if state != ExpandCollapseState_LeafNode => Err(Outcome::Ambiguous),
+        _ => Ok(direct.or_else(legacy)),
+    }
+}
+
 pub(super) enum Press {
     Direct(IUIAutomationInvokePattern),
+    Expand(IUIAutomationExpandCollapsePattern),
     Legacy(IUIAutomationLegacyIAccessiblePattern),
 }
 impl Press {
-    pub(super) fn get(button: &IUIAutomationElement) -> Result<Self, Outcome> {
+    fn direct(button: &IUIAutomationElement) -> Option<Self> {
         unsafe {
-            if let Ok(invoke) =
-                button.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-            {
-                return Ok(Self::Direct(invoke));
+            button
+                .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                .ok()
+                .map(Self::Direct)
+        }
+    }
+
+    pub(super) fn song(button: &IUIAutomationElement) -> Result<Option<Self>, Outcome> {
+        // Only a playback control with a verified song and a specific Liked
+        // Songs action gets this treatment. Dialog buttons keep their own role.
+        let popup = unsafe {
+            match button.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                UIA_ExpandCollapsePatternId,
+            ) {
+                Ok(p) => Some((p.CurrentExpandCollapseState()?, Self::Expand(p))),
+                Err(_) => None,
             }
+        };
+        choose_song_press(Self::direct(button), popup, || Self::legacy(button).ok())
+    }
+
+    pub(super) fn get(button: &IUIAutomationElement) -> Result<Self, Outcome> {
+        Self::direct(button).map_or_else(|| Self::legacy(button), Ok)
+    }
+
+    fn legacy(button: &IUIAutomationElement) -> Result<Self, Outcome> {
+        unsafe {
             let legacy = button.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
                 UIA_LegacyIAccessiblePatternId,
             )?;
@@ -52,6 +90,7 @@ impl Press {
         unsafe {
             match self {
                 Self::Direct(i) => i.Invoke(),
+                Self::Expand(e) => e.Expand(),
                 Self::Legacy(l) => l.DoDefaultAction(),
             }
         }
@@ -424,6 +463,44 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spotify_chromium_prefers_the_collapsed_song_action_to_a_noop_legacy_click() {
+        let collapsed = Some((ExpandCollapseState_Collapsed, "expand"));
+        assert_eq!(
+            choose_song_press(None, collapsed, || panic!("legacy must not be used")),
+            Ok(Some("expand"))
+        );
+        assert_eq!(
+            choose_song_press(Some("invoke"), collapsed, || panic!("unused")),
+            Ok(Some("invoke"))
+        );
+        assert_eq!(
+            choose_song_press(None, None, || Some("legacy")),
+            Ok(Some("legacy"))
+        );
+        assert_eq!(choose_song_press(None, None, || None::<u8>), Ok(None));
+        assert_eq!(
+            choose_song_press(None, Some((ExpandCollapseState_LeafNode, 1)), || Some(2)),
+            Ok(Some(2))
+        );
+    }
+
+    #[test]
+    fn an_open_or_unstable_editor_cannot_trigger_an_action_or_key_fallback() {
+        for state in [
+            ExpandCollapseState_Expanded,
+            ExpandCollapseState_PartiallyExpanded,
+        ] {
+            for direct in [None, Some(1)] {
+                assert_eq!(
+                    choose_song_press(direct, Some((state, 2)), || panic!("must not press")),
+                    Err(Outcome::Ambiguous)
+                );
+            }
+        }
+    }
+
     #[test]
     fn playlist_checkbox_can_report_explicit_aria_state_without_a_toggle_pattern() {
         for saved in [true, false] {

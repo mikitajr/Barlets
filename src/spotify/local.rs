@@ -2,6 +2,7 @@
 //! accessibility tree. No shortcut injection in direct mode and no polling
 //! outside the short, user-initiated confirmation window.
 mod playlist;
+mod window;
 use super::{SongCommand, command, desktop, verify_client};
 use barlets::{media::Selection, shortcut::Favorite};
 use playlist::{Press, is_playlist};
@@ -569,6 +570,10 @@ fn perform(request: &Request) -> Outcome {
     if let Task::AfterKey { before, .. } = request.task {
         return probe_change(&r, request, before);
     }
+    let _window = match window::prepare(&r, request) {
+        Ok(window) => window,
+        Err(outcome) => return outcome,
+    };
     let button = match r.control(&request.selection) {
         Ok(Some(Control::Explicit(b))) => b,
         Ok(Some(Control::Playlist(menu))) => {
@@ -584,7 +589,7 @@ fn perform(request: &Request) -> Outcome {
         return Outcome::Observed(desired);
     }
     // Reacquire the current element after resolving metadata. The only possible
-    // write is a single Invoke on a specific, still-matching Spotify command.
+    // write is one activation of a specific, still-matching Spotify command.
     let Ok(Some(fresh)) = r.button(&request.selection) else {
         return Outcome::Mismatch;
     };
@@ -600,7 +605,11 @@ fn perform(request: &Request) -> Outcome {
         {
             return Outcome::Mismatch;
         }
-        let Ok(invoke) = Press::get(&fresh.element) else {
+        let press = match Press::song(&fresh.element) {
+            Ok(press) => press,
+            Err(outcome) => return outcome,
+        };
+        let Some(press) = press else {
             if !request.gate.current(request.id)
                 || !r.valid()
                 || start.elapsed() > Duration::from_millis(1500)
@@ -632,7 +641,7 @@ fn perform(request: &Request) -> Outcome {
         }
         // Even a timeout can follow a successful call. Never retry or fall
         // through to keyboard input. Read the resulting state instead.
-        let _ = invoke.send();
+        let _ = press.send();
     }
     probe_change(&r, request, Some(button.saved))
 }
