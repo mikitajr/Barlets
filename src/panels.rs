@@ -108,13 +108,20 @@ impl Host {
                 continue;
             };
             let all = dips.map(|width| barlets::canvas::px(width, bar.dpi));
-            let slots = placement.arrange(
+            let alternatives = self.ui.group_widths();
+            let smaller = alternatives.map(|w| barlets::canvas::px(w, bar.dpi));
+            let (slots, player_width) = placement.arrange_group(
                 &self.ui.cfg,
                 &self.ui.displays,
                 idx,
                 bar.rail(barlets::layout::GAP),
                 all,
+                &smaller[1..],
             );
+            let mut dips = dips;
+            if let Some(i) = smaller.iter().position(|&w| w == player_width) {
+                dips[Widget::Player as usize] = alternatives[i];
+            }
             for (i, width) in dips.into_iter().enumerate() {
                 let slot = &mut self.slots[idx][i];
                 slot.dock(bar, slots[i], (width, 40));
@@ -123,6 +130,7 @@ impl Host {
                 }
             }
         }
+        self.check_glance();
         self.ui.screen_fallback = placement.fallback;
         self.ui.screen_no_room = placement.no_room;
         if self.page.is_some() {

@@ -6,13 +6,21 @@ Open **Player → Sources**. Check **All players** or select individual players.
 
 <p align="center"><img src="images/sources.png" alt="Music source picker" width="706"></p>
 
+## Multiple players in the preview build
+
+Turn on **Player → Show multiple players** to keep Spotify, Apple Music and a browser together. The switch starts off. With two or more eligible sessions, you can pause each track independently and click its cover for its full controls. Drag the group as one widget. Pausing a track keeps its place.
+
+The group fits up to eight sessions. On a crowded taskbar, covers take priority over titles and buttons. **Show progress bar on taskbar** puts a short line under each cover when the source reports a duration. Hover over one player to see elapsed and total time. The full card supports seeking when the source allows it.
+
+**Browser** in Sources refers to the media session Windows publishes for the browser. It appears in multiple-player mode and can include a video. Windows does not identify the website. For music sites only, uncheck **Browser** and select individual [music sites](#music-sites) through the extension.
+
 ## Desktop players
 
 Barlets looks for known local installations when you open the picker. It also picks up recognized players that publish a [Windows media session](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssession.sourceappusermodelid). Start a portable player and play a song if it is missing from the list.
 
 The recognition list covers Spotify, Yandex Music, Apple Music, YouTube Music desktop clients, SoundCloud, VK Music, Deezer, TIDAL, Amazon Music, AIMP, VLC, foobar2000, Media Player, Screenbox, MusicBee and Winamp. Detection and transport controls depend on the app version and the session it publishes. A detected installation alone cannot supply artwork, a timeline or controls.
 
-Barlets sends controls to the session that supplied the track. Barlets skips stopped sessions and sessions marked as video. When artwork is missing, a recognized source supplies its icon. Use the copy button or `Ctrl+C` in the open player to copy the artist and track name.
+Barlets sends controls to the session that supplied the track. Barlets skips stopped sessions and ignores video from desktop music players. When artwork is missing, a recognized source supplies its icon. Use the copy button or `Ctrl+C` in the open player to copy the artist and track name.
 
 ## Player text and buttons
 
@@ -38,13 +46,13 @@ Barlets recognizes English and Russian player controls. Some Spotify versions an
 
 ## Music sites
 
-Browser music is off by default. To use it in a Chromium browser such as Brave, Chrome or Edge, install [WebNowPlaying](https://chromewebstore.google.com/detail/webnowplaying/jfakgfcdgpghbbefmdfjkbdlibjgnbli) from the Chrome Web Store. Then enable browser music in Barlets.
+Site detection is off by default. To use it in a Chromium browser such as Brave, Chrome or Edge, install [WebNowPlaying](https://chromewebstore.google.com/detail/webnowplaying/jfakgfcdgpghbbefmdfjkbdlibjgnbli) from the Chrome Web Store. Then enable browser music in Barlets.
 
 1. In the extension, open **Adapters** and choose [Add custom adapter](https://wnp.keifufu.dev/creating-adapters/getting-started). Use the name `Barlets` and port `43187`.
 2. In [site settings](https://wnp.keifufu.dev/extension/settings), enable only the music sites you use.
 3. Start playback and choose the connected site in Barlets. A website and its desktop app can have different switches.
 
-The adapter accepts YouTube Music, Spotify, Apple Music, SoundCloud, VK, Deezer, Bandcamp, TIDAL and Yandex Music. WebNowPlaying lists [partial support for TIDAL and Yandex Music](https://wnp.keifufu.dev/supported-sites). Regular YouTube, embedded YouTube, video services and unknown players are ignored.
+The adapter accepts YouTube Music, Spotify, Apple Music, SoundCloud, VK, Deezer, Bandcamp, TIDAL and Yandex Music. WebNowPlaying lists [partial support for TIDAL and Yandex Music](https://wnp.keifufu.dev/supported-sites). This adapter ignores regular YouTube, embedded YouTube, video services and unknown players.
 
 While both the player and browser music are enabled, a Rust worker waits on `127.0.0.1:43187`. It accepts a single WebNowPlaying connection with the Chrome Web Store extension origin. Other extensions, including Firefox builds with different origins, cannot connect. The extension determines which sites send updates. Barlets discards unknown players, keeps music data in memory and uses the cover bytes supplied by the extension. It never requests an artwork URL, reads browser history or scans tab titles.
 

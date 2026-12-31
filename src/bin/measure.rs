@@ -20,6 +20,7 @@ use windows_sys::Win32::{
             CREATE_NO_WINDOW, GetActiveProcessorCount, GetProcessTimes, OpenProcess,
             PROCESS_QUERY_LIMITED_INFORMATION,
         },
+        WindowsProgramming::QueryProcessCycleTime,
     },
 };
 
@@ -29,6 +30,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Sample {
     time: f64,
     cpu_ticks: u64,
+    cycles: Option<u64>,
     private_ws: usize,
     ws: usize,
     commit: usize,
@@ -69,7 +71,8 @@ impl Series {
         let mut exit = FILETIME::default();
         let mut kernel = FILETIME::default();
         let mut user = FILETIME::default();
-        // Both Win32 calls write into owned, correctly sized structures.
+        let mut cycles = 0;
+        // The Win32 calls write into owned, correctly sized structures.
         unsafe {
             if K32GetProcessMemoryInfo(handle, (&raw mut m).cast(), size) == 0
                 || GetProcessTimes(handle, &mut created, &mut exit, &mut kernel, &mut user) == 0
@@ -83,6 +86,7 @@ impl Series {
         let sample = Sample {
             time: clock.elapsed().as_secs_f64(),
             cpu_ticks: ticks(kernel) + ticks(user),
+            cycles: (unsafe { QueryProcessCycleTime(handle, &mut cycles) } != 0).then_some(cycles),
             private_ws: m.PrivateWorkingSetSize,
             ws: m.WorkingSetSize,
             commit: m.PrivateUsage,
@@ -109,6 +113,17 @@ impl Series {
             self.samples.len(),
             100.0 * cpu / (seconds * cores as f64)
         );
+        // Short bursts can fit entirely inside a process-time accounting tick.
+        // Compare cycle counts only on this machine, never convert them to seconds.
+        if let (Some(first), Some(last)) = (t.cycles, u.cycles)
+            && let Some(diff) = last.checked_sub(first)
+            && seconds > 0.
+        {
+            eprintln!(
+                "  cycles={diff} cycles_per_second={:.0}",
+                diff as f64 / seconds
+            );
+        }
         for (i, key) in ["privateWS", "workingSet", "privateCommit"]
             .iter()
             .enumerate()
@@ -176,6 +191,7 @@ fn scenario(mode: &str) -> bool {
             | "contour"
             | "dual"
             | "dual-play"
+            | "players"
             | "traffic"
             | "microphone"
             | "mixer"
@@ -224,7 +240,7 @@ fn updater_cost() -> Result<()> {
     }
 }
 fn main() -> Result<()> {
-    const HELP: &str = "Usage: measure idle|live|first-run|ambient|contour|dual|dual-play|animation|static|limits|media|settings|mixer|microphone|traffic SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\n       measure update (one anonymous release check)\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
+    const HELP: &str = "Usage: measure idle|live|first-run|ambient|contour|dual|dual-play|players|animation|static|limits|media|settings|mixer|microphone|traffic SECONDS [REFERENCE_PID]\n       measure attached SECONDS PID\n       measure update (one anonymous release check)\nStarts an isolated Barlets instance. Samples every five seconds. CSV to stdout, summary to stderr.";
     let mut args = env::args().skip(1).peekable();
     if matches!(
         args.peek().map(String::as_str),
@@ -305,6 +321,7 @@ mod tests {
             "contour",
             "dual",
             "dual-play",
+            "players",
             "traffic",
             "settings",
             "mixer",

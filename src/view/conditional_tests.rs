@@ -184,6 +184,8 @@ fn settings_have_one_editor_per_preference() {
     for (action, section, detail) in [
         (Action::PlayerArtist, Section::Player, Detail::Main),
         (Action::PlayerTitle, Section::Player, Detail::Main),
+        (Action::MultiplePlayers, Section::Player, Detail::Main),
+        (Action::MediaProgress, Section::Player, Detail::Main),
         (Action::Bluetooth, Section::Devices, Detail::Main),
         (Action::WebMusic, Section::Player, Detail::Music),
         (
@@ -196,6 +198,9 @@ fn settings_have_one_editor_per_preference() {
         (Action::ReleaseNotice, Section::Alerts, Detail::Main),
         (Action::UpdateChecks, Section::App, Detail::Main),
         (Action::LanguageMenu, Section::General, Detail::Main),
+        (Action::ThinIcons(false), Section::General, Detail::Main),
+        (Action::ThinIcons(true), Section::General, Detail::Main),
+        (Action::HoverDelay(0), Section::General, Detail::Main),
     ] {
         assert!(
             owners.contains(&(action, section, detail)),
@@ -216,7 +221,12 @@ fn label_toggles_only_live_in_player_and_remove_unavailable_size_actions() {
             for section in [Section::Panel, Section::Player] {
                 ui.section = section;
                 let actions = options(&ui);
-                for a in [Action::PlayerArtist, Action::PlayerTitle] {
+                for a in [
+                    Action::PlayerArtist,
+                    Action::PlayerTitle,
+                    Action::MultiplePlayers,
+                    Action::MediaProgress,
+                ] {
                     assert_eq!(
                         actions.iter().filter(|&&v| v == a).count(),
                         usize::from(section == Section::Player)
@@ -246,6 +256,36 @@ fn label_toggles_only_live_in_player_and_remove_unavailable_size_actions() {
 }
 
 #[test]
+fn player_switches_are_independent_and_leave_room_for_the_gap_slider() {
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::Player;
+    ui.cfg.fit_title = true;
+    for (width, dpi, light) in [(404, 96, false), (624, 120, true), (706, 192, false)] {
+        ui.max_width = width;
+        ui.cfg.light = light;
+        for (multiple, progress) in [(false, true), (true, true), (true, false), (false, false)] {
+            ui.cfg.multiple_players = multiple;
+            ui.cfg.media_progress = progress;
+            let hits = disjoint_controls(&ui, dpi);
+            assert!(hits.contains(Action::ControlGap(ui.cfg.control_gap)));
+            for (action, enabled) in [
+                (Action::MultiplePlayers, multiple),
+                (Action::MediaProgress, progress),
+            ] {
+                let area = hits.0.iter().find(|(_, a)| *a == action).unwrap().0;
+                assert!(area.2 >= 300 && area.3 >= 30);
+                for x in [area.0 + 5, area.0 + area.2 - 18] {
+                    assert_eq!(hits.hit(x, area.1 + area.3 / 2), Some(action));
+                }
+                assert!(hits.1.iter().any(|r| {
+                    matches!(r, selector::Rail::Toggle(rect, value) if *rect == area && *value == enabled)
+                }));
+            }
+        }
+    }
+}
+
+#[test]
 fn player_preview_is_passive_and_does_not_move_the_button_switches() {
     let mut ui = Ui::demo(NOW);
     ui.section = Section::Player;
@@ -260,15 +300,20 @@ fn player_preview_is_passive_and_does_not_move_the_button_switches() {
             let (w, h) = ui.size(Some(Page::Settings));
             let mut s = Surface::new(w, h, 96).unwrap();
             let hits = ui.draw(&mut s, Some(Page::Settings), NOW, None);
-            assert!(
-                !hits
-                    .0
-                    .iter()
-                    .any(|a| matches!(a.1, Action::Control(_) | Action::Star))
-            );
-            let row = hits.0.iter().find(|v| v.1 == Action::Artwork).unwrap().0;
+            let rect = |action| hits.0.iter().find(|e| e.1 == action).unwrap().0;
+            let row = rect(Action::Artwork);
             assert_eq!(row, *fixed.get_or_insert(row));
-            let preview = s.pixels()[w as usize * 132..w as usize * 192].to_vec();
+            let source = rect(Action::Detail(Detail::Music));
+            let top = source.1 + source.3;
+            let bottom = rect(Action::MultiplePlayers).1;
+            assert!(bottom - top >= 40);
+            for &(r, action) in &hits.0 {
+                assert!(
+                    r.0 + r.2 <= source.0 || r.1 + r.3 <= top || r.1 >= bottom,
+                    "{action:?} captures part of the preview"
+                );
+            }
+            let preview = s.pixels()[(w * top) as usize..(w * bottom) as usize].to_vec();
             assert!(states.iter().all(|other| other != &preview));
             states.push(preview);
         }
@@ -373,6 +418,8 @@ fn hidden_indicators_retain_independent_commands() {
             | Action::ControlGap(_)
             | Action::TitleLimit(_)
             | Action::FitTitle
+            | Action::MultiplePlayers
+            | Action::MediaProgress
             | Action::MediaButton(_)
     )));
     assert!(player.contains(&Action::Detail(Detail::Music)));

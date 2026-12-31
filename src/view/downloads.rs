@@ -69,7 +69,7 @@ pub(super) fn bytes(value: u64) -> String {
         number(size, usize::from(size < 100. && value >= 1000))
     )
 }
-fn eta(progress: Progress) -> Option<String> {
+pub(super) fn eta(progress: Progress) -> Option<String> {
     let total = progress.total?;
     if progress.rate == 0 || progress.bytes >= total {
         return None;
@@ -86,6 +86,22 @@ fn eta(progress: Progress) -> Option<String> {
         format!("{}:{:02}", seconds / 60, seconds % 60)
     };
     Some(crate::tr!(dl_left, time = time))
+}
+pub(super) fn transfer_status(d: &download::State) -> String {
+    let progress = d.progress;
+    let status = match d.stage {
+        Stage::Resolving => crate::tr!(dl_wait),
+        Stage::Stopping => crate::tr!(dl_stopping),
+        Stage::Done => crate::tr!(dl_saved),
+        Stage::Paused => crate::tr!(dl_paused),
+        _ if d.joining => crate::tr!(dl_joining),
+        _ => crate::tr!(dl_active),
+    };
+    if progress.count > 1 {
+        format!("{status}   {} / {}", progress.index, progress.count)
+    } else {
+        status.into()
+    }
 }
 fn progress_color(light: bool) -> Color {
     if light { 0x007b64 } else { 0x63dfbd }
@@ -144,6 +160,7 @@ impl Ui {
         };
         let cx = width / 2;
         p.bare(R(0, 0, width, 40), Action::Open(Page::Downloads));
+        p.hits.3.push((R(0, 0, width, 40), Glance::Download));
         if d.stage.active() {
             let color = if d.stage == Stage::Paused {
                 t.dim
@@ -376,19 +393,7 @@ impl Ui {
                 p.s.mark(thumbnail.inset(17), Mark::Package, tone);
             }
         }
-        let status = match d.stage {
-            Stage::Resolving => crate::tr!(dl_wait),
-            Stage::Stopping => crate::tr!(dl_stopping),
-            Stage::Done => crate::tr!(dl_saved),
-            Stage::Paused => crate::tr!(dl_paused),
-            _ if d.joining => crate::tr!(dl_joining),
-            _ => crate::tr!(dl_active),
-        };
-        let status = if progress.count > 1 {
-            format!("{status}   {} / {}", progress.index, progress.count)
-        } else {
-            status.into()
-        };
+        let status = transfer_status(d);
         p.s.left(R(90, 65, 172, 26), &status, 13, 600, tone);
         if let Some(f) = progress.fraction {
             p.s.right(

@@ -23,7 +23,7 @@ struct Row<'a> {
     active: bool,
     soon: bool,
 }
-fn short_label(label: &str) -> Cow<'_, str> {
+pub(in crate::view) fn short_label(label: &str) -> Cow<'_, str> {
     if label.starts_with("gemini-") {
         if let Some(model) = label.strip_suffix(" (вход)") {
             return crate::tr!(quota_model_input, model = model).into();
@@ -117,7 +117,13 @@ fn localized_windows_preserve_the_model_name_and_unknown_labels() {
     assert_eq!(short_label("codex_other  15 мин"), "codex_other  15 мин");
 }
 impl Ui {
-    fn profile_heading(&self, p: &mut Paint, area: R, name: &str, snapshot: Option<&Snapshot>) {
+    pub(in crate::view) fn profile_heading(
+        &self,
+        p: &mut Paint,
+        area: R,
+        name: &str,
+        snapshot: Option<&Snapshot>,
+    ) {
         let R(mut x, y, mut width, h) = area;
         let center = y + h / 2;
         let profile = snapshot.and_then(|s| s.profile.as_ref());

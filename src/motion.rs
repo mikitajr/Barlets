@@ -63,7 +63,7 @@ pub(super) struct Exposure {
     event: HWINEVENTHOOK,
     hwnd: HWND,
     session: bool,
-    exposed: Vec<bool>,
+    pub(super) exposed: Vec<bool>,
 }
 impl Exposure {
     pub(super) fn attach(hwnd: HWND, desktop: &native::Desktop) -> Self {
@@ -185,6 +185,7 @@ impl Host {
         if let Some(tracker) = self.exposure.as_mut() {
             tracker.exposed = self.desktop.exposed();
             self.motion();
+            self.playback_clock();
         }
     }
     pub(super) fn repaint_traffic(&self, shown: &[bool]) {
@@ -201,10 +202,13 @@ impl Host {
             && self.ui.speed.running.is_none()
             && !self.mode.demo;
         let playing = animate(
-            self.ui.track.playing,
+            self.ui.player_tracks().any(|t| t.playing),
             self.ui.cfg.motion && self.ui.cfg.media,
             enabled,
         );
+        let progress = self.ui.cfg.media
+            && self.ui.cfg.media_progress
+            && self.ui.player_tracks().next().is_some();
         let music_on =
             |row: &[Window; barlets::layout::N]| playing && row[Widget::Player as usize].visible();
         let sheen_on = |row: &[Window; barlets::layout::N]| {
@@ -214,10 +218,12 @@ impl Host {
             monitoring && row[Widget::Speed as usize].visible()
         };
         if self.mode.preview()
-            || self
-                .slots
-                .iter()
-                .any(|row| music_on(row) || sheen_on(row) || traffic_on(row))
+            || self.slots.iter().any(|row| {
+                music_on(row)
+                    || sheen_on(row)
+                    || traffic_on(row)
+                    || (progress && row[Widget::Player as usize].visible())
+            })
         {
             self.exposure
                 .get_or_insert_with(|| Exposure::attach(self.control.raw, &self.desktop));

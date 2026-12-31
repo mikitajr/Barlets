@@ -45,8 +45,9 @@ pub(super) fn meter(p: &mut Paint, r: R, ink: Color) {
         (cx + radius * n * a.cos(), cy + radius * n * a.sin())
     };
     let arc: [(f32, f32); 31] = std::array::from_fn(|i| coords(i as f32 / 30., 1.));
-    p.s.line(&arc, 1.7, ink);
-    p.s.line(&[(cx, cy), coords(0.7, 0.68)], 1.9, ink);
+    let weight = p.s.icon_weight();
+    p.s.line(&arc, 1.7 * weight, ink);
+    p.s.line(&[(cx, cy), coords(0.7, 0.68)], 1.9 * weight, ink);
     p.s.fill(R(cx as i32 - 2, cy as i32 - 2, 4, 4), 2, ink);
 }
 fn compact(v: f64) -> String {
@@ -73,14 +74,15 @@ fn arrow(p: &mut Paint, x: i32, cy: i32, up: bool, color: Color) {
     let cx = x as f32 + 7.;
     let y = cy as f32;
     let d = if up { -1. } else { 1. };
-    p.s.line(&[(cx, y - 6. * d), (cx, y + 5.5 * d)], 1.65, color);
+    let weight = 1.65 * p.s.icon_weight();
+    p.s.line(&[(cx, y - 6. * d), (cx, y + 5.5 * d)], weight, color);
     p.s.line(
         &[
             (cx - 4.5, y + 1.5 * d),
             (cx, y + 6. * d),
             (cx + 4.5, y + 1.5 * d),
         ],
-        1.65,
+        weight,
         color,
     );
 }

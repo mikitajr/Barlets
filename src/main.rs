@@ -2,16 +2,17 @@
 //! UI thread, window events, visibility and scheduling.
 mod account_control;
 mod audio_control;
-mod control_gap;
 mod device_edit;
 mod download_control;
 mod drag;
+mod glance;
 mod hotkeys;
 mod master;
 mod motion;
 mod panels;
 mod refresh_control;
 mod reporting;
+mod slider;
 use motion::{T_EXPOSURE, T_SELECTOR, VISIBILITY};
 mod native;
 mod scrub;
@@ -147,6 +148,7 @@ impl Mode {
                     | "contour"
                     | "dual"
                     | "dual-play"
+                    | "players"
             );
         let initial = if flag("--settings") || flag("--updates") || scenario == "settings" {
             Some(Page::Settings)
@@ -222,6 +224,7 @@ struct Host {
     anchor: Option<Widget>,
     fly: Window,
     toast: toast::Toast,
+    glance: glance::Preview,
     labels: Vec<native::identify::Label>,
     page: Option<Page>,
     mode: Mode,
@@ -230,7 +233,7 @@ struct Host {
     media: Option<Media>,
     hardware: Option<Hardware>,
     scrub: Option<scrub::Scrub>,
-    gap: Option<control_gap::Gap>,
+    slider: Option<slider::Slider>,
     controls: audio_control::Controls,
     hotkeys: hotkeys::Registrations,
     master: master::Master,
@@ -310,6 +313,9 @@ impl Host {
             if s == "microphone" {
                 ui.cfg.microphone = true;
             }
+            if s == "players" {
+                barlets::view::sample::players(&mut ui, 3);
+            }
             if s == "idle" {
                 ui.cfg.filter = Filter::Spotify;
                 ui.cfg.motion = false;
@@ -372,6 +378,7 @@ impl Host {
             anchor: None,
             fly,
             toast: Default::default(),
+            glance: Default::default(),
             labels: Vec::new(),
             page: None,
             mode,
@@ -380,7 +387,7 @@ impl Host {
             media: None,
             hardware: None,
             scrub: None,
-            gap: None,
+            slider: None,
             controls: Default::default(),
             hotkeys: Default::default(),
             master: Default::default(),
@@ -481,14 +488,13 @@ impl Host {
             if let Some(m) = &mut self.media {
                 m.filter(self.ui.cfg.music())
             } else {
-                let mut media = Media::start(self.tx.clone(), self.ui.cfg.music());
-                media.show_timeline(self.page == Some(Page::Media));
-                self.media = Some(media)
+                self.media = Some(Media::start(self.tx.clone(), self.ui.cfg.music()));
             }
         } else {
             self.media = None;
             self.ui.sessions = Default::default();
             self.ui.web_link = Default::default();
+            self.ui.players.clear();
             self.ui.track = Default::default();
             self.ui.timeline = None;
         }
@@ -510,8 +516,9 @@ impl Host {
         }
     }
     fn open(&mut self, page: Page) {
+        self.hide_glance();
         self.opened(page);
-        self.cancel_gap();
+        self.cancel_slider();
         self.ui.language_menu = false;
         self.labels.clear();
         self.leave_download_options();
@@ -540,9 +547,6 @@ impl Host {
                 && self.ui.download.stage != barlets::download::Stage::Done;
             self.ui.download.unread = false;
             self.repaint_widget(Widget::Downloads);
-        }
-        if let Some(media) = &mut self.media {
-            media.show_timeline(page == Page::Media);
         }
         if !self.mode.isolated() && page == Page::Settings && self.ui.section == Section::Player {
             self.discover_music();
@@ -601,7 +605,7 @@ impl Host {
         self.close();
     }
     fn close(&mut self) {
-        self.cancel_gap();
+        self.cancel_slider();
         self.ui.language_menu = false;
         self.labels.clear();
         self.leave_download_options();
@@ -617,9 +621,6 @@ impl Host {
         }
         self.page = None;
         self.refresh_clock();
-        if let Some(media) = &mut self.media {
-            media.show_timeline(false);
-        }
         self.sync_audio();
         if self.shortcut.take().is_some() {
             self.liked.advance();
@@ -646,7 +647,7 @@ impl Host {
             && self.drag.is_none()
             && self.down.is_none()
             && self.scrub.is_none()
-            && self.gap.is_none()
+            && self.slider.is_none()
             && self.speed.is_none()
             && self.shortcut.is_none()
             && self.delivery.is_none()
@@ -828,23 +829,32 @@ impl Host {
                     }
                 }
                 Update::Progress(key, revision, value)
-                    if self.page == Some(Page::Media)
-                        && self.ui.track.source.is_some()
-                        && self.media.as_ref().is_some_and(|m| m.binding == key)
-                        && self.ui.track.revision == revision =>
+                    if self.media.as_ref().is_some_and(|m| m.binding == key) =>
                 {
                     let before = self.ui.timeline;
-                    self.ui.timeline = value;
-                    self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
-                    if before != value {
-                        if before.map(|t| (t.total_ms, t.seek))
-                            != value.map(|t| (t.total_ms, t.seek))
+                    if self.ui.update_timeline(revision, value) {
+                        self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
+                        if self.page == Some(Page::Media) && self.ui.track.revision == revision {
+                            if before.map(|t| (t.total_ms, t.seek))
+                                != value.map(|t| (t.total_ms, t.seek))
+                            {
+                                self.cancel_scrub();
+                                self.place_card(false);
+                            }
+                            self.fly.repaint();
+                        }
+                        if self.glance.player().is_some_and(|id| {
+                            self.ui
+                                .player_by_id(id)
+                                .is_some_and(|(t, _)| t.revision == revision)
+                        }) && let Some(win) = &self.glance.window
                         {
-                            self.cancel_scrub();
-                            self.place_card(false);
+                            win.repaint();
+                        }
+                        if self.ui.cfg.media_progress {
+                            self.repaint_widget(Widget::Player);
                         }
                         self.playback_clock();
-                        self.fly.repaint();
                     }
                 }
                 Update::Players(key, found, link)
@@ -864,9 +874,10 @@ impl Host {
                         self.fly.repaint();
                     }
                 }
-                Update::Music(key, t, value)
+                Update::Music(key, songs)
                     if self.media.as_ref().is_some_and(|m| m.binding == key) =>
                 {
+                    let (t, value) = self.ui.bind_players(songs);
                     if self.ui.track.revision != t.revision
                         && matches!(
                             self.down,
@@ -886,6 +897,14 @@ impl Host {
                         || t.artist != self.ui.track.artist;
                     if new_track {
                         self.invalidate_favorite();
+                        // A click can be queued between this update and the strip paint.
+                        // Only the single-player buttons depend on the current selection.
+                        // Group controls already carry a checked session revision.
+                        for row in &mut self.slots {
+                            row[Widget::Player as usize].hits.0.retain(|(_, action)| {
+                                !matches!(action, Action::Star | Action::Control(_))
+                            });
+                        }
                     }
                     self.ui.track = t;
                     if new_track && self.page == Some(Page::Media) {
@@ -937,7 +956,7 @@ impl Host {
                 }
                 Update::WebFailure(key, revision)
                     if self.media.as_ref().is_some_and(|m| m.binding == key)
-                        && self.ui.track.revision == revision
+                        && self.ui.player_tracks().any(|t| t.revision == revision)
                         && self.page == Some(Page::Media) =>
                 {
                     self.message(barlets::tr!(app_site_denied));
@@ -1074,7 +1093,7 @@ impl Host {
             return;
         }
 
-        self.cancel_gap();
+        self.cancel_slider();
         if self.ui.language_menu && !matches!(a, Action::Language(_) | Action::LanguageMenu) {
             self.ui.language_menu = false;
         }
@@ -1237,6 +1256,39 @@ impl Host {
             }
             Action::Refresh(i) => self.refresh(Some(i)),
             Action::Seek(_) => return,
+            Action::OpenPlayer(session) => {
+                if self.ui.player_by_id(session).is_none() {
+                    return;
+                }
+                if self.ui.track.session_id != session {
+                    self.invalidate_favorite();
+                    self.cancel_scrub();
+                    self.ui.select_player(session);
+                }
+                self.open(Page::Media);
+                return;
+            }
+            Action::PlayerControl(revision, action) => {
+                if !self.ui.player_tracks().any(|t| t.allows(revision, action)) {
+                    return;
+                }
+                if self.mode.demo {
+                    if action == barlets::media::Transport::Toggle {
+                        for (t, _) in &mut self.ui.players {
+                            if t.revision == revision {
+                                t.playing = !t.playing;
+                            }
+                        }
+                        if self.ui.track.revision == revision {
+                            self.ui.track.playing = !self.ui.track.playing;
+                        }
+                    }
+                } else if self.mode.sample.is_none()
+                    && let Some(m) = &self.media
+                {
+                    m.control(revision, action);
+                }
+            }
             Action::Control(action) => {
                 if self.mode.demo {
                     if action == barlets::media::Transport::Toggle {
@@ -1539,6 +1591,9 @@ impl Host {
                 return;
             }
             Action::Media => cfg.media = !cfg.media,
+            Action::MultiplePlayers => cfg.multiple_players = !cfg.multiple_players,
+            Action::MediaProgress => cfg.media_progress = !cfg.media_progress,
+            Action::ThinIcons(thin) => cfg.thin_icons = thin,
             Action::Ai => cfg.ai = !cfg.ai,
             Action::Motion(v) => {
                 cfg.motion = v.is_some();
@@ -1550,6 +1605,7 @@ impl Host {
             Action::PlayerArtist => cfg.set_player_artist(!cfg.player_artist()),
             Action::FitTitle => cfg.fit_title = !cfg.fit_title,
             Action::ControlGap(v) => cfg.control_gap = v,
+            Action::HoverDelay(v) => cfg.hover_delay_ms = v,
             Action::TitleLimit(v) => cfg.title_limit = v,
             Action::MediaButton(button) => {
                 if !cfg.media {
@@ -1649,7 +1705,12 @@ impl Host {
                 self.sync_workers()
             }
             if old.media != self.ui.cfg.media || old.music() != self.ui.cfg.music() {
+                if self.mode.demo && old.multiple_players != self.ui.cfg.multiple_players {
+                    let count = if self.ui.cfg.multiple_players { 3 } else { 1 };
+                    barlets::view::sample::players(&mut self.ui, count);
+                }
                 if !self.mode.demo {
+                    self.ui.players.clear();
                     self.ui.track = Default::default();
                     self.ui.timeline = None;
                     self.cancel_scrub();
@@ -1689,6 +1750,7 @@ impl Host {
                 self.fly.repaint();
             }
             toast::T_NOTICE => self.tick_notice(),
+            glance::T_GLANCE => self.tick_glance(),
             T_IDENTIFY => self.labels.clear(),
             master::T_VOLUME => self.expire_volume(),
             refresh_control::T_REFRESH => self.fly.repaint(),
@@ -1713,9 +1775,19 @@ impl Host {
                 }
                 self.schedule();
             }
-            T_PLAYHEAD if self.page == Some(Page::Media) => {
+            T_PLAYHEAD => {
                 self.playback_clock();
-                self.fly.repaint();
+                if self.page == Some(Page::Media) {
+                    self.fly.repaint();
+                }
+                if self.ui.cfg.media_progress {
+                    self.repaint_widget(Widget::Player);
+                }
+                if self.glance.player().is_some()
+                    && let Some(win) = &self.glance.window
+                {
+                    win.repaint();
+                }
             }
             T_STOP => unsafe { PostQuitMessage(0) },
             T_MESSAGE => {
@@ -1758,7 +1830,7 @@ impl Host {
         }
     }
     fn keyboard(&mut self, key: u32) {
-        if self.gap_keys(key as u16) {
+        if self.slider_keys(key as u16) {
             return;
         }
         if self.ui.language_menu && key == VK_ESCAPE as u32 {
@@ -1886,7 +1958,8 @@ impl Host {
                     idx.map_or(0, |i| (i + 1) % n)
                 };
                 self.fly.focus = Some(hits[next].1);
-                self.ui.gap_focused = matches!(hits[next].1, Action::ControlGap(_));
+                self.ui.slider_focused =
+                    matches!(hits[next].1, Action::ControlGap(_) | Action::HoverDelay(_));
                 if self.page == Some(Page::Downloads) {
                     self.ui.download_editing =
                         self.fly.focus == Some(Action::Download(DownloadAction::Field));
@@ -1926,6 +1999,9 @@ impl Host {
         if msg == WM_HOTKEY && hwnd == self.control.raw {
             self.hotkey_event(w, l);
             return Some(0);
+        }
+        if self.glance.window.as_ref().is_some_and(|t| t.raw == hwnd) {
+            return self.glance_event(msg, l);
         }
         if self.toast.window.as_ref().is_some_and(|t| t.raw == hwnd) {
             return self.toast_event(msg, w, l);
@@ -2029,7 +2105,7 @@ impl Host {
         {
             return Some(0);
         }
-        if card && self.page == Some(Page::Settings) && self.gap_event(msg, l) {
+        if card && self.page == Some(Page::Settings) && self.settings_slider_event(msg, l) {
             return Some(0);
         }
         if card && self.page == Some(Page::Media) && self.scrub_event(msg, l) {
@@ -2044,6 +2120,9 @@ impl Host {
             && self.line_event(msg, w, l)
         {
             return Some(0);
+        }
+        if let Some(widget) = part {
+            self.hover_item(screen, widget, msg, l);
         }
         let win = match part {
             Some(item) => &mut self.slots[screen][item as usize],
@@ -2060,6 +2139,9 @@ impl Host {
                 win.paint(&self.ui, part.map(Page::Strip), now());
                 self.ui.master_level = None;
                 self.ui.master_phase = None;
+                if let Some(widget) = part {
+                    self.refresh_glance(screen, widget);
+                }
                 if matches!(part, Some(Widget::Battery | Widget::Limits)) {
                     self.motion();
                 }
@@ -2081,12 +2163,17 @@ impl Host {
                     && Some(a) == win.hit(l)
                 {
                     if !card
-                        && a == Action::Open(self.page.unwrap_or(Page::Settings))
+                        && (a == Action::Open(self.page.unwrap_or(Page::Settings))
+                            || (self.page == Some(Page::Media)
+                                && a == Action::OpenPlayer(self.ui.track.session_id)))
                         && self.page.is_some()
                     {
                         self.close();
                     } else {
-                        if !card && self.page.is_some() && matches!(a, Action::Control(_)) {
+                        if !card
+                            && self.page.is_some()
+                            && matches!(a, Action::Control(_) | Action::PlayerControl(..))
+                        {
                             self.close()
                         }
                         self.action(a);
@@ -2108,7 +2195,11 @@ impl Host {
                 if action != win.focus {
                     win.focus = action;
                     win.repaint();
-                    watch_leave(hwnd);
+                    // Smoke input is posted on a separate desktop. It supplies
+                    // its own leave events instead of moving a user's cursor.
+                    if !self.mode.smoke {
+                        watch_leave(hwnd);
+                    }
                 }
                 if action.is_some() {
                     unsafe {
@@ -2251,7 +2342,7 @@ impl Host {
                             && self.drag.is_none()
                             && self.down.is_none()
                             && self.scrub.is_none()
-                            && self.gap.is_none()
+                            && self.slider.is_none()
                             && !self.download_busy()
                             && self.speed.is_none() =>
                     {
@@ -2551,6 +2642,9 @@ fn main() {
                 slot.destroy();
             }
             if let Some(win) = &mut host.toast.window {
+                win.destroy();
+            }
+            if let Some(win) = &mut host.glance.window {
                 win.destroy();
             }
             host.fly.destroy();

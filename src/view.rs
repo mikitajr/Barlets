@@ -46,6 +46,8 @@ pub enum Action {
     NextProviders,
     SelectPriority(Priority),
     QuotaLayout(crate::model::QuotaStyle),
+    OpenPlayer(u64),
+    PlayerControl(u64, Transport),
     Control(Transport),
     Seek(u64),
     CopyTrack(u64),
@@ -76,6 +78,8 @@ pub enum Action {
     RefreshMusic,
     MusicPage(usize),
     WebMusic,
+    MultiplePlayers,
+    MediaProgress,
     CopyPort,
     OpenWebExtension,
     Theme(crate::model::Appearance),
@@ -117,18 +121,25 @@ pub enum Action {
     PlayerArtist,
     PlayerTitle,
     ControlGap(u8),
+    HoverDelay(u16),
     TitleLimit(u16),
     MediaButton(crate::storage::MediaButton),
     Artwork,
     Accent(crate::model::Accent),
     LevelColors(bool),
     PanelScale(Density),
+    ThinIcons(bool),
     Lock,
     RefreshInterval(u16),
     Rescan,
 }
 #[derive(Clone, Debug, Default)]
-pub struct Hits(pub Vec<(R, Action)>, Vec<selector::Rail>, Option<u32>);
+pub struct Hits(
+    pub Vec<(R, Action)>,
+    Vec<selector::Rail>,
+    Option<u32>,
+    Vec<(R, Glance)>,
+);
 impl Hits {
     pub fn contains(&self, action: Action) -> bool {
         self.0.iter().any(|(_, a)| *a == action)
@@ -150,7 +161,8 @@ pub struct Ui {
     pub download_editing: bool,
     pub download_panel: downloads::DownloadPanel,
     pub gap_preview: Option<u8>,
-    pub gap_focused: bool,
+    pub slider_focused: bool,
+    pub hover_preview: Option<u8>,
     pub notice: Option<crate::notice::Notice>,
     pub program: crate::updates::Dashboard,
     pub defer_install: bool,
@@ -174,6 +186,8 @@ pub struct Ui {
     pub speed_page: usize,
     pub light_bar: bool,
     pub track: Track,
+    /// Ordered group for a multi-session strip. A single player uses track alone.
+    pub players: Vec<(Track, Option<crate::media::Timeline>)>,
     pub inventory: crate::music::Inventory,
     pub sessions: crate::music::Sources,
     pub web_link: crate::music::web::Link,
@@ -220,12 +234,15 @@ mod downloads;
 pub use downloads::DownloadAction;
 mod badges;
 mod equipment;
+mod glance;
+pub use glance::Glance;
 mod indicators;
 mod levels;
 mod limits;
 mod mixer;
 pub use mixer::{MicPending, OutputMenu};
 mod notice;
+mod players;
 mod quota_pick;
 pub mod sample;
 mod selector;
@@ -364,7 +381,8 @@ impl Paint<'_> {
             ..=20 => 0.88,
             _ => 1.,
         };
-        let width = 1.35 * factor;
+        let weight = self.s.icon_weight();
+        let width = 1.35 * factor * weight;
         let mut line = |pts: &[(f32, f32)], w| {
             let mut v = [(0., 0.); 4];
             for (dst, (x, y)) in v.iter_mut().zip(pts) {
@@ -374,7 +392,7 @@ impl Paint<'_> {
         };
         if a == Transport::Toggle && playing {
             for x in [-2.7, 2.7] {
-                line(&[(x, -5.), (x, 5.)], 2.65 * factor)
+                line(&[(x, -5.), (x, 5.)], 2.65 * factor * weight.sqrt())
             }
         } else {
             let d = if a == Transport::Previous { -1. } else { 1. };
@@ -478,6 +496,7 @@ impl Ui {
                 seekable: true,
                 next: true,
                 revision: 1,
+                session_id: 1,
             },
             devices: {
                 let mut book = DeviceBook::default();
@@ -713,6 +732,9 @@ impl Ui {
             None => (self.metrics_width().max(1), 40),
             Some(Page::Strip(Widget::Limits)) => (self.ai_width().max(1), 40),
             Some(Page::Strip(Widget::Battery)) => (self.battery_width().max(1), 40),
+            Some(Page::Strip(Widget::Player)) if self.players.len() > 1 => {
+                (self.group_widths()[0], 40)
+            }
             Some(Page::Strip(Widget::Player)) => (self.player_geometry().width, 40),
             Some(Page::Strip(w @ (Widget::Mixer | Widget::Microphone | Widget::Downloads))) => {
                 (self.icon_strip_width(w), 40)
@@ -738,6 +760,7 @@ impl Ui {
         now: i64,
         hover: Option<Action>,
     ) -> Hits {
+        s.set_thin_icons(self.cfg.thin_icons);
         let strip = matches!(page, None | Some(Page::Strip(_)));
         let mut t = if strip {
             let mut t = theme(self.light_bar);
@@ -810,12 +833,18 @@ impl Ui {
         p.hits
     }
     fn art(&self, p: &mut Paint, r: R, light: bool) {
-        if let Some(cover) = &self.track.cover {
+        Self::art_for(&self.track, p, r, light);
+    }
+    fn art_for(track: &Track, p: &mut Paint, r: R, light: bool) {
+        if let Some(cover) = &track.cover {
             p.s.art(r, cover)
         } else {
             p.s.fill(r, (r.3 / 5).clamp(4, 14), p.t.raised);
             let glyph = r.inset((r.3 / 6).max(2));
-            if let Some(player) = self.track_brand() {
+            if let Some(player) = track
+                .source
+                .and_then(|_| crate::music::Player::from_label(track.name))
+            {
                 p.s.player_brand(glyph, player, light);
             } else {
                 p.s.mark(glyph, Mark::Music, p.t.muted);
@@ -1070,6 +1099,45 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn regular_and_thin_redraw_existing_widgets_with_the_same_targets() {
+        let mut ui = Ui::demo(NOW);
+        ui.cfg.speed = true;
+        ui.cfg.show_rates = false;
+        ui.cfg.live_traffic = false;
+        ui.cfg.downloads = true;
+        ui.cfg.mixer = true;
+        ui.cfg.microphone = true;
+        ui.reduced = true;
+        for widget in [
+            Widget::Mixer,
+            Widget::Microphone,
+            Widget::Speed,
+            Widget::Downloads,
+            Widget::Player,
+            Widget::Battery,
+        ] {
+            let page = Some(Page::Strip(widget));
+            for dpi in [96, 120, 144, 192] {
+                ui.cfg.thin_icons = true;
+                let (mut surface, hits) = render(&ui, page, dpi);
+                let before = surface.pixels().to_vec();
+                ui.cfg.thin_icons = false;
+                let after = ui.draw(&mut surface, page, NOW, None);
+                assert_eq!(hits.0, after.0);
+                let coverage =
+                    |pixels: &[u32]| pixels.iter().map(|p| u64::from(p >> 24)).sum::<u64>();
+                assert!(
+                    coverage(surface.pixels()) > coverage(&before),
+                    "{widget:?} at {dpi}"
+                );
+                ui.cfg.thin_icons = true;
+                ui.draw(&mut surface, page, NOW, None);
+                assert_eq!(surface.pixels(), before);
+            }
+        }
+    }
+
     #[test]
     fn mini_icons_shrink_the_visible_mark_without_sacrificing_the_hit_target() {
         let mut ui = Ui::demo(NOW);
@@ -3782,6 +3850,10 @@ mod tests {
                     ("settings-screens-four-narrow", Some(Page::Settings)),
                     ("settings-screens-many", Some(Page::Settings)),
                     ("settings-system", Some(Page::Settings)),
+                    ("settings-general-thin", Some(Page::Settings)),
+                    ("settings-player-group", Some(Page::Settings)),
+                    ("playing-pair", Some(Page::Strip(Widget::Player))),
+                    ("playing-group", Some(Page::Strip(Widget::Player))),
                     ("settings-language", Some(Page::Settings)),
                     ("settings-accent", Some(Page::Settings)),
                     ("settings-bluetooth", Some(Page::Settings)),
@@ -3997,6 +4069,15 @@ mod tests {
                                     );
                                 }
                                 ui.data[2].profile.as_mut().unwrap().active = true;
+                                for (sample, mail) in ui.data.iter_mut().zip([
+                                    "alex@work.example",
+                                    "alex@home.example",
+                                    "sam@studio.example",
+                                ]) {
+                                    if let Some(profile) = &mut sample.profile {
+                                        profile.set_email(Some(mail));
+                                    }
+                                }
                                 if name != "accounts-entry" {
                                     ui.detail = Detail::Accounts;
                                 }
@@ -4105,9 +4186,15 @@ mod tests {
                             ui.cfg.toggle_bluetooth_device(3);
                             Section::Devices
                         }
-                        "settings-system" => {
-                            ui.cfg.follow_windows = true;
-                            Section::Panel
+                        "settings-system" | "settings-general-thin" => {
+                            ui.cfg.follow_windows = name == "settings-system";
+                            ui.cfg.thin_icons = name.ends_with("thin");
+                            Section::General
+                        }
+                        "playing-pair" | "playing-group" | "settings-player-group" => {
+                            sample::players(&mut ui, if name.ends_with("pair") { 2 } else { 3 });
+                            ui.cfg.fit_title = true;
+                            Section::Player
                         }
                         "speed-empty" => {
                             ui.speed = Default::default();

@@ -92,13 +92,14 @@ pub struct Surface {
     w: usize,
     h: usize,
     pub dpi: u32,
+    thin_icons: bool,
     fonts: BTreeMap<(i32, i32, bool), HFONT>,
     labels: labels::Labels,
     #[cfg(test)]
     pub(crate) overflow: Option<Vec<(R, String, i32)>>,
     mask: Option<Box<Surface>>,
     text_engine: typeface::Fonts,
-    effect: Option<effect::Layer>,
+    effects: Vec<effect::Layer>,
     sheen: ambient::Sheen,
     pill: Option<Box<selector::Layer>>,
     roll: Option<Box<roll::Layers>>,
@@ -156,13 +157,14 @@ impl Surface {
                 w: w as usize,
                 h: h as usize,
                 dpi,
+                thin_icons: false,
                 fonts: BTreeMap::new(),
                 labels: Default::default(),
                 #[cfg(test)]
                 overflow: None,
                 mask: None,
                 text_engine: typeface::Fonts::new(),
-                effect: None,
+                effects: Vec::new(),
                 sheen: Default::default(),
                 pill: None,
                 roll: None,
@@ -171,6 +173,16 @@ impl Surface {
     }
     pub fn size(&self) -> (usize, usize) {
         (self.w, self.h)
+    }
+    pub fn set_thin_icons(&mut self, thin: bool) {
+        if self.thin_icons != thin {
+            self.thin_icons = thin;
+            // The mixer retains its icon mask across clears during a roll.
+            self.roll = None;
+        }
+    }
+    pub fn icon_weight(&self) -> f32 {
+        if self.thin_icons { 1.0 } else { 1.16 }
     }
     pub fn pixels(&self) -> &[u32] {
         // DIB memory lives exactly as long as self, drawing occurs only with &mut self.
@@ -226,7 +238,7 @@ impl Surface {
         }
     }
     pub fn clear(&mut self, c: Color) {
-        self.effect = None;
+        self.effects.clear();
         self.pill = None;
         self.reset_sheen();
         self.labels.clear(self.dpi);

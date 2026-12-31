@@ -153,6 +153,8 @@ cfg_bottom_left	Унизу ліворуч
 cfg_bottom_right	Унизу праворуч
 cfg_update_notification	Оновлення Barlets
 cfg_color_threshold	Поріг кольору
+cfg_multiple_players	Показувати кілька плеєрів
+cfg_media_progress	Смуга прогресу на панелі завдань
 cfg_dynamic	Змінна ширина плеєра
 cfg_max_width	Макс. ширина
 cfg_width	Ширина
@@ -215,6 +217,10 @@ hotkey_conflict	Уже призначено для «{action}»
 cfg_busy_shortcut	Сполучення зайнято. Виберіть інше.
 cfg_indicator	Індикатор
 cfg_icon	Значок
+cfg_hover_delay	Затримка при наведенні
+cfg_icon_weight	Товщина іконок
+icons_regular	Звичайні
+icons_thin	Тонкі
 cfg_traffic	Трафік
 cfg_test_size	Обсяг тесту
 cfg_mb_12	До 12 МБ
@@ -301,6 +307,7 @@ device_version	Доступна версія {version}
 device_update_settings	Відкрити налаштування оновлень
 music_yandex	Yandex Music
 music_vk	VK Music
+music_browser	Браузер
 music_all_players	Усі плеєри
 music_none_selected	Не вибрано
 music_none_available	Немає доступних
@@ -315,7 +322,7 @@ music_source_web	Сайт
 music_source_app	Застосунок
 music_playing	Грає
 music_paused	Пауза
-music_browser_music	Музика з браузера
+music_browser_music	Музичні сайти в браузері
 music_player_off	Плеєр вимкнено
 music_connecting	Підключення…
 music_play_site	Увімкніть музику на сайті

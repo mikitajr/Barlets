@@ -105,11 +105,28 @@ impl StripPlacement {
         rail: Rail,
         all: Widths,
     ) -> Slots {
+        self.arrange_group(cfg, displays, index, rail, all, &[]).0
+    }
+
+    /// Try successively smaller widths only when a group competes for space.
+    /// Keep a larger layout on ties and always prefer the requested widgets
+    /// on this monitor over temporary copies from another display.
+    pub fn arrange_group(
+        &mut self,
+        cfg: &Settings,
+        displays: &[Display],
+        index: usize,
+        rail: Rail,
+        all: Widths,
+        smaller: &[i32],
+    ) -> (Slots, i32) {
+        let player = Widget::Player as usize;
+        let mut width = all[player];
         if !displays
             .get(index)
             .is_some_and(|d| d.connected() && d.taskbar)
         {
-            return [None; N];
+            return ([None; N], width);
         }
         let mut requested = [0; N];
         let mut temporary = [0; N];
@@ -124,18 +141,56 @@ impl StripPlacement {
             }
         }
         let anchors = cfg.positions_on(index, displays);
-        let slots = if temporary == [0; N] {
-            rail.arrange(requested, anchors)
-        } else {
-            rail.accommodate(requested, temporary, anchors)
+        let fit = |primary, spare| {
+            if spare == [0; N] {
+                rail.arrange(primary, anchors)
+            } else {
+                rail.accommodate(primary, spare, anchors)
+            }
         };
+        let mut slots = fit(requested, temporary);
+        if !smaller.is_empty() && requested[player] + temporary[player] > 0 {
+            let count = |s: &Slots| {
+                let present = s.iter().enumerate().filter(|(_, slot)| slot.is_some());
+                (
+                    present.clone().filter(|(i, _)| requested[*i] > 0).count(),
+                    present.count(),
+                    s[player].is_some(),
+                )
+            };
+            let wanted = (0..N)
+                .filter(|&i| requested[i] > 0 || temporary[i] > 0)
+                .count();
+            let mut score = count(&slots);
+            for &w in smaller {
+                if score.1 == wanted {
+                    break;
+                }
+                if w <= 0 || w >= width {
+                    continue;
+                }
+                let (mut primary, mut spare) = (requested, temporary);
+                if primary[player] > 0 {
+                    primary[player] = w;
+                } else {
+                    spare[player] = w;
+                }
+                let trial = fit(primary, spare);
+                let next = count(&trial);
+                if next > score {
+                    slots = trial;
+                    score = next;
+                    width = w;
+                }
+            }
+        }
         for (i, slot) in slots.iter().enumerate() {
             if !self.placed[i] && (requested[i] > 0 || temporary[i] > 0) {
                 self.no_room[i] = slot.is_none();
                 self.fallback[i] = temporary[i] > 0 && slot.is_some();
             }
         }
-        slots
+        (slots, width)
     }
 
     /// Confirm each allocated slot. Ordinary primary slots need no Win32 query.
@@ -462,6 +517,32 @@ mod tests {
             taskbar: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn player_group_uses_each_monitors_available_space() {
+        let displays = [monitor(1), monitor(2)];
+        let mut cfg = Settings::default();
+        for w in [Widget::Player, Widget::Limits] {
+            cfg.route_on(w, Route::Both, &displays);
+        }
+        let mut pass = StripPlacement::default();
+        for (i, len, expected) in [(1, 252, 120), (0, 600, 348)] {
+            let (slots, width) = pass.arrange_group(
+                &cfg,
+                &displays,
+                i,
+                Rail::new(len, 96, 4, vec![]),
+                [348, 80, 0, 0, 0, 0, 0],
+                &[220, 120, 68],
+            );
+            assert_eq!(width, expected);
+            assert!(slots[0].is_some() && slots[1].is_some());
+            for n in 0..2 {
+                pass.docked(i, n, || true);
+            }
+        }
+        assert!(!pass.no_room.contains(&true));
     }
 
     #[test]

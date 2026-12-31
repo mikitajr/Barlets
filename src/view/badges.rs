@@ -182,7 +182,14 @@ impl Ui {
         for slot in slots.into_iter().flatten() {
             let i = slot.provider;
             let (gauge, value) = slot.display(p.now, self.cfg.priority);
-            let r = slot.tag.paint(p, R(x, 0, slot.width, 40));
+            let area = R(x, 0, slot.width, 40);
+            if strip {
+                p.hits.3.push((
+                    area,
+                    Glance::Limit(i, slot.snapshot.profile_id().map(Box::from)),
+                ));
+            }
+            let r = slot.tag.paint(p, area);
             let (tile, color) = p.limit_tile(r, gauge, Some(i), value, self.light_bar);
             // Capture the already painted logo / stroke here. Text is submitted
             // separately at finish() and never becomes part of the animation.
@@ -285,7 +292,7 @@ impl Paint<'_> {
                 tile.icon,
                 Mark::Limits,
                 self.t.ink,
-                look.weight.icon_stroke(),
+                look.weight.icon_stroke() * self.s.icon_weight(),
                 None,
             );
         }

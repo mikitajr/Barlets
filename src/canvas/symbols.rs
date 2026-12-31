@@ -46,13 +46,13 @@ impl Surface {
                 p.line_to(x, y + 8.);
                 p.move_to(x - 4., y + 8.);
                 p.line_to(x + 4., y + 8.);
-                self.path(p, ink, 1.6);
+                self.path(p, ink, 1.6 * self.icon_weight());
             }
         }
     }
 
     pub fn mark(&mut self, r: R, mark: Mark, ink: Color) {
-        self.styled_mark(r, mark, ink, 1., None)
+        self.styled_mark(r, mark, ink, self.icon_weight(), None)
     }
 
     pub(crate) fn turn_refresh(&mut self, r: R, ink: Color, turns: f32) {
@@ -68,7 +68,7 @@ impl Surface {
         let y = r.1 as f32 + r.3 as f32 * 0.5;
         let rot = Transform::from_row(a, b, -b, a, x - 12. * (a - b), y - 12. * (a + b));
         if let Some(path) = icon_path(Mark::Refresh.data(), rot) {
-            self.paint_path(&path, ink, (tr.sx * 1.95).max(1.3), None);
+            self.paint_path(&path, ink, icon_stroke(tr.sx, self.icon_weight()), None);
         }
     }
 
@@ -82,7 +82,7 @@ impl Surface {
     ) {
         let Some(tr) = icon_transform(r) else { return };
         if let Some(path) = icon_path(mark.data(), tr) {
-            self.paint_path(&path, ink, (tr.sx * 1.95).max(1.3) * weight, lower);
+            self.paint_path(&path, ink, icon_stroke(tr.sx, weight), lower);
         }
     }
 
@@ -102,6 +102,11 @@ impl Surface {
             self.vertical_path(&path, top, tr.sx * stroke, gradient);
         }
     }
+}
+
+// Apply weight after the minimum so even a 12 DIP checkmark has two weights.
+fn icon_stroke(scale: f32, weight: f32) -> f32 {
+    (scale * 1.95).max(1.3) * weight
 }
 
 fn icon_transform(r: R) -> Option<Transform> {
@@ -131,4 +136,102 @@ fn icon_path(commands: &[i16], tr: Transform) -> Option<Path> {
         }
     }
     p.finish()?.transform(tr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn coverage(s: &Surface) -> u32 {
+        s.pixels().iter().map(|p| p >> 24).sum()
+    }
+
+    #[test]
+    fn regular_icons_add_coverage_inside_the_slot_and_thin_restores_the_original() {
+        for dpi in [96, 120, 144, 192] {
+            let mut s = Surface::new(40, 40, dpi).unwrap();
+            for (mark, side) in [
+                (Mark::Check, 12),
+                (Mark::Speaker, 16),
+                (Mark::Settings, 18),
+                (Mark::MicOff, 20),
+                (Mark::Refresh, 24),
+            ] {
+                let slot = R(8, 8, side, side);
+                s.clear(0);
+                s.mark(slot, mark, 0xffffff);
+                let regular = coverage(&s);
+                s.clear_region(slot, 0);
+                assert_eq!(coverage(&s), 0, "{dpi} {mark:?}");
+                s.set_thin_icons(true);
+                s.clear(0);
+                s.mark(slot, mark, 0xffffff);
+                let thin = coverage(&s);
+                assert!(
+                    regular > thin * 105 / 100 && regular < thin * 135 / 100,
+                    "{dpi} {mark:?} {regular} {thin}"
+                );
+                let pixels = s.pixels().to_vec();
+                s.set_thin_icons(false);
+                s.clear(0);
+                s.styled_mark(slot, mark, 0xffffff, 1., None);
+                assert!(s.pixels() == pixels, "{dpi} {mark:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn animated_refresh_matches_static_and_system_theme_uses_the_same_preference() {
+        let mut s = Surface::new(32, 32, 144).unwrap();
+        let slot = R(6, 6, 20, 20);
+        let mut system = |thin| {
+            s.set_thin_icons(thin);
+            s.clear(0);
+            s.mark(slot, Mark::Refresh, 0xffffff);
+            let stationary = s.pixels().to_vec();
+            s.clear(0);
+            s.turn_refresh(slot, 0xffffff, 0.);
+            assert!(s.pixels() == stationary);
+            s.clear(0);
+            s.theme_glyph(slot, crate::model::Appearance::System, 0xffffff);
+            coverage(&s)
+        };
+        assert!(system(false) > system(true));
+    }
+
+    #[test]
+    fn icon_preference_preserves_player_art_and_explicit_indicator_weights() {
+        let mut s = Surface::new(96, 32, 120).unwrap();
+        let mut render = |thin| {
+            s.set_thin_icons(thin);
+            s.clear(0);
+            s.player_brand(R(4, 4, 24, 24), Player::Spotify, false);
+            s.styled_mark(
+                R(36, 4, 24, 24),
+                Mark::Mouse,
+                0xffffff,
+                0.9,
+                Some((14., 0xff00)),
+            );
+            s.styled_mark(R(68, 4, 24, 24), Mark::Limits, 0xffffff, 1.2, None);
+            s.pixels().to_vec()
+        };
+        assert!(render(false) == render(true));
+    }
+
+    #[test]
+    fn mixer_roll_rebuilds_its_icon_when_weight_changes() {
+        let mut s = Surface::new(40, 40, 96).unwrap();
+        let mut render = |thin| {
+            s.set_thin_icons(thin);
+            s.clear(0);
+            s.roll_glyph(0xffffff, Some(40), 64, |layer, level| {
+                if level.is_none() {
+                    layer.mark(R(10, 10, 20, 20), Mark::Speaker, 0xffffff);
+                }
+            });
+            coverage(&s)
+        };
+        assert!(render(false) > render(true));
+    }
 }

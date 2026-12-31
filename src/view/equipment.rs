@@ -41,7 +41,7 @@ fn usb_label_describes_the_connection_even_with_an_old_wireless_reading() {
     assert_eq!(state_label(device, 60), "Подключено по кабелю");
     assert_eq!(level(device), ("81%".into(), Some(81), true));
 }
-fn state_label(d: DeviceState, now: i64) -> String {
+pub(super) fn state_label(d: DeviceState, now: i64) -> String {
     let s = d.sample;
     if s.connection == Connection::Usb {
         return crate::tr!(charge_wired).into();
@@ -121,7 +121,9 @@ pub(super) fn charge_color(t: Theme, d: DeviceState, low: u8, light: bool) -> Co
     }
 }
 impl Ui {
-    fn extra(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
+    pub(super) fn visible_bluetooth(
+        &self,
+    ) -> impl Iterator<Item = &crate::devices::bluetooth::Accessory> {
         self.accessories
             .iter()
             .filter(|a| {
@@ -131,14 +133,16 @@ impl Ui {
                     && self.cfg.bluetooth_visible(a.key)
             })
             .take(8)
-            .map(|a| {
-                let mut sample = Sample::status(Connection::Wireless);
-                sample.battery = Some(Battery {
-                    percent: a.percent,
-                    charging: false,
-                });
-                (None, DeviceState { sample, last: None }, a.name.as_str())
-            })
+    }
+    fn extra(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
+        self.visible_bluetooth().map(|a| {
+            let mut sample = Sample::status(Connection::Wireless);
+            sample.battery = Some(Battery {
+                percent: a.percent,
+                charging: false,
+            });
+            (None, DeviceState { sample, last: None }, a.name.as_str())
+        })
     }
     /// A profile supplies order and preferences, never evidence of hardware.
     pub(super) fn detected_devices(&self) -> impl Iterator<Item = Peripheral> + '_ {
@@ -215,8 +219,15 @@ impl Ui {
             return;
         }
         p.bare(R(x, 0, width, 40), Action::Open(Page::Battery));
+        let mut blue = self.visible_bluetooth();
         for (mut r, device, d, look) in self.battery_tiles() {
             r.0 += x;
+            if let Some(key) = device
+                .map(Glance::Device)
+                .or_else(|| blue.next().map(|a| Glance::Bluetooth(a.key)))
+            {
+                p.hits.3.push((r, key));
+            }
             let ink = charge_color(
                 p.t,
                 d,
@@ -379,7 +390,8 @@ impl Paint<'_> {
         };
         let icon = if live { t.ink } else { t.dim };
         let charging = d.sample.battery.is_some_and(|b| b.charging);
-        let factor = look.weight.icon_stroke();
+        // The indicator preset adjusts this glyph relative to the app-wide weight.
+        let factor = look.weight.icon_stroke() * self.s.icon_weight();
         let tile = Gauge::device(look).tile(r);
         let lower = self.indicator_track(r, &tile, look, pct, color);
         self.s
@@ -407,7 +419,7 @@ impl Paint<'_> {
                     ((mx + 2) as f32, (y + 9) as f32),
                     ((mx - 1) as f32, (y + 13) as f32),
                 ],
-                1.55,
+                1.55 * self.s.icon_weight(),
                 color,
             );
         }

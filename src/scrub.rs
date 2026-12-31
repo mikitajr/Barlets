@@ -60,18 +60,46 @@ impl Host {
         unsafe {
             KillTimer(self.control.raw, T_PLAYHEAD);
         }
-        if self.page != Some(Page::Media) {
-            return;
+        let card = self.page == Some(Page::Media);
+        let now = chrono::Utc::now().timestamp_millis();
+        self.ui.clock_ms = now;
+        let mini = self.glance.player().and_then(|id| self.ui.player_by_id(id));
+        let mut visible = card || mini.is_some();
+        let mut delay = None;
+        if self.ui.cfg.media_progress
+            && let Some(exposure) = &self.exposure
+        {
+            for (row, shown) in self.slots.iter().zip(&exposure.exposed) {
+                let player = &row[Widget::Player as usize];
+                if *shown && player.visible() {
+                    visible = true;
+                    if let Some(ms) = self.ui.progress_delay(player.dock_width, now) {
+                        delay = Some(delay.map_or(ms, |v: u32| v.min(ms)));
+                    }
+                }
+            }
         }
-        self.ui.clock_ms = chrono::Utc::now().timestamp_millis();
-        if self.ui.track.playing
+        if let Some(media) = &mut self.media {
+            media.show_timeline(visible);
+        }
+        if card
+            && self.ui.track.playing
             && let Some(line) = self.ui.timeline
-            && line.elapsed(self.ui.clock_ms, true) < line.total_ms
+            && line.elapsed(now, true) < line.total_ms
             && line.rate_milli > 0
         {
-            // Only a visible, playing position needs the seconds label to advance.
+            delay = Some(delay.unwrap_or(1000).min(1000));
+        }
+        if let Some((track, Some(line))) = mini
+            && track.playing
+            && line.rate_milli > 0
+            && line.elapsed(now, true) < line.total_ms
+        {
+            delay = Some(delay.unwrap_or(1000).min(1000));
+        }
+        if let Some(period) = delay {
             unsafe {
-                SetTimer(self.control.raw, T_PLAYHEAD, 1000, None);
+                SetTimer(self.control.raw, T_PLAYHEAD, period, None);
             }
         }
     }

@@ -153,6 +153,8 @@ cfg_bottom_left	Unten links
 cfg_bottom_right	Unten rechts
 cfg_update_notification	Barlets-Update
 cfg_color_threshold	Farbgrenze
+cfg_multiple_players	Mehrere Player anzeigen
+cfg_media_progress	Fortschrittsbalken in der Taskleiste
 cfg_dynamic	Flexible Playerbreite
 cfg_max_width	Max. Breite
 cfg_width	Breite
@@ -215,6 +217,10 @@ hotkey_conflict	Schon vergeben für „{action}“
 cfg_busy_shortcut	Kürzel belegt. Anderes wählen.
 cfg_indicator	Anzeige
 cfg_icon	Symbol
+cfg_hover_delay	Verzögerung beim Zeigen
+cfg_icon_weight	Symbolstärke
+icons_regular	Normal
+icons_thin	Dünn
 cfg_traffic	Datenrate
 cfg_test_size	Daten je Test
 cfg_mb_12	Bis 12 MB
@@ -301,6 +307,7 @@ device_version	Version {version} ist verfügbar
 device_update_settings	Update-Einstellungen öffnen
 music_yandex	Yandex Music
 music_vk	VK Music
+music_browser	Browser
 music_all_players	Alle Player
 music_none_selected	Keine Auswahl
 music_none_available	Keine verfügbar
@@ -315,7 +322,7 @@ music_source_web	Website
 music_source_app	Desktop-App
 music_playing	Läuft
 music_paused	Pausiert
-music_browser_music	Musik im Browser
+music_browser_music	Musikseiten im Browser
 music_player_off	Player ist aus
 music_connecting	Verbindungsaufbau…
 music_play_site	Musik auf Website starten

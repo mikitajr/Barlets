@@ -6,6 +6,8 @@ A daily summary includes the UTC date, version, package, launch count, first par
 
 The project receives summaries over HTTPS through Cloudflare. Cloudflare sees the connection IP address for rate limiting. Barlets does not save it in the reporting database. Pending reports cover up to seven days. Turning reporting off discards the pending queue. Previously sent totals remain in the statistics.
 
+The preview keeps verified [profile addresses](providers.md#profiles-on-this-computer) on the computer and excludes them from usage reports.
+
 GitHub counts downloads of public release files separately, including repeat downloads and updates.
 
 [Back to Barlets](../README.md)

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 mod discover;
 pub mod web;
 pub use discover::{Inventory, detect};
+pub const MAX_SESSIONS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Player {
@@ -25,6 +26,7 @@ pub enum Player {
     MusicBee = 14,
     Winamp = 15,
     Bandcamp = 16,
+    Browser = 17,
 }
 use Player::*;
 fn same_name(name: &str, expected: &str) -> bool {
@@ -36,7 +38,7 @@ fn same_name(name: &str, expected: &str) -> bool {
                 .eq(expected.chars().flat_map(char::to_lowercase)))
 }
 impl Player {
-    const APPS: [Self; 16] = [
+    const APPS: [Self; 17] = [
         Spotify,
         Yandex,
         Apple,
@@ -53,6 +55,7 @@ impl Player {
         Amazon,
         MusicBee,
         Winamp,
+        Browser,
     ];
     const SITES: [Self; 9] = [
         Youtube, Yandex, Apple, Soundcloud, Spotify, Vk, Deezer, Tidal, Bandcamp,
@@ -76,6 +79,7 @@ impl Player {
             MusicBee => "MusicBee",
             Winamp => "Winamp",
             Bandcamp => "Bandcamp",
+            Browser => "Browser",
         }
     }
     /// Display names can change with the UI language. Session labels remain
@@ -84,6 +88,7 @@ impl Player {
         match self {
             Yandex => crate::tr!(music_yandex),
             Vk => crate::tr!(music_vk),
+            Browser => crate::tr!(music_browser),
             _ => self.name(),
         }
     }
@@ -138,6 +143,9 @@ impl Sources {
     pub fn merge(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
+    pub fn without(self, source: Source) -> Self {
+        Self(self.0 & !source.bit())
+    }
     pub fn apps(self) -> Self {
         Self(self.0 & 0xffffffff)
     }
@@ -172,24 +180,28 @@ impl Sources {
 pub struct Policy {
     chosen: Sources,
     pub browser: bool,
+    pub multiple: bool,
 }
 impl From<Filter> for Policy {
     fn from(f: Filter) -> Self {
         let allowed = match f {
             Filter::All => u64::MAX,
             Filter::Spotify => Source::app(Spotify).bit(),
-            Filter::NoBrowsers => 0xffffffff,
-            Filter::Browsers => 0xffffffff00000000,
+            Filter::NoBrowsers => 0xffffffff & !Source::app(Browser).bit(),
+            Filter::Browsers => 0xffffffff00000000 | Source::app(Browser).bit(),
         };
         Self {
             chosen: Sources(allowed),
             browser: false,
+            multiple: false,
         }
     }
 }
 impl Policy {
     pub fn allows(self, s: Source) -> bool {
-        (!s.web || self.browser) && self.chosen.has(s)
+        (!s.web || self.browser)
+            && (s.player != Browser || (self.multiple && !s.web))
+            && self.chosen.has(s)
     }
     pub fn only(self, s: Source) -> bool {
         self.chosen.0 == s.bit()
@@ -204,6 +216,7 @@ impl Settings {
                 .music_selection
                 .unwrap_or_else(|| Policy::from(self.filter).chosen),
             browser: self.web_music,
+            multiple: self.multiple_players,
         }
     }
     pub fn all_sources(&self) -> bool {
@@ -228,6 +241,25 @@ impl Settings {
         self.music_selection = self.all_sources().then(Sources::default);
         self.filter = Filter::All;
     }
+}
+
+/// A Windows browser session identifies an application, not a website.
+pub fn browser(id: &str) -> Option<&'static str> {
+    let id = id.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+    Some(match id.strip_suffix(".exe").unwrap_or(&id) {
+        "brave" | "bravesoftware.brave-browser" => "Brave",
+        "chrome" | "google chrome" | "googlechrome" => "Chrome",
+        "msedge" | "microsoft edge" | "microsoft.microsoftedge_8wekyb3d8bbwe!microsoftedge" => {
+            "Edge"
+        }
+        "firefox" | "mozilla firefox" | "308046b0af4a39cb" | "e7cf176e110c211b" => "Firefox",
+        "opera" | "operastable" | "opera stable" => "Opera",
+        "operagx" | "opera gx" | "operagxstable" => "Opera GX",
+        "vivaldi" | "vivaldistable" => "Vivaldi",
+        "yandex" | "yandexbrowser" | "yandex browser" => "Yandex Browser",
+        "zen" | "zen browser" => "Zen",
+        _ => return None,
+    })
 }
 
 pub fn native(id: &str) -> Option<Player> {
@@ -292,6 +324,38 @@ pub fn web(name: &str) -> Option<Player> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_browser_is_explicit_in_multi_player_and_never_a_named_site() {
+        let source = Source::app(Player::Browser);
+        let mut cfg = Settings::first_run();
+        assert!(!cfg.multiple_players);
+        assert!(cfg.media_progress);
+        assert!(!cfg.music().allows(source));
+        cfg.multiple_players = true;
+        assert!(cfg.music().allows(source));
+        assert!(!cfg.music().allows(Source::site(Player::Youtube)));
+        cfg.music_selection = Some(Sources(Source::app(Player::Spotify).bit()));
+        assert!(!cfg.music().allows(source));
+        for id in ["Brave", "BRAVE.EXE", "C:\\Applications\\Brave.exe"] {
+            assert_eq!(browser(id), Some("Brave"));
+            assert_eq!(native(id), None);
+        }
+        for id in [
+            "Spotify",
+            "BraveBrowserHelper",
+            "chrome.evil",
+            "YouTube - Brave",
+            "notfirefox.exe",
+        ] {
+            assert_eq!(browser(id), None);
+        }
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.multiple_players && old.media_progress);
+        let round: Settings = serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
+        assert_eq!(round, cfg);
+    }
+
     #[test]
     fn changing_language_keeps_the_same_source_and_artwork() {
         use crate::i18n::{self, Language};
@@ -382,6 +446,25 @@ mod tests {
         ] {
             assert_eq!(Player::from_label(other), None, "{other}");
         }
+    }
+    #[test]
+    fn enabling_a_group_honors_legacy_browser_filters() {
+        let cfg = |filter| {
+            Settings {
+                multiple_players: true,
+                web_music: true,
+                filter,
+                ..Settings::default()
+            }
+            .music()
+        };
+        let browser = Source::app(Browser);
+        assert!(cfg(Filter::All).allows(browser));
+        assert!(cfg(Filter::Browsers).allows(browser));
+        assert!(!cfg(Filter::NoBrowsers).allows(browser));
+        assert!(!cfg(Filter::Spotify).allows(browser));
+        assert!(cfg(Filter::Browsers).allows(Source::site(Youtube)));
+        assert!(!cfg(Filter::Browsers).allows(Source::app(Spotify)));
     }
     #[test]
     fn exact_clients_and_browser_services_do_not_alias_other_players() {

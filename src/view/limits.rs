@@ -1,12 +1,13 @@
 use super::*;
 use crate::model::QuotaStyle;
 mod looks;
+pub(super) use looks::short_label;
 #[cfg(test)]
 mod tests;
 use crate::quota::countdown;
 use chrono::{DateTime, Local};
 
-fn local(t: i64) -> String {
+pub(super) fn local(t: i64) -> String {
     DateTime::from_timestamp(t, 0)
         .map(|d| {
             d.with_timezone(&Local)

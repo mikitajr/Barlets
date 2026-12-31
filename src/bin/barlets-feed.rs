@@ -509,7 +509,14 @@ fn run() -> Result<()> {
         return Ok(());
     }
     // An explicit name wins. An imported JSON field cannot select a profile.
-    snapshot.profile = profile.or(automatic);
+    snapshot.profile = if let Some(mut named) = profile {
+        // An explicitly named native refresh still belongs to the confirmed
+        // login. Piped reports cannot supply a display address.
+        named.set_email(automatic.as_ref().and_then(Profile::email));
+        Some(named)
+    } else {
+        automatic
+    };
     if snapshot.profile.is_none()
         && status
         && provider == "claude"

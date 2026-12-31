@@ -1,5 +1,5 @@
 use super::*;
-fn clock(ms: i64) -> String {
+pub(super) fn clock(ms: i64) -> String {
     let secs = ms.max(0) / 1000;
     if secs >= 3600 {
         format!("{}:{:02}:{:02}", secs / 3600, secs / 60 % 60, secs % 60)

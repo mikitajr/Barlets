@@ -2,7 +2,7 @@
 use super::*;
 use crate::music::{
     Player, Source, Sources,
-    web::{Link, PORT},
+    web::{Link, PORT, is_web},
 };
 const ROWS: usize = 6;
 #[derive(Clone, Copy)]
@@ -42,7 +42,11 @@ impl Paint<'_> {
 }
 impl Ui {
     pub fn music_sources(&self) -> Sources {
-        let seen = self.inventory.installed.merge(self.sessions);
+        let mut seen = self.inventory.installed.merge(self.sessions);
+        // The last session snapshot can outlive a change of settings.
+        if !self.cfg.multiple_players {
+            seen = seen.without(Source::app(Player::Browser));
+        }
         if self.cfg.web_music {
             seen
         } else {
@@ -54,7 +58,25 @@ impl Ui {
     }
     pub(in crate::view) fn spotify_installed(&self) -> bool {
         self.music_sources().has(Source::app(Player::Spotify))
-            || self.track.source == Some(Kind::Spotify)
+            || self
+                .player_tracks()
+                .any(|t| t.source == Some(Kind::Spotify))
+    }
+    fn source_playing(&self, source: Source) -> Option<bool> {
+        // Windows identifies the browser, while WebNowPlaying identifies a site.
+        // If a source has several sessions, a playing one takes precedence.
+        self.player_tracks()
+            .filter(|t| match t.source {
+                None => false,
+                Some(Kind::Browser) if !is_web(t.revision) => {
+                    source == Source::app(Player::Browser)
+                }
+                Some(kind) => {
+                    source.web == (kind == Kind::Browser) && t.name == source.player.name()
+                }
+            })
+            .map(|t| t.playing)
+            .max()
     }
     fn music_summary(&self) -> String {
         if self.cfg.all_sources() {
@@ -186,10 +208,11 @@ impl Ui {
         for (i, source) in sources.iter().skip(ROWS * page).take(ROWS).enumerate() {
             let y = b.y + 122 + i as i32 * 47;
             let on = settings.allows(source);
-            let current = on
-                && self.track.name == source.player.name()
-                && self.track.source.is_some()
-                && source.web == (self.track.source == Some(Kind::Browser));
+            let current = if on {
+                self.source_playing(source)
+            } else {
+                None
+            };
             let row = R(b.x, y, b.w, 45);
             p.source_check(
                 row,
@@ -199,7 +222,7 @@ impl Ui {
             );
             p.s.player_brand(R(b.x + 42, y + 9, 27, 27), source.player, self.cfg.light);
             let text = b.x + 81;
-            let width = b.w - if current { 173 } else { 91 };
+            let width = b.w - if current.is_some() { 173 } else { 91 };
             p.s.left(
                 R(text, y + 2, width, 23),
                 source.player.caption(),
@@ -218,8 +241,7 @@ impl Ui {
                 490,
                 t.dim,
             );
-            if current {
-                let playing = self.track.playing;
+            if let Some(playing) = current {
                 let signal = if self.cfg.light { 0x007451 } else { 0x48deac };
                 let label = if playing {
                     crate::tr!(music_playing)
@@ -397,6 +419,47 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
+    fn browser_sessions_and_named_sites_have_separate_rows_and_playback_state() {
+        let mut ui = Ui::demo(0);
+        ui.section = Section::Player;
+        ui.detail = Detail::Music;
+        ui.cfg.multiple_players = true;
+        ui.inventory.installed = Sources::default();
+        let browser = Source::app(Player::Browser);
+        let site = Source::site(Player::Spotify);
+        assert!(!ui.music_sources().has(browser));
+        ui.sessions.include(browser);
+        ui.sessions.include(site);
+        assert!(ui.music_sources().has(browser));
+        assert!(!ui.music_sources().has(site));
+        ui.cfg.web_music = true;
+        let hits = crate::view::tests::disjoint_controls(&ui, 96);
+        assert!(hits.contains(Action::Source(browser)));
+        assert!(hits.contains(Action::Source(site)));
+        assert!(hits.contains(Action::WebMusic));
+        ui.track.source = Some(Kind::Browser);
+        ui.track.name = "Brave";
+        assert_eq!(ui.source_playing(browser), Some(true));
+        assert_eq!(ui.source_playing(site), None);
+        let native = ui.track.clone();
+        ui.track.name = Player::Spotify.name();
+        ui.track.revision = 1 << 63;
+        ui.track.session_id = ui.track.revision + 1;
+        ui.track.playing = false;
+        assert_eq!(ui.source_playing(browser), None);
+        assert_eq!(ui.source_playing(site), Some(false));
+        ui.players = vec![(native, None), (ui.track.clone(), None)];
+        assert_eq!(ui.source_playing(browser), Some(true));
+        assert_eq!(ui.source_playing(site), Some(false));
+        ui.cfg.toggle_available_source(browser, ui.music_sources());
+        assert!(!ui.cfg.music().allows(browser));
+        assert!(ui.cfg.music().allows(site));
+        ui.cfg.multiple_players = false;
+        assert!(!ui.music_sources().has(browser));
+        assert!(ui.music_sources().has(site));
+    }
+
+    #[test]
     fn picker_summary_names_lone_apps_and_sites_and_counts_multiple_selections() {
         let mut ui = Ui::demo(0);
         ui.cfg.web_music = true;
@@ -545,6 +608,7 @@ mod tests {
             (MusicBee, 0xffc539, Some(0xffffff)),
             (Winamp, 0xffab1a, Some(0x262428)),
             (Bandcamp, 0x1da0c3, None),
+            (Browser, 0x218ae8, Some(0xffffff)),
         ] {
             tile.clear(0);
             tile.player_brand(rect, player, light);

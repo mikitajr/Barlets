@@ -3,6 +3,7 @@ mod browser;
 mod hardware;
 pub(crate) mod master;
 mod mixer;
+mod playback;
 mod traffic;
 use barlets::{
     devices::{DeviceBook, History, Sample},
@@ -53,7 +54,7 @@ pub enum Update {
         barlets::mixer::Outputs,
         Option<barlets::mixer::SwitchResult>,
     ),
-    Music(MediaBinding, Track, Option<Timeline>),
+    Music(MediaBinding, Vec<playback::Song>),
     Players(MediaBinding, music::Sources, Link),
     Inventory(music::Inventory),
     WebFailure(MediaBinding, u64),
@@ -211,22 +212,7 @@ impl MediaBinding {
         true
     }
 }
-// Switching filters clears the UI selection. Publish again even when two filters
-// select the same track, and reject events queued by the previous worker.
-fn announce(
-    previous: &mut Option<(MediaBinding, Track)>,
-    binding: MediaBinding,
-    track: &Track,
-) -> bool {
-    if previous
-        .as_ref()
-        .is_some_and(|(key, last)| *key == binding && last == track)
-    {
-        return false;
-    }
-    *previous = Some((binding, track.clone()));
-    true
-}
+use playback::announce;
 fn select_site(native: &Track, web: &Track, was_site: bool) -> bool {
     // Keep a paused web track selectable if the desktop app was already idle.
     native.source.is_none() || (!native.playing && (web.playing || was_site))
@@ -309,8 +295,8 @@ impl Media {
             let mut previous = None;
             let mut devices = None;
             let mut refresh = true;
-            let mut native = Track::default();
-            let mut old_line: Option<Timeline> = None;
+            let mut native = Vec::new();
+            let mut old_lines = [None; music::MAX_SESSIONS];
             'sessions: loop {
                 let filter = key.filter;
                 if was_on != filter.browser {
@@ -324,7 +310,7 @@ impl Media {
                 if refresh {
                     native = watch
                         .as_mut()
-                        .and_then(|w| w.refresh(filter).ok())
+                        .and_then(|w| w.refresh_tracks(filter).ok())
                         .unwrap_or_default();
                 }
                 refresh = false;
@@ -354,73 +340,77 @@ impl Media {
                         break;
                     }
                 }
-                let was_site = previous
-                    .as_ref()
-                    .is_some_and(|(k, t): &(MediaBinding, Track)| {
-                        *k == key && music::web::is_web(t.revision)
-                    });
-                let song = state
-                    .song
-                    .filter(|(t, _)| select_site(&native, t, was_site));
-                let site = song.is_some();
-                let (track, position_web) = song.unwrap_or_else(|| (native.clone(), None));
-                let revision = track.revision;
-                let track_is_present = track.source.is_some();
-                if site && state.failed == Some(revision) {
+                let tracks = playback::select(&previous, key, &native, &state.songs);
+                let current = |revision: u64| tracks.iter().any(|t| t.revision == revision);
+                if let Some(revision) = state.failed.filter(|r| current(*r)) {
                     out.post(Update::WebFailure(key, revision));
                 }
-                let changed = announce(&mut previous, key, &track);
+                let changed = announce(&mut previous, key, &tracks);
                 if changed || resync {
                     resync = false;
-                    // Keep the initial duration for layout, but subscribe to position
-                    // events only while a card is displaying this native session.
-                    let line = if site || track.source.is_none() {
-                        if let Some(w) = &mut watch {
+                    if let Some(w) = &mut watch {
+                        if card {
+                            let mut ids = [0; music::MAX_SESSIONS];
+                            for (id, t) in ids.iter_mut().zip(&tracks) {
+                                *id = t.revision;
+                            }
+                            w.watch_positions(&ids[..tracks.len()], position.clone());
+                        } else {
                             w.stop_position();
                         }
-                        position_web
-                    } else {
-                        watch.as_mut().and_then(|w| {
-                            if card {
-                                w.set_position_watch(true, position.clone())
-                            } else {
-                                w.stop_position();
-                                w.timeline()
-                            }
-                        })
-                    };
-                    old_line = line;
-                    let update = if changed {
-                        Update::Music(key, track, line)
-                    } else {
-                        Update::Progress(key, revision, line)
-                    };
-                    if !out.post(update) {
+                    }
+                    let mut songs = Vec::new();
+                    for (i, &track) in tracks.iter().enumerate() {
+                        let revision = track.revision;
+                        let line = if music::web::is_web(revision) {
+                            state
+                                .songs
+                                .iter()
+                                .find(|(t, _)| t.revision == revision)
+                                .and_then(|s| s.1)
+                        } else {
+                            watch.as_ref().and_then(|w| w.timeline_for(revision))
+                        };
+                        old_lines[i] = line;
+                        if changed {
+                            songs.push((track.clone(), line));
+                        } else if !out.post(Update::Progress(key, revision, line)) {
+                            break 'sessions;
+                        }
+                    }
+                    if changed && !out.post(Update::Music(key, songs)) {
                         break;
                     }
-                } else if card
-                    && site
-                    && correct_browser_time(old_line, position_web, track.playing)
-                {
-                    old_line = position_web;
-                    if !out.post(Update::Progress(key, revision, position_web)) {
-                        break;
+                } else if card {
+                    for (web_track, line) in &state.songs {
+                        let revision = web_track.revision;
+                        if let Some(i) = tracks.iter().position(|t| t.revision == revision)
+                            && correct_browser_time(old_lines[i], *line, web_track.playing)
+                        {
+                            old_lines[i] = *line;
+                            if !out.post(Update::Progress(key, revision, *line)) {
+                                break 'sessions;
+                            }
+                        }
                     }
                 }
                 let next = loop {
                     match rx.recv() {
                         Ok(MediaCommand::Position) => {
                             moving.store(false, Ordering::Relaxed);
-                            if card
-                                && !site
-                                && track_is_present
-                                && !out.post(Update::Progress(
-                                    key,
-                                    revision,
-                                    watch.as_ref().and_then(Watch::timeline),
-                                ))
-                            {
-                                break 'sessions;
+                            if card && let Some(w) = &watch {
+                                for (i, t) in tracks.iter().enumerate() {
+                                    if music::web::is_web(t.revision) {
+                                        continue;
+                                    }
+                                    let line = w.timeline_for(t.revision);
+                                    if line != old_lines[i] {
+                                        old_lines[i] = line;
+                                        if !out.post(Update::Progress(key, t.revision, line)) {
+                                            break 'sessions;
+                                        }
+                                    }
+                                }
                             }
                         }
                         other => break other,
@@ -443,17 +433,17 @@ impl Media {
                         refresh = true;
                     }
                     Ok(MediaCommand::ConfirmSpotify(request)) => {
-                        let matches = !site
-                            && request == revision
-                            && watch
-                                .as_mut()
-                                .and_then(|w| w.refresh(filter).ok())
-                                .is_some_and(|t| t.revision == request && t.can_select());
+                        let matches = current(request)
+                            && !music::web::is_web(request)
+                            && watch.as_mut().is_some_and(|w| {
+                                w.confirm_spotify(filter, request).unwrap_or(false)
+                            });
                         refresh = true;
                         out.post(Update::Shortcut(key, request, matches));
                     }
                     Ok(MediaCommand::Control(request, action)) => {
-                        let sent = request == revision
+                        let site = music::web::is_web(request);
+                        let sent = current(request)
                             && if site {
                                 web.as_ref()
                                     .is_some_and(|s| s.control(filter, request, action))
@@ -469,7 +459,7 @@ impl Media {
                             out.post(Update::Progress(
                                 key,
                                 request,
-                                watch.as_ref().and_then(Watch::timeline),
+                                watch.as_ref().and_then(|w| w.timeline_for(request)),
                             ));
                         }
                     }
@@ -930,16 +920,16 @@ mod tests {
             title: "Track".into(),
             ..Default::default()
         };
-        assert!(announce(&mut last, active, &song));
-        assert!(!announce(&mut last, active, &song));
+        assert!(announce(&mut last, active, &[&song]));
+        assert!(!announce(&mut last, active, &[&song]));
         assert!(active.select(Filter::Spotify));
         assert_ne!(other, active);
-        assert!(announce(&mut last, active, &song));
+        assert!(announce(&mut last, active, &[&song]));
         assert!(!active.select(Filter::Spotify));
-        assert!(!announce(&mut last, active, &song));
+        assert!(!announce(&mut last, active, &[&song]));
         assert!(active.select(Filter::All));
         assert_ne!(active, other);
-        assert!(announce(&mut last, active, &song));
+        assert!(announce(&mut last, active, &[&song]));
         other = MediaBinding::new(Filter::All);
         assert_ne!(active, other);
     }

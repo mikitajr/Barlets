@@ -37,3 +37,44 @@ fn draw(index: usize) -> Arc<Vec<u8>> {
     }
     Arc::new(tile)
 }
+
+/// Exercise the same grouped renderer without requiring real players on a QA desktop.
+pub fn players(ui: &mut super::Ui, count: usize) {
+    use crate::{model::Kind, music::Player};
+    if !ui.demo {
+        return;
+    }
+    let count = count.clamp(1, 3);
+    if let Some((track, timeline)) = ui.players.first() {
+        ui.track = track.clone();
+        ui.timeline = *timeline;
+    }
+    ui.cfg.multiple_players = count > 1;
+    ui.players.clear();
+    if count == 1 {
+        return;
+    }
+    ui.players.push((ui.track.clone(), ui.timeline));
+    for (i, (brand, kind, title, artist, at)) in [
+        (Player::Apple, Kind::App, "Aurora", "Nova Bay", 49_000),
+        (Player::Browser, Kind::Browser, "Lumen", "Halcyon", 151_000),
+    ]
+    .into_iter()
+    .enumerate()
+    .take(count - 1)
+    {
+        let mut track = ui.track.clone();
+        track.name = brand.name();
+        track.title = title.into();
+        track.artist = artist.into();
+        track.cover = Some(cover(i + 1));
+        track.session_id = (i + 2) as u64;
+        track.revision = (i + 2) as u64;
+        track.source = Some(kind);
+        let mut time = ui.timeline;
+        if let Some(t) = &mut time {
+            t.at_ms = at;
+        }
+        ui.players.push((track, time));
+    }
+}

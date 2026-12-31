@@ -8,7 +8,10 @@ mod profiles;
 use crate::layout::Widget;
 use crate::model::{Accent, Appearance, BatteryStyle, Density, Effect, Filter, Priority};
 pub use buttons::{ButtonSets, MediaButton, PlayerButtons};
-pub use profiles::{Publication, publish_snapshot, snapshot, snapshots};
+pub use profiles::{Publication, publish_snapshot, snapshot, snapshots, snapshots_in};
+
+pub const HOVER_STEP_MS: u16 = 100;
+pub const HOVER_STEPS: u8 = 30;
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -39,6 +42,8 @@ pub struct Settings {
     pub player_artist_only: bool,
     pub fit_title: bool,
     pub control_gap: u8,
+    #[serde(default, deserialize_with = "read_hover_delay")]
+    pub hover_delay_ms: u16,
     pub title_limit: u16,
     pub effect: Effect,
     pub artwork_colors: bool,
@@ -122,6 +127,12 @@ pub struct Settings {
     pub music_selection: Option<crate::music::Sources>,
     #[serde(default, deserialize_with = "soft_setting")]
     pub web_music: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub multiple_players: bool,
+    #[serde(deserialize_with = "read_progress")]
+    pub media_progress: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub thin_icons: bool,
     pub motion: bool,
     pub ai: bool,
     pub clock: bool,
@@ -296,6 +307,7 @@ impl Default for Settings {
             player_artist_only: false,
             fit_title: true,
             control_gap: 0,
+            hover_delay_ms: 0,
             title_limit: 144,
             effect: Effect::Light,
             artwork_colors: true,
@@ -339,6 +351,9 @@ impl Default for Settings {
             filter: Filter::All,
             music_selection: None,
             web_music: false,
+            multiple_players: false,
+            media_progress: true,
+            thin_icons: false,
             motion: true,
             ai: true,
             clock: false,
@@ -455,6 +470,17 @@ fn proxy_setting<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Er
             .map(|p| p.as_str().to_owned())
             .unwrap_or_else(|| "!".into()),
     })
+}
+fn read_hover_delay<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    let ms: u16 = soft_setting(d)?;
+    Ok(ms
+        .saturating_add(HOVER_STEP_MS / 2)
+        .div_euclid(HOVER_STEP_MS)
+        .min(u16::from(HOVER_STEPS))
+        * HOVER_STEP_MS)
+}
+fn read_progress<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
 fn soft_setting<'de, D, T>(d: D) -> Result<T, D::Error>
 where
@@ -661,6 +687,42 @@ mod tests {
         assert_eq!(json["buttons"]["regular"]["play"], true);
         assert_eq!(json["buttons"]["regular"]["favorite"], false);
     }
+    #[test]
+    fn hover_opens_immediately_by_default_and_saved_delays_have_bounded_precision() {
+        assert_eq!(Settings::first_run().hover_delay_ms, 0);
+        assert_eq!(decode_settings(serde_json::json!({})).hover_delay_ms, 0);
+        for (v, want) in [
+            (0, 0),
+            (46, 0),
+            (76, 100),
+            (1000, 1000),
+            (2890, 2900),
+            (65535, 3000),
+            (-1, 0),
+        ] {
+            let cfg = decode_settings(serde_json::json!({"motion":false,"hover_delay_ms":v}));
+            assert_eq!(cfg.hover_delay_ms, want);
+            assert!(!cfg.motion);
+            assert_eq!(decode_settings(serde_json::to_value(&cfg).unwrap()), cfg);
+        }
+    }
+
+    #[test]
+    fn player_group_progress_and_icon_defaults_survive_old_or_malformed_settings() {
+        for data in [
+            serde_json::json!({"motion": false}),
+            serde_json::json!({"motion": false, "multiple_players": 1, "media_progress": [], "thin_icons": "no"}),
+        ] {
+            let mut cfg = decode_settings(data);
+            assert!(!cfg.motion);
+            assert!(!cfg.multiple_players && cfg.media_progress && !cfg.thin_icons);
+            cfg.multiple_players = true;
+            cfg.media_progress = false;
+            cfg.thin_icons = true;
+            assert_eq!(decode_settings(serde_json::to_value(&cfg).unwrap()), cfg);
+        }
+    }
+
     #[test]
     fn paused_hotkeys_survive_restart_and_free_their_keys_until_explicitly_enabled() {
         use crate::shortcut::{Chord, Hotkey, HotkeyAction as A};

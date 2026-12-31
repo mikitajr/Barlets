@@ -13,6 +13,21 @@ pub const CLIENTS: [(&str, &str); CATALOG.len()] = {
     result
 };
 
+/// Preserve the client's spelling for display. Native account matching
+/// already treats a change in ASCII capitalization as the same account.
+#[derive(Clone, Eq)]
+struct DisplayEmail(Box<str>);
+impl PartialEq for DisplayEmail {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(&other.0)
+    }
+}
+impl std::fmt::Debug for DisplayEmail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<private>")
+    }
+}
+
 /// The stable key is independent of the display label. Only the provider's
 /// primary file can establish which profile was last active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +39,9 @@ pub struct Profile {
     pub hint: Option<String>,
     #[serde(skip)]
     pub active: bool,
+    /// Display only in Profiles. Excluded from quota reports, imports and debug output.
+    #[serde(skip)]
+    email: Option<DisplayEmail>,
 }
 impl Profile {
     pub fn new(id: &str, label: &str) -> Option<Self> {
@@ -32,7 +50,40 @@ impl Profile {
             label: label.into(),
             hint: None,
             active: false,
+            email: None,
         })
+    }
+
+    pub fn email(&self) -> Option<&str> {
+        self.email.as_ref().map(|email| email.0.as_ref())
+    }
+
+    pub fn set_email(&mut self, email: Option<&str>) {
+        self.email = email
+            .filter(|value| Self::valid_email(value))
+            .map(|value| DisplayEmail(value.into()));
+    }
+
+    pub(crate) fn valid_email(address: &str) -> bool {
+        // Only a single plain address can reach the renderer, never an
+        // unstructured status line, display name or direction override.
+        let Some((name, domain)) = address.split_once('@') else {
+            return false;
+        };
+        address.len() <= 320
+            && !name.is_empty()
+            && !name.starts_with('.')
+            && !name.ends_with('.')
+            && !name.contains("..")
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || ".!#$%&'*+-/=?^_`{|}~".contains(c))
+            && domain.split('.').all(|part| {
+                !part.is_empty()
+                    && !part.starts_with('-')
+                    && !part.ends_with('-')
+                    && part.chars().all(|c| c.is_alphanumeric() || c == '-')
+            })
     }
 
     pub fn local_id(id: &str) -> bool {

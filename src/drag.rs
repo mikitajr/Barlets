@@ -37,7 +37,12 @@ impl Host {
             return;
         };
         let rail = bar.rail(barlets::layout::GAP);
-        let Some(lane) = rail.lane(part, self.ui.widths(bar.dpi), positions) else {
+        let mut widths = self.ui.widths(bar.dpi);
+        let player = self.widget_at(screen, Widget::Player);
+        if player.dock_width > 0 && positions[Widget::Player as usize].is_some() {
+            widths[Widget::Player as usize] = barlets::canvas::px(player.dock_width, bar.dpi);
+        }
+        let Some(lane) = rail.lane(part, widths, positions) else {
             return;
         };
         self.drag = Some(Drag {

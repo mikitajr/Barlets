@@ -153,6 +153,8 @@ cfg_bottom_left	左下
 cfg_bottom_right	右下
 cfg_update_notification	Barletsの更新
 cfg_color_threshold	色のしきい値
+cfg_multiple_players	複数のプレーヤーを表示
+cfg_media_progress	タスクバーに再生位置を表示
 cfg_dynamic	幅を自動調整
 cfg_max_width	最大幅
 cfg_width	幅
@@ -215,6 +217,10 @@ hotkey_conflict	「{action}」に割り当て済みです
 cfg_busy_shortcut	使用中です。別のキーを選んでください
 cfg_indicator	表示
 cfg_icon	アイコン
+cfg_hover_delay	ホバー時の待ち時間
+cfg_icon_weight	アイコンの太さ
+icons_regular	標準
+icons_thin	細め
 cfg_traffic	通信量
 cfg_test_size	測定データ量
 cfg_mb_12	最大12 MB
@@ -301,6 +307,7 @@ device_version	バージョン{version}が利用可能です
 device_update_settings	更新設定を開く
 music_yandex	Yandex Music
 music_vk	VK Music
+music_browser	ブラウザー
 music_all_players	すべてのプレーヤー
 music_none_selected	未選択
 music_none_available	利用できる項目なし
@@ -315,7 +322,7 @@ music_source_web	ウェブサイト
 music_source_app	PCアプリ
 music_playing	再生中
 music_paused	一時停止中
-music_browser_music	ブラウザーの音楽
+music_browser_music	ブラウザーの音楽サイト
 music_player_off	プレーヤーはオフです
 music_connecting	接続中…
 music_play_site	サイトで音楽を再生してください

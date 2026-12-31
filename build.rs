@@ -176,6 +176,7 @@ fn generate_players(defs: &mut String) {
         ("MusicBee", "music/music-bee"),
         ("Winamp", "music/winamp"),
         ("Bandcamp", "music/bandcamp"),
+        ("Browser", "music/browser"),
     ];
     defs.push_str("fn player_layers(player: Player) -> &'static [PlayerLayer] { match player {\n");
     let rgb = |c: usvg::Color| u32::from_be_bytes([0, c.red, c.green, c.blue]);

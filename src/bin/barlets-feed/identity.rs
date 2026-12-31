@@ -1,5 +1,6 @@
 //! Match public account metadata from the native clients to local quota reports.
-//! Never persist an address, home path, conversation, or a client login identifier.
+//! Keep addresses separate from serialized reports. Never persist home paths,
+//! conversations or client login identifiers.
 //! The random salt belongs to this local quota cache. It never leaves this process
 //! except for its own file, and is independent of the optional daily statistics.
 use super::{Profile, Result, Value, storage};
@@ -74,7 +75,9 @@ fn account(provider: &str, address: &str, salt: &[u8; 32]) -> Option<Profile> {
     if user.is_empty() || domain.is_empty() || domain.contains('@') {
         return None;
     }
-    local_key(salt, provider, address.to_ascii_lowercase().as_bytes())
+    let mut profile = local_key(salt, provider, address.to_ascii_lowercase().as_bytes())?;
+    profile.set_email(Some(address));
+    Some(profile)
 }
 
 fn field(value: &Value) -> Option<&str> {
@@ -88,7 +91,11 @@ pub(super) fn codex_identity(result: &Value, salt: &[u8; 32]) -> Option<Profile>
     let who = &result["account"];
     (who["type"] == "chatgpt").then_some(())?;
     let mut profile = match field(&result["userId"]) {
-        Some(id) => local_key(salt, "codex-user", id.as_bytes())?,
+        Some(id) => {
+            let mut profile = local_key(salt, "codex-user", id.as_bytes())?;
+            profile.set_email(who["email"].as_str());
+            profile
+        }
         None => account("codex", who["email"].as_str()?, salt)?,
     };
     if let Some(name) = field(&who["workspaceName"]) {
@@ -118,7 +125,7 @@ pub(super) fn codex_owner(
     let Some(profile) = identity else {
         return Ok(None);
     };
-    let hint = profile.hint.unwrap_or_else(|| profile.id.clone());
+    let hint = profile.hint.as_ref().unwrap_or(&profile.id);
     let mut result = if let Some(owner) = owner.filter(|o| !o.is_null()) {
         let owner = field(&owner).ok_or("Malformed Codex quota owner")?;
         local_key(
@@ -128,9 +135,10 @@ pub(super) fn codex_owner(
         )
         .ok_or("Cannot name Codex profile")?
     } else {
-        Profile::new(&hint, &profile.label).ok_or("Cannot name Codex account")?
+        Profile::new(hint, &profile.label).ok_or("Cannot name Codex account")?
     };
-    result.hint = Some(hint);
+    result.hint = Some(hint.clone());
+    result.set_email(profile.email());
     Ok(Some(result))
 }
 
@@ -161,9 +169,16 @@ pub(super) fn claude_home(path: &Path, salt: &[u8; 32]) -> Option<Profile> {
 }
 
 pub(super) fn confirmed(
-    before: Option<Profile>,
-    after: Option<Profile>,
+    mut before: Option<Profile>,
+    mut after: Option<Profile>,
 ) -> Result<Option<Profile>> {
+    // Missing optional metadata must not discard an otherwise verified quota.
+    if let (Some(a), Some(b)) = (&mut before, &mut after)
+        && (a.email().is_none() || b.email().is_none())
+    {
+        a.set_email(None);
+        b.set_email(None);
+    }
     if before != after {
         return Err("Client changed accounts during the quota check");
     }
@@ -174,6 +189,48 @@ pub(super) fn confirmed(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn confirmed_display_email_follows_the_codex_owner_and_antigravity_profile_only() {
+        let salt = [42; 32];
+        for id in [Value::Null, json!("same-person")] {
+            let codex = |email: Value| {
+                codex_identity(
+                    &json!({"userId": id, "account":{"type":"chatgpt","email":email,
+                    "workspaceName":"Personal"}}),
+                    &salt,
+                )
+            };
+            let a = codex(json!("desk+1@work.example")).unwrap();
+            let mut raw = json!({"result":{"accountId":"owner"}});
+            let owner = codex_owner(&mut raw, Some(a.clone()), &salt)
+                .unwrap()
+                .unwrap();
+            assert_ne!(a.id, owner.id);
+            assert_eq!(owner.email(), Some("desk+1@work.example"));
+            assert!(!format!("{owner:?}").contains('@'));
+            assert!(!serde_json::to_string(&owner).unwrap().contains('@'));
+            if !id.is_null() {
+                let missing = codex(Value::Null).unwrap();
+                assert_eq!(missing.id, a.id);
+                assert_eq!(missing.email(), None);
+                let partial = confirmed(Some(a.clone()), Some(missing)).unwrap().unwrap();
+                assert_eq!(partial.email(), None);
+                assert!(confirmed(Some(a), codex(json!("other@home.example"))).is_err());
+                for malformed in [
+                    "noat",
+                    "x@@domain",
+                    "me@bad\nname",
+                    "a@\u{202e}reversed.example",
+                ] {
+                    assert_eq!(codex(json!(malformed)).unwrap().email(), None);
+                }
+            }
+        }
+        let agy = agy_identity(b"Signed in as me@home.example (Plan).\r\n", &salt).unwrap();
+        assert_eq!(agy.email(), Some("me@home.example"));
+        assert!(!serde_json::to_string(&agy).unwrap().contains('@'));
+    }
+
     #[test]
     fn only_a_confirmed_client_identity_creates_a_local_key() {
         let salt = [12; 32];
@@ -187,6 +244,7 @@ mod tests {
         let same = codex("One@EXAMPLE.org").unwrap();
         let other = codex("two@example.org").unwrap();
         assert_eq!(a, same);
+        assert_eq!(same.email(), Some("One@EXAMPLE.org"));
         assert_ne!(a, other);
         assert_ne!(
             a,

@@ -92,7 +92,26 @@ impl Ui {
             ],
             Some(Action::Theme(theme)),
         );
-        p.rule(b.x, b.y + 205, b.w);
+        let weight = b.end(193, r.2);
+        let label = R(b.x, weight.1, b.w - weight.2 - 6, 36);
+        let caption = crate::tr!(cfg_icon_weight);
+        p.s.left(
+            label,
+            caption,
+            indicators::caption_size(p.s, caption, label.2, b.text(), 550),
+            550,
+            t.ink,
+        );
+        p.choices(
+            weight,
+            &[
+                (crate::tr!(icons_regular), Action::ThinIcons(false)),
+                (crate::tr!(icons_thin), Action::ThinIcons(true)),
+            ],
+            Some(Action::ThinIcons(c.thin_icons)),
+        );
+        self.settings_slider(p, b, 243, Action::HoverDelay(c.hover_delay_ms));
+        p.rule(b.x, b.y + 300, b.w);
         let corner = match c.corner {
             crate::notice::Corner::TopLeft => crate::tr!(cfg_top_left),
             crate::notice::Corner::TopRight => crate::tr!(cfg_top_right),
@@ -106,9 +125,9 @@ impl Ui {
         };
         let release = concat!("Barlets ", env!("CARGO_PKG_VERSION"));
         for (dy, section, desc, detail) in [
-            (230, Section::Alerts, corner, duration),
+            (320, Section::Alerts, corner, duration),
             (
-                316,
+                406,
                 Section::App,
                 release,
                 if c.check_updates && self.program.configurable() {

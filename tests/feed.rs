@@ -325,6 +325,28 @@ fn native_clients_discover_switches_and_independent_defaults_without_saved_paths
             assert_eq!(read(&main)["profile"], first["profile"]);
         }
         assert_eq!(count(provider), 2);
+        // The helper keeps verified display addresses in a local cache only.
+        // Two Codex workspaces may share one address and still stay distinct.
+        let sealed = fs::read(root.join("profile-emails.dpapi")).unwrap();
+        assert!(!root.join("profile-emails.json").exists());
+        assert!(!sealed.windows(12).any(|s| s == b"@example.org"));
+        let accounts: Vec<_> = barlets::storage::snapshots_in(&root)
+            .into_iter()
+            .filter(|s| s.provider == provider)
+            .filter_map(|s| s.profile)
+            .collect();
+        assert_eq!(accounts.len(), 2);
+        for (report, name) in [(&first, "Home"), (&second, "Studio")] {
+            let entry = accounts
+                .iter()
+                .find(|e| report["profile"]["id"] == e.id)
+                .unwrap();
+            let mailbox = if provider == "codex" { "same" } else { name };
+            assert_eq!(
+                entry.email(),
+                Some(format!("{mailbox}@example.org").as_str())
+            );
+        }
     }
     assert!(!root.join("settings.json").exists());
     fs::remove_dir_all(&base).unwrap();

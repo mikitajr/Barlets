@@ -191,14 +191,17 @@ impl Body {
 }
 impl Paint<'_> {
     fn check(&mut self, b: Body, y: i32, label: &str, a: Action, on: bool) {
+        self.check_in(b.row(y), b.text(), label, a, on)
+    }
+    fn check_in(&mut self, row: R, size: i32, label: &str, a: Action, on: bool) {
         self.s.left(
-            R(b.x, b.y + y, b.w - 46, 36),
+            R(row.0, row.1, row.2 - 46, row.3),
             label,
-            b.text(),
+            size,
             500,
             self.t.ink,
         );
-        self.switch(b.row(y), a, on)
+        self.switch(row, a, on)
     }
     fn label(&mut self, b: Body, y: i32, label: &str) {
         self.s.left(
@@ -825,7 +828,7 @@ impl Ui {
     }
     fn media_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
-        self.music_picker(p, b.row(84));
+        self.music_picker(p, b.row(78));
         if c.media {
             self.player_display_options(p, b);
         } else {
@@ -841,12 +844,28 @@ impl Ui {
         let buttons = c.player_buttons();
         let has_buttons =
             buttons.previous || buttons.play || buttons.next || (favorite && buttons.favorite);
-        self.player_sample(p, R(b.x, b.y + 132, b.w, 60), None);
-        self.player_line_choices(p, b.end(204, b.width()));
-        p.label(b, 204, crate::tr!(player_text));
-        let mut y = 246;
-        self.button_options(p, b, y, favorite);
-        y += 42;
+        self.player_sample(p, R(b.x, b.y + 122, b.w, 54), None);
+        // Full-width switches need less height than the segmented controls.
+        // Keep the gap slider above the status line even with every option on.
+        let switch_row = |y| R(b.x, b.y + y, b.w, 32);
+        p.check_in(
+            switch_row(180),
+            b.text(),
+            crate::tr!(cfg_multiple_players),
+            Action::MultiplePlayers,
+            c.multiple_players,
+        );
+        p.check_in(
+            switch_row(212),
+            b.text(),
+            crate::tr!(cfg_media_progress),
+            Action::MediaProgress,
+            c.media_progress,
+        );
+        self.player_line_choices(p, b.end(246, b.width()));
+        p.label(b, 246, crate::tr!(player_text));
+        self.button_options(p, b, 285, favorite);
+        let y = 324;
         let choices = [
             (crate::tr!(cfg_off), Action::Motion(None)),
             (crate::tr!(cfg_wave), Action::Motion(Some(Effect::Light))),
@@ -865,22 +884,25 @@ impl Ui {
             &choices,
             Some(Action::Motion(c.motion.then_some(c.effect))),
         );
-        y += 42;
         // Cover colour also controls the static glow in the open player.
-        p.check(
-            b,
-            y,
+        p.check_in(
+            switch_row(362),
+            b.text(),
             crate::tr!(cfg_cover),
             Action::Artwork,
             c.artwork_colors,
         );
-        y += 42;
         if c.player_artist() || c.player_title() {
-            p.check(b, y, crate::tr!(cfg_dynamic), Action::FitTitle, c.fit_title);
-            y += 42;
+            p.check_in(
+                switch_row(394),
+                b.text(),
+                crate::tr!(cfg_dynamic),
+                Action::FitTitle,
+                c.fit_title,
+            );
             p.row(
                 b,
-                y,
+                428,
                 if c.fit_title {
                     crate::tr!(cfg_max_width)
                 } else {
@@ -893,35 +915,63 @@ impl Ui {
                 ],
                 Action::TitleLimit(c.title_limit),
             );
-            y += 42;
             if c.fit_title && has_buttons {
-                let t = p.t;
-                let v = self.gap_preview.unwrap_or(c.control_gap).min(32);
-                p.label(b, y, crate::tr!(cfg_gap));
-                let r = b.end(y, b.width());
-                let track = R(r.0, r.1, r.2 - 52, 36);
-                let width = track.2 - 16;
-                let pos = (width * i32::from(v) + 16) / 32;
-                let knob = track.0 + 8 + pos;
-                let action = Action::ControlGap(c.control_gap);
-                p.target(track, action);
-                p.s.fill(R(track.0 + 8, r.1 + 16, width, 4), 2, t.edge);
-                if pos > 0 {
-                    p.s.fill(R(track.0 + 8, r.1 + 16, pos, 4), 2, t.ink);
-                }
-                let active =
-                    self.gap_focused || self.gap_preview.is_some() || p.hover == Some(action);
-                p.s.fill(
-                    R(knob - 8, r.1 + 10, 16, 16),
-                    8,
-                    if active { t.accent } else { t.ink },
-                );
-                if active {
-                    p.s.fill(R(knob - 3, r.1 + 15, 6, 6), 3, t.contrast);
-                }
-                p.s.right(b.end(y, 48), &format!("{v} px"), 13, 600, t.ink);
+                self.settings_slider(p, b, 464, Action::ControlGap(c.control_gap));
             }
         }
+    }
+    fn settings_slider(&self, p: &mut Paint, b: Body, y: i32, action: Action) {
+        use crate::storage::{HOVER_STEP_MS, HOVER_STEPS};
+        let t = p.t;
+        let (label, value, maximum, width, space, text) = match action {
+            Action::ControlGap(initial) => {
+                let v = self.gap_preview.unwrap_or(initial).min(32);
+                (crate::tr!(cfg_gap), v, 32, b.width(), 52, format!("{v} px"))
+            }
+            Action::HoverDelay(initial) => {
+                let v = self
+                    .hover_preview
+                    .unwrap_or((initial / HOVER_STEP_MS) as u8)
+                    .min(HOVER_STEPS);
+                let caption = crate::tr!(speed_milliseconds, value = u16::from(v) * HOVER_STEP_MS);
+                (
+                    crate::tr!(cfg_hover_delay),
+                    v,
+                    HOVER_STEPS,
+                    (b.w - 150).min(246),
+                    66,
+                    caption,
+                )
+            }
+            _ => return,
+        };
+        let row = b.end(y, width);
+        let caption = R(b.x, row.1, b.w - width - 6, 36);
+        let pt = indicators::caption_size(p.s, label, caption.2, b.text(), 550);
+        p.s.left(caption, label, pt, 550, t.ink);
+        let track = R(row.0, row.1, row.2 - space, 36);
+        let width = track.2 - 16;
+        let maximum = i32::from(maximum);
+        let pos = (width * i32::from(value) + maximum / 2) / maximum;
+        let knob = track.0 + 8 + pos;
+        p.target(track, action);
+        p.s.fill(R(track.0 + 8, row.1 + 16, width, 4), 2, t.edge);
+        if pos > 0 {
+            p.s.fill(R(track.0 + 8, row.1 + 16, pos, 4), 2, t.ink);
+        }
+        let active = self.slider_focused
+            || self.gap_preview.is_some()
+            || self.hover_preview.is_some()
+            || p.hover == Some(action);
+        p.s.fill(
+            R(knob - 8, row.1 + 10, 16, 16),
+            8,
+            if active { t.accent } else { t.ink },
+        );
+        if active {
+            p.s.fill(R(knob - 3, row.1 + 15, 6, 6), 3, t.contrast);
+        }
+        p.s.right(b.end(y, space - 4), &text, 13, 600, t.ink);
     }
     fn button_options(&self, p: &mut Paint, b: Body, y: i32, available: bool) {
         use crate::storage::MediaButton::{Favorite, Next, Play, Previous};

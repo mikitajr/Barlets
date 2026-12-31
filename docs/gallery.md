@@ -2,7 +2,15 @@
 
 # A closer look
 
-These screenshots show [Barlets 0.1.4](https://github.com/mikitajr/Barlets/releases/tag/v0.1.4) with sample tracks, devices, screens and usage data.
+These screenshots use sample tracks, devices and quota readings. The preview adds the hover cards, player group, icon weights and profile addresses shown below. [Latest public release](https://github.com/mikitajr/Barlets/releases/latest)
+
+## Preview a single item
+
+Point at a profile, device, download or player to see its card. The card opens immediately. Under **General → Hover delay**, set a delay of up to three seconds in 100 ms steps. Click the card to open the full view.
+
+<p align="center">
+  <img src="images/glances.png" alt="Hover cards for one Antigravity profile, one track, a headset and a download, with three grouped players below" width="648">
+</p>
 
 ## Give each screen a job
 
@@ -46,6 +54,12 @@ Click the player preview on **Taskbar** to open **Player**. Choose **Artist** an
 
 <p align="center">
   <img src="images/player-buttons.png" alt="Player preview with the artist and title enabled, four buttons and a dynamic width limit" width="706">
+</p>
+
+Enable **Show multiple players** to group active sources together. Clicking a cover opens controls for that player.
+
+<p align="center">
+  <img src="images/player-group.png" alt="Player settings with three independently controlled tracks grouped on one taskbar" width="706">
 </p>
 
 Select one player, several or all of them. Desktop apps and connected music sites have independent checkboxes. The small green bars mark the playing source. [How music sources work](music.md)
@@ -129,6 +143,8 @@ Choose a line, dots, a number or one of nine other indicators. Give each device 
 ## In your language
 
 Barlets follows your Windows display language by default. Choose English, Russian, Ukrainian, Belarusian, Polish, Spanish, German, French, Brazilian Portuguese, Italian, Turkish, Simplified Chinese, Japanese or Korean in **General → Language**. The language changes as soon as you select it.
+
+**General → Icon weight** offers **Regular** and **Thin**. Thin keeps the original stroke width. Both use the same click targets.
 
 <p align="center">
   <img src="images/general.png" alt="General settings with the language, theme, notification options and updates" width="48%">

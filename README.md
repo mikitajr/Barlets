@@ -23,6 +23,14 @@ Choose which widgets to show in **Taskbar**. One scale fits the whole bar. Hover
 
 Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute the microphone. Each action starts off.
 
+### In the preview build
+
+Point at a track, AI profile, device or download for a [quick look](docs/gallery.md#preview-a-single-item). Choose how soon the card opens in **General → Hover delay**. Turn on [multiple players](docs/music.md#multiple-players-in-the-preview-build) to keep Spotify, Apple Music and your browser together.
+
+<p align="center">
+  <img src="docs/images/glances.png" alt="Four hover cards and a group of three players on the same taskbar" width="648">
+</p>
+
 ### Follow a download without keeping a window open
 
 Paste a link to a file, a public media page or a photo gallery. A ring on the taskbar tracks progress when you close the card. Reopen it to pause, resume or find the saved files. [How downloads work](docs/downloads.md)

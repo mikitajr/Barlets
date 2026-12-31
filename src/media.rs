@@ -15,6 +15,8 @@ pub struct Track {
     pub toggle: bool,
     pub seekable: bool,
     pub next: bool,
+    /// Stable for this session, independent of title, artwork and playback state.
+    pub session_id: u64,
     pub revision: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +52,8 @@ impl Selection {
 impl Track {
     /// Artwork can arrive separately without changing the target of a click.
     pub(crate) fn same_transport(&self, other: &Self) -> bool {
-        self.source == other.source
+        self.session_id == other.session_id
+            && self.source == other.source
             && self.name == other.name
             && self.title == other.title
             && self.artist == other.artist
@@ -83,9 +86,17 @@ impl Track {
     }
 }
 pub fn clean(s: &str) -> String {
+    clean_chars(s.chars())
+}
+fn clean_utf16(s: &[u16]) -> String {
+    clean_chars(
+        char::decode_utf16(s.iter().copied()).map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER)),
+    )
+}
+fn clean_chars(chars: impl Iterator<Item = char>) -> String {
     let mut t = String::new();
     let mut spacing = false;
-    for c in s.chars().take(160) {
+    for c in chars.take(160) {
         if c.is_control() || c.is_whitespace() {
             spacing = true;
             continue;
@@ -101,7 +112,7 @@ pub fn clean(s: &str) -> String {
 
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use windows::Media::MediaPlaybackType;
 use windows::{
@@ -117,11 +128,25 @@ use windows::{
     core::Result,
 };
 type Notify = Arc<dyn Fn() + Send + Sync>;
-fn playable(status: Status, media: Option<MediaPlaybackType>) -> Option<bool> {
-    if matches!(
-        media,
-        Some(MediaPlaybackType::Video | MediaPlaybackType::Image)
-    ) {
+fn player_for(id: &str, multiple: bool) -> Option<(Player, &'static str)> {
+    if let Some(player) = music::native(id) {
+        return Some((player, player.name()));
+    }
+    // A native browser session identifies the browser, never a site or tab.
+    if multiple {
+        return music::browser(id).map(|name| (Player::Browser, name));
+    }
+    None
+}
+fn accepted_media(player: Player, media: Option<MediaPlaybackType>) -> bool {
+    match media {
+        Some(MediaPlaybackType::Image) => false,
+        Some(MediaPlaybackType::Video) => player == Player::Browser,
+        _ => true,
+    }
+}
+fn playable(player: Player, status: Status, media: Option<MediaPlaybackType>) -> Option<bool> {
+    if !accepted_media(player, media) {
         return None;
     }
     match status {
@@ -130,27 +155,31 @@ fn playable(status: Status, media: Option<MediaPlaybackType>) -> Option<bool> {
         _ => None,
     }
 }
-fn playback(info: &Playback) -> Option<bool> {
+fn playback(player: Player, info: &Playback) -> Option<bool> {
     playable(
+        player,
         info.PlaybackStatus().ok()?,
         info.PlaybackType().and_then(|v| v.Value()).ok(),
     )
 }
 #[derive(Debug, PartialEq, Eq)]
-enum PlayAction {
+enum NativeAction {
     Play,
     Pause,
     Toggle,
+    Previous,
+    Next,
+    Seek(i64),
 }
-fn play_action(playing: bool, toggle: bool, play: bool, pause: bool) -> Option<PlayAction> {
+fn play_action(playing: bool, toggle: bool, play: bool, pause: bool) -> Option<NativeAction> {
     match (playing, toggle, play, pause) {
-        (_, true, _, _) => Some(PlayAction::Toggle),
-        (true, _, _, true) => Some(PlayAction::Pause),
-        (false, _, true, _) => Some(PlayAction::Play),
+        (_, true, _, _) => Some(NativeAction::Toggle),
+        (true, _, _, true) => Some(NativeAction::Pause),
+        (false, _, true, _) => Some(NativeAction::Play),
         _ => None,
     }
 }
-fn supported_action(playing: bool, controls: &Controls) -> Option<PlayAction> {
+fn supported_action(playing: bool, controls: &Controls) -> Option<NativeAction> {
     play_action(
         playing,
         controls.IsPlayPauseToggleEnabled().unwrap_or(false),
@@ -159,29 +188,104 @@ fn supported_action(playing: bool, controls: &Controls) -> Option<PlayAction> {
     )
 }
 
-struct Current<S> {
-    session: Option<S>,
-    track: Track,
+/// Never reuse a command revision, even if an old selection comes back, the
+/// worker restarts or two sessions report identical metadata. Web IDs use bit 63.
+fn native_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    assert!(id < 1 << 63);
+    id
 }
-impl<S: PartialEq> Current<S> {
-    fn publish(&mut self, next: Result<(Option<S>, Track)>) -> Result<Track> {
-        // A failed snapshot invalidates the previous session just like removal.
-        // Keep the revision counter so a recovered session rejects old clicks.
-        let ((active, mut track), error) = match next {
-            Ok(pair) => (pair, None),
-            Err(error) => ((None, Track::default()), Some(error)),
-        };
-        track.revision = self.track.revision;
-        if active != self.session || !track.same_transport(&self.track) {
-            track.revision = track.revision.wrapping_add(1);
+
+/// Compare the complete UTF-16 fields before display normalization and the
+/// 160-character limit. Keep only a local comparison key, never the raw text.
+fn metadata_key(title: &[u16], artist: &[u16]) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    (title, artist).hash(&mut hash);
+    hash.finish()
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    track: Track,
+    metadata: u64,
+}
+
+#[derive(Default)]
+struct Published {
+    entries: Vec<Snapshot>,
+}
+impl Published {
+    fn publish(&mut self, next: Result<Vec<Snapshot>>) -> Result<()> {
+        // A failed snapshot must invalidate every previous command.
+        let old = std::mem::take(&mut self.entries);
+        self.entries = next?;
+        for entry in &mut self.entries {
+            entry.track.revision = old
+                .iter()
+                .find(|other| {
+                    other.metadata == entry.metadata && entry.track.same_transport(&other.track)
+                })
+                .map_or_else(native_id, |other| other.track.revision);
         }
-        self.session = active;
-        self.track = track;
-        match error {
-            Some(error) => Err(error),
-            None => Ok(self.track.clone()),
+        Ok(())
+    }
+    fn tracks(&self) -> impl Iterator<Item = &Track> {
+        self.entries.iter().map(|entry| &entry.track)
+    }
+    fn first(&self) -> Option<&Track> {
+        self.entries.first().map(|e| &e.track)
+    }
+    fn get(&self, revision: u64) -> Option<&Track> {
+        self.tracks().find(|t| t.revision == revision)
+    }
+    fn watches(&self, session_id: u64, revisions: &[u64]) -> bool {
+        self.tracks()
+            .any(|t| t.session_id == session_id && revisions.contains(&t.revision))
+    }
+}
+
+/// Prefer playing, then the Windows default, then the last published order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Candidate {
+    paused: bool,
+    background: bool,
+    previous: usize,
+    index: usize,
+    name: &'static str,
+}
+
+fn choose(
+    mut choices: Vec<Candidate>,
+    multiple: bool,
+    mut read: impl FnMut(usize) -> Option<Snapshot>,
+) -> Vec<Snapshot> {
+    let mut tracks: Vec<Snapshot> = Vec::new();
+    choices.sort_unstable();
+    for candidate in choices {
+        // Skip expensive metadata and artwork for duplicates, but allow a
+        // fallback if a better-ranked session was closing or had no title.
+        if tracks
+            .iter()
+            .any(|entry| entry.track.name == candidate.name)
+        {
+            continue;
+        }
+        if let Some(track) = read(candidate.index) {
+            tracks.push(track);
+            if !multiple || tracks.len() == music::MAX_SESSIONS {
+                break;
+            }
         }
     }
+    tracks
+}
+
+enum Refresh {
+    Events,
+    Fresh,
+    Check(u64),
 }
 struct Runtime(std::marker::PhantomData<std::rc::Rc<()>>);
 impl Runtime {
@@ -198,13 +302,16 @@ impl Drop for Runtime {
 }
 struct Watched {
     session: Session,
+    id: u64,
+    name: &'static str,
+    progress: Option<(i64, Notify)>,
     playback: i64,
     metadata: i64,
     metadata_dirty: Arc<AtomicBool>,
     player: Player,
 }
 impl Watched {
-    fn new(session: Session, player: Player, signal: Notify) -> Result<Self> {
+    fn new(session: Session, player: Player, name: &'static str, signal: Notify) -> Result<Self> {
         let notify = signal.clone();
         let playback = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
             notify();
@@ -220,6 +327,9 @@ impl Watched {
         match metadata {
             Ok(metadata) => Ok(Self {
                 session,
+                id: native_id(),
+                name,
+                progress: None,
                 playback,
                 metadata,
                 metadata_dirty,
@@ -231,9 +341,32 @@ impl Watched {
             }
         }
     }
+    fn position(&mut self, signal: Option<&Notify>) {
+        if let (Some((_, old)), Some(new)) = (&self.progress, signal)
+            && Arc::ptr_eq(old, new)
+        {
+            return;
+        }
+        if let Some((token, _)) = self.progress.take() {
+            let _ = self.session.RemoveTimelinePropertiesChanged(token);
+        }
+        if let Some(signal) = signal {
+            let callback = signal.clone();
+            if let Ok(token) = self
+                .session
+                .TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                    callback();
+                    Ok(())
+                }))
+            {
+                self.progress = Some((token, signal.clone()));
+            }
+        }
+    }
 }
 impl Drop for Watched {
     fn drop(&mut self) {
+        self.position(None);
         let _ = self.session.RemovePlaybackInfoChanged(self.playback);
         let _ = self.session.RemoveMediaPropertiesChanged(self.metadata);
     }
@@ -385,14 +518,13 @@ mod position_tests {
 }
 
 pub struct Watch {
-    progress: Option<(Session, i64)>,
     mgr: Manager,
     changed: i64,
     current: i64,
     notify: Notify,
     items: Vec<Watched>,
     seen: Sources,
-    selected: Current<Session>,
+    selected: Published,
     _runtime: Runtime,
 }
 impl Watch {
@@ -418,23 +550,19 @@ impl Watch {
         };
         Ok(Self {
             mgr,
-            progress: None,
             changed,
             current,
             notify,
             items: Vec::new(),
             seen: Default::default(),
-            selected: Current {
-                session: None,
-                track: Track::default(),
-            },
+            selected: Published::default(),
             _runtime: runtime,
         })
     }
     pub fn sources(&self) -> Sources {
         self.seen
     }
-    fn select(&mut self, filter: Policy) -> Result<(Option<Session>, Track)> {
+    fn select(&mut self, filter: Policy, mode: Refresh) -> Result<Vec<Snapshot>> {
         self.seen = Sources::default();
         let list = self.mgr.GetSessions()?;
         let current = self.mgr.GetCurrentSession().ok();
@@ -445,12 +573,11 @@ impl Watch {
             let Ok(session) = list.GetAt(index) else {
                 continue;
             };
-            let Some(player) = session
+            let Some((player, name)) = session
                 .SourceAppUserModelId()
                 .ok()
-                .and_then(|id| music::native(&id.to_string_lossy()))
+                .and_then(|id| player_for(&id.to_string_lossy(), filter.multiple))
             else {
-                // In particular, never infer a website from a browser name.
                 continue;
             };
             let source = Source::app(player);
@@ -458,77 +585,108 @@ impl Watch {
             if !filter.allows(source) {
                 continue;
             }
+            // Session equality uses COM identity. A replacement with the same
+            // app ID, title or artist must get a new ID and subscriptions.
             let item = if let Some(i) = old
                 .iter()
-                .position(|w| w.session == session && w.player == player)
+                .position(|w| w.player == player && w.name == name && w.session == session)
             {
                 old.swap_remove(i)
-            } else if let Ok(w) = Watched::new(session, player, self.notify.clone()) {
+            } else if let Ok(w) = Watched::new(session, player, name, self.notify.clone()) {
                 w
             } else {
                 continue;
             };
-            // Keep listening to inactive players. They can start a song without
-            // replacing their Windows session or changing the system default.
+            // Listen to inactive apps too. They can start without changing the
+            // system default or replacing their Windows session.
             if let Some(playing) = item
                 .session
                 .GetPlaybackInfo()
                 .ok()
-                .as_ref()
-                .and_then(playback)
+                .and_then(|info| playback(player, &info))
             {
-                let is_current = current.as_ref() == Some(&item.session);
-                let was_selected = self.selected.session.as_ref() == Some(&item.session);
-                choices.push((!playing, !is_current, !was_selected, self.items.len()));
+                choices.push(Candidate {
+                    paused: !playing,
+                    background: current.as_ref() != Some(&item.session),
+                    previous: self
+                        .selected
+                        .tracks()
+                        .position(|t| t.session_id == item.id)
+                        .unwrap_or(usize::MAX),
+                    index: self.items.len(),
+                    name,
+                });
             }
             self.items.push(item);
         }
 
-        // Try the best candidate first. One closing or uninitialized player
-        // must not hide a second player that can supply a real song.
-        choices.sort_unstable();
-        for (_, _, _, index) in choices {
-            let item = &self.items[index];
-            if let Some(track) = self.read_track(item) {
-                return Ok((Some(item.session.clone()), track));
-            }
-        }
-        Ok((None, Track::default()))
+        Ok(choose(choices, filter.multiple, |i| {
+            self.read_track(&self.items[i], &mode)
+        }))
     }
-    fn read_track(&self, item: &Watched) -> Option<Track> {
+    fn read_track(&self, item: &Watched, mode: &Refresh) -> Option<Snapshot> {
         let session = &item.session;
-        // Consume before the async read so an event racing it stays pending.
-        let dirty = item.metadata_dirty.swap(false, Ordering::AcqRel);
-        let props = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
-        let title = clean(&props.Title().ok()?.to_string_lossy());
-        if title.is_empty()
-            || matches!(
-                props.PlaybackType().and_then(|v| v.Value()).ok(),
-                Some(MediaPlaybackType::Video | MediaPlaybackType::Image)
-            )
-        {
-            return None;
-        }
-        let info = session.GetPlaybackInfo().ok()?;
-        let playing = playback(&info)?;
-        let artist = clean(&props.Artist().unwrap_or_default().to_string_lossy());
-        let same = self.selected.session.as_ref() == Some(session)
-            && self.selected.track.title == title
-            && self.selected.track.artist == artist;
-        let cover = if same && !dirty {
-            self.selected.track.cover.clone()
-        } else {
-            art(&props).ok().flatten().map(Arc::new)
+        let old = self
+            .selected
+            .entries
+            .iter()
+            .find(|e| e.track.session_id == item.id);
+        let force = match mode {
+            Refresh::Events => false,
+            Refresh::Fresh => true,
+            Refresh::Check(id) => *id == item.id,
         };
-        let mut track = Track {
-            source: Some(if item.player == Player::Spotify {
-                Kind::Spotify
+        // Consume before reading, so an event racing the async call stays
+        // pending. Only published tracks cache metadata. After any failed read
+        // this session drops out of that cache and retries on its next event.
+        let dirty = item.metadata_dirty.swap(false, Ordering::AcqRel);
+        let (title, artist, cover, metadata) = if let Some(entry) = old
+            && !dirty
+            && !force
+        {
+            (
+                entry.track.title.clone(),
+                entry.track.artist.clone(),
+                entry.track.cover.clone(),
+                entry.metadata,
+            )
+        } else {
+            let props = session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
+            let raw_title = props.Title().ok()?;
+            let title = clean_utf16(&raw_title);
+            if title.is_empty()
+                || !accepted_media(
+                    item.player,
+                    props.PlaybackType().and_then(|v| v.Value()).ok(),
+                )
+            {
+                return None;
+            }
+            let raw_artist = props.Artist().unwrap_or_default();
+            let artist = clean_utf16(&raw_artist);
+            let metadata = metadata_key(&raw_title, &raw_artist);
+            let cover = if let Some(entry) = old
+                && !dirty
+                && entry.metadata == metadata
+            {
+                entry.track.cover.clone()
             } else {
-                Kind::App
+                art(&props).ok().flatten().map(Arc::new)
+            };
+            (title, artist, cover, metadata)
+        };
+        let info = session.GetPlaybackInfo().ok()?;
+        let playing = playback(item.player, &info)?;
+        let mut track = Track {
+            source: Some(match item.player {
+                Player::Spotify => Kind::Spotify,
+                Player::Browser => Kind::Browser,
+                _ => Kind::App,
             }),
+            session_id: item.id,
             title,
             artist,
-            name: item.player.name(),
+            name: item.name,
             cover,
             playing,
             ..Default::default()
@@ -539,18 +697,28 @@ impl Watch {
             track.previous = controls.IsPreviousEnabled().unwrap_or(false);
             track.next = controls.IsNextEnabled().unwrap_or(false);
         }
-        Some(track)
+        Some(Snapshot { track, metadata })
+    }
+    fn update(&mut self, filter: Policy, mode: Refresh) -> Result<()> {
+        let next = self.select(filter, mode);
+        let result = self.selected.publish(next);
+        for item in &mut self.items {
+            if item.progress.is_some() && !self.selected.tracks().any(|t| t.session_id == item.id) {
+                item.position(None);
+            }
+        }
+        result
+    }
+    pub fn refresh_tracks(&mut self, filter: Policy) -> Result<Vec<Track>> {
+        self.update(filter, Refresh::Events)?;
+        Ok(self.selected.tracks().cloned().collect())
     }
     pub fn refresh(&mut self, filter: impl Into<Policy>) -> Result<Track> {
-        let next = self.select(filter.into());
-        let track = self.selected.publish(next);
-        if self.progress.as_ref().map(|(v, _)| v) != self.selected.session.as_ref() {
-            self.unbind_position();
-        }
-        track
+        self.update(filter.into(), Refresh::Fresh)?;
+        Ok(self.selected.first().cloned().unwrap_or_default())
     }
-    /// Subscribe only for a visible desktop timeline, sampling after binding
-    /// so opening the card immediately reflects seeks made while it was hidden.
+    /// Subscribe only for visible desktop timelines, sampling after binding
+    /// so opening a card immediately reflects seeks made while it was hidden.
     pub fn set_position_watch(&mut self, visible: bool, signal: Notify) -> Option<Timeline> {
         if visible {
             self.watch_position(signal);
@@ -561,102 +729,147 @@ impl Watch {
         }
     }
     pub fn stop_position(&mut self) {
-        self.unbind_position();
-    }
-    fn unbind_position(&mut self) {
-        if let Some((old, token)) = self.progress.take() {
-            let _ = old.RemoveTimelinePropertiesChanged(token);
+        for item in &mut self.items {
+            item.position(None);
         }
     }
     pub fn watch_position(&mut self, signal: Notify) {
-        if self.progress.as_ref().map(|(v, _)| v) == self.selected.session.as_ref() {
-            return;
+        if let Some(track) = self.selected.first() {
+            self.watch_positions(&[track.revision], signal);
+        } else {
+            self.stop_position();
         }
-        self.unbind_position();
-        if let Some(s) = self.selected.session.as_ref()
-            && let Ok(token) = s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
-                signal();
-                Ok(())
-            }))
-        {
-            self.progress = Some((s.clone(), token));
+    }
+    pub fn watch_positions(&mut self, revisions: &[u64], signal: Notify) {
+        for item in &mut self.items {
+            let visible = self.selected.watches(item.id, revisions);
+            item.position(visible.then_some(&signal));
         }
     }
     pub fn timeline(&self) -> Option<Timeline> {
-        Timeline::for_session(self.selected.session.as_ref()?)
+        self.timeline_for(self.selected.first()?.revision)
+    }
+    pub fn timeline_for(&self, revision: u64) -> Option<Timeline> {
+        let id = self.selected.get(revision)?.session_id;
+        let item = self.items.iter().find(|i| i.id == id)?;
+        Timeline::for_session(&item.session)
+    }
+    /// Re-enumerate, force fresh metadata and controls for the requested
+    /// session and reject a pending change. Never fall back to the new leader.
+    fn verify(&mut self, filter: Policy, revision: u64) -> Result<Option<(&Watched, &Track)>> {
+        let Some(id) = self.selected.get(revision).map(|t| t.session_id) else {
+            return Ok(None);
+        };
+        self.update(filter, Refresh::Check(id))?;
+        let Some(track) = self.selected.get(revision).filter(|t| t.session_id == id) else {
+            return Ok(None);
+        };
+        Ok(self
+            .items
+            .iter()
+            .find(|i| i.id == id && !i.metadata_dirty.load(Ordering::Acquire))
+            .map(|item| (item, track)))
+    }
+    pub fn confirm_spotify(&mut self, filter: Policy, revision: u64) -> Result<bool> {
+        Ok(self
+            .verify(filter, revision)?
+            .is_some_and(|(_, track)| track.can_select()))
     }
     pub fn control(&mut self, filter: Policy, revision: u64, action: Transport) -> Result<bool> {
-        if !self.refresh(filter)?.allows(revision, action) {
-            return Ok(false);
-        }
-        let Some(s) = self.selected.session.as_ref() else {
+        let Some((item, track)) = self.verify(filter, revision)? else {
             return Ok(false);
         };
-        match action {
-            Transport::Previous => s.TrySkipPreviousAsync()?.join(),
+        if !track.allows(revision, action) {
+            return Ok(false);
+        }
+        let s = &item.session;
+        let info = s.GetPlaybackInfo()?;
+        let controls = info.Controls()?;
+        if playback(item.player, &info) != Some(track.playing) {
+            return Ok(false);
+        }
+        let command = match action {
+            Transport::Previous if controls.IsPreviousEnabled()? => NativeAction::Previous,
+            Transport::Next if controls.IsNextEnabled()? => NativeAction::Next,
             Transport::Toggle => {
-                let info = s.GetPlaybackInfo()?;
-                let playing = self.selected.track.playing;
-                if playback(&info) != Some(playing) {
-                    return Ok(false);
-                }
-                match supported_action(playing, &info.Controls()?) {
-                    Some(PlayAction::Play) => s.TryPlayAsync()?.join(),
-                    Some(PlayAction::Pause) => s.TryPauseAsync()?.join(),
-                    Some(PlayAction::Toggle) => s.TryTogglePlayPauseAsync()?.join(),
-                    None => Ok(false),
-                }
-            }
-            Transport::Next => s.TrySkipNextAsync()?.join(),
-            Transport::Seek(pos, total) => {
-                let Some(ticks) = self.timeline().and_then(|line| line.request(pos, total)) else {
+                let Some(command) = supported_action(track.playing, &controls) else {
                     return Ok(false);
                 };
-                s.TryChangePlaybackPositionAsync(ticks)?.join()
+                command
             }
+            Transport::Seek(pos, total) if controls.IsPlaybackPositionEnabled()? => {
+                let Some(ticks) =
+                    Timeline::for_session(s).and_then(|line| line.request(pos, total))
+                else {
+                    return Ok(false);
+                };
+                NativeAction::Seek(ticks)
+            }
+            _ => return Ok(false),
+        };
+        // Any of the capability or timeline queries above may have raced a
+        // change to the underlying song. Do not send an action to its successor.
+        if item.metadata_dirty.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        match command {
+            NativeAction::Play => s.TryPlayAsync()?.join(),
+            NativeAction::Pause => s.TryPauseAsync()?.join(),
+            NativeAction::Toggle => s.TryTogglePlayPauseAsync()?.join(),
+            NativeAction::Previous => s.TrySkipPreviousAsync()?.join(),
+            NativeAction::Next => s.TrySkipNextAsync()?.join(),
+            NativeAction::Seek(ticks) => s.TryChangePlaybackPositionAsync(ticks)?.join(),
         }
     }
 }
 impl Drop for Watch {
     fn drop(&mut self) {
-        self.unbind_position();
+        self.stop_position();
         let _ = self.mgr.RemoveCurrentSessionChanged(self.current);
         let _ = self.mgr.RemoveSessionsChanged(self.changed);
     }
 }
 
 #[test]
-#[ignore = "reads the active Windows session list, without sending controls"]
+#[ignore = "read-only Windows session count, known app labels and control capabilities"]
 fn live_media_probe() {
     use crate::model::Filter;
-    let mut w = Watch::new(Arc::new(|| {})).unwrap();
-    for f in [
-        Filter::All,
-        Filter::Spotify,
-        Filter::NoBrowsers,
-        Filter::Browsers,
-    ] {
-        let t = w.refresh(f).unwrap();
+    let mut watch = Watch::new(Arc::new(|| {})).unwrap();
+    let mut filter = Policy::from(Filter::All);
+    for multiple in [false, true] {
+        filter.multiple = multiple;
+        let tracks = watch.refresh_tracks(filter).unwrap();
         println!(
-            "{f:?}: source={:?} playing={} metadata={} cover={} supports_play_pause={}",
-            t.source,
-            t.playing,
-            !t.title.is_empty(),
-            t.cover.is_some(),
-            t.toggle
+            "multiple={multiple} matched={} selected={}",
+            watch.items.len(),
+            tracks.len()
         );
-        println!(
-            "timeline available={} seekable={} bounds={}",
-            w.timeline().is_some(),
-            t.seekable,
-            w.timeline().is_some_and(|l| l.seek.is_some())
-        );
-        if f == Filter::Spotify {
-            assert!(matches!(t.source, None | Some(Kind::Spotify)))
+        assert!(tracks.len() <= if multiple { music::MAX_SESSIONS } else { 1 });
+        let visible: Vec<_> = tracks.iter().map(|t| t.revision).collect();
+        watch.watch_positions(&visible, Arc::new(|| {}));
+        let bindings = watch.items.iter().filter(|w| w.progress.is_some()).count();
+        let mut verified = 0;
+        for track in &tracks {
+            let line = watch.timeline_for(track.revision);
+            if watch.verify(filter, track.revision).unwrap().is_some() {
+                verified += 1;
+            }
+            println!(
+                "{} kind={:?} toggle={} previous={} next={} timeline={} seek={}",
+                track.name,
+                track.source,
+                track.toggle,
+                track.previous,
+                track.next,
+                line.is_some(),
+                track.seekable && line.is_some_and(|v| v.seek.is_some())
+            );
+            assert!(track.session_id != 0 && track.revision != 0);
+            assert!(multiple || track.source != Some(Kind::Browser));
         }
-    }
-    for i in &w.items {
-        println!("session player {:?}", i.player);
+        println!("timeline subscriptions={bindings} reverified sessions={verified}");
+        watch.stop_position();
+        assert!(watch.items.iter().all(|i| i.progress.is_none()));
     }
 }
 #[cfg(test)]
@@ -665,16 +878,28 @@ mod tests {
     #[test]
     fn desktop_only_plays_or_pauses_music() {
         assert_eq!(
-            playable(Status::Playing, Some(MediaPlaybackType::Music)),
+            playable(
+                Player::Spotify,
+                Status::Playing,
+                Some(MediaPlaybackType::Music)
+            ),
             Some(true)
         );
-        assert_eq!(playable(Status::Paused, None), Some(false));
+        assert_eq!(playable(Player::Spotify, Status::Paused, None), Some(false));
         assert_eq!(
-            playable(Status::Playing, Some(MediaPlaybackType::Video)),
+            playable(
+                Player::Spotify,
+                Status::Playing,
+                Some(MediaPlaybackType::Video)
+            ),
             None
         );
         assert_eq!(
-            playable(Status::Playing, Some(MediaPlaybackType::Image)),
+            playable(
+                Player::Spotify,
+                Status::Playing,
+                Some(MediaPlaybackType::Image)
+            ),
             None
         );
         for state in [
@@ -683,32 +908,37 @@ mod tests {
             Status::Changing,
             Status::Opened,
         ] {
-            assert_eq!(playable(state, None), None);
+            assert_eq!(playable(Player::Spotify, state, None), None);
         }
     }
     #[test]
     fn individual_play_and_pause_capabilities_are_directional() {
         assert_eq!(
             play_action(false, false, true, false),
-            Some(PlayAction::Play)
+            Some(NativeAction::Play)
         );
         assert_eq!(
             play_action(true, false, false, true),
-            Some(PlayAction::Pause)
+            Some(NativeAction::Pause)
         );
         assert_eq!(play_action(false, false, false, true), None);
         assert_eq!(play_action(true, false, true, false), None);
         assert_eq!(
             play_action(true, true, false, false),
-            Some(PlayAction::Toggle)
+            Some(NativeAction::Toggle)
         );
     }
-    fn current_song() -> Current<u32> {
-        Current {
-            session: Some(31),
+    fn song(session_id: u64, name: &'static str) -> Snapshot {
+        Snapshot {
+            metadata: 1,
             track: Track {
-                revision: 12,
-                source: Some(Kind::Spotify),
+                session_id,
+                source: Some(if name == "Spotify" {
+                    Kind::Spotify
+                } else {
+                    Kind::App
+                }),
+                name,
                 toggle: true,
                 title: "Day".into(),
                 artist: "Aria".into(),
@@ -718,35 +948,171 @@ mod tests {
         }
     }
     #[test]
+    fn independent_sessions_never_accept_another_players_command() {
+        let spotify = song(native_id(), "Spotify");
+        let apple = song(native_id(), "Apple Music");
+        let mut current = Published::default();
+        current
+            .publish(Ok(vec![spotify.clone(), apple.clone()]))
+            .unwrap();
+        let a = current.entries[0].track.revision;
+        let b = current.entries[1].track.revision;
+        assert_ne!(a, b);
+        assert!(a > 0 && b > 0 && a.max(b) < 1 << 63);
+        assert!(!current.entries[1].track.allows(a, Transport::Toggle));
+        assert!(!current.entries[0].track.allows(b, Transport::Toggle));
+        current
+            .publish(Ok(vec![apple.clone(), spotify.clone()]))
+            .unwrap();
+        assert_eq!(current.get(a).unwrap().session_id, spotify.track.session_id);
+        assert_eq!(current.get(b).unwrap().session_id, apple.track.session_id);
+        assert!(current.watches(spotify.track.session_id, &[a]));
+        assert!(!current.watches(apple.track.session_id, &[a]));
+        assert!(current.watches(apple.track.session_id, &[a, b]));
+        assert!(!current.watches(apple.track.session_id, &[]));
+        let mut other_worker = Published::default();
+        other_worker.publish(Ok(vec![spotify])).unwrap();
+        assert!(other_worker.get(a).is_none());
+    }
+    #[test]
     fn failed_refresh_clears_the_active_session_and_invalidates_old_commands() {
-        let mut current = current_song();
-        let old = current.track.clone();
+        let old = song(native_id(), "Spotify");
+        let mut current = Published::default();
+        current.publish(Ok(vec![old.clone()])).unwrap();
+        let revision = current.entries[0].track.revision;
         for _ in 0..2 {
             assert!(current.publish(Err(windows::core::Error::empty())).is_err());
-            assert!(current.session.is_none());
-            assert_eq!(
-                current.track,
-                Track {
-                    revision: 13,
-                    ..Default::default()
-                }
-            );
+            assert!(current.entries.is_empty());
         }
-        let recovered = current.publish(Ok((Some(31), old))).unwrap();
-        assert_eq!(recovered.revision, 14);
-        assert!(!recovered.allows(12, Transport::Toggle));
-        assert!(recovered.allows(14, Transport::Toggle));
+        current.publish(Ok(vec![old])).unwrap();
+        assert!(!current.entries[0].track.allows(revision, Transport::Toggle));
     }
     #[test]
     fn fresh_art_does_not_invalidate_controls_but_switching_the_session_does() {
-        let mut current = current_song();
-        let mut updated = current.track.clone();
-        updated.cover = Some(Arc::new(vec![2]));
-        let song = current.publish(Ok((Some(31), updated))).unwrap();
-        assert_eq!(song.cover.as_deref().unwrap(), &[2]);
-        assert!(song.allows(12, Transport::Toggle));
-        let other = current.publish(Ok((Some(9), song))).unwrap();
-        assert!(!other.allows(12, Transport::Toggle));
+        let mut updated = song(native_id(), "Spotify");
+        let mut current = Published::default();
+        current.publish(Ok(vec![updated.clone()])).unwrap();
+        let original = current.entries[0].track.revision;
+        updated.track.cover = Some(Arc::new(vec![2]));
+        current.publish(Ok(vec![updated.clone()])).unwrap();
+        assert_eq!(
+            current.get(original).unwrap().cover.as_deref().unwrap(),
+            &[2]
+        );
+        updated.track.session_id = native_id();
+        current.publish(Ok(vec![updated])).unwrap();
+        assert!(current.get(original).is_none());
+    }
+    #[test]
+    fn playback_and_metadata_changes_retire_stale_revisions_even_on_return() {
+        let id = native_id();
+        let mut updated = song(id, "Spotify");
+        let mut current = Published::default();
+        current.publish(Ok(vec![updated.clone()])).unwrap();
+        let mut old = vec![current.entries[0].track.revision];
+        for change in 0..6 {
+            match change {
+                0 => updated.track.playing = true,
+                1 => updated.track.playing = false,
+                2 => updated.track.title = "Evening".into(),
+                3 => updated.track.toggle = false,
+                4 => updated.track.source = Some(Kind::App),
+                _ => current.publish(Ok(vec![])).unwrap(),
+            }
+            current.publish(Ok(vec![updated.clone()])).unwrap();
+            assert_eq!(current.entries[0].track.session_id, id);
+            assert!(!current.watches(id, &old));
+            assert!(old.iter().all(|&revision| current.get(revision).is_none()));
+            old.push(current.entries[0].track.revision);
+        }
+    }
+    #[test]
+    fn ranking_reads_only_the_best_valid_session_per_app_and_keeps_distinct_browsers() {
+        let names = [
+            "Spotify",
+            "Brave",
+            "Apple Music",
+            "Spotify",
+            "Chrome",
+            "Brave",
+        ];
+        let choices = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| Candidate {
+                paused: index == 2,
+                background: index != 3,
+                previous: if index == 5 { 0 } else { usize::MAX },
+                index,
+                name,
+            })
+            .collect::<Vec<_>>();
+        let mut reads = Vec::new();
+        let mut read = |i: usize| {
+            reads.push(i);
+            (i != 3).then(|| song(i as u64 + 1, names[i]))
+        };
+        let single = choose(choices.clone(), false, &mut read);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].track.name, "Brave");
+        let many = choose(choices, true, &mut read);
+        assert_eq!(
+            many.iter().map(|s| s.track.name).collect::<Vec<_>>(),
+            ["Brave", "Spotify", "Chrome", "Apple Music"]
+        );
+        assert_eq!(reads, [3, 5, 3, 5, 0, 4, 2]);
+    }
+    #[test]
+    fn cap_prevents_reading_metadata_for_excess_apps() {
+        let names = [
+            "Spotify",
+            "Brave",
+            "Chrome",
+            "Apple Music",
+            "Deezer",
+            "TIDAL",
+            "VLC",
+            "Firefox",
+            "AIMP",
+        ];
+        let choices = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| Candidate {
+                paused: false,
+                background: false,
+                previous: usize::MAX,
+                index,
+                name,
+            })
+            .collect();
+        let selected = choose(choices, true, |i| {
+            assert!(i < music::MAX_SESSIONS);
+            Some(song(native_id(), names[i]))
+        });
+        assert_eq!(selected.len(), music::MAX_SESSIONS);
+    }
+    #[test]
+    fn only_known_opted_in_browsers_can_surface_video() {
+        assert_eq!(player_for("brave.exe", false), None);
+        assert_eq!(
+            player_for("brave.exe", true),
+            Some((Player::Browser, "Brave"))
+        );
+        assert_eq!(player_for("unknown.exe", true), None);
+        assert_eq!(
+            player_for("AppleMusic.exe", true),
+            Some((Player::Apple, "Apple Music"))
+        );
+        assert!(accepted_media(
+            Player::Browser,
+            Some(MediaPlaybackType::Video)
+        ));
+        assert!(!accepted_media(
+            Player::Browser,
+            Some(MediaPlaybackType::Image)
+        ));
+        assert!(!accepted_media(Player::Vlc, Some(MediaPlaybackType::Video)));
     }
     #[test]
     fn can_only_control_unchanged_supported_sessions() {
@@ -761,6 +1127,22 @@ mod tests {
         assert!(!t.allows(12, Transport::Next));
         t.source = None;
         assert!(!t.allows(12, Transport::Toggle));
+    }
+    #[test]
+    fn native_commands_distinguish_titles_with_the_same_display_prefix() {
+        let prefix = "A".repeat(160);
+        let first = format!("{prefix} 1");
+        let second = format!("{prefix} 2");
+        assert_eq!(clean(&first), clean(&second));
+        let mut current = Published::default();
+        let mut entry = song(native_id(), "Spotify");
+        entry.track.title = clean(&first);
+        entry.metadata = metadata_key(&first.encode_utf16().collect::<Vec<_>>(), &[]);
+        current.publish(Ok(vec![entry.clone()])).unwrap();
+        let revision = current.first().unwrap().revision;
+        entry.metadata = metadata_key(&second.encode_utf16().collect::<Vec<_>>(), &[]);
+        current.publish(Ok(vec![entry])).unwrap();
+        assert!(current.get(revision).is_none());
     }
     #[test]
     fn metadata_is_bounded_and_cannot_break_layout() {

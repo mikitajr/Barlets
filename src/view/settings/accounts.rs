@@ -1,6 +1,6 @@
 //! First-party clients supply the detected profiles. Names and visibility are optional.
 use super::*;
-use crate::{devices::NameEdit, quota::title};
+use crate::{canvas::Color, devices::NameEdit, quota::title};
 use AccountAction as A;
 pub const ACCOUNT_ROWS: usize = 6;
 const ROWS: usize = ACCOUNT_ROWS;
@@ -44,6 +44,24 @@ impl AccountEdit {
         self.provider == s.provider && s.profile_id() == Some(self.key.as_str())
     }
 }
+
+fn draw_email(s: &mut Surface, area: R, email: &str, ink: Color) {
+    let R(x, y, width, height) = area;
+    // Keep the domain legible if a long local part would otherwise push
+    // it out of the row. Each half has native end ellipsis.
+    if s.text_width(email, 12, 500) >= width
+        && let Some(at) = email.find('@')
+    {
+        let (local, domain) = email.split_at(at);
+        let tail = (s.text_width(domain, 12, 500) + 1).min(2 * width / 3);
+        let head = (width - tail).min(s.text_width(local, 12, 500) + 1);
+        s.left(R(x, y, head, height), local, 12, 500, ink);
+        s.left(R(x + head, y, width - head, height), domain, 12, 500, ink);
+    } else {
+        s.left(area, email, 12, 500, ink);
+    }
+}
+
 impl Ui {
     fn account_source(&self, s: &Snapshot) -> String {
         let service = title(&s.provider);
@@ -158,7 +176,7 @@ impl Ui {
                 );
                 continue;
             }
-            let name_area = R(x, y + 5, b.w - 142, 24);
+            let width = b.w - 142;
             let ink = if visible { t.ink } else { t.dim };
             let current = s.fresh(p.now) && s.profile.as_ref().is_some_and(|p| p.active);
             let age = Self::reading_age(s, p.now);
@@ -174,10 +192,17 @@ impl Ui {
             } else {
                 age
             };
-            let font = indicators::caption_size(p.s, name, name_area.2, 14, 650);
+            let (name_area, info_area, size) =
+                if let Some(email) = s.profile.as_ref().and_then(|p| p.email()) {
+                    draw_email(p.s, R(x, y + 20, width, 18), email, ink);
+                    (R(x, y + 1, width, 19), R(x, y + 37, width, 17), 13)
+                } else {
+                    (R(x, y + 5, width, 24), R(x, y + 28, width, 21), 14)
+                };
+            let font = indicators::caption_size(p.s, name, width, size, 650);
             p.s.left(name_area, name, font, 650, ink);
-            let font = indicators::caption_size(p.s, &subtitle, name_area.2, 12, 500);
-            p.s.left(R(x, y + 28, name_area.2, 21), &subtitle, font, 500, t.muted);
+            let font = indicators::caption_size(p.s, &subtitle, width, size - 2, 500);
+            p.s.left(info_area, &subtitle, font, 500, t.muted);
             p.head_icon(
                 R(right - 91, y + 12, 32, 32),
                 Action::Account(A::Edit(index)),
@@ -217,6 +242,68 @@ mod tests {
             ui.data.push(s);
         }
         ui
+    }
+
+    #[test]
+    fn client_email_is_visible_only_inside_profiles_and_never_edited_as_a_name() {
+        let mut ui = ui();
+        ui.data.truncate(2);
+        ui.detail = Detail::Accounts;
+        let set = |ui: &mut Ui, email| ui.data[1].profile.as_mut().unwrap().set_email(email);
+        let email = "studio@designer.example";
+        assert!(ui.cfg.accounts.rename(&ui.data[1], "Office"));
+        set(&mut ui, Some(email));
+        assert_eq!(ui.account_name(&ui.data[1]), "Office");
+        assert_eq!(AccountEdit::new(&ui, 1).unwrap().name.text(), "Office");
+        assert!(!serde_json::to_string(&ui.cfg).unwrap().contains(email));
+        for page in [Page::Strip(Widget::Limits), Page::Limits, Page::Settings] {
+            ui.detail = Detail::Main;
+            set(&mut ui, None);
+            let before = render(&ui, Some(page), 96).0;
+            set(&mut ui, Some(email));
+            assert!(before.pixels() == render(&ui, Some(page), 96).0.pixels());
+        }
+        ui.detail = Detail::Accounts;
+        let long = format!("{}@mail.organization.example", "long".repeat(16));
+        for (width, dpi, light) in [
+            (404, 96, false),
+            (404, 192, true),
+            (706, 120, true),
+            (706, 96, false),
+        ] {
+            ui.max_width = width;
+            ui.cfg.light = light;
+            set(&mut ui, Some(email));
+            let (before, hits) = render(&ui, Some(Page::Settings), dpi);
+            set(&mut ui, Some(&long));
+            let (after, other) = render(&ui, Some(Page::Settings), dpi);
+            assert_eq!(hits.0, other.0);
+            assert!(before.pixels() != after.pixels());
+            let edit = hits
+                .0
+                .iter()
+                .find(|h| h.1 == Action::Account(A::Edit(1)))
+                .unwrap()
+                .0;
+            let bar = crate::canvas::px(edit.0, dpi) as usize;
+            let stride = before.size().0;
+            assert!(
+                before
+                    .pixels()
+                    .iter()
+                    .zip(after.pixels())
+                    .enumerate()
+                    .all(|(i, (a, b))| a == b || i % stride < bar)
+            );
+        }
+        ui.cfg.accounts.toggle(&ui.data[1]);
+        ui.data[1].captured = NOW - 7200;
+        ui.data[1].profile.as_mut().unwrap().active = true;
+        let stale = render(&ui, Some(Page::Settings), 96).0;
+        ui.data[1].profile.as_mut().unwrap().active = false;
+        assert!(stale.pixels() == render(&ui, Some(Page::Settings), 96).0.pixels());
+        set(&mut ui, None);
+        assert!(stale.pixels() != render(&ui, Some(Page::Settings), 96).0.pixels());
     }
 
     #[test]

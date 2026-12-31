@@ -153,6 +153,8 @@ cfg_bottom_left	In basso a sx
 cfg_bottom_right	In basso a dx
 cfg_update_notification	Aggiornamento Barlets
 cfg_color_threshold	Soglia colore
+cfg_multiple_players	Mostra più lettori
+cfg_media_progress	Avanzamento sulla barra delle attività
 cfg_dynamic	Larghezza dinamica
 cfg_max_width	Larghezza max
 cfg_width	Larghezza
@@ -215,6 +217,10 @@ hotkey_conflict	Già in uso per «{action}»
 cfg_busy_shortcut	Scorciatoia in uso. Scegline un’altra.
 cfg_indicator	Indicatore
 cfg_icon	Icona
+cfg_hover_delay	Ritardo al passaggio
+cfg_icon_weight	Spessore icone
+icons_regular	Normali
+icons_thin	Sottili
 cfg_traffic	Traffico
 cfg_test_size	Dati per test
 cfg_mb_12	Fino a 12 MB
@@ -301,6 +307,7 @@ device_version	Disponibile la versione {version}
 device_update_settings	Apri le impostazioni degli aggiornamenti
 music_yandex	Yandex Music
 music_vk	VK Music
+music_browser	Browser
 music_all_players	Tutti i lettori
 music_none_selected	Nessuna selezione
 music_none_available	Nessun lettore disponibile
@@ -315,7 +322,7 @@ music_source_web	Sito web
 music_source_app	App desktop
 music_playing	Attivo
 music_paused	In pausa
-music_browser_music	Musica dal browser
+music_browser_music	Siti musicali nel browser
 music_player_off	Lettore disattivato
 music_connecting	Connessione…
 music_play_site	Riproduci musica su un sito

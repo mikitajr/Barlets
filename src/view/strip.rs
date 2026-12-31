@@ -1,5 +1,6 @@
 use super::*;
 use crate::storage::PlayerButtons;
+mod group;
 
 fn transports(buttons: PlayerButtons) -> impl Iterator<Item = Transport> {
     [
@@ -136,7 +137,15 @@ impl Ui {
         }
     }
     pub(super) fn player_effect(&self, s: &mut Surface, t: Theme) {
-        if !self.track.playing || !self.cfg.motion || self.reduced {
+        if !self.cfg.motion || self.reduced {
+            return;
+        }
+        if !self.players.is_empty() {
+            self.group_effect(s, t);
+            self.draw_motion(s, None);
+            return;
+        }
+        if !self.track.playing {
             return;
         }
         let art = Self::cover_rect(
@@ -160,19 +169,34 @@ impl Ui {
         self.draw_motion(s, None);
     }
     pub fn draw_motion(&self, s: &mut Surface, _hover: Option<Action>) {
-        if self.track.playing && self.cfg.motion && !self.reduced {
+        if self.cfg.motion && !self.reduced && self.player_tracks().any(|t| t.playing) {
             s.play_effect(self.frame);
         }
     }
     pub(super) fn now_playing(&self, p: &mut Paint) {
+        if !self.players.is_empty() {
+            self.paint_group(p, None);
+            return;
+        }
         let g = self.player_geometry();
+        let key = if self.track.source.is_some() {
+            Glance::Player(self.track.session_id)
+        } else {
+            Glance::IdlePlayer
+        };
+        p.hits.3.push((R(0, 0, g.width, 40), key));
         p.bare(R(0, 0, g.controls, 40), Action::Open(Page::Media));
         self.paint_player(p, &g, (0, 0), self.light_bar);
+        self.track_progress(p, g.art, 0, &self.track, self.timeline);
     }
 
     /// Reuse the strip renderer on the settings canvas. No additional window,
     /// media polling, animation clock or active transport controls are needed.
     pub(super) fn player_sample(&self, p: &mut Paint, area: R, cover_slot: Option<R>) {
+        if area.3 > 40 && !self.players.is_empty() {
+            self.paint_group(p, Some(area));
+            return;
+        }
         let mini = match p.hover {
             Some(Action::PanelScale(scale)) => scale == Density::Mini,
             _ => self.cfg.mini_player(),
@@ -218,6 +242,10 @@ impl Ui {
         }
         let before = p.hits.0.len();
         self.paint_player(p, &g, (x, y), self.cfg.light);
+        if !inline {
+            let art = R(g.art.0 + x, g.art.1 + y, g.art.2, g.art.3);
+            self.track_progress(p, art, y, &self.track, self.timeline);
+        }
         p.hits.0.truncate(before);
     }
 
@@ -449,6 +477,7 @@ mod tests {
                     ui.frame = 45;
                     ui.draw_motion(&mut s, None);
                     let mut moving = [false; 3];
+                    let mut highlights = 0usize;
                     for (i, &p) in s.pixels().iter().enumerate() {
                         let x = i % w;
                         if x < left || still[i] >> 24 == 255 || i / w == 0 || i / w == h - 1 {
@@ -457,10 +486,13 @@ mod tests {
                             if p != start[i] {
                                 moving[3 * (x - left) / (w - left)] = true;
                             }
-                            assert!((p >> 24).abs_diff(still[i] >> 24) <= 51);
+                            let delta = (p >> 24).abs_diff(still[i] >> 24);
+                            assert!(delta <= 72);
+                            highlights += usize::from(delta > 51);
                             assert!([0, 8, 16].iter().all(|shift| (p >> shift) & 255 <= p >> 24));
                         }
                     }
+                    assert!(highlights < w * h / 8, "bright crests should stay local");
                     assert!(
                         moving.iter().all(|&v| v),
                         "{mode:?} {dpi} {style:?} {moving:?}"

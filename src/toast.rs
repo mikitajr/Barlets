@@ -18,6 +18,7 @@ pub(super) struct Toast {
 }
 impl Host {
     pub(super) fn show_notice(&mut self, notice: Notice) {
+        self.hide_glance();
         if self.toast.window.is_none() {
             self.toast.window = Window::notification(
                 &format!("{}.Notification", self.mode.class),

@@ -153,6 +153,8 @@ cfg_bottom_left	Inf. esquerdo
 cfg_bottom_right	Inf. direito
 cfg_update_notification	Atualização do Barlets
 cfg_color_threshold	Limite de cor
+cfg_multiple_players	Mostrar vários players
+cfg_media_progress	Mostrar progresso na barra de tarefas
 cfg_dynamic	Largura dinâmica do player
 cfg_max_width	Largura máx.
 cfg_width	Largura
@@ -215,6 +217,10 @@ hotkey_conflict	Já atribuído a “{action}”
 cfg_busy_shortcut	Atalho em uso. Escolha outro.
 cfg_indicator	Indicador
 cfg_icon	Ícone
+cfg_hover_delay	Atraso ao passar o mouse
+cfg_icon_weight	Traço dos ícones
+icons_regular	Normais
+icons_thin	Finos
 cfg_traffic	Tráfego
 cfg_test_size	Dados por teste
 cfg_mb_12	Até 12 MB
@@ -301,6 +307,7 @@ device_version	Versão {version} disponível
 device_update_settings	Abrir configurações de atualização
 music_yandex	Yandex Music
 music_vk	VK Music
+music_browser	Navegador
 music_all_players	Todos os players
 music_none_selected	Nenhum selecionado
 music_none_available	Nenhum disponível
@@ -315,7 +322,7 @@ music_source_web	Site
 music_source_app	App de desktop
 music_playing	Tocando
 music_paused	Em pausa
-music_browser_music	Música no navegador
+music_browser_music	Sites de música no navegador
 music_player_off	Player desativado
 music_connecting	Conectando…
 music_play_site	Toque uma música em um site

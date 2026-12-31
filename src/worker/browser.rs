@@ -84,15 +84,15 @@ impl State {
         self.session.ingest(text, now)
     }
     fn snapshot(&mut self, policy: Policy) -> Snapshot {
-        let song = self.session.select(policy);
-        let failed = self.failed.take().filter(|rev| {
-            song.as_ref()
-                .is_some_and(|(track, _)| track.revision == *rev)
-        });
+        let songs = self.session.selections(policy);
+        let failed = self
+            .failed
+            .take()
+            .filter(|rev| songs.iter().any(|(track, _)| track.revision == *rev));
         Snapshot {
             link: self.link,
             sources: self.session.sources(),
-            song,
+            songs,
             failed,
         }
     }
@@ -102,7 +102,7 @@ pub(super) struct Snapshot {
     pub link: Link,
     pub sources: Sources,
     pub failed: Option<u64>,
-    pub song: Option<(Track, Option<Timeline>)>,
+    pub songs: Vec<(Track, Option<Timeline>)>,
 }
 type Job = (Policy, u64, Transport);
 pub(super) struct Bridge {
@@ -354,6 +354,11 @@ mod tests {
     };
     use std::sync::mpsc;
     use tungstenite::{client, client::IntoClientRequest};
+    fn player(id: u32, name: &str) -> String {
+        format!(
+            "0 {id} {id}|{name}|Session|Artist|Album||0|1|95|60|0|1|0|1|3|1|1|1|1|0|0|0|0|4|8|9|"
+        )
+    }
     #[test]
     fn a_newer_success_supersedes_an_unread_failure() {
         let mut state = State {
@@ -367,19 +372,33 @@ mod tests {
         assert!(state.failed.is_none());
     }
     #[test]
+    fn a_displaced_tab_cannot_report_a_late_failure() {
+        let mut state = State::default();
+        let mut policy = Policy::from(Filter::All);
+        policy.multiple = true;
+        policy.browser = true;
+        assert!(state.message(&player(1, "Spotify"), 0));
+        let spotify = state.snapshot(policy).songs[0].0.revision;
+        state.pending = Some((11, spotify));
+        assert!(state.message(&player(2, "Apple Music"), 1));
+        assert!(state.message("3 11 2", 2));
+        assert!(state.message(&player(3, "Spotify"), 3));
+        assert!(state.snapshot(policy).failed.is_none());
+    }
+    #[test]
     fn late_failure_cannot_follow_a_song_change_or_a_filter_switch() {
         let mut state = State::default();
         let mut policy = Policy::from(Filter::All);
         policy.browser = true;
         let row = "0 1 1|Spotify|A|Artist|Album||0|1|95|60|0|1|0|1|3|1|1|1|1|0|0|0|0|4|8|9|";
         assert!(state.message(row, 0));
-        let first = state.snapshot(policy).song.unwrap().0.revision;
+        let first = state.snapshot(policy).songs[0].0.revision;
         state.pending = Some((5, first));
         assert!(state.message(&row.replace("|A|", "|B|"), 1));
         assert!(state.message("3 5 2", 2));
         let next = state.snapshot(policy);
         assert!(next.failed.is_none());
-        let second = next.song.unwrap().0.revision;
+        let second = next.songs[0].0.revision;
         assert_ne!(first, second);
         state.pending = Some((6, second));
         assert!(state.message("3 6 2", 3));
@@ -420,33 +439,29 @@ mod tests {
         );
         let mut policy = Policy::from(Filter::All);
         policy.browser = true;
-        let receive = |stage: u8| {
+        let receive = |filter, ready: fn(&Snapshot) -> bool| {
             let limit = std::time::Instant::now() + Duration::from_secs(3);
             loop {
-                let view = server.view(policy);
-                if match stage {
-                    0 => view.link == Link::Connected,
-                    1 => view.song.is_some(),
-                    _ => view.link == Link::Listening && view.sources.is_empty(),
-                } {
+                let view = server.view(filter);
+                if ready(&view) {
                     return view;
                 }
                 rx.recv_timeout(limit.saturating_duration_since(std::time::Instant::now()))
                     .unwrap();
             }
         };
-        let row = |id: u32, name: &str| {
-            Message::text(format!(
-                "0 {id} {id}|{name}|Session|Artist|Album||0|1|95|60|0|1|0|1|3|1|1|1|1|0|0|0|0|4|8|9|"
-            ))
-        };
-        assert!(receive(0).sources.is_empty());
+        let row = |id, name| Message::text(player(id, name));
+        assert!(
+            receive(policy, |v| v.link == Link::Connected)
+                .sources
+                .is_empty()
+        );
         client.send(row(1, "YouTube")).unwrap();
         client.send(row(22, "YouTube Music")).unwrap();
-        let seen = receive(1);
+        let seen = receive(policy, |v| !v.songs.is_empty());
         assert!(seen.sources.has(Source::site(Player::Youtube)));
         assert_eq!(seen.sources.count(), 1);
-        let rev = seen.song.unwrap().0.revision;
+        let rev = seen.songs[0].0.revision;
         assert!(server.control(policy, rev, Transport::Toggle));
         let next = client.read().unwrap();
         let command = next.to_text().unwrap();
@@ -455,38 +470,42 @@ mod tests {
             "{command}"
         );
         let event = command.split_whitespace().nth(1).unwrap();
+        // A second site takes the lead before the first command finishes.
+        // Feedback and the retry must still belong to the original tab.
+        let mut multiple = policy;
+        multiple.multiple = true;
+        client.send(row(23, "Apple Music")).unwrap();
+        let both = receive(multiple, |v| v.sources.count() == 2);
+        assert_eq!(both.songs.len(), 2);
+        assert_eq!(both.songs[0].0.name, "Apple Music");
+        assert_eq!(both.songs[1].0.revision, rev);
+        assert_ne!(both.songs[0].0.session_id, both.songs[1].0.session_id);
+        assert_eq!(server.view(policy).songs, both.songs[..1]);
         client.send(Message::text("3 999999 2")).unwrap();
         client.send(Message::text(format!("3 {event} 2"))).unwrap();
-        let limit = std::time::Instant::now() + Duration::from_secs(2);
-        loop {
-            let view = server.view(policy);
-            if let Some(failed) = view.failed {
-                assert_eq!(failed, rev);
-                assert!(server.view(policy).failed.is_none());
-                break;
-            }
-            rx.recv_timeout(limit.saturating_duration_since(std::time::Instant::now()))
-                .unwrap();
-        }
-        assert!(server.control(policy, rev, Transport::Next));
+        let failure = receive(multiple, |v| v.failed.is_some());
+        assert_eq!(failure.failed, Some(rev));
+        assert!(server.view(multiple).failed.is_none());
+        assert!(server.control(multiple, rev, Transport::Next));
         let next = client.read().unwrap();
-        let token = next.to_text().unwrap().split_whitespace().nth(1).unwrap();
+        let command = next.to_text().unwrap();
+        assert!(
+            command.starts_with("22 ") && command.ends_with(" 2"),
+            "{command}"
+        );
+        let token = command.split_whitespace().nth(1).unwrap();
         client.send(Message::text(format!("3 {token} 1"))).unwrap();
         client.send(Message::text(format!("3 {token} 2"))).unwrap();
-        client.send(row(23, "Apple Music")).unwrap();
-        let limit = std::time::Instant::now() + Duration::from_secs(2);
-        loop {
-            let view = server.view(policy);
-            assert!(view.failed.is_none());
-            if view.sources.count() == 2 {
-                break;
-            }
-            rx.recv_timeout(limit.saturating_duration_since(std::time::Instant::now()))
-                .unwrap();
-        }
+        client.send(Message::text("2 23")).unwrap();
+        let remaining = receive(multiple, |v| {
+            assert!(v.failed.is_none());
+            v.sources.count() == 1
+        });
+        assert_eq!(remaining.songs, seen.songs);
         client.close(None).unwrap();
         drop(client);
-        assert!(receive(2).song.is_none());
+        let disconnected = receive(multiple, |v| v.link == Link::Listening);
+        assert!(disconnected.sources.is_empty() && disconnected.songs.is_empty());
         let before = std::time::Instant::now();
         drop(server);
         assert!(before.elapsed() < Duration::from_secs(1));

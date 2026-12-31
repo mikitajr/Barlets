@@ -153,6 +153,8 @@ cfg_bottom_left	左下
 cfg_bottom_right	右下
 cfg_update_notification	Barlets 更新
 cfg_color_threshold	变色阈值
+cfg_multiple_players	显示多个播放器
+cfg_media_progress	在任务栏上显示播放进度条
 cfg_dynamic	自动调整播放器宽度
 cfg_max_width	最大宽度
 cfg_width	宽度
@@ -215,6 +217,10 @@ hotkey_conflict	已分配给“{action}”
 cfg_busy_shortcut	快捷键已被占用，请换一个
 cfg_indicator	指示器
 cfg_icon	图标
+cfg_hover_delay	悬停延迟
+cfg_icon_weight	图标粗细
+icons_regular	常规
+icons_thin	细
 cfg_traffic	实时
 cfg_test_size	测速流量上限
 cfg_mb_12	最多 12 MB
@@ -301,6 +307,7 @@ device_version	有新版本 {version}
 device_update_settings	打开更新设置
 music_yandex	Yandex Music
 music_vk	VK Music
+music_browser	浏览器
 music_all_players	所有播放器
 music_none_selected	未选择
 music_none_available	无可用项
@@ -315,7 +322,7 @@ music_source_web	网站
 music_source_app	桌面应用
 music_playing	播放中
 music_paused	已暂停
-music_browser_music	浏览器音乐
+music_browser_music	浏览器中的音乐网站
 music_player_off	播放器已关闭
 music_connecting	正在连接…
 music_play_site	请在网站上播放音乐

@@ -58,7 +58,9 @@ fn owned_window(parent: HWND, name: &str, child: &Child) -> Option<HWND> {
 }
 #[track_caller]
 fn find(name: &str, child: &Child) -> HWND {
-    let slot = name.starts_with("Barlets.Smoke.v1.") && !name.ends_with(".Notification");
+    let slot = name.starts_with("Barlets.Smoke.v1.")
+        && !name.ends_with(".Notification")
+        && !name.ends_with(".Glance");
     let shell = wide(if name.contains(".Second.") {
         "Shell_SecondaryTrayWnd"
     } else {
@@ -1700,4 +1702,210 @@ fn install_from_download_settings(fly: HWND, data: &std::path::Path) {
         assert!(dir.read_dir().unwrap().count() == 1);
         sleep(Duration::from_millis(250));
     }
+}
+
+#[test]
+#[ignore = "synthetic Windows taskbars and non-activating hover windows"]
+fn item_hover_waits_for_the_specific_item_and_never_steals_focus() {
+    let (_guard, owned) = synthetic();
+    let holder = "Barlets.Smoke.v1.Glance";
+    let metrics = find("Barlets.Smoke.v1.Metrics", &owned.0);
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
+    let downloads = find("Barlets.Smoke.v1.Downloads", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    let hover = |hwnd, x| {
+        send(
+            hwnd,
+            WM_MOUSEMOVE,
+            0,
+            point(scale(hwnd, x), scale(hwnd, 20)),
+        )
+    };
+    let leave = |hwnd| send(hwnd, 0x02a3, 0, 0);
+    let pause = |ms| sleep(Duration::from_millis(ms));
+    wait(|| visible(metrics) && visible(battery) && visible(player) && visible(downloads));
+    pause(150);
+    let ui = Ui::demo(SAMPLE_TIME);
+    let page = Some(Page::Strip(Widget::Limits));
+    let mut surface = Surface::new(ui.size(page).0, 40, 96).unwrap();
+    let hits = ui.draw(&mut surface, page, SAMPLE_TIME, None);
+    let first = hits.glance(3, 20).unwrap().0;
+    let second = hits.glance(first.2 + 1, 20).unwrap().0;
+    // A fresh profile must not wait for the former one-second delay.
+    let entered = Instant::now();
+    hover(metrics, first.0 + 2);
+    let initial = find(holder, &owned.0);
+    wait(|| visible(initial));
+    assert!(
+        entered.elapsed() < Duration::from_millis(750),
+        "fresh hover should open immediately"
+    );
+    leave(metrics);
+    wait(|| !visible(initial));
+
+    send(player, WM_RBUTTONUP, 0, 0);
+    let general = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::General);
+    let R(x, y, w, h) = general.target(Action::HoverDelay(0));
+    // The delay rail covers 0..3000 ms. One third of the usable span is 1 s.
+    click(fly, x + 8 + (w - 16) / 3, y + h / 2);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+
+    let foreground = unsafe { GetForegroundWindow() };
+    hover(metrics, first.0 + 2);
+    pause(620);
+    hover(metrics, second.0 + 2);
+    pause(520);
+    assert!(owned_window(null_mut(), holder, &owned.0).is_none_or(|h| !visible(h)));
+    hover(metrics, second.0 + 7);
+    let mini = find(holder, &owned.0);
+    wait(|| visible(mini));
+    assert_ne!(
+        unsafe { GetWindowLongW(mini, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE,
+        0
+    );
+    assert_eq!(unsafe { GetForegroundWindow() }, foreground);
+    assert!(rect(mini).bottom <= rect(metrics).top);
+    assert!(!visible(fly));
+    leave(metrics);
+    pause(55);
+    hover(mini, 12);
+    pause(280);
+    assert!(
+        visible(mini),
+        "a short crossing must keep the mini-card open"
+    );
+    click(mini, 35, 25);
+    wait(|| visible(fly) && !visible(mini));
+    hover(player, 8);
+    pause(1150);
+    assert!(!visible(mini));
+    leave(player);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    for widget in [battery, downloads, player] {
+        hover(widget, 5);
+        wait(|| visible(mini));
+        assert!(width(mini) < scale(mini, 320));
+        assert!(!visible(fly));
+        leave(widget);
+        wait(|| !visible(mini));
+    }
+    hover(player, 5);
+    pause(80);
+    leave(player);
+    pause(1080);
+    assert!(!visible(mini));
+}
+
+#[test]
+#[ignore = "synthetic Windows group, uses only demo transport actions"]
+fn multiple_players_and_glyph_weights_are_reversible_in_settings() {
+    let (_guard, owned) = synthetic();
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    wait(|| visible(player));
+    let single = width(player);
+    send(player, WM_RBUTTONUP, 0, 0);
+    let settings = Panel::settings(fly, Section::Player, Detail::Main);
+    settings.click(Action::MultiplePlayers);
+    wait(|| width(player) != single);
+    let group_width = width(player);
+    let general = settings.tab(Section::General);
+    general.click(Action::ThinIcons(true));
+    general.click(Action::ThinIcons(false));
+    let music = general.tab(Section::Player);
+    music.click(Action::MediaProgress);
+    music.click(Action::MediaProgress);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    let hover_at = |x: i32| send(player, WM_MOUSEMOVE, 0, point(x, scale(player, 20)));
+    hover_at(group_width / 2);
+    let mini = find("Barlets.Smoke.v1.Glance", &owned.0);
+    wait(|| visible(mini));
+    let middle = position(mini).0;
+    let moved = Instant::now();
+    hover_at(group_width - 4);
+    // Instant mode reuses the visible window rather than waiting on a hide/show cycle.
+    wait(|| visible(mini) && position(mini).0 > middle);
+    assert!(moved.elapsed() < Duration::from_millis(750));
+    assert_eq!(find("Barlets.Smoke.v1.Glance", &owned.0), mini);
+    click(mini, 30, 20);
+    wait(|| visible(fly) && !visible(mini));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    send(player, WM_RBUTTONUP, 0, 0);
+    Panel::settings(fly, Section::Player, Detail::Main).click(Action::MultiplePlayers);
+    wait(|| width(player) == single);
+}
+
+#[test]
+#[ignore = "synthetic Windows hover stress, only queries the child process"]
+fn instant_hover_reuses_the_popup_and_releases_old_graphics_objects() {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetGuiResources};
+
+    let (_guard, owned) = synthetic();
+    let metrics = find("Barlets.Smoke.v1.Metrics", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    let holder = "Barlets.Smoke.v1.Glance";
+    wait(|| visible(metrics));
+    let ui = Ui::demo(SAMPLE_TIME);
+    let page = Some(Page::Strip(Widget::Limits));
+    let mut surface = Surface::new(ui.size(page).0, 40, 96).unwrap();
+    let hits = ui.draw(&mut surface, page, SAMPLE_TIME, None);
+    let (a, first) = hits.glance(3, 20).unwrap();
+    let (b, second) = hits.glance(a.2 + 1, 20).unwrap();
+    let height_a = ui.glance_size(first).unwrap().1;
+    let height_b = ui.glance_size(second).unwrap().1;
+    assert_ne!(height_a, height_b);
+    let enter = |r: &R| {
+        send(
+            metrics,
+            WM_MOUSEMOVE,
+            0,
+            point(scale(metrics, r.0 + 4), scale(metrics, 20)),
+        )
+    };
+    sleep(Duration::from_millis(120));
+    enter(a);
+    let mini = find(holder, &owned.0);
+    let check = |h| {
+        wait(|| {
+            let r = rect(mini);
+            visible(mini) && (r.bottom - r.top) == scale(mini, h)
+        })
+    };
+    let cycle = || {
+        enter(b);
+        check(height_b);
+        enter(a);
+        check(height_a);
+    };
+    let objects = || {
+        // The child's owned process handle remains open until the test finishes.
+        [GR_GDIOBJECTS, GR_USEROBJECTS]
+            .map(|kind| unsafe { GetGuiResources(owned.0.as_raw_handle(), kind) })
+    };
+    check(height_a);
+    for _ in 0..4 {
+        cycle();
+    }
+    sleep(Duration::from_millis(100));
+    let before = objects();
+    assert!(before.into_iter().all(|n| n > 0));
+    for _ in 0..64 {
+        cycle();
+    }
+    sleep(Duration::from_millis(100));
+    let after = objects();
+    eprintln!("128 immediate switches, [GDI, USER] {before:?} -> {after:?}");
+    assert_eq!(find(holder, &owned.0), mini);
+    assert!(!visible(fly));
+    for (a, b) in before.into_iter().zip(after) {
+        assert!(b > 0 && b <= a + 3, "{before:?} -> {after:?}");
+    }
+    send(metrics, 0x02a3, 0, 0);
+    wait(|| !visible(mini));
 }

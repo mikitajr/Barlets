@@ -1,3 +1,4 @@
+mod emails;
 use super::{CLIENTS, Snapshot, bounded, folder, valid_snapshot, write_atomic};
 use crate::quota::Profile;
 use std::{
@@ -71,7 +72,8 @@ pub fn snapshots() -> Vec<Snapshot> {
     folder().map_or_else(|_| Vec::new(), |root| snapshots_in(&root))
 }
 
-fn snapshots_in(root: &Path) -> Vec<Snapshot> {
+/// Read quotas and local display labels from the same data directory.
+pub fn snapshots_in(root: &Path) -> Vec<Snapshot> {
     let dir = root.join("profiles");
     let mut index = index(&dir).unwrap_or_default();
     let mut result = Vec::new();
@@ -107,6 +109,7 @@ fn snapshots_in(root: &Path) -> Vec<Snapshot> {
         result.extend(primary);
         result.extend(others);
     }
+    emails::attach(root, &mut result);
     result
 }
 
@@ -245,6 +248,9 @@ fn publish(root: &Path, snapshot: &Snapshot, mode: Publication) -> io::Result<bo
     if update_main {
         write_atomic(&main, &bytes)?;
     }
+    // Optional display metadata must never block a valid quota update.
+    // Keep this inside the publication lock to serialize concurrent clients.
+    let _ = emails::record(root, snapshot);
     Ok(true)
 }
 
@@ -323,6 +329,112 @@ mod tests {
                 (id, active, s.captured)
             })
             .collect()
+    }
+
+    #[test]
+    fn display_emails_match_only_their_own_saved_reading_and_do_not_change_old_reports() {
+        let root = temp("display-account");
+        let now = chrono::Utc::now().timestamp();
+        let id = "local-00000000000000000000000000000001";
+        let mut a = sample(id, now - 7_200);
+        a.profile.as_mut().unwrap().label = "#1".into();
+        publish(&root, &a, Publication::Refresh).unwrap();
+        let old = fs::read(root.join("codex.json")).unwrap();
+        let first = || snapshots_in(&root).remove(0).profile.unwrap();
+        assert_eq!(first().email(), None);
+        a.profile
+            .as_mut()
+            .unwrap()
+            .set_email(Some("one@work.example"));
+        publish(&root, &a, Publication::Refresh).unwrap();
+        assert_eq!(first().email(), Some("one@work.example"));
+        let private = fs::read(root.join("profile-emails.dpapi")).unwrap();
+        assert!(!root.join("profile-emails.json").exists());
+        assert!(!private.windows(8).any(|s| s == b"one@work"));
+        assert_eq!(fs::read(root.join("codex.json")).unwrap(), old);
+        let named = root.join(format!("profiles/codex.{id}.json"));
+        assert_eq!(fs::read(&named).unwrap(), old);
+
+        let mut b = sample("local-00000000000000000000000000000002", now);
+        b.profile
+            .as_mut()
+            .unwrap()
+            .set_email(Some("two@home.example"));
+        publish(&root, &b, Publication::Refresh).unwrap();
+        assert_eq!(first().email(), Some("two@home.example"));
+        let inactive = snapshots_in(&root).remove(1);
+        assert!(!inactive.fresh(now));
+        assert_eq!(
+            inactive.profile.as_ref().unwrap().email(),
+            Some("one@work.example")
+        );
+        assert!(!inactive.profile.unwrap().active);
+
+        // Imports may replace a reading, never select an address from JSON.
+        let mut replacement = serde_json::to_value(&a).unwrap();
+        replacement["profile"]["email"] = json!("foreign@wrong.example");
+        let replacement: Snapshot = serde_json::from_value(replacement).unwrap();
+        assert_eq!(replacement.profile.as_ref().unwrap().email(), None);
+        publish(&root, &replacement, Publication::Import).unwrap();
+        assert_eq!(
+            snapshots_in(&root)[1].profile.as_ref().unwrap().email(),
+            None
+        );
+        b.profile.as_mut().unwrap().set_email(None);
+        publish(&root, &b, Publication::Refresh).unwrap();
+        assert_eq!(first().email(), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn broken_expired_and_removed_profile_emails_do_not_follow_another_report() {
+        let root = temp("old-emails");
+        let cache = root.join("profile-emails.dpapi");
+        let now = chrono::Utc::now().timestamp();
+        let mut a = sample("office", now - 60);
+        a.profile
+            .as_mut()
+            .unwrap()
+            .set_email(Some("one@work.example"));
+        publish(&root, &a, Publication::Refresh).unwrap();
+        let first = || snapshots_in(&root).remove(0).profile.unwrap();
+        let same_id_elsewhere = Snapshot {
+            provider: "antigravity".into(),
+            ..sample("office", now)
+        };
+        publish(&root, &same_id_elsewhere, Publication::Refresh).unwrap();
+        assert_eq!(
+            snapshots_in(&root)[1].profile.as_ref().unwrap().email(),
+            None
+        );
+        let mut newer = a.clone();
+        newer.captured = now;
+        fs::write(root.join("codex.json"), serde_json::to_vec(&newer).unwrap()).unwrap();
+        assert_eq!(first().email(), None);
+        fs::write(&cache, b"{").unwrap();
+        assert_eq!(first().email(), None);
+        publish(&root, &newer, Publication::Refresh).unwrap();
+        assert_eq!(first().email(), Some("one@work.example"));
+        fs::remove_file(root.join("profiles/codex.office.json")).unwrap();
+        publish(&root, &same_id_elsewhere, Publication::Refresh).unwrap();
+        assert!(!cache.exists());
+        // An older cached address is pruned even if its reading is retained.
+        let mut expired = sample("old", now - 31 * 86400);
+        expired
+            .profile
+            .as_mut()
+            .unwrap()
+            .set_email(Some("gone@old.example"));
+        publish(&root, &expired, Publication::Import).unwrap();
+        assert!(!cache.exists());
+        assert!(
+            snapshots_in(&root)
+                .iter()
+                .all(|s| s.profile.as_ref().unwrap().email().is_none())
+        );
+        publish(&root, &same_id_elsewhere, Publication::Refresh).unwrap();
+        assert!(!cache.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

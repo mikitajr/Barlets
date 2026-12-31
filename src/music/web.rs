@@ -1,7 +1,7 @@
 //! Read the documented player fields in WebNowPlaying protocol revision 3.
 //! Keep only bounded music state in memory. An omitted field preserves its
 //! value and a single U+0001 clears it. No URL is fetched by Barlets.
-use super::{Policy, Source, Sources};
+use super::{MAX_SESSIONS, Policy, Source, Sources};
 use crate::{
     media::{SeekRange, Timeline, Track, Transport, clean},
     model::Kind,
@@ -20,7 +20,9 @@ const MAX_PLAYERS: usize = 16;
 pub fn is_web(revision: u64) -> bool {
     revision & WEB != 0
 }
-fn next_revision() -> u64 {
+// An extension may reuse its player ID after removal or reconnection. Keep our
+// session keys and command revisions distinct even across bridge restarts.
+fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     WEB | NEXT.fetch_add(1, Ordering::Relaxed)
 }
@@ -50,6 +52,7 @@ impl Entry {
             id,
             source,
             track: Track {
+                session_id: next_id(),
                 source: Some(Kind::Browser),
                 name: source.player.name(),
                 ..Default::default()
@@ -138,7 +141,7 @@ impl Entry {
             self.active = fields[25].parse().unwrap_or_default();
         }
         if self.state != old_state || !t.same_transport(&old) || t.revision == 0 {
-            t.revision = next_revision();
+            t.revision = next_id();
         }
         Some(())
     }
@@ -182,15 +185,34 @@ impl Session {
         }
         found
     }
-    fn best(&self, policy: Policy) -> Option<&Entry> {
-        self.entries
-            .iter()
-            .filter(|e| policy.allows(e.source) && e.state != 2 && !e.track.title.is_empty())
-            .max_by_key(|e| (e.track.playing, e.track.playing && !e.muted, e.active, e.id))
+    // Both publishing and routing use the same bounded list. With at most
+    // 16 entries, a scan per site avoids sorting or allocating for commands.
+    fn selected(&self, policy: Policy) -> impl Iterator<Item = &Entry> {
+        let mut seen = Sources::default();
+        std::iter::from_fn(move || {
+            let row = self
+                .entries
+                .iter()
+                .filter(|e| {
+                    !seen.has(e.source)
+                        && policy.allows(e.source)
+                        && e.state != 2
+                        && !e.track.title.is_empty()
+                })
+                .max_by_key(|e| (e.track.playing, e.track.playing && !e.muted, e.active, e.id))?;
+            seen.include(row.source);
+            Some(row)
+        })
+        .take(if policy.multiple { MAX_SESSIONS } else { 1 })
     }
     pub fn select(&self, policy: Policy) -> Option<(Track, Option<Timeline>)> {
-        let row = self.best(policy)?;
+        let row = self.selected(policy).next()?;
         Some((row.track.clone(), row.timeline()))
+    }
+    pub fn selections(&self, policy: Policy) -> Vec<(Track, Option<Timeline>)> {
+        self.selected(policy)
+            .map(|row| (row.track.clone(), row.timeline()))
+            .collect()
     }
     pub fn picture(&mut self, bytes: &[u8]) {
         self.pending = None;
@@ -309,10 +331,9 @@ impl Session {
         action: Transport,
         event: u32,
     ) -> Option<String> {
-        let e = self.best(policy)?;
-        if !e.track.allows(revision, action) {
-            return None;
-        }
+        let e = self
+            .selected(policy)
+            .find(|e| e.track.allows(revision, action))?;
         let code = match action {
             Transport::Previous => "1".into(),
             Transport::Next => "2".into(),
@@ -348,6 +369,120 @@ mod tests {
             browser: true,
             ..Filter::All.into()
         }
+    }
+    fn multi() -> Policy {
+        Policy {
+            multiple: true,
+            ..policy()
+        }
+    }
+    #[test]
+    fn selections_rank_unique_sites_and_reject_hidden_controls() {
+        let mut s = Session::default();
+        s.ingest(&message(1, "Spotify", "A"), 0);
+        let spotify = s.select(policy()).unwrap().0;
+        for (id, name) in [
+            (2, "Apple Music"),
+            (3, "Deezer"),
+            (4, "SoundCloud"),
+            (5, "TIDAL"),
+            (6, "VK"),
+            (7, "Bandcamp"),
+            (8, "Yandex Music"),
+            (9, "YouTube Music"),
+            (10, "YouTube Music"),
+            (11, "YouTube"),
+        ] {
+            s.ingest(&message(id, name, &id.to_string()), 1);
+        }
+        s.ingest(&change(10, 9, "0"), 2);
+        s.ingest(&change(2, 25, "100"), 3);
+        let songs = s.selections(multi());
+        assert_eq!(
+            songs
+                .iter()
+                .map(|(t, _)| t.title.as_str())
+                .collect::<Vec<_>>(),
+            ["2", "9", "8", "7", "6", "5", "4", "3"]
+        );
+        assert_eq!(s.selections(policy()), songs[..1]);
+        assert!(
+            s.command(multi(), spotify.revision, Transport::Next, 1)
+                .is_none()
+        );
+        let mut allowed = Sources::default();
+        allowed.include(Source::site(Player::Spotify));
+        let only = Policy {
+            chosen: allowed,
+            ..multi()
+        };
+        assert_eq!(s.selections(only)[0].0, spotify);
+        assert!(
+            s.command(only, songs[0].0.revision, Transport::Toggle, 2)
+                .is_none()
+        );
+        let off = Policy {
+            browser: false,
+            ..multi()
+        };
+        assert!(s.selections(off).is_empty());
+        assert!(
+            s.command(off, songs[0].0.revision, Transport::Toggle, 3)
+                .is_none()
+        );
+    }
+    #[test]
+    fn only_the_top_tab_for_each_site_can_receive_controls() {
+        let mut s = Session::default();
+        s.ingest(&message(1, "Spotify", "A"), 0);
+        let spotify = s.select(policy()).unwrap().0.revision;
+        s.ingest(&message(2, "Apple Music", "B"), 1);
+        let apple = s.select(policy()).unwrap().0.revision;
+        assert!(s.command(policy(), spotify, Transport::Next, 1).is_none());
+        assert_eq!(
+            s.command(multi(), spotify, Transport::Next, 2).as_deref(),
+            Some("1 2 2")
+        );
+        s.ingest(&message(3, "Spotify", "C"), 2);
+        assert!(s.command(multi(), spotify, Transport::Next, 3).is_none());
+        assert_eq!(
+            s.command(multi(), apple, Transport::Toggle, 4).as_deref(),
+            Some("2 4 0 1")
+        );
+        s.ingest(&change(3, 9, "0"), 3);
+        assert_eq!(
+            s.command(multi(), spotify, Transport::Seek(6000, 180000), 5)
+                .as_deref(),
+            Some("1 5 3 6")
+        );
+        s.ingest(&change(1, 17, "0"), 4);
+        assert!(s.command(multi(), spotify, Transport::Next, 6).is_none());
+        s.ingest("2 2", 5);
+        assert!(s.command(multi(), apple, Transport::Toggle, 7).is_none());
+    }
+    #[test]
+    fn a_session_survives_track_changes_but_never_a_reused_extension_id() {
+        let mut s = Session::default();
+        s.ingest(&message(7, "Spotify", "A"), 0);
+        let first = s.select(policy()).unwrap().0;
+        assert!(is_web(first.session_id));
+        assert_ne!(first.session_id, first.revision);
+        s.ingest(&change(7, 2, "B"), 1);
+        let second = s.select(policy()).unwrap().0;
+        assert_eq!(first.session_id, second.session_id);
+        assert_ne!(first.revision, second.revision);
+        assert!(
+            s.command(multi(), first.revision, Transport::Toggle, 1)
+                .is_none()
+        );
+        s.ingest("2 7", 2);
+        s.ingest(&message(7, "Spotify", "B"), 3);
+        let replacement = s.select(policy()).unwrap().0;
+        assert_ne!(replacement.session_id, first.session_id);
+        assert!(
+            s.command(multi(), second.revision, Transport::Toggle, 2)
+                .is_none()
+        );
     }
     #[test]
     fn a_loading_page_can_identify_its_music_player_later() {

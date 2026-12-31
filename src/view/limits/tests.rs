@@ -10,12 +10,8 @@ fn profiles() -> Ui {
     ui.clients.truncate(1);
     ui.data.truncate(1);
     ui.data[0].rows.truncate(1);
-    ui.data[0].profile = Some(Profile {
-        id: "alpha".into(),
-        label: "Work".into(),
-        hint: None,
-        active: true,
-    });
+    ui.data[0].profile = Profile::new("alpha", "Work");
+    ui.data[0].profile.as_mut().unwrap().active = true;
     let mut other = ui.data[0].clone();
     other.profile = Profile::new("beta", "Home");
     other.captured = NOW - 3601;

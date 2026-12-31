@@ -22,6 +22,10 @@ Use your apps as usual. When a client reports a different account, Barlets adds 
   <img src="images/profiles.png" alt="Profile names and separate taskbar switches for two Codex accounts and Antigravity" width="706">
 </p>
 
+In the preview build, **Profiles** shows the email address that Codex or Antigravity confirms during a refresh. Two workspaces can share an address and keep separate readings. If the client omits the address, the profile keeps its number and any name you chose.
+
+Only the Profiles page displays these addresses. Barlets stores them separately in `profile-emails.dpapi`, protected for the current Windows user with [Windows data protection](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata). They stay out of quota reports, taskbar cards and usage statistics. A record is matched to the service, profile and reading time. Addresses expire after 30 days and are removed on the next successful profile write.
+
 Numbers follow the order in which the accounts were found. Switching back to an earlier account keeps its number and any custom name. When automatic checks are enabled, opening **AI limits** or **Profiles** can check the current client identity. Reopening within 20 seconds reuses the check. If the identity is unchanged, Barlets skips the extra quota request. **Refresh** asks the available clients for new readings immediately.
 
 Barlets checks the current account before and after each native quota request. If the account changes during a check, Barlets discards that reply. A local alias identifies the account without saving the account email in the reports. Different conversations under one account share its quota.

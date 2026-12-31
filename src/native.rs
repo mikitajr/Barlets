@@ -28,6 +28,7 @@ pub struct Window {
     turn: Option<Box<(PageSlide, std::time::Instant)>>,
     queued: Cell<bool>,
     opacity: u8,
+    pub dock_width: i32,
     embedded: bool,
     class: String,
 }
@@ -94,6 +95,7 @@ impl Window {
             turn: None,
             queued: Cell::new(false),
             opacity: 255,
+            dock_width: 0,
             embedded: false,
             class: class.into(),
         })
@@ -119,6 +121,7 @@ impl Window {
             turn: None,
             queued: Cell::new(false),
             opacity: 255,
+            dock_width: 0,
             embedded: true,
             class,
         }
@@ -163,6 +166,7 @@ impl Window {
                 return;
             }
         }
+        self.dock_width = size.0;
         self.show(
             POINT {
                 x,
@@ -387,11 +391,36 @@ impl Window {
         }
     }
     pub fn paint(&mut self, ui: &Ui, page: Option<Page>, now: i64) {
+        let (w, h) = match page {
+            Some(Page::Strip(barlets::layout::Widget::Player))
+                if self.dock_width > 0 && ui.players.len() > 1 =>
+            {
+                (self.dock_width, 40)
+            }
+            _ => ui.size(page),
+        };
+        self.paint_surface((w, h), page == Some(Page::Settings), |s, focus| {
+            ui.draw(s, page, now, focus)
+        });
+    }
+    pub fn paint_glance(&mut self, ui: &Ui, key: Option<&barlets::view::Glance>, now: i64) {
+        self.queued.set(false);
+        if let Some(key) = key
+            && let Some(size) = ui.glance_size(key)
+        {
+            self.paint_surface(size, false, |s, focus| ui.draw_glance(s, key, now, focus));
+        }
+    }
+    fn paint_surface(
+        &mut self,
+        (w, h): (i32, i32),
+        settings: bool,
+        draw: impl FnOnce(&mut Surface, Option<Action>) -> Hits,
+    ) {
         self.queued.set(false);
         if !self.visible() {
             return;
         }
-        let (w, h) = ui.size(page);
         let expected = (px(w, self.dpi) as usize, px(h, self.dpi) as usize);
         if self
             .canvas
@@ -401,11 +430,11 @@ impl Window {
             self.canvas = Surface::new(w, h, self.dpi);
         }
         if let Some(s) = self.canvas.as_mut() {
-            self.hits = ui.draw(s, page, now, self.focus);
+            self.hits = draw(s, self.focus);
             // Conditional controls can disappear between a press and a redraw.
             self.focus = self.focus.filter(|action| self.hits.contains(*action));
             if let Some(turn) = self.turn.as_mut()
-                && page == Some(Page::Settings)
+                && settings
                 && turn.0.target(s)
             {
                 turn.0

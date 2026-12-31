@@ -153,6 +153,8 @@ cfg_bottom_left	Sol alt
 cfg_bottom_right	Sağ alt
 cfg_update_notification	Barlets güncellemesi
 cfg_color_threshold	Renk eşiği
+cfg_multiple_players	Birden fazla oynatıcı göster
+cfg_media_progress	Görev çubuğunda ilerlemeyi göster
 cfg_dynamic	Dinamik oynatıcı genişliği
 cfg_max_width	Maks. genişlik
 cfg_width	Genişlik
@@ -215,6 +217,10 @@ hotkey_conflict	“{action}” için atanmış
 cfg_busy_shortcut	Kısayol kullanımda. Başka birini seçin.
 cfg_indicator	Gösterge
 cfg_icon	Simge
+cfg_hover_delay	Üzerine gelme gecikmesi
+cfg_icon_weight	Simge kalınlığı
+icons_regular	Normal
+icons_thin	İnce
 cfg_traffic	Trafik
 cfg_test_size	Test boyutu
 cfg_mb_12	En çok 12 MB
@@ -301,6 +307,7 @@ device_version	{version} sürümü hazır
 device_update_settings	Güncelleme ayarlarını aç
 music_yandex	Yandex Music
 music_vk	VK Music
+music_browser	Tarayıcı
 music_all_players	Tüm oynatıcılar
 music_none_selected	Seçim yok
 music_none_available	Kaynak yok
@@ -315,7 +322,7 @@ music_source_web	Web sitesi
 music_source_app	Masaüstü uygulaması
 music_playing	Çalıyor
 music_paused	Duraklatıldı
-music_browser_music	Tarayıcıdaki müzik
+music_browser_music	Tarayıcıdaki müzik siteleri
 music_player_off	Oynatıcı kapalı
 music_connecting	Bağlanıyor…
 music_play_site	Bir sitede müzik çalın

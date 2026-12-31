@@ -4,7 +4,7 @@
 
 The resident Windows process uses Rust, Win32 child windows, DirectWrite for text and tiny-skia for vector drawing. It sleeps between messages. Only visible indicators need animation frames. Battery and AI highlights reuse the existing pixels. Windows reduced motion turns off decorative effects.
 
-The player subscribes to media changes. Native position updates stop when the player card closes. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling over the mixer starts a short-lived volume worker. It combines pending wheel steps in constant space and checks the output before applying each change. After 115 ms of quiet it reads back the master volume. A mismatch gets up to two additional reads. The worker retires 500 ms after confirmation. The meter holds for 1.3 seconds after the last step and fades over 140 ms. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
+The player subscribes to media changes. Barlets subscribes to position changes while the player card, a player preview or a visible taskbar progress bar needs them. A progress bar wakes at the next visible step. Hover cards reuse one window and need no background polling. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling over the mixer starts a short-lived volume worker. It combines pending wheel steps in constant space and checks the output before applying each change. After 115 ms of quiet it reads back the master volume. A mismatch gets up to two additional reads. The worker retires 500 ms after confirmation. The meter holds for 1.3 seconds after the last step and fades over 140 ms. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
 
 Barlets reuses cropped DirectWrite text masks for unchanged labels. Each drawing surface keeps at most 96 KiB of mask pixels. Text, language, font, layout and DPI changes invalidate the affected masks. Changing only a color reuses them. The animation updates a list of highlighted pixels without laying out text or allocating memory for each frame.
 
@@ -28,7 +28,7 @@ Run `cargo test --locked --lib viewport_tests -- --ignored --nocapture --test-th
 
 The idle target is a private working set at or below 7 MiB at the 95th percentile and average CPU below 0.1% of the machine. Total working set includes shared pages. Private commit includes private allocations that can be paged out.
 
-The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-up, then every five seconds. A ten-minute run contains 121 samples. Process CPU time is the sum of user and kernel time. CPU share divides that time by elapsed wall time and the number of logical processors. No working set trimming is performed.
+The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-up, then every five seconds. A ten-minute run contains 121 samples. Process CPU time is the sum of user and kernel time. CPU share divides that time by elapsed wall time and the number of logical processors. No working set trimming is performed. The tool also reports [process cycles](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryprocesscycletime) to distinguish brief bursts of work from inactivity. Cycle counts are hardware dependent.
 
 | Build and activity | Duration | Private p95 | Total p95 | Commit p95 | CPU time | Machine CPU |
 |:--|--:|--:|--:|--:|--:|--:|
@@ -74,6 +74,26 @@ A local test drew three sample providers with the **Full** size and **Number** s
 | Animate one highlight frame | 1.15 µs | 1.27 µs | 0 / 0 |
 
 The redraw uses the previous frame’s text masks. A new string still needs text layout and rasterization. The larger service logos have more pixels to animate. The cost of the highlight includes only the in-memory pixel update. These measurements exclude the Windows compositor, application startup and queries to AI clients.
+
+## Player and hover preview
+
+The preview uses a single taskbar window per player group. Its animation updates the playing sections of that window. Paused sessions retain their own controls. Moving between two items with no hover delay keeps the same popup open.
+
+These are optimized Windows x64 builds on a 12-thread machine. The synthetic runs use a separate desktop with two test taskbars. First run, single player and two screens were measured before the last settings changes. Three players uses the final group layout. Private and total working sets and commit are 95th percentiles.
+
+| Scenario | Time | Private | Total | Commit | Machine CPU | Cycles per second |
+|:--|--:|--:|--:|--:|--:|--:|
+| First run with a paused track | 600 s | 3.09 MiB | 19.43 MiB | 4.79 MiB | 0.0122% | 8.0 M |
+| One playing track | 100 s | 3.15 MiB | 19.43 MiB | 4.84 MiB | 0.0352% | 17.3 M |
+| Three playing tracks | 120 s | 3.67 MiB | 20.09 MiB | 5.36 MiB | Below resolution | 22.9 M |
+| One track on two screens | 100 s | 3.32 MiB | 19.73 MiB | 5.02 MiB | 0.0443% | 30.2 M |
+| Live desktop, group enabled, instant hover | 600 s | 4.65 MiB | 33.26 MiB | 6.73 MiB | 0.0069% | 7.6 M |
+
+The live run sampled the main process on a two-screen Windows desktop every five seconds. Two media sessions were available at launch. Activity can change during a real run.
+
+The raw process time counter can miss short bursts. During the three-player run it reported no increase while the app drew 3,095 animation frames. Use the cycle column when comparing these workloads on the same machine.
+
+Run `cargo test --locked --lib translated_glances_fit -- --ignored --nocapture` to check the card labels in every locale. The desktop test `instant_hover_reuses_the_popup_and_releases_old_graphics_objects` switches between providers 128 times and compares the process's GDI and USER object counts.
 
 ## Playback on two screens
 

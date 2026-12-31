@@ -6,7 +6,12 @@ use barlets::shortcut::{Hotkey, HotkeyAction as Target, Modifiers, Recording};
 mod registration;
 pub(super) use registration::Registrations;
 
-fn current_modifiers() -> Modifiers {
+fn current_modifiers(smoke: bool) -> Modifiers {
+    // Posted smoke keys have no physical keyboard state. Do not mix in
+    // modifier keys held by the desktop user while exercising the recorder.
+    if smoke {
+        return Modifiers::default();
+    }
     let down = |v: u16| unsafe { GetKeyState(v as i32) < 0 };
     Modifiers {
         ctrl: down(VK_CONTROL),
@@ -49,7 +54,7 @@ impl Host {
         let current = self.ui.recording.map(|r| r.action);
         self.ui.recording = (current != Some(action)).then(|| Recording {
             action,
-            held: current_modifiers(),
+            held: current_modifiers(self.mode.smoke),
         });
         self.ui.status.clear();
         self.fly.focus = Some(Action::RecordHotkey(action));
@@ -117,7 +122,7 @@ impl Host {
         let Some(record) = self.ui.recording.as_mut() else {
             return;
         };
-        let held = current_modifiers();
+        let held = current_modifiers(self.mode.smoke);
         if held != record.held {
             record.held = held;
             self.fly.repaint();
@@ -180,7 +185,7 @@ impl Host {
             || self.drag.is_some()
             || self.down.is_some()
             || self.scrub.is_some()
-            || self.gap.is_some()
+            || self.slider.is_some()
             || self.ui.device_draft.is_some()
             || self.ui.accounts.edit.is_some()
             || self.ui.download_panel.proxy.is_some()
