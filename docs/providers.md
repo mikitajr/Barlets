@@ -10,9 +10,9 @@ A detected app alone never creates a percentage. A stale report keeps its age, a
 
 In the 0.1.4 preview, open **Taskbar → AI limits**. Hover over a preset for a preview. Choose a service for an individual style or select **All** to apply a change to every service. Selecting **Regular** under **All** clears every weight override, even if Regular is already highlighted. Individual choices for spacing or style stay in place. Choose **Inherit** to restore all shared choices for one service.
 
-Use **Full** or **Mini**, then adjust the stroke weight, spacing and shimmer. A percentage can appear in any of the twelve styles. For a balance or request count, choose **Number** beside the logo or **Stacked** underneath. Both show the actual value without assuming a maximum.
+Adjust the stroke weight, spacing and shimmer in the gallery. A percentage can appear in any of the twelve styles. For a balance or request count, choose **Number** beside the logo or **Stacked** underneath. Both show the actual value without assuming a maximum.
 
-Choose **Regular** or **Mini** on the AI limits row in **Taskbar**. Select a service in the gallery to override that size for just one provider. Pick a layout for the details card at the bottom of **Taskbar → AI limits → All**. The **AI limits** section controls the usage window, refresh interval and visible sources. **Refresh** spins during a scan and shows the result for three seconds.
+Use **Taskbar → Scale** to resize AI indicators together with the other widgets. Pick a layout for the details card at the bottom of **Taskbar → AI limits → All**. The **AI limits** section controls the usage window, refresh interval and visible sources. **Refresh** spins during a scan and shows the result for three seconds.
 
 ## Profiles on this computer
 

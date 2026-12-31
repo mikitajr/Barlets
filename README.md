@@ -23,7 +23,7 @@
 >
 > The download links install 0.1.3. The screenshots use sample data from the upcoming version, including Downloads, more display options and eleven interface languages.
 
-In **Taskbar**, choose the widgets to show, preview their sizes and lock the layout. Click the player preview to choose a track title, artist or both. Drag the controls into place on each monitor. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
+Choose which widgets to show in **Taskbar**. One scale fits the whole bar. Hover over **Mini** to preview it, then click to apply. Open **Player** to show the artist, title or both. Drag the controls into place on each monitor. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
 
 Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute the microphone. Each action starts off.
 
@@ -65,7 +65,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ![Twelve battery styles change color from 84 percent down to 14 percent and back](docs/images/styles.gif)
 
-Choose a fixed color or let it follow the remaining charge. Pick an icon, size and indicator for each device. A wired keyboard stays in the device list. [Supported hardware and alerts](docs/devices.md)
+By default, the indicator changes color as the battery drains. You can also choose a fixed color. Pick an icon and indicator style for each device. A wired keyboard stays in the device list. [Supported hardware and alerts](docs/devices.md)
 
 ---
 

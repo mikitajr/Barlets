@@ -200,8 +200,8 @@ cfg_no_data	Нет данных
 cfg_wheel	Шаг колеса
 cfg_active_only	Только активные приложения
 cfg_mic	Микрофон
-cfg_muted	Звук выключен
-cfg_unmuted	Звук включён
+cfg_muted	Заглушён
+cfg_unmuted	Активен
 cfg_checking_mic	Проверка…
 cfg_unmute	Включить
 cfg_mute	Выключить
@@ -224,7 +224,7 @@ cfg_paste	Вставить
 cfg_color	Цвет
 cfg_indicator_colors	Цвет индикаторов
 cfg_single_color	Один цвет
-cfg_by_level	По уровню
+cfg_dynamic_color	Динамический
 cfg_lock	Закрепить расположение
 cfg_unlock	Снимите блокировку для перетаскивания
 cfg_drag_short	Shift без привязки, Esc для отмены
@@ -243,7 +243,6 @@ charge_keyboard	Клавиатура
 charge_headset	Наушники
 charge_bluetooth	Bluetooth
 charge_icon	Иконка
-charge_size	Размер
 charge_weight	Толщина
 charge_fine	Тонкая
 charge_regular	Средняя
@@ -638,4 +637,5 @@ panel_artist	Автор
 panel_title	Название
 panel_theme	Тема
 panel_check	Автопроверка
-panel_legacy	Плотный
+panel_scale	Масштаб
+panel_mixed	Разные размеры

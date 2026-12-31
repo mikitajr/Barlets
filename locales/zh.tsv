@@ -224,7 +224,7 @@ cfg_paste	粘贴
 cfg_color	颜色
 cfg_indicator_colors	指示器颜色
 cfg_single_color	单色
-cfg_by_level	按余量
+cfg_dynamic_color	动态
 cfg_lock	锁定布局
 cfg_unlock	解锁后即可移动小组件
 cfg_drag_short	按住 Shift 自由移动，按 Esc 取消
@@ -243,7 +243,6 @@ charge_keyboard	键盘
 charge_headset	耳机
 charge_bluetooth	Bluetooth
 charge_icon	图标
-charge_size	尺寸
 charge_weight	粗细
 charge_fine	细
 charge_regular	常规
@@ -638,4 +637,5 @@ panel_artist	艺人
 panel_title	曲名
 panel_theme	主题
 panel_check	自动检查
-panel_legacy	紧凑
+panel_scale	缩放
+panel_mixed	多种尺寸

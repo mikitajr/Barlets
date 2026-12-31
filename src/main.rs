@@ -1560,7 +1560,7 @@ impl Host {
             Action::Artwork => cfg.artwork_colors = !cfg.artwork_colors,
             Action::Accent(v) => cfg.accent = v,
             Action::LevelColors(v) => cfg.level_colors = v,
-            Action::Density(widget, v) => cfg.set_widget_size(widget, v),
+            Action::PanelScale(v) => cfg.set_panel_scale(v),
             Action::Route(w, r) => cfg.route_on(w, r, &self.ui.displays),
             Action::ToggleScreen(w, index) => {
                 if index >= self.ui.displays.len() {

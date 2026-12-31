@@ -224,7 +224,7 @@ cfg_paste	Yapıştır
 cfg_color	Renk
 cfg_indicator_colors	Gösterge rengi
 cfg_single_color	Tek renk
-cfg_by_level	Seviyeye göre
+cfg_dynamic_color	Dinamik
 cfg_lock	Düzeni kilitle
 cfg_unlock	Taşımak için kilidi açın
 cfg_drag_short	Serbest taşıma için Shift, iptal için Esc
@@ -243,7 +243,6 @@ charge_keyboard	Klavye
 charge_headset	Kulaklık
 charge_bluetooth	Bluetooth
 charge_icon	Simge
-charge_size	Boyut
 charge_weight	Kalınlık
 charge_fine	İnce
 charge_regular	Normal
@@ -638,4 +637,5 @@ panel_artist	Sanatçı
 panel_title	Başlık
 panel_theme	Tema
 panel_check	Otomatik denetim
-panel_legacy	Kompakt
+panel_scale	Ölçek
+panel_mixed	Farklı boyutlar

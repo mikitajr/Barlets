@@ -224,7 +224,7 @@ cfg_paste	Einfügen
 cfg_color	Farbe
 cfg_indicator_colors	Anzeigefarbe
 cfg_single_color	Einfarbig
-cfg_by_level	Nach Stand
+cfg_dynamic_color	Dynamisch
 cfg_lock	Anordnung sperren
 cfg_unlock	Zum Verschieben entsperren
 cfg_drag_short	Mit Shift frei bewegen, mit Esc abbrechen
@@ -243,7 +243,6 @@ charge_keyboard	Tastatur
 charge_headset	Kopfhörer
 charge_bluetooth	Bluetooth
 charge_icon	Symbol
-charge_size	Größe
 charge_weight	Stärke
 charge_fine	Fein
 charge_regular	Normal
@@ -638,4 +637,5 @@ panel_artist	Interpret
 panel_title	Titel
 panel_theme	Design
 panel_check	Auto-Prüfung
-panel_legacy	Kompakt
+panel_scale	Größe
+panel_mixed	Mehrere Größen

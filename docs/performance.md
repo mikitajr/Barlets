@@ -12,6 +12,12 @@ When [usage statistics](privacy.md) are disabled, the app creates no reporting t
 
 Global shortcuts use Windows hotkey registration. Disabled assignments hold no keys. The recorder handles key messages only while a row is selected. Clipboard access runs on demand for the Downloads shortcut. There is no background keyboard or clipboard polling.
 
+## Taskbar placement
+
+When two widgets target the same edge, Barlets first checks whether the preferred placement already gives the best possible result. Ambiguous cases still go through the full layout search.
+
+In a local release microbenchmark the first-run arrangement took 0.32–0.40 µs per placement, down from 12.33–13.32 µs. The test used a 1920 × 1080 taskbar at 100%, five visible widgets and two reserved spans. These times measure layout computation alone.
+
 ## Display checks
 
 Run `cargo test --locked --bin barlets cards_fit_scaled_desktops` for window placement, including screens to the left and above the primary display. Run `cargo test --locked --lib layout::` for taskbar spacing and blocked regions. The calculations use synthetic work areas and leave Windows display settings unchanged.
@@ -26,6 +32,7 @@ The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-u
 
 | Build and activity | Duration | Private p95 | Total p95 | Commit p95 | CPU time | Machine CPU |
 |:--|--:|--:|--:|--:|--:|--:|
+| 0.1.4 preview, simulated first run with dynamic colors | 600 s | 3.07 MiB | 19.55 MiB | 4.75 MiB | Below resolution | — |
 | 0.1.4 preview, simulated first-run layout | 600 s | 3.04 MiB | 19.29 MiB | 4.70 MiB | 0.719 s | 0.0100% |
 | 0.1.4 preview, seven widgets after the history redesign | 600 s | 5.25 MiB | 34.51 MiB | 7.53 MiB | 1.703 s | 0.0237% |
 | 0.1.4 preview, seven widgets with update history | 600 s | 5.63 MiB | 35.01 MiB | 8.18 MiB | 1.234 s | 0.0171% |
@@ -38,7 +45,9 @@ The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-u
 | 0.1.3, same process later | 600 s | 5.10 MiB | 34.06 MiB | 9.44 MiB | 0.188 s | 0.0026% |
 | 0.1.2, live taskbar | 600 s | 6.02 MiB | 34.90 MiB | 8.02 MiB | 0.516 s | 0.0072% |
 
-The `first-run` scenario loads the shipping defaults with a paused sample track, three quota records and simulated devices. It ran on an isolated Windows desktop with two taskbars and 12 logical processors. No physical devices, accounts or tray were polled. The private working set had a median of 2.82 MiB and a maximum of 3.07 MiB. The total working set had a median of 19.24 MiB. Live sessions can require additional memory.
+Both simulated `first-run` tests used a paused sample track, three quota records and simulated devices on an isolated Windows desktop with two taskbars and 12 logical processors. Neither run polled physical devices, accounts or the tray. Real sessions can require additional memory.
+
+With dynamic colors enabled, the median private working set was 2.97 MiB and the median total was 19.42 MiB. The process CPU counter recorded no increase between the first and last samples despite 15,588 highlight updates. This run cannot establish an exact CPU percentage.
 
 The three seven-widget runs used two 1920 × 1080 monitors at 100%, 12 logical processors and a locked primary taskbar. All seven widgets were visible, including the microphone, battery and live network rates. The traffic meter reads local counters once per second. No Cloudflare test ran during the measurements. The last run preceded a label change on the first update check. These samples cover the resident process with diagnostics and builds running separately.
 

@@ -524,8 +524,8 @@ fn charge_windows_keep_their_origin_while_the_strip_resizes() {
     let fixed = position(fly);
     let tune = |change| gallery.click(Action::Tune(change));
 
-    // The style now owns the outline and label. Size, glyph, stroke and
-    // spacing remain independent, including per-device overrides.
+    // Scale belongs to the taskbar. Individual glyphs, stroke and spacing
+    // remain independent of it.
     tune(Change::Style(BatteryStyle::Number));
     wait(|| width(battery) > initial);
     let numeric = width(battery);
@@ -535,9 +535,9 @@ fn charge_windows_keep_their_origin_while_the_strip_resizes() {
     tune(Change::Weight(Weight::Bold));
     gallery.click(Action::Detail(Detail::Main));
     let panel = Panel::settings(fly, Section::Panel, Detail::Main);
-    panel.click(Action::Density(Widget::Battery, Density::Mini));
+    panel.click(Action::PanelScale(Density::Mini));
     wait(|| width(battery) < numeric);
-    panel.click(Action::Density(Widget::Battery, Density::Full));
+    panel.click(Action::PanelScale(Density::Full));
     wait(|| width(battery) == numeric);
     panel.click(Action::Detail(common));
     tune(Change::Space(Space::Airy));
@@ -568,7 +568,7 @@ fn charge_windows_keep_their_origin_while_the_strip_resizes() {
 
 #[test]
 #[ignore = "requires an interactive desktop with the Explorer taskbar"]
-fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() {
+fn taskbar_ai_style_is_local_but_scale_resizes_both_widgets_without_moving_settings() {
     let (_guard, owned) = synthetic();
     let strip = find("Barlets.Smoke.v1.Metrics", &owned.0);
     let battery = find("Barlets.Smoke.v1.Battery", &owned.0);
@@ -581,10 +581,12 @@ fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() 
     Panel::page(fly, Page::Limits).click(Action::Open(Page::Settings));
     let limits = Panel::settings(fly, Section::Limits, Detail::Main).tab(Section::Panel);
     let fixed = position(fly);
-    limits.click(Action::Density(Widget::Limits, Density::Mini));
-    wait(|| width(strip) < initial);
-    limits.click(Action::Density(Widget::Limits, Density::Full));
-    wait(|| width(strip) == initial);
+    limits.click(Action::PanelScale(Density::Mini));
+    wait(|| width(strip) < initial && width(battery) < battery_before.1);
+    assert_eq!(position(fly), fixed);
+    limits.click(Action::PanelScale(Density::Full));
+    wait(|| width(strip) == initial && width(battery) == battery_before.1);
+    assert_eq!(position(fly), fixed);
     let main = limits.tab(Section::Panel);
     let common = Detail::LimitStyle(None);
     main.click(Action::Detail(common));
@@ -601,9 +603,9 @@ fn taskbar_ai_style_and_size_keep_the_panel_fixed_and_the_battery_independent() 
     wait(|| width(strip) < initial);
     let contour = width(strip);
     gallery.click(Action::Detail(Detail::Main));
-    main.click(Action::Density(Widget::Limits, Density::Mini));
+    main.click(Action::PanelScale(Density::Mini));
     wait(|| width(strip) < contour);
-    main.click(Action::Density(Widget::Limits, Density::Full));
+    main.click(Action::PanelScale(Density::Full));
     wait(|| width(strip) == contour);
     main.click(Action::Detail(common));
     gallery.click(Action::Detail(Detail::LimitStyle(Some(0))));

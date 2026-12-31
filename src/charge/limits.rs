@@ -14,7 +14,7 @@ pub struct LimitDesign {
     // Catalogue slots make drawing allocation-free. Only stable provider IDs
     // cross the persistence boundary, independent of catalogue or display order.
     #[serde(serialize_with = "write_providers")]
-    providers: [Local; CLIENTS.len()],
+    pub(super) providers: [Local; CLIENTS.len()],
 }
 
 fn write_providers<S: serde::Serializer>(

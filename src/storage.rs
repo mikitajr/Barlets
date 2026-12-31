@@ -2,6 +2,7 @@ mod buttons;
 mod hotkeys;
 mod layout_compat;
 mod player;
+mod scale;
 pub use hotkeys::Hotkeys;
 mod profiles;
 use crate::layout::Widget;
@@ -160,6 +161,7 @@ impl Settings {
                 After(Player),
             ]),
             follow_windows: true,
+            level_colors: true,
             control_gap: 7,
             title_limit: 200,
             effect: Effect::Rhythm,
@@ -493,10 +495,16 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     }
     let legacy = value.get("enabled_devices").is_none() && value.get("battery_style").is_none();
     let legacy_limits = value.get("limit_design").is_none();
+    let legacy_color = value.get("level_colors").is_none();
     // The old single switch applied to Full and Compact. Mini always had play only.
     let play_only = value.get("buttons").is_none()
         && value.get("simple_controls").and_then(|v| v.as_bool()) == Some(true);
     let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
+    // Older builds stored a fixed accent without a mode switch. Preserve
+    // custom colors, and adopt the current default for the untouched palette.
+    if legacy_color {
+        cfg.level_colors = cfg.accent == Accent::White;
+    }
     cfg.player_artist_only &= cfg.widget_size(Widget::Player) == Density::Compact;
     // Mini used to be a ring around the logo. Once a design has been saved,
     // size and preset are independent, including Mini with an explicit number.
@@ -590,7 +598,14 @@ pub fn wide(s: &str) -> Vec<u16> {
 mod tests {
     use super::*;
     #[test]
-    fn level_colors_are_opt_in_and_keep_the_existing_palette_and_alert_settings() {
+    fn legacy_colors_keep_the_existing_palette_and_alert_settings() {
+        assert!(Settings::first_run().level_colors);
+        assert!(decode_settings(serde_json::json!({})).level_colors);
+        assert!(decode_settings(serde_json::json!({"accent":"white"})).level_colors);
+        assert!(
+            !decode_settings(serde_json::json!({"accent":"white","level_colors":false}))
+                .level_colors
+        );
         let mut input = serde_json::json!({"accent":"lilac","low_level":30,"low_notice":false});
         let mut expected = decode_settings(input.clone());
         assert_eq!(expected.accent, Accent::Lilac);

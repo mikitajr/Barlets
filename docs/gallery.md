@@ -8,10 +8,17 @@ These previews use the native 0.1.4 renderer with sample tracks, devices, screen
 
 On a fresh profile the player and mixer use the left edge. AI limits, battery indicators and the microphone sit on the right. Network speed and Downloads start hidden. The interface follows the Windows language and theme.
 
-Open **Taskbar** for a live preview of each widget. Switch it on, choose **Regular** or **Mini** and lock the layout once everything is in place. The microphone can stay on the taskbar even if the mixer is hidden.
+Open **Taskbar** and hover over **Regular** or **Mini** to preview every widget at once. Click once to apply the scale across all monitors. Widgets that you turn on later use the same scale. The microphone can stay on the taskbar even when the mixer is hidden.
+
+If you see **Mixed sizes** after upgrading, Barlets kept your old layout. Selecting a scale replaces earlier size choices for individual widgets, devices and AI services. Your positions, indicator styles and player labels stay in place.
 
 <p align="center">
-  <img src="images/display.png" alt="Seven taskbar controls with a player preview, size choices and a layout lock" width="706">
+  <a href="images/display.png">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="images/display.png">
+      <img src="images/taskbar-scale.gif" alt="Switching between Dynamic and Single color, then resizing every widget together" width="706">
+    </picture>
+  </a>
 </p>
 
 Keep the player on one taskbar and let AI limits follow you across several. In **Taskbar → Monitors**, each row is a control and each column is a screen. Pick any combination, then drag the copies independently. On a two-screen desk there is a shortcut for both.
@@ -59,13 +66,13 @@ The download ring stays visible after the card closes. Select the destination fo
 
 ## Taskbar indicators
 
-In **Taskbar**, choose **By level** for a continuous color scale shared by batteries and AI quotas. **Single color** restores your chosen accent.
+New profiles start with **Taskbar → Indicator color → Dynamic**. Batteries and AI quotas change color as their remaining percentage falls. Choose **Single color** to restore your saved accent.
 
-Open the **AI limits** or **Battery** preview to choose an indicator style. Try an outline for Codex and a segmented bar for Antigravity. Use a device or service tab for an individual size. Choosing a size on **Taskbar** applies it across that widget. **Inherit** restores the shared look for one service or device type.
+Open the **AI limits** or **Battery** preview to choose an indicator style. Try an outline for Codex and a segmented bar for Antigravity. Use a device or service tab to adjust its style, stroke or spacing. **Inherit** restores the shared look for that item. Resetting a gallery leaves the taskbar scale alone.
 
 <p align="center">
   <img src="images/indicators.png" alt="Taskbar settings with a color scale and live battery and AI previews" width="48%">
-  <img src="images/ai-indicators.png" alt="Twelve AI indicator styles and a Mini segmented bar for Antigravity" width="48%">
+  <img src="images/ai-indicators.png" alt="Twelve AI indicator styles and a segmented bar for Antigravity" width="48%">
 </p>
 
 ## Usage and speed
@@ -115,7 +122,7 @@ The Downloads shortcut fills in a single web link from the clipboard. Review the
 Choose a line, dots, a number or one of nine other indicators. Give each device its own style and keep the remaining settings in sync. [Battery readings and notifications](devices.md)
 
 <p align="center">
-  <img src="images/charge.png" alt="Battery indicator gallery with icon shapes, size, weight and spacing" width="60%">
+  <img src="images/charge.png" alt="Battery indicator gallery with icon shapes, weight and spacing" width="60%">
   <img src="images/devices.png" alt="Wireless readings and a wired keyboard in the device list" width="35%">
 </p>
 

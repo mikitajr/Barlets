@@ -18,6 +18,8 @@ pub(super) struct PlayerGeometry {
     pub controls: i32,
     art: R,
     size: i32,
+    artist_size: i32,
+    mini: bool,
     cell: i32,
     buttons: PlayerButtons,
     compact: bool,
@@ -43,7 +45,14 @@ impl Ui {
             self.player_caption()
         }
     }
-    fn cover_rect(mode: Density) -> R {
+    fn cover_rect(mode: Density, mini: bool) -> R {
+        if mini {
+            return match mode {
+                Density::Full => R(3, 6, 28, 28),
+                Density::Compact => R(4, 8, 24, 24),
+                Density::Mini => R(4, 7, 26, 26),
+            };
+        }
         match mode {
             Density::Full => R(3, 3, 34, 34),
             Density::Compact => R(5, 6, 28, 28),
@@ -51,20 +60,24 @@ impl Ui {
         }
     }
     pub(super) fn player_geometry(&self) -> PlayerGeometry {
-        self.player_geometry_on(None)
+        self.player_geometry_on(None, self.cfg.mini_player())
     }
-    fn player_geometry_on(&self, canvas: Option<&Surface>) -> PlayerGeometry {
+    fn player_geometry_on(&self, canvas: Option<&Surface>, mini: bool) -> PlayerGeometry {
         let mode = self.cfg.density[Widget::Player as usize];
         let mut buttons = self.cfg.player_buttons();
         buttons.favorite = buttons.favorite && self.spotify_track();
         let count = transports(buttons).count() as i32 + i32::from(buttons.favorite);
         let fit = self.cfg.fit_title;
         let compact = mode == Density::Compact;
-        let (text_x, size, cell) = match mode {
-            Density::Full => (46, 14, if fit { 22 } else { 28 }),
-            Density::Compact => (40, 13, 22),
-            Density::Mini => (0, 0, 25),
+        let (text_x, size, cell) = match (mode, mini) {
+            (Density::Full, false) => (46, 14, if fit { 22 } else { 28 }),
+            (Density::Compact, false) => (40, 13, 22),
+            (Density::Mini, false) => (0, 0, 25),
+            (Density::Full, true) => (38, 13, 20),
+            (Density::Compact, true) => (34, 12, 20),
+            (Density::Mini, true) => (0, 0, 20),
         };
+        let artist_size = if mini { 11 } else { 12 };
         // The width picker is a DIP limit for the visible text, independent of line count.
         let max = i32::from(self.cfg.title_limit.clamp(72, 256));
         let text_w = if mode == Density::Mini {
@@ -75,14 +88,14 @@ impl Ui {
                 if compact {
                     first
                 } else {
-                    first.max(s.text_width(self.artist_label(), 12, 500))
+                    first.max(s.text_width(self.artist_label(), artist_size, 500))
                 }
             } else if compact {
                 crate::canvas::label_width(self.primary_label(), size, 600)
             } else {
                 let [title, artist] = crate::canvas::label_widths([
                     (self.primary_label(), size, 600),
-                    (self.artist_label(), 12, 500),
+                    (self.artist_label(), artist_size, 500),
                 ]);
                 title.max(artist)
             };
@@ -94,9 +107,9 @@ impl Ui {
         let text_end = text_x + text_w;
         let controls = if count == 0 {
             // Keep the entire strip clickable, including the cover-only square.
-            (text_end + 2).max(40)
+            (text_end + 2).max(if mini { 34 } else { 40 })
         } else if mode == Density::Mini {
-            39
+            if mini { 34 } else { 39 }
         } else if fit {
             let gap = canvas.and(self.gap_preview).unwrap_or(self.cfg.control_gap);
             text_end + (text_w + 9) / 10 + i32::from(gap.min(32))
@@ -110,10 +123,12 @@ impl Ui {
         };
         PlayerGeometry {
             width,
-            art: Self::cover_rect(mode),
+            art: Self::cover_rect(mode, mini),
             text_x,
             text_w,
             size,
+            artist_size,
+            mini,
             controls,
             cell,
             buttons,
@@ -124,7 +139,10 @@ impl Ui {
         if !self.track.playing || !self.cfg.motion || self.reduced {
             return;
         }
-        let art = Self::cover_rect(self.cfg.density[Widget::Player as usize]);
+        let art = Self::cover_rect(
+            self.cfg.density[Widget::Player as usize],
+            self.cfg.mini_player(),
+        );
         let cover = if self.cfg.artwork_colors {
             self.track.cover.as_deref().map(Vec::as_slice)
         } else {
@@ -154,10 +172,21 @@ impl Ui {
 
     /// Reuse the strip renderer on the settings canvas. No additional window,
     /// media polling, animation clock or active transport controls are needed.
-    pub(super) fn player_sample(&self, p: &mut Paint, area: R) {
-        let mut g = self.player_geometry_on(Some(p.s));
+    pub(super) fn player_sample(&self, p: &mut Paint, area: R, cover_slot: Option<R>) {
+        let mini = match p.hover {
+            Some(Action::PanelScale(scale)) => scale == Density::Mini,
+            _ => self.cfg.mini_player(),
+        };
+        let mut g = self.player_geometry_on(Some(p.s), mini);
         let inline = area.3 == 40;
-        if inline && g.width - g.text_w + if g.text_w > 0 { 74 } else { 0 } > area.2 {
+        if cover_slot.is_some() {
+            // In the narrow sidebar layout the cover replaces the music glyph.
+            // Keep the remaining width for text even with long localized labels.
+            g.width -= g.text_x;
+            g.controls -= g.text_x;
+            g.text_x = 0;
+        }
+        if inline && g.width - g.text_w + if g.text_w > 0 { 88 } else { 0 } > area.2 {
             // A narrow taskbar settings row can fit the artwork and the label.
             // Keep the full set of buttons in the dedicated player preview.
             g.buttons = PlayerButtons {
@@ -184,6 +213,9 @@ impl Ui {
         if !inline {
             p.s.fill(area, 16, p.t.surface);
         }
+        if let Some(R(left, top, w, h)) = cover_slot {
+            g.art = R(left - x, top - y, w, h);
+        }
         let before = p.hits.0.len();
         self.paint_player(p, &g, (x, y), self.cfg.light);
         p.hits.0.truncate(before);
@@ -196,18 +228,18 @@ impl Ui {
         self.art(p, R(ox + x, oy + y, w, h), light);
         if g.text_w > 0 {
             let primary = if g.compact {
-                R(ox + g.text_x, oy + 10, g.text_w, 19)
+                R(ox + g.text_x, oy + 10, g.text_w, 19 + i32::from(g.mini))
             } else {
-                // Center the visible two-line block against the 34-DIP cover.
+                // Center the visible two-line block against the cover.
                 // The font's line boxes include space for ascenders and descenders.
-                R(ox + g.text_x, oy + 3, g.text_w, 19)
+                R(ox + g.text_x, oy + 3 + i32::from(g.mini), g.text_w, 19)
             };
             p.s.left(primary, self.primary_label(), g.size, 600, t.ink);
             if !g.compact {
                 p.s.left(
-                    R(ox + g.text_x, oy + 21, g.text_w, 17),
+                    R(ox + g.text_x, oy + 21 - i32::from(g.mini), g.text_w, 17),
                     self.artist_label(),
-                    12,
+                    g.artist_size,
                     500,
                     t.muted,
                 );
@@ -252,13 +284,19 @@ mod tests {
         ui.track.title = "Long title ".repeat(6);
         // The title fills its 144 DIP slot in both layouts. No active buttons means
         // no gap or breathing room, and a square cover-only Mini.
-        for (mode, fit, start, cell, alone) in [
-            (Density::Full, false, 194, 28, 192),
-            (Density::Full, true, 218, 22, 192),
-            (Density::Compact, false, 188, 22, 186),
-            (Density::Compact, true, 212, 22, 186),
-            (Density::Mini, true, 39, 25, 40),
+        for (scale, mode, fit, start, cell, alone) in [
+            (Density::Full, Density::Full, false, 194, 28, 192),
+            (Density::Full, Density::Full, true, 218, 22, 192),
+            (Density::Full, Density::Compact, false, 188, 22, 186),
+            (Density::Full, Density::Compact, true, 212, 22, 186),
+            (Density::Full, Density::Mini, true, 39, 25, 40),
+            (Density::Mini, Density::Full, false, 186, 20, 184),
+            (Density::Mini, Density::Full, true, 210, 20, 184),
+            (Density::Mini, Density::Compact, false, 182, 20, 180),
+            (Density::Mini, Density::Compact, true, 206, 20, 180),
+            (Density::Mini, Density::Mini, true, 34, 20, 34),
         ] {
+            ui.cfg.set_panel_scale(scale);
             ui.cfg.density[Widget::Player as usize] = mode;
             ui.cfg.fit_title = fit;
             for source in [Kind::Spotify, Kind::Browser] {
@@ -353,34 +391,37 @@ mod tests {
             ("Северный ветер", "Линия"),
             ("Море", "Дайте танк (!)"),
         ];
-        for (artist, title) in [(true, true), (false, true), (true, false)] {
-            ui.cfg.set_player_artist(artist);
-            ui.cfg.set_player_title(title);
-            let g = ui.player_geometry();
-            for dpi in [96, 120, 144, 192] {
-                let mut s = Surface::new(g.width, 40, dpi).unwrap();
-                let mut centers = 0.;
-                for (title, artist) in samples {
-                    ui.track.title = title.into();
-                    ui.track.artist = artist.into();
-                    ui.draw(&mut s, PLAYER, 0, None);
-                    let left = px(g.text_x, dpi) as usize;
-                    let right = px(g.text_x + g.text_w, dpi) as usize;
-                    let mut visible = s
-                        .pixels()
-                        .chunks_exact(s.size().0)
-                        .enumerate()
-                        .filter(|(_, row)| row[left..right].iter().any(|&p| p >> 24 >= 64))
-                        .map(|(i, _)| i);
-                    let first = visible.next().expect("title");
-                    let last = visible.next_back().expect("visible glyphs");
-                    centers += (first + last + 1) as f32 * 48. / dpi as f32;
+        for scale in [Density::Full, Density::Mini] {
+            ui.cfg.set_panel_scale(scale);
+            for (artist, title) in [(true, true), (false, true), (true, false)] {
+                ui.cfg.set_player_artist(artist);
+                ui.cfg.set_player_title(title);
+                let g = ui.player_geometry();
+                for dpi in [96, 120, 144, 168, 192, 240] {
+                    let mut s = Surface::new(g.width, 40, dpi).unwrap();
+                    let mut centers = 0.;
+                    for (title, artist) in samples {
+                        ui.track.title = title.into();
+                        ui.track.artist = artist.into();
+                        ui.draw(&mut s, PLAYER, 0, None);
+                        let left = px(g.text_x, dpi) as usize;
+                        let right = px(g.text_x + g.text_w, dpi) as usize;
+                        let mut visible = s
+                            .pixels()
+                            .chunks_exact(s.size().0)
+                            .enumerate()
+                            .filter(|(_, row)| row[left..right].iter().any(|&p| p >> 24 >= 64))
+                            .map(|(i, _)| i);
+                        let first = visible.next().expect("title");
+                        let last = visible.next_back().expect("visible glyphs");
+                        centers += (first + last + 1) as f32 * 48. / dpi as f32;
+                    }
+                    let center = centers / samples.len() as f32;
+                    assert!(
+                        (center - 20.).abs() <= 1.1,
+                        "{scale:?} artist={artist} title={title} at {dpi} dpi, center {center}"
+                    );
                 }
-                let center = centers / samples.len() as f32;
-                assert!(
-                    (center - 20.).abs() <= 1.1,
-                    "artist={artist} title={title} at {dpi} dpi, center {center}"
-                );
             }
         }
     }

@@ -224,7 +224,7 @@ cfg_paste	붙여넣기
 cfg_color	색상
 cfg_indicator_colors	표시기 색상
 cfg_single_color	단색
-cfg_by_level	잔량별
+cfg_dynamic_color	동적
 cfg_lock	배치 잠금
 cfg_unlock	이동하려면 잠금을 해제하세요
 cfg_drag_short	Shift로 자유 이동, Esc로 취소
@@ -243,7 +243,6 @@ charge_keyboard	키보드
 charge_headset	헤드폰
 charge_bluetooth	Bluetooth
 charge_icon	아이콘
-charge_size	크기
 charge_weight	두께
 charge_fine	얇게
 charge_regular	보통
@@ -638,4 +637,5 @@ panel_artist	아티스트
 panel_title	제목
 panel_theme	테마
 panel_check	자동 확인
-panel_legacy	작게
+panel_scale	배율
+panel_mixed	다른 크기

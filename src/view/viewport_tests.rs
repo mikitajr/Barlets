@@ -229,6 +229,16 @@ fn conditional_control_widths() {
             ui.cfg.level_colors = true;
             ui.section = Section::Panel;
             check(&ui, Page::Settings, "level colors");
+            ui.cfg.mixer = true;
+            ui.cfg.microphone = true;
+            ui.cfg.speed = true;
+            ui.cfg.downloads = true;
+            ui.cfg.set_widget_size(Widget::Battery, Density::Compact);
+            check(&ui, Page::Settings, "mixed taskbar sizes");
+            ui.cfg.set_panel_scale(Density::Mini);
+            check(&ui, Page::Settings, "mini taskbar");
+            ui.cfg.set_panel_scale(Density::Full);
+            check(&ui, Page::Settings, "regular taskbar");
             ui.cfg.level_colors = false;
             ui.cfg.battery = false;
             ui.cfg.media = false;
@@ -496,8 +506,7 @@ fn export_scaled_desktops() {
         ui.cfg.speed = true;
         ui.cfg.microphone = true;
         ui.cfg.mixer = true;
-        ui.cfg.set_widget_size(Widget::Microphone, Density::Mini);
-        ui.cfg.set_widget_size(Widget::Limits, Density::Mini);
+        ui.cfg.set_panel_scale(Density::Mini);
         let mut surface = desktop(&mut ui, width, height, dpi);
         for light in [false, true] {
             ui.cfg.light = light;

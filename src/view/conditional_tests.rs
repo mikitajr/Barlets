@@ -222,10 +222,9 @@ fn label_toggles_only_live_in_player_and_remove_unavailable_size_actions() {
                         usize::from(section == Section::Player)
                     );
                 }
-                assert!(
-                    !actions
-                        .iter()
-                        .any(|a| matches!(a, Action::Density(Widget::Player, _)))
+                assert_eq!(
+                    actions.iter().any(|a| matches!(a, Action::PanelScale(_))),
+                    section == Section::Panel
                 );
                 let sizing = section == Section::Player && (artist || title);
                 assert_eq!(actions.contains(&Action::FitTitle), sizing);
@@ -286,31 +285,30 @@ fn shared_size_is_never_an_editor_in_a_gallery_even_after_legacy_import() {
         ui.max_width = width;
         ui.detail = Detail::Main;
         let actions = options(&ui);
-        assert!(actions.contains(&Action::Density(Widget::Battery, Density::Full)));
-        assert!(actions.contains(&Action::Density(Widget::Battery, Density::Mini)));
-        assert!(!actions.contains(&Action::Density(Widget::Battery, Density::Compact)));
-        for (detail, local) in [
-            (Detail::Battery(Scope::Common), false),
-            (Detail::LimitStyle(None), false),
-            (Detail::Battery(Scope::Bluetooth), true),
-            (Detail::LimitStyle(Some(0)), true),
+        assert!(actions.contains(&Action::PanelScale(Density::Full)));
+        assert!(actions.contains(&Action::PanelScale(Density::Mini)));
+        assert!(!actions.contains(&Action::PanelScale(Density::Compact)));
+        for detail in [
+            Detail::Battery(Scope::Common),
+            Detail::LimitStyle(None),
+            Detail::Battery(Scope::Bluetooth),
+            Detail::LimitStyle(Some(0)),
         ] {
             ui.detail = detail;
             let controls = options(&ui);
             assert!(!controls.contains(&Action::GoTo(Section::Panel)));
-            for size in [Density::Full, Density::Mini, Density::Compact] {
-                assert_eq!(
-                    controls.contains(&Action::Tune(Change::Size(size))),
-                    local && size != Density::Compact
-                );
-            }
+            assert!(
+                !controls
+                    .iter()
+                    .any(|a| matches!(a, Action::Tune(Change::Size(_)) | Action::PanelScale(_)))
+            );
         }
         assert_eq!(ui.cfg.widget_size(Widget::Battery), Density::Compact);
     }
 }
 
 #[test]
-fn a_hidden_widget_has_no_size_targets_and_keeps_its_switch() {
+fn hiding_all_widgets_keeps_the_shared_scale_and_visibility_controls() {
     let mut ui = Ui::demo(NOW);
     ui.section = Section::Panel;
     ui.cfg.media = false;
@@ -323,7 +321,13 @@ fn a_hidden_widget_has_no_size_targets_and_keeps_its_switch() {
     for width in [404, 706] {
         ui.max_width = width;
         let controls = options(&ui);
-        assert!(controls.iter().all(|a| !matches!(a, Action::Density(..))));
+        assert_eq!(
+            controls
+                .iter()
+                .filter(|a| matches!(a, Action::PanelScale(_)))
+                .count(),
+            2
+        );
         for a in [
             Action::Media,
             Action::Ai,
@@ -516,10 +520,12 @@ fn nine_sidebar_entries_keep_visibility_gallery_and_colors_on_one_page() {
             assert!(hits.contains(action), "{width} {action:?}");
         }
         assert!(!hits.contains(Action::LanguageMenu));
-        assert!(!hits.0.iter().any(|e| matches!(
-            e.1,
-            Action::Density(Widget::Player, _) | Action::Density(_, Density::Compact)
-        )));
+        assert!(
+            !hits
+                .0
+                .iter()
+                .any(|e| matches!(e.1, Action::PanelScale(Density::Compact)))
+        );
     }
     ui.section = Section::ALL[8];
     let hits = disjoint_controls(&ui, 120);
@@ -529,5 +535,95 @@ fn nine_sidebar_entries_keep_visibility_gallery_and_colors_on_one_page() {
         Action::GoTo(Section::Alerts),
     ] {
         assert!(hits.contains(a), "{a:?}");
+    }
+}
+
+#[test]
+fn taskbar_has_one_size_picker_for_all_seven_widgets() {
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::Panel;
+    ui.cfg.media = true;
+    ui.cfg.ai = true;
+    ui.cfg.battery = true;
+    ui.cfg.speed = true;
+    ui.cfg.mixer = true;
+    ui.cfg.microphone = true;
+    ui.cfg.downloads = true;
+    for width in [404, 532, 624, 706] {
+        ui.max_width = width;
+        let hits = disjoint_controls(&ui, 120);
+        let scales: Vec<_> = hits
+            .0
+            .iter()
+            .filter_map(|&(_, action)| match action {
+                Action::PanelScale(size) => Some(size),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(scales, [Density::Full, Density::Mini], "width {width}");
+    }
+}
+
+#[test]
+fn scale_hover_previews_all_changes_without_editing_preferences_or_hit_targets() {
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::Panel;
+    ui.cfg = crate::storage::Settings::first_run();
+    ui.cfg.speed = true;
+    ui.cfg.downloads = true;
+    let page = Some(Page::Settings);
+    for width in [404, 706] {
+        ui.max_width = width;
+        for (start, end) in [
+            (Density::Full, Density::Mini),
+            (Density::Mini, Density::Full),
+        ] {
+            ui.cfg.set_panel_scale(start);
+            let before = ui.cfg.clone();
+            let (w, h) = ui.size(page);
+            let mut s = Surface::new(w, h, 96).unwrap();
+            let original = ui.draw(&mut s, page, NOW, None);
+            let body = w as usize * 114..w as usize * 394;
+            let old = s.pixels()[body.clone()].to_vec();
+            let preview = ui.draw(&mut s, page, NOW, Some(Action::PanelScale(end)));
+            let sample = s.pixels()[body.clone()].to_vec();
+            assert_eq!(before, ui.cfg);
+            assert_eq!(original.0, preview.0);
+            for row in 0..7 {
+                let r = row * 40 * w as usize..(row + 1) * 40 * w as usize;
+                assert!(old[r.clone()] != sample[r], "unchanged row {row}");
+            }
+            ui.cfg.set_panel_scale(end);
+            let actual = ui.draw(&mut s, page, NOW, None);
+            assert_eq!(actual.0, preview.0);
+            assert!(
+                s.pixels()[body] == sample,
+                "scale preview must match committed appearance"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_color_is_first_and_active_on_a_fresh_taskbar() {
+    let mut ui = Ui::demo(NOW);
+    ui.section = Section::Panel;
+    ui.cfg = crate::storage::Settings::first_run();
+    for width in [404, 624, 706] {
+        ui.max_width = width;
+        let hits = disjoint_controls(&ui, 120);
+        let x = |v| {
+            hits.0
+                .iter()
+                .find(|t| t.1 == Action::LevelColors(v))
+                .unwrap()
+                .0
+                .0
+        };
+        assert!(x(true) < x(false));
+        assert!(ui.cfg.level_colors);
+        assert!(hits.slide(Action::LevelColors(true), None).is_none());
+        assert!(hits.slide(Action::LevelColors(false), None).is_some());
+        assert!(!hits.0.iter().any(|e| matches!(e.1, Action::Accent(_))));
     }
 }

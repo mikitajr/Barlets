@@ -185,7 +185,7 @@ impl Ui {
     pub(super) fn level_sample(&self, p: &mut Paint, r: R, widget: Widget, accent: Accent) {
         let saved = p.t;
         let size = match p.hover {
-            Some(Action::Density(w, size)) if w == widget => Some(size),
+            Some(Action::PanelScale(size)) => Some(size),
             _ => None,
         };
         let bg = if p.hover
@@ -434,12 +434,11 @@ impl Ui {
                 }
                 p.choices(area, &list[..entries.len()], Some(Action::Tune(selected)));
             };
-        let rows = match gallery {
-            Gallery::Battery(Scope::Common) => [0, 391, 437, 483],
-            Gallery::Battery(_) => [381, 417, 453, 490],
-            Gallery::Limits(None) => [0, 351, 398, 445],
-            _ if matches!(subjects[0], Subject::Amount(..)) => [305, 356, 407, 458],
-            _ => [354, 396, 438, 481],
+        let (weight_y, space_y, shine_y) = match gallery {
+            Gallery::Battery(_) => (391, 437, 483),
+            Gallery::Limits(None) => (351, 398, 445),
+            Gallery::Limits(Some(_)) if numeric => (326, 390, 454),
+            Gallery::Limits(Some(_)) => (361, 422, 483),
         };
         if let Gallery::Battery(scope) = gallery {
             p.device = example_device(scope, 0);
@@ -452,29 +451,8 @@ impl Ui {
                 p,
             );
         }
-        // Shared sizes are edited on Taskbar. Only a scoped tab may override one.
-        if !matches!(
-            gallery,
-            Gallery::Battery(Scope::Common) | Gallery::Limits(None)
-        ) {
-            let opts = [
-                (crate::tr!(panel_regular), Change::Size(Density::Full)),
-                (crate::tr!(cfg_mini), Change::Size(Density::Mini)),
-            ];
-            row(
-                rows[0],
-                if look.size == Density::Compact {
-                    crate::tr!(panel_legacy)
-                } else {
-                    crate::tr!(charge_size)
-                },
-                &opts,
-                Change::Size(look.size),
-                p,
-            );
-        }
         row(
-            rows[1],
+            weight_y,
             crate::tr!(charge_weight),
             &[
                 (crate::tr!(charge_fine), Change::Weight(Weight::Fine)),
@@ -485,7 +463,7 @@ impl Ui {
             p,
         );
         row(
-            rows[2],
+            space_y,
             crate::tr!(charge_spacing),
             &[
                 (crate::tr!(charge_tight), Change::Space(Space::Tight)),
@@ -497,7 +475,7 @@ impl Ui {
         );
         p.check(
             b,
-            rows[3],
+            shine_y,
             if self.reduced {
                 crate::tr!(charge_paused)
             } else {

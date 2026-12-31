@@ -16,7 +16,7 @@ Barlets sends controls to the session that supplied the track. The 0.1.4 preview
 
 ## Player text and buttons
 
-Open **Player** or click the player preview in **Taskbar**. **Title** and **Artist** control the labels. Two lines share a left edge. One line is centered vertically. Turn both off to keep just the artwork and your chosen buttons.
+Open **Player** or click the player preview in **Taskbar**. **Title** and **Artist** control the labels. Two lines share a left edge. One line is centered vertically. Turn both off to keep just the artwork and your chosen buttons. **Taskbar → Scale → Mini** shrinks the artwork, labels and buttons while keeping your choices.
 
 **Dynamic player width** fits the visible text to the selected maximum. With fixed width, a single line gets the same space as two lines. The gap slider appears only when dynamic width, text and at least one button are active.
 
@@ -32,7 +32,9 @@ Barlets checks the active Windows media session and matches the title and artist
 
 If the button exposes no usable action, Barlets can use a shortcut explicitly reported by Spotify before any change has been attempted. It never guesses a default or sends a combination assigned to an active Barlets shortcut. If a change cannot be verified, the next click only checks the song. You can also check it directly in Spotify.
 
-The desktop integration recognizes English and Russian player controls. Other languages, some client builds and minimized windows can hide the required controls. The web player does not expose this integration.
+Clicking the star can briefly restore a minimized Spotify window so Barlets can read the updated controls. If you switch to Spotify and interact with it during the check, Barlets leaves the window open. Ordinary track changes never restore it.
+
+Barlets recognizes English and Russian player controls. Some Spotify versions and other interface languages hide the controls needed for verification. Favorites work only in the desktop app.
 
 ## Music sites
 

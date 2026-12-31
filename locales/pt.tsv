@@ -224,7 +224,7 @@ cfg_paste	Colar
 cfg_color	Cor
 cfg_indicator_colors	Cor dos indicadores
 cfg_single_color	Cor única
-cfg_by_level	Por nível
+cfg_dynamic_color	Dinâmico
 cfg_lock	Bloquear posições
 cfg_unlock	Desbloqueie para mover os widgets
 cfg_drag_short	Shift para mover livremente, Esc para cancelar
@@ -243,7 +243,6 @@ charge_keyboard	Teclado
 charge_headset	Fones
 charge_bluetooth	Bluetooth
 charge_icon	Ícone
-charge_size	Tamanho
 charge_weight	Espessura
 charge_fine	Fina
 charge_regular	Média
@@ -638,4 +637,5 @@ panel_artist	Artista
 panel_title	Título
 panel_theme	Tema
 panel_check	Verificação automática
-panel_legacy	Compacto
+panel_scale	Escala
+panel_mixed	Tamanhos diferentes

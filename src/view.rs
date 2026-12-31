@@ -122,7 +122,7 @@ pub enum Action {
     Artwork,
     Accent(crate::model::Accent),
     LevelColors(bool),
-    Density(Widget, Density),
+    PanelScale(Density),
     Lock,
     RefreshInterval(u16),
     Rescan,
@@ -359,7 +359,11 @@ impl Paint<'_> {
     ) {
         let cx = (rect.0 + rect.2 / 2) as f32;
         let cy = (rect.1 + rect.3 / 2) as f32;
-        let factor = if rect.2 >= 34 { 1.25 } else { 1. };
+        let factor = match rect.2 {
+            34.. => 1.25,
+            ..=20 => 0.88,
+            _ => 1.,
+        };
         let width = 1.35 * factor;
         let mut line = |pts: &[(f32, f32)], w| {
             let mut v = [(0., 0.); 4];
@@ -823,7 +827,13 @@ impl Ui {
         if !self.saving {
             p.bare(r, Action::Star);
         }
-        let size = if r.3 >= 40 { 22 } else { 17 };
+        let size = if r.3 >= 40 {
+            22
+        } else if r.2 <= 20 {
+            15
+        } else {
+            17
+        };
         let glyph = R(r.0 + (r.2 - size) / 2, r.1 + (r.3 - size) / 2, size, size);
         if self.saving {
             p.s.mark(glyph, Mark::Clock, p.t.ink);
@@ -1609,17 +1619,16 @@ mod tests {
             ui.max_width = width;
             ui.section = Section::Panel;
             let targets = disjoint_controls(&ui, 120);
-            for widget in crate::layout::ALL {
-                for size in [Density::Full, Density::Compact, Density::Mini] {
-                    assert_eq!(
-                        targets
-                            .0
-                            .iter()
-                            .any(|e| e.1 == Action::Density(widget, size)),
-                        widget != Widget::Player && size != Density::Compact,
-                        "{widget:?} {size:?}"
-                    );
-                }
+            for size in [Density::Full, Density::Compact, Density::Mini] {
+                assert_eq!(
+                    targets
+                        .0
+                        .iter()
+                        .filter(|e| e.1 == Action::PanelScale(size))
+                        .count(),
+                    usize::from(size != Density::Compact),
+                    "{size:?}"
+                );
             }
             for a in [
                 Action::Media,
@@ -1672,7 +1681,7 @@ mod tests {
                     ] {
                         assert_eq!(
                             has(Action::Tune(ch)),
-                            scope.is_some() || !matches!(ch, Change::Size(_)),
+                            !matches!(ch, Change::Size(_)),
                             "{scope:?} {ch:?}"
                         );
                     }
@@ -1914,7 +1923,7 @@ mod tests {
                         Change::Shine(false),
                         Change::Reset,
                     ] {
-                        let shared_size = scope == Scope::Common && matches!(ch, Change::Size(_));
+                        let shared_size = matches!(ch, Change::Size(_));
                         assert_eq!(has(Action::Tune(ch)), !shared_size, "{scope:?} {ch:?}");
                     }
                     assert!(!has(Action::GoTo(Section::Panel)));
@@ -3284,7 +3293,7 @@ mod tests {
                                     | Action::Downloads
                                     | Action::Microphone
                                     | Action::Mixer
-                                    | Action::Density(..)
+                                    | Action::PanelScale(..)
                                     | Action::Lock
                             )),
                             "{section:?}"
@@ -3710,6 +3719,9 @@ mod tests {
                     ("settings-general-narrow", Some(Page::Settings)),
                     ("settings-panel", Some(Page::Settings)),
                     ("settings-panel-narrow", Some(Page::Settings)),
+                    ("settings-panel-mini", Some(Page::Settings)),
+                    ("settings-panel-mini-narrow", Some(Page::Settings)),
+                    ("settings-panel-mixed", Some(Page::Settings)),
                     ("settings-artist", Some(Page::Settings)),
                     ("settings-title", Some(Page::Settings)),
                     ("settings-no-text", Some(Page::Settings)),
@@ -4242,9 +4254,18 @@ mod tests {
                             }
                             Section::General
                         }
-                        "settings-panel" | "settings-panel-narrow" => {
+                        "settings-panel"
+                        | "settings-panel-narrow"
+                        | "settings-panel-mini"
+                        | "settings-panel-mini-narrow"
+                        | "settings-panel-mixed" => {
                             ui.cfg = crate::storage::Settings::first_run();
                             ui.cfg.light = light;
+                            if name.contains("-mini") {
+                                ui.cfg.set_panel_scale(Density::Mini);
+                            } else if name.ends_with("mixed") {
+                                ui.cfg.set_widget_size(Widget::Battery, Density::Compact);
+                            }
                             if name.ends_with("narrow") {
                                 ui.max_width = 404;
                             }
@@ -4263,8 +4284,7 @@ mod tests {
                             }
                             ui.cfg.mixer = true;
                             ui.cfg.microphone = true;
-                            ui.cfg.set_widget_size(Widget::Microphone, Density::Mini);
-                            ui.cfg.set_widget_size(Widget::Limits, Density::Mini);
+                            ui.cfg.set_panel_scale(Density::Mini);
                             Section::Panel
                         }
                         "settings-refresh" => {

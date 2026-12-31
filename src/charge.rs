@@ -212,6 +212,14 @@ impl Design {
 }
 
 impl Settings {
+    pub(crate) fn indicators_match_scale(&self, size: Density) -> bool {
+        self.charge
+            .individual
+            .iter()
+            .chain(&self.limit_design.providers)
+            .all(|local| local.size.is_none_or(|v| v == size))
+    }
+
     /// Taskbar applies a single size to all devices, including hidden ones.
     pub(crate) fn set_battery_size(&mut self, size: Density) {
         self.density[Widget::Battery as usize] = size;

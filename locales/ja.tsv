@@ -224,7 +224,7 @@ cfg_paste	貼り付け
 cfg_color	色
 cfg_indicator_colors	インジケーターの色
 cfg_single_color	単色
-cfg_by_level	残量別
+cfg_dynamic_color	ダイナミック
 cfg_lock	配置をロック
 cfg_unlock	移動するにはロックを解除してください
 cfg_drag_short	Shiftで自由に移動、Escでキャンセル
@@ -243,7 +243,6 @@ charge_keyboard	キーボード
 charge_headset	ヘッドホン
 charge_bluetooth	Bluetooth
 charge_icon	アイコン
-charge_size	サイズ
 charge_weight	線の太さ
 charge_fine	細め
 charge_regular	標準
@@ -638,4 +637,5 @@ panel_artist	アーティスト
 panel_title	曲名
 panel_theme	テーマ
 panel_check	自動確認
-panel_legacy	小型
+panel_scale	表示倍率
+panel_mixed	複数のサイズ

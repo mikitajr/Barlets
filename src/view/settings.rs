@@ -841,7 +841,7 @@ impl Ui {
         let buttons = c.player_buttons();
         let has_buttons =
             buttons.previous || buttons.play || buttons.next || (favorite && buttons.favorite);
-        self.player_sample(p, R(b.x, b.y + 132, b.w, 60));
+        self.player_sample(p, R(b.x, b.y + 132, b.w, 60), None);
         self.player_line_choices(p, b.end(204, b.width()));
         p.label(b, 204, crate::tr!(player_text));
         let mut y = 246;

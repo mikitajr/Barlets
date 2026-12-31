@@ -75,6 +75,7 @@ fn first_run_and_upgrade() {
     assert!(!cfg.locked && cfg.media && cfg.ai && cfg.battery && cfg.bluetooth);
     assert!(cfg.microphone && cfg.mixer && !cfg.speed && !cfg.downloads);
     assert_eq!(cfg.appearance(), Appearance::System);
+    assert!(cfg.level_colors);
     assert_eq!(
         (cfg.title_limit, cfg.control_gap, cfg.effect),
         (200, 7, Effect::Rhythm)
