@@ -27,6 +27,7 @@ impl Host {
         self.in_download_options() && self.ui.detail == Detail::History
     }
     pub(crate) fn leave_download_options(&mut self) {
+        self.transfer.prefill.cancel();
         let p = &mut self.ui.download_panel;
         p.proxy = None;
         p.confirming = false;

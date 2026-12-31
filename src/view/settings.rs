@@ -9,6 +9,7 @@ mod display;
 mod downloads;
 mod flags;
 mod gallery;
+mod hotkeys;
 mod music;
 mod releases;
 mod screens;
@@ -60,11 +61,12 @@ pub enum Section {
     Sound,
     Network,
     Downloads,
+    Hotkeys,
     Alerts,
     App,
 }
 impl Section {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::General,
         Self::Display,
         Self::Player,
@@ -73,6 +75,7 @@ impl Section {
         Self::Sound,
         Self::Network,
         Self::Downloads,
+        Self::Hotkeys,
         Self::Alerts,
         Self::App,
     ];
@@ -110,6 +113,7 @@ impl Section {
             Self::Sound => (crate::tr!(cfg_audio), Mark::Mix, Some(Page::Mixer)),
             Self::Network => (crate::tr!(cfg_network), Mark::Dial, Some(Page::Speed)),
             Self::Downloads => (crate::tr!(dl_title), Mark::Folder, Some(Page::Downloads)),
+            Self::Hotkeys => (crate::tr!(cfg_hotkeys), Mark::Keyboard, None),
             Self::Alerts => (crate::tr!(cfg_alerts), Mark::Bell, None),
             Self::App => (crate::tr!(cfg_updates), Mark::Download, None),
         }
@@ -271,10 +275,18 @@ impl Ui {
         if !compact {
             p.s.left(R(59, offset + 16, 126, 40), "Barlets", 22, 750, t.ink);
         }
+        if crate::storage::PREVIEW {
+            let tag = if compact {
+                R(5, offset + 44, side - 10, 17)
+            } else {
+                R(138, offset + 22, 50, 30)
+            };
+            p.s.center(tag, "Preview", 11, 600, t.dim);
+        }
         let edge = if compact { 10 } else { 13 };
         for section in Section::ALL {
             let (title, icon, _) = section.info();
-            let (top, step) = if compact { (62, 34) } else { (68, 38) };
+            let (top, step) = if compact { (62, 31) } else { (65, 35) };
             let y = offset + top + section as i32 * step;
             let rect = R(edge, y, side - edge * 2, step - 2);
             let action = Action::Tab(section);
@@ -308,7 +320,11 @@ impl Ui {
                 p.s.left(
                     R(57, y, 119, rect.3),
                     title,
-                    14,
+                    if section == Section::Hotkeys {
+                        indicators::caption_size(p.s, title, 119, 14, 650)
+                    } else {
+                        14
+                    },
                     if chosen { 650 } else { 500 },
                     tone,
                 );
@@ -442,7 +458,9 @@ impl Ui {
         } else {
             let (title, _, page) = self.section.info();
             let profiles = self.section == Section::Limits && self.offers_accounts();
-            let reserved = if self.section == Section::Devices || profiles {
+            let reserved = if self.section == Section::Hotkeys {
+                if b.w < 380 { 94 } else { 151 }
+            } else if self.section == Section::Devices || profiles {
                 if b.w < 405 { 188 } else { 264 }
             } else {
                 144
@@ -530,6 +548,7 @@ impl Ui {
                 Section::Display => self.display_options(p, b),
                 Section::Devices => self.device_options(p, b),
                 Section::Sound => self.mixer_options(p, b),
+                Section::Hotkeys => self.hotkey_options(p, b),
                 Section::Network => self.speed_options(p, b),
                 Section::Downloads => self.download_options(p, b),
                 Section::Alerts => self.alert_options(p, b),
@@ -1410,74 +1429,7 @@ impl Ui {
                 t.dim,
             );
         }
-        use crate::shortcut::MicKey;
-        let has_key = c.mic_key != MicKey::Off;
-        p.s.left(b.row(350), crate::tr!(cfg_shortcut), b.text(), 550, t.ink);
-        let recording = self.recording_mic;
-        let clear = has_key && !recording;
-        let r = R(b.x, b.y + 392, b.w - if clear { 54 } else { 0 }, 50);
-        let ink = if recording { t.contrast } else { t.ink };
-        p.button(
-            r,
-            Action::RecordMic,
-            if recording { t.accent } else { t.surface },
-            15,
-        );
-        p.s.mark(R(r.0 + 15, r.1 + 15, 20, 20), Mark::Keyboard, ink);
-        if clear {
-            p.head_icon(
-                R(b.x + b.w - 44, r.1 + 3, 44, 44),
-                Action::MicKey(MicKey::Off),
-                Mark::Close,
-                17,
-            );
-        }
-        let label = R(r.0 + 46, r.1, r.2 - 85, 50);
-        if recording {
-            let text = crate::tr!(cfg_record);
-            p.s.left(
-                R(label.0, label.1, r.2 - 56, 50),
-                text,
-                if p.s.text_width(text, 13, 600) > r.2 - 59 {
-                    11
-                } else {
-                    13
-                },
-                600,
-                ink,
-            );
-        } else {
-            if has_key {
-                let key = c.mic_key.label();
-                let mut x = label.0;
-                let fit = |font, pad| {
-                    key.split('+')
-                        .map(|s| p.s.text_width(s.trim(), font, 650) + pad + 4)
-                        .sum::<i32>()
-                        <= label.2 + 4
-                };
-                let (font, pad) = if fit(13, 16) {
-                    (13, 16)
-                } else if fit(12, 10) {
-                    (12, 10)
-                } else {
-                    (11, 6)
-                };
-                for symbol in key.split('+').map(str::trim) {
-                    let w = p.s.text_width(symbol, font, 650) + pad;
-                    let cap = R(x, r.1 + 11, w, 28);
-                    p.s.fill(cap, 7, blend(t.surface, t.ink, 0.11));
-                    p.s.center(cap, symbol, font, 650, ink);
-                    x += w + 4;
-                }
-            } else {
-                p.s.left(label, crate::tr!(cfg_assign_key), 14, 600, ink);
-            }
-            p.s.mark(R(r.0 + r.2 - 32, r.1 + 17, 16, 16), Mark::Edit, t.muted);
-        }
-        if self.mic_key_unavailable && !recording && self.status.is_empty() {
-            p.small(b, 453, crate::tr!(cfg_busy_shortcut));
-        }
+        self.mic_shortcut(p, b);
     }
     fn speed_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;

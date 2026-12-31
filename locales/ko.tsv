@@ -2,7 +2,7 @@ app_save_failed	설정을 저장하지 못했습니다
 app_result_failed	결과를 저장하지 못했습니다
 app_site_denied	사이트에서 명령을 거부했습니다
 app_canceled	곡이나 창이 바뀌어 취소했습니다
-app_mic_key_taken	마이크에서 사용 중인 단축키입니다
+app_barlets_key_taken	Barlets에서 사용 중인 단축키입니다
 app_demo_offline	미리 보기에서는 요청을 보내지 않습니다
 app_app_managed	앱에서 제공
 app_key_busy	이미 사용 중입니다. 다른 단축키를 선택하세요.
@@ -210,6 +210,11 @@ cfg_mute	음소거
 cfg_finding_mic	마이크 찾는 중…
 cfg_missing_mic	기본 마이크를 사용할 수 없습니다
 cfg_shortcut	단축키
+cfg_hotkeys	단축키
+hotkey_settings	설정
+hotkey_mic	마이크 음소거 전환
+hotkey_press	키 입력
+hotkey_conflict	이미 {action}에 지정된 단축키입니다
 cfg_busy_shortcut	이미 사용 중입니다. 다른 단축키를 선택하세요.
 cfg_indicator	표시기
 cfg_icon	아이콘

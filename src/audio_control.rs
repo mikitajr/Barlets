@@ -14,7 +14,6 @@ use binding::{Binding, Scope};
 #[derive(Default)]
 pub(super) struct Controls {
     binding: Binding,
-    key: Option<hotkey::Registration>,
     worker: Option<worker::Mixer>,
     drag: Option<(Id, R)>,
     wheel: Option<(Id, i32)>,

@@ -26,7 +26,7 @@ Sign in to the Spotify desktop app and start a song. Click the star to save it t
 
 Barlets checks the active Windows media session and matches the title and artist in Spotify’s playback bar. It uses [Windows UI Automation](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-client-controlpatterninterfaces) to operate the matching control. On some versions the playlist menu briefly opens so Barlets can read the **Liked Songs** checkbox. If Spotify omits the standard toggle state, Barlets can read the same checkbox through [ARIA properties](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-automation-element-propids) or Microsoft Active Accessibility. Conflicting readings, a playlist icon or a notification alone cannot confirm a save.
 
-If the button exposes no usable action, Barlets can use a shortcut explicitly reported by Spotify before any change has been attempted. It never guesses a default. If a change cannot be verified, the next click only checks the song. You can also check it directly in Spotify.
+If the button exposes no usable action, Barlets can use a shortcut explicitly reported by Spotify before any change has been attempted. It never guesses a default or sends a combination assigned to an active Barlets shortcut. If a change cannot be verified, the next click only checks the song. You can also check it directly in Spotify.
 
 The desktop integration recognizes English and Russian player controls. Other languages, some client builds and minimized windows can hide the required controls. The web player does not expose this integration.
 
@@ -50,7 +50,7 @@ In the 0.1.4 preview, turn on **Mixer** or **Microphone** independently in **Dis
 
 The icon changes to a number as you scroll. A slim meter fades in above it and fades out after the last step. Scrolling still works when the layout is locked. Drag an unlocked mixer icon to move it. Hold Shift to skip snapping.
 
-In **Sound**, select the microphone shortcut field and press your preferred combination. Press Esc to cancel or use the clear button to remove it. The shortcut is off by default. Windows checks availability before Barlets releases the previous combination. A short notice shows whether the microphone changed state.
+In **Sound** or [Shortcuts](gallery.md#shortcuts), select the microphone shortcut field and press your preferred combination. Press Esc to cancel or use the clear button to remove it. The shortcut is off by default. Windows checks availability before Barlets releases the previous combination. A short notice shows whether the microphone changed state.
 
 The output picker uses a Windows policy interface that can vary between builds. Barlets checks the resulting endpoint and includes a link to Windows Sound settings. Changing the output leaves the microphone alone.
 

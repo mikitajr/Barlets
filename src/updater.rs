@@ -53,6 +53,9 @@ pub(super) struct Controller {
     armed: Option<i64>,
 }
 fn helper() -> Option<PathBuf> {
+    if storage::PREVIEW {
+        return None;
+    }
     let file = std::env::current_exe()
         .ok()?
         .with_file_name("barlets-update.exe");
@@ -176,7 +179,7 @@ fn submit(tx: &Relay, task: Task, target: Version) -> bool {
 }
 impl Host {
     pub(super) fn release_timer(&mut self, reset: bool) {
-        if self.mode.isolated() {
+        if storage::PREVIEW || self.mode.isolated() {
             return;
         }
         let t = now();

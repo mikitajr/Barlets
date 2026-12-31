@@ -2,7 +2,7 @@ app_save_failed	Couldn’t save settings
 app_result_failed	Couldn’t save this result
 app_site_denied	The site declined the command
 app_canceled	The song or window changed
-app_mic_key_taken	Microphone uses this shortcut
+app_barlets_key_taken	Barlets already uses this shortcut
 app_demo_offline	Requests are disabled in this preview
 app_app_managed	Provided by the app
 app_key_busy	Shortcut in use. Choose another.
@@ -93,7 +93,7 @@ cfg_indicators	Indicators
 cfg_display	Display
 cfg_displays	Monitors
 cfg_no_equipment	No compatible devices found
-cfg_assign_key	Set shortcut
+cfg_assign_key	Assign
 cfg_key_hint	Ctrl or Alt + key, or a function key
 cfg_refreshed	Updated
 cfg_refresh_failed	Failed
@@ -210,6 +210,11 @@ cfg_mute	Mute
 cfg_finding_mic	Looking for a microphone…
 cfg_missing_mic	No default microphone available
 cfg_shortcut	Shortcut
+cfg_hotkeys	Shortcuts
+hotkey_settings	Settings
+hotkey_mic	Toggle mic mute
+hotkey_press	Press keys
+hotkey_conflict	Already assigned to {action}
 cfg_busy_shortcut	Shortcut in use. Choose another.
 cfg_indicator	Indicator
 cfg_icon	Icon

@@ -2,7 +2,7 @@ app_save_failed	Ayarlar kaydedilemedi
 app_result_failed	Sonuç kaydedilemedi
 app_site_denied	Site komutu reddetti
 app_canceled	Parça veya pencere değişti. İşlem iptal edildi.
-app_mic_key_taken	Bu kısayolu mikrofon kullanıyor
+app_barlets_key_taken	Barlets bu kısayolu zaten kullanıyor
 app_demo_offline	Önizlemede istekler kapalı
 app_app_managed	Verileri uygulama sağlıyor
 app_key_busy	Kısayol kullanımda. Başka birini seçin.
@@ -210,6 +210,11 @@ cfg_mute	Kapat
 cfg_finding_mic	Mikrofon aranıyor…
 cfg_missing_mic	Varsayılan mikrofon kullanılamıyor
 cfg_shortcut	Kısayol
+cfg_hotkeys	Kısayollar
+hotkey_settings	Ayarlar
+hotkey_mic	Mikrofonu sustur
+hotkey_press	Tuşlara basın
+hotkey_conflict	“{action}” için atanmış
 cfg_busy_shortcut	Kısayol kullanımda. Başka birini seçin.
 cfg_indicator	Gösterge
 cfg_icon	Simge

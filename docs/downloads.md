@@ -4,13 +4,15 @@
 
 **Preview of 0.1.4**
 
-Open Downloads, paste a link and press Enter. Close the card and the ring around the arrow keeps moving. Reopen it for a preview, transfer speed and time remaining.
+Turn on Downloads in **Display** or assign a [shortcut](gallery.md#shortcuts). Open Downloads, paste a link and press Enter. Close the card and the ring around the arrow keeps moving. Reopen it for a preview, transfer speed and time remaining.
 
 <p align="center">
   <img src="images/link.png" alt="A video link in the Downloads card" width="43%">
   &nbsp;&nbsp;
   <img src="images/download.png" alt="Video thumbnail, download speed and progress" width="43%">
 </p>
+
+The shortcut opens the card and reads the clipboard once. A single HTTP or HTTPS link goes into the field. Plain text, multiple links and addresses with embedded credentials are ignored. Typing in the field takes priority over a late clipboard reply. A download still needs confirmation.
 
 When the source omits the file size, Barlets shows the bytes received. In a gallery, the ring accounts for completed items and progress through the current file. A check mark means the files are ready.
 

@@ -6,6 +6,7 @@ mod control_gap;
 mod device_edit;
 mod download_control;
 mod drag;
+mod hotkeys;
 mod master;
 mod motion;
 mod panels;
@@ -84,6 +85,26 @@ fn with_age_refresh(scheduled: Option<i64>) -> Option<i64> {
 #[cfg(test)]
 mod scheduling_tests {
     use super::*;
+    #[cfg(feature = "local-preview")]
+    #[test]
+    #[ignore = "requires a separate Windows desktop without Barlets"]
+    fn preview_recognizes_the_installer_and_stable_copy_but_never_acts_on_them() {
+        let mut mode = Mode::args();
+        assert_eq!(mode.class, storage::CLASS);
+        assert!(mode.preview());
+        assert!(!mode.yields_to_stable());
+        for class in ["Barlets.Setup.v1", storage::STABLE_CLASS] {
+            let mut peer = Window::new(class, Some(DefWindowProcW), false).unwrap();
+            assert!(mode.yields_to_stable());
+            mode.demo = true;
+            assert!(!mode.yields_to_stable());
+            mode.demo = false;
+            assert_ne!(unsafe { IsWindow(peer.raw) }, 0);
+            peer.destroy();
+            assert!(!mode.yields_to_stable());
+        }
+    }
+
     #[test]
     fn a_device_age_tick_preserves_an_earlier_quota_reset() {
         for (next, expected) in [(None, 60), (Some(2), 2), (Some(60), 60), (Some(120), 60)] {
@@ -170,6 +191,20 @@ impl Mode {
             initial,
         }
     }
+    fn preview(&self) -> bool {
+        storage::PREVIEW && !self.isolated()
+    }
+    fn yields_to_stable(&self) -> bool {
+        // Only a developer build yields. Never post to the stable window or
+        // ask an installed copy to exit on behalf of the preview.
+        self.preview()
+            && [storage::STABLE_CLASS, "Barlets.Setup.v1"]
+                .iter()
+                .any(|name| {
+                    // FindWindowW only borrows the NUL-terminated class during the call.
+                    unsafe { !FindWindowW(wide(name).as_ptr(), null()).is_null() }
+                })
+    }
     fn isolated(&self) -> bool {
         self.demo || self.sample.is_some()
     }
@@ -196,6 +231,7 @@ struct Host {
     scrub: Option<scrub::Scrub>,
     gap: Option<control_gap::Gap>,
     controls: audio_control::Controls,
+    hotkeys: hotkeys::Registrations,
     master: master::Master,
     speed: Option<worker::SpeedJob>,
     traffic: Option<worker::Traffic>,
@@ -338,6 +374,7 @@ impl Host {
             scrub: None,
             gap: None,
             controls: Default::default(),
+            hotkeys: Default::default(),
             master: Default::default(),
             speed: None,
             traffic: None,
@@ -377,7 +414,7 @@ impl Host {
             self.discover_ai();
         }
         self.sync_workers();
-        self.ui.mic_key_unavailable = !self.set_mic_key(self.ui.cfg.mic_key);
+        self.restore_hotkeys();
         self.sync_audio();
         self.reload();
         self.layout();
@@ -475,7 +512,7 @@ impl Host {
         self.hide_notice();
         self.ui.device_draft = None;
         self.ui.detail = Detail::Main;
-        self.ui.recording_mic = false;
+        self.ui.recording = None;
         self.cancel_scrub();
         self.down = None;
         self.ui.status.clear();
@@ -565,7 +602,7 @@ impl Host {
         self.hide_notice();
         self.ui.device_draft = None;
         self.ui.detail = Detail::Main;
-        self.ui.recording_mic = false;
+        self.ui.recording = None;
         self.cancel_scrub();
         unsafe {
             KillTimer(self.control.raw, T_OUTSIDE);
@@ -608,7 +645,7 @@ impl Host {
             && !self.ui.mic_busy()
             && !self.ui.defer_install
             && !self.ui.saving
-            && !self.ui.recording_mic
+            && self.ui.recording.is_none()
             && self.ui.device_draft.is_none()
             && self.ui.accounts.edit.is_none()
             && self.ui.download_panel.proxy.is_none()
@@ -903,6 +940,7 @@ impl Host {
                 Update::Reported(packet) => self.usage_confirmed(packet),
                 Update::Message(m) => self.message(barlets::i18n::text(m)),
                 Update::Download(id, event) => self.transfer_update(id, event),
+                Update::DownloadPaste(epoch, text) => self.paste_ready(epoch, text),
                 Update::DownloadFolder(how, result) => self.folder_reply(how, result),
                 Update::DownloadService(message) => self.service_update(message),
                 Update::DesktopFavorite(result) => self.apply_liked(result),
@@ -1045,8 +1083,12 @@ impl Host {
         }
         self.usage_action(a);
         self.start_slide(a);
-        if !matches!(a, Action::RecordMic | Action::MicKey(_)) {
-            self.ui.recording_mic = false;
+        if !matches!(
+            a,
+            Action::RecordHotkey(_) | Action::ClearHotkey(_) | Action::ToggleHotkey(_)
+        ) {
+            self.ui.recording = None;
+            self.ui.key_conflict = None;
         }
         let old = self.ui.cfg.clone();
         let cfg = &mut self.ui.cfg;
@@ -1083,33 +1125,10 @@ impl Host {
                 self.download_action(d);
                 return;
             }
-            Action::RecordMic => {
-                if self.page == Some(Page::Settings) && self.ui.section == Section::Sound {
-                    self.ui.recording_mic = !self.ui.recording_mic;
-                    self.ui.status.clear();
-                    self.fly.focus = Some(Action::RecordMic);
-                    self.fly.repaint();
-                }
-                return;
-            }
-            Action::MicKey(choice) => {
-                if self.page != Some(Page::Settings)
-                    || self.ui.section != Section::Sound
-                    || self.ui.mic_busy()
-                {
-                    return;
-                }
-
-                if !self.set_mic_key(choice) {
-                    self.end_slide();
-                    self.message(barlets::tr!(app_key_busy));
-                    return;
-                }
-                self.ui.status.clear();
-                self.ui.recording_mic = false;
-                self.fly.focus = Some(Action::RecordMic);
-                self.ui.mic_key_unavailable = false;
-                self.ui.cfg.mic_key = choice;
+            Action::RecordHotkey(action) => return self.start_recording(action),
+            Action::ToggleHotkey(action) => return self.toggle_hotkey(action),
+            Action::ClearHotkey(action) => {
+                return self.bind_hotkey(action, barlets::shortcut::Hotkey::Off);
             }
             Action::AudioStep(step) => cfg.audio_step = step,
             Action::ActiveOnly => cfg.active_only = !cfg.active_only,
@@ -1729,39 +1748,6 @@ impl Host {
             self.fly.repaint();
         }
     }
-    fn record_key(&mut self, key: u16) {
-        if matches!(
-            key,
-            VK_SHIFT
-                | VK_MENU
-                | VK_CONTROL
-                | VK_LWIN
-                | VK_RWIN
-                | VK_LCONTROL
-                | VK_RCONTROL
-                | VK_LSHIFT
-                | VK_RSHIFT
-                | VK_LMENU
-                | VK_RMENU
-        ) {
-            return;
-        }
-        if self.ui.recording_mic {
-            use barlets::shortcut::MicKey;
-            let down = |v: u16| unsafe { GetKeyState(v as i32) < 0 };
-            if key == VK_ESCAPE {
-                self.action(Action::RecordMic);
-            } else if !down(VK_LWIN)
-                && !down(VK_RWIN)
-                && let Some(combo) =
-                    MicKey::capture(down(VK_CONTROL), down(VK_MENU), down(VK_SHIFT), key)
-            {
-                self.action(Action::MicKey(combo));
-            } else {
-                self.message(barlets::tr!(cfg_key_hint));
-            }
-        }
-    }
     fn keyboard(&mut self, key: u32) {
         if self.gap_keys(key as u16) {
             return;
@@ -1774,7 +1760,15 @@ impl Host {
             && (0x30..=0x39).contains(&key)
             && unsafe { GetKeyState(VK_CONTROL as i32) } < 0
         {
-            self.action(Action::Tab(Section::ALL[((key - 0x30 + 9) % 10) as usize]));
+            // The new tab must not change the existing Ctrl+9 / Ctrl+0 routes.
+            let index = ((key - 0x30 + 9) % 10) as usize;
+            if let Some(section) = Section::ALL
+                .into_iter()
+                .filter(|s| *s != Section::Hotkeys)
+                .nth(index)
+            {
+                self.action(Action::Tab(section));
+            }
             return;
         }
         if self.page == Some(Page::Media)
@@ -1895,8 +1889,27 @@ impl Host {
         }
     }
     fn handle(&mut self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
+        // Reuse the existing shell and foreground notifications. If a
+        // transfer or edit is in progress, retry only while both copies exist.
+        if self.mode.preview()
+            && hwnd == self.control.raw
+            && msg == WM_TIMER
+            && matches!(w, T_EXPOSURE | T_SETTLE | T_POSITION | T_TIME)
+            && self.mode.yields_to_stable()
+        {
+            if self.ready_to_restart() {
+                unsafe { PostQuitMessage(0) };
+                return Some(0);
+            }
+            // Host::timer disarms the current timer before delivery.
+            self.timer(w);
+            unsafe {
+                SetTimer(self.control.raw, T_EXPOSURE, 1500, None);
+            }
+            return Some(0);
+        }
         if msg == WM_HOTKEY && hwnd == self.control.raw {
-            self.mic_key_event(w, l);
+            self.hotkey_event(w, l);
             return Some(0);
         }
         if self.toast.window.as_ref().is_some_and(|t| t.raw == hwnd) {
@@ -2130,15 +2143,20 @@ impl Host {
             // The first Escape may cancel a recorder or dismiss a menu.
             // A held key must not also close the surrounding settings window.
             WM_KEYDOWN if card && w == VK_ESCAPE as usize && l & (1 << 30) != 0 => return Some(0),
-            WM_KEYDOWN | WM_SYSKEYDOWN
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP
+                if card && self.page == Some(Page::Settings) && self.ui.recording.is_some() =>
+            {
+                let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+                if !pressed || l & (1 << 30) == 0 {
+                    self.record_key(w as u16, pressed);
+                }
+                return Some(0);
+            }
+            WM_SYSCHAR
                 if card
                     && self.page == Some(Page::Settings)
-                    && self.ui.section == Section::Sound
-                    && self.ui.recording_mic =>
+                    && matches!(self.fly.focus, Some(Action::RecordHotkey(_))) =>
             {
-                if l & (1 << 30) == 0 {
-                    self.record_key(w as u16);
-                }
                 return Some(0);
             }
             WM_CHAR if card && self.ui.accounts.edit.is_some() => {
@@ -2203,12 +2221,14 @@ impl Host {
                     barlets::updates::PORTABLE
                         if ready
                             && (self.mode.smoke
-                                || (!self.mode.isolated() && !self.ui.program.installed))
+                                || (!storage::PREVIEW
+                                    && !self.mode.isolated()
+                                    && !self.ui.program.installed))
                             && self.ui.program.activity == barlets::updates::Activity::Idle
                             && self.ui.device_draft.is_none()
                             && self.ui.accounts.edit.is_none()
                             && self.ui.download_panel.proxy.is_none()
-                            && !self.ui.recording_mic
+                            && self.ui.recording.is_none()
                             && !self.ui.mic_busy()
                             && !self.ui.saving
                             && self.delivery.is_none()
@@ -2450,6 +2470,9 @@ fn main() {
             }
             return;
         }
+        if mode.yields_to_stable() {
+            return;
+        }
         if !other.is_null() {
             let id = match mode.initial {
                 _ if mode.updates => 6,
@@ -2499,6 +2522,7 @@ fn main() {
             host.speed = None;
             host.traffic = None;
             host.transfer.shutdown();
+            host.hotkeys = Default::default();
             host.stop_audio();
             for slot in host.slots.iter_mut().flatten() {
                 slot.destroy();

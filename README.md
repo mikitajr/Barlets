@@ -25,6 +25,8 @@
 
 Use **Display** to pick the controls, set their sizes and lock the layout. Drag the player to the left, keep batteries beside the clock or put AI limits on both screens. Each screen remembers its own layout. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
 
+Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute the microphone. Each action starts off.
+
 ### Follow a download without keeping a window open
 
 Paste a link to a file, a public media page or a photo gallery. A ring on the taskbar tracks progress when you close the card. Reopen it to pause, resume or find the saved files. [How downloads work](docs/downloads.md)

@@ -217,6 +217,39 @@ impl State {
             .filter(|a| a.saved > 0 && a.saved < a.page.items.len())
             .cloned()
     }
+    pub fn can_prefill(&self) -> bool {
+        !self.folder_busy
+            && !self.stage.active()
+            && !self
+                .album
+                .as_ref()
+                .is_some_and(|a| a.saved > 0 && a.saved < a.page.items.len())
+    }
+
+    /// Called only on the explicit Downloads hotkey. Stage the complete value
+    /// before replacing anything, even the selection or a completed result.
+    pub fn prefill_link(&mut self, input: &str) -> bool {
+        if !self.can_prefill() {
+            return false;
+        }
+        let text = input.trim();
+        if text.len() > edit::LIMIT
+            || text.chars().any(char::is_whitespace)
+            || validate(text).is_err()
+        {
+            return false;
+        }
+        let mut link = edit::Line::default();
+        if !link.replace(text) {
+            return false;
+        }
+        *self = Self {
+            link,
+            ..Default::default()
+        };
+        true
+    }
+
     pub fn edited(&mut self) {
         if matches!(self.stage, Stage::Failed(_)) {
             *self = Self {
@@ -348,6 +381,60 @@ mod tests {
         assert!(s.unread);
         assert_eq!(s.name, "summer (1).mp4");
         assert_eq!(s.stage, Stage::Done);
+    }
+    #[test]
+    fn hotkey_prefills_just_one_link_without_starting_or_overwriting_a_transfer() {
+        let mut state = State::default();
+        assert!(state.link.replace("old draft"));
+        state.link.point(3, false);
+        for bad in [
+            "",
+            "  ",
+            "user notes",
+            "Visit https://example.org/a",
+            "file:///test",
+            "https://u:pass@example.org",
+            "https://example.org/1 https://example.org/2",
+            "https://example.org/1\nhttps://example.org/2",
+            "https://example.org/1\tmore",
+            "javascript:alert(1)",
+            "https://",
+            "https://example.org/#a\u{202e}b",
+        ] {
+            assert!(!state.prefill_link(bad), "{bad}");
+            assert_eq!(state.link.value(), "old draft");
+            assert_eq!(state.link.caret(), 3);
+            assert_eq!(state.error, None);
+        }
+        assert!(!state.prefill_link(&format!("https://example.org/{}", "a".repeat(edit::LIMIT))));
+        let url = "https://example.org/caf%C3%A9?v=1&size=2#chapter";
+        assert!(state.prefill_link(&format!("  {url}\r\n")));
+        assert_eq!(state.link.value(), url);
+        assert_eq!(state.link.caret(), url.len());
+        assert_eq!(state.stage, Stage::Idle);
+        let next = "http://example.org/2";
+        for stage in [
+            Stage::Resolving,
+            Stage::Receiving,
+            Stage::Paused,
+            Stage::Stopping,
+        ] {
+            state.stage = stage;
+            assert!(!state.prefill_link(next));
+            assert_eq!(state.stage, stage);
+            assert_eq!(state.link.value(), url);
+        }
+        state.stage = Stage::Done;
+        state.file = Some("old.mp4".into());
+        state.folder_busy = true;
+        assert!(!state.prefill_link(next));
+        state.folder_busy = false;
+        assert!(!state.prefill_link("not a link"));
+        assert!(state.file.is_some());
+        assert!(state.prefill_link(next));
+        assert_eq!(state.link.value(), next);
+        assert!(state.file.is_none());
+        assert_eq!(state.stage, Stage::Idle);
     }
     #[test]
     fn cancelling_a_paused_job_wakes_it_and_prevents_reuse() {

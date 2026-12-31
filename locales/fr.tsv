@@ -2,7 +2,7 @@ app_save_failed	Paramètres non enregistrés
 app_result_failed	Résultat non enregistré
 app_site_denied	Le site a refusé la commande
 app_canceled	Annulé. Le titre ou la fenêtre a changé
-app_mic_key_taken	Ce raccourci est réservé au micro
+app_barlets_key_taken	Barlets utilise déjà ce raccourci
 app_demo_offline	Requêtes désactivées dans cet aperçu
 app_app_managed	Données de l’appli
 app_key_busy	Raccourci déjà pris. Choisissez-en un autre.
@@ -210,6 +210,11 @@ cfg_mute	Couper
 cfg_finding_mic	Recherche d’un micro…
 cfg_missing_mic	Micro par défaut indisponible
 cfg_shortcut	Raccourci
+cfg_hotkeys	Raccourcis
+hotkey_settings	Paramètres
+hotkey_mic	Couper le micro
+hotkey_press	Tapez les touches
+hotkey_conflict	Déjà attribué à « {action} »
 cfg_busy_shortcut	Raccourci déjà pris. Choisissez-en un autre.
 cfg_indicator	Indicateur
 cfg_icon	Icône

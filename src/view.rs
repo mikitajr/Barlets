@@ -5,7 +5,7 @@ use crate::{
     media::{Track, Transport},
     model::{BatteryStyle, Density, Effect, Kind, Priority},
     quota::{Quota, Snapshot},
-    shortcut::Favorite,
+    shortcut::{Favorite, HotkeyAction, Recording},
     storage::Settings,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,8 +33,9 @@ pub enum Action {
     NoticeScreen(crate::screens::NoticeScreen),
     Tune(crate::charge::Change),
     Microphone,
-    MicKey(crate::shortcut::MicKey),
-    RecordMic,
+    RecordHotkey(HotkeyAction),
+    ClearHotkey(HotkeyAction),
+    ToggleHotkey(HotkeyAction),
     Open(Page),
     Close,
     Clock,
@@ -162,8 +163,10 @@ pub struct Ui {
     pub outputs: Option<OutputMenu>,
     pub loading_audio: bool,
     pub mic_pending: MicPending,
-    pub mic_key_unavailable: bool,
-    pub recording_mic: bool,
+    pub key_unavailable: [bool; HotkeyAction::ALL.len()],
+    pub recording: Option<Recording>,
+    pub key_press: Option<(HotkeyAction, std::time::Instant)>,
+    pub key_conflict: Option<HotkeyAction>,
     pub speed: crate::speed::State,
     pub traffic: Option<crate::traffic::Rates>,
     pub speed_page: usize,
@@ -292,6 +295,12 @@ struct Paint<'a> {
     now: i64,
 }
 impl Paint<'_> {
+    fn wake_after(&mut self, area: R, ms: u32) {
+        if area.1 + area.3 > 0 && crate::canvas::px(area.1, self.s.dpi) < self.s.size().1 as i32 {
+            self.hits.2 = Some(self.hits.2.map_or(ms, |prev| prev.min(ms)));
+        }
+    }
+
     fn target(&mut self, r: R, a: Action) {
         self.hits.0.push((r, a));
     }
@@ -2323,6 +2332,46 @@ mod tests {
         assert!(!has(&ui, Play));
     }
     #[test]
+    fn hotkeys_have_distinct_targets_and_only_animate_while_visible() {
+        use crate::shortcut::{Hotkey, HotkeyAction as A};
+        use std::time::{Duration, Instant};
+        let mut ui = Ui::demo(NOW);
+        ui.section = Section::Hotkeys;
+        ui.reduced = false;
+        for width in [404, 624, 706] {
+            ui.max_width = width;
+            for (i, a) in A::ALL.into_iter().enumerate() {
+                ui.cfg.set_hotkey(
+                    a,
+                    Hotkey::from_parts(true, true, true, 0x60 + i as u16).unwrap(),
+                );
+            }
+            let hits = disjoint_controls(&ui, 96);
+            for action in A::ALL {
+                assert!(hits.contains(Action::RecordHotkey(action)));
+                assert!(hits.contains(Action::ToggleHotkey(action)));
+                assert!(hits.contains(Action::ClearHotkey(action)));
+            }
+            assert!(hits.refresh_delay().is_none());
+        }
+        let delay = |ui: &Ui| render(ui, Some(Page::Settings), 96).1.refresh_delay();
+        ui.key_press = Some((A::Downloads, Instant::now() + Duration::from_secs(2)));
+        assert!(delay(&ui).is_some());
+        ui.reduced = true;
+        assert!(delay(&ui).is_none());
+        ui.reduced = false;
+        ui.max_height = 174;
+        ui.scroll = ui.max_scroll();
+        assert!(delay(&ui).is_none());
+        ui.scroll = 0;
+        ui.section = Section::Sound;
+        assert!(delay(&ui).is_none());
+        ui.section = Section::Hotkeys;
+        ui.key_press = Some((A::Downloads, Instant::now() - Duration::from_secs(1)));
+        assert!(delay(&ui).is_none());
+    }
+
+    #[test]
     fn microphone_shortcuts_and_feedback_stay_separate_from_channel_controls() {
         use crate::shortcut::MicKey;
         let mut ui = Ui::demo(NOW);
@@ -2334,20 +2383,21 @@ mod tests {
                 for key in [MicKey::Off, MicKey::CtrlAltM, MicKey::CtrlShiftM] {
                     ui.cfg.mic_key = key;
                     for recording in [false, true] {
-                        ui.recording_mic = recording;
+                        ui.recording = recording.then_some(Recording {
+                            action: HotkeyAction::Microphone,
+                            held: Default::default(),
+                        });
                         let hits = disjoint_controls(&ui, dpi);
                         let has = |a| hits.0.iter().any(|e| e.1 == a);
-                        assert!(has(Action::RecordMic));
+                        assert!(has(Action::RecordHotkey(HotkeyAction::Microphone)));
                         assert!(!has(Action::Microphone));
-                        assert!(!has(Action::MicKey(MicKey::CtrlAltM)));
-                        assert!(!has(Action::MicKey(MicKey::CtrlShiftM)));
                         assert_eq!(
-                            has(Action::MicKey(MicKey::Off)),
+                            has(Action::ClearHotkey(HotkeyAction::Microphone)),
                             key != MicKey::Off && !recording
                         );
                     }
                 }
-                ui.recording_mic = false;
+                ui.recording = None;
             }
         }
         ui.mic_pending = MicPending::Shortcut;
@@ -2487,7 +2537,7 @@ mod tests {
         ui.section = Section::Sound;
         let (_, settings) = render(&ui, Some(Page::Settings), 96);
         for a in [
-            Action::RecordMic,
+            Action::RecordHotkey(HotkeyAction::Microphone),
             Action::ActiveOnly,
             Action::AudioStep(2),
             Action::Open(Page::Mixer),
@@ -3599,6 +3649,12 @@ mod tests {
                     ("settings-display-mixed", Some(Page::Settings)),
                     ("settings-display-narrow", Some(Page::Settings)),
                     ("settings-refresh", Some(Page::Settings)),
+                    ("settings-hotkeys", Some(Page::Settings)),
+                    ("settings-hotkeys-blank", Some(Page::Settings)),
+                    ("settings-hotkeys-narrow", Some(Page::Settings)),
+                    ("settings-hotkeys-record", Some(Page::Settings)),
+                    ("settings-hotkeys-busy", Some(Page::Settings)),
+                    ("settings-hotkeys-conflict", Some(Page::Settings)),
                     ("settings-record", Some(Page::Settings)),
                     ("meter", Some(Page::Strip(Widget::Mixer))),
                     ("meter-digit", Some(Page::Strip(Widget::Mixer))),
@@ -4129,8 +4185,67 @@ mod tests {
                             ui.refreshes.example(Action::Rescan);
                             Section::Limits
                         }
+                        "settings-hotkeys"
+                        | "settings-hotkeys-blank"
+                        | "settings-hotkeys-narrow"
+                        | "settings-hotkeys-record"
+                        | "settings-hotkeys-busy"
+                        | "settings-hotkeys-conflict" => {
+                            use crate::shortcut::{Hotkey, HotkeyAction as A, Modifiers};
+                            if !name.ends_with("blank") {
+                                for (action, chord) in [
+                                    (A::Downloads, "Ctrl + Shift + D"),
+                                    (A::Limits, "Alt + L"),
+                                    (A::Battery, "Ctrl + Alt + B"),
+                                    (A::Media, "F8"),
+                                    (A::Mixer, "Ctrl + Alt + M"),
+                                    (A::Microphone, "Ctrl + Shift + M"),
+                                ] {
+                                    ui.cfg.set_hotkey(
+                                        action,
+                                        Hotkey::try_from(chord.to_owned()).unwrap(),
+                                    );
+                                }
+                            }
+                            if name == "settings-hotkeys" || name.ends_with("narrow") {
+                                ui.cfg.enable_hotkey(A::Media, false);
+                            }
+                            if name.ends_with("narrow") {
+                                ui.max_width = 404;
+                                ui.cfg.set_hotkey(
+                                    A::Speed,
+                                    Hotkey::try_from("Ctrl + Alt + Shift + Num 9".to_string())
+                                        .unwrap(),
+                                );
+                            }
+                            if name.ends_with("record") {
+                                ui.recording = Some(Recording {
+                                    action: A::Mixer,
+                                    held: Modifiers {
+                                        ctrl: true,
+                                        shift: true,
+                                        ..Default::default()
+                                    },
+                                });
+                            }
+                            if name.ends_with("conflict") {
+                                ui.recording = Some(Recording {
+                                    action: A::Mixer,
+                                    held: Modifiers::default(),
+                                });
+                                ui.key_conflict = Some(A::Limits);
+                                ui.status = crate::tr!(hotkey_conflict, action = A::Limits.title());
+                            }
+                            if name.ends_with("busy") {
+                                ui.key_unavailable[A::Battery as usize] = true;
+                            }
+                            Section::Hotkeys
+                        }
                         "settings-record" => {
-                            ui.recording_mic = true;
+                            ui.recording = Some(Recording {
+                                action: HotkeyAction::Microphone,
+                                held: Default::default(),
+                            });
                             Section::Sound
                         }
                         "meter" | "meter-digit" => {

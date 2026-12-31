@@ -1,6 +1,6 @@
-//! Single, validated shortcuts for Spotify and microphone mute.
+//! User-assigned system hotkeys and a separate, restricted Spotify chord.
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    VK_BACK, VK_DELETE, VK_F1, VK_F4, VK_F12, VK_F24, VK_NUMPAD0, VK_NUMPAD9,
+    VK_A, VK_BACK, VK_DELETE, VK_F1, VK_F4, VK_F12, VK_F24, VK_NUMPAD0, VK_NUMPAD9, VK_Z,
 };
 /// Observed on the current Spotify track only. Unconfirmed means a command
 /// was attempted and no trustworthy change was visible before the deadline.
@@ -26,14 +26,59 @@ impl Favorite {
     }
 }
 
+/// Declaration order is also the order in Settings. Persist names, never these indices.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(usize)]
+pub enum HotkeyAction {
+    Downloads,
+    Limits,
+    Battery,
+    Media,
+    Mixer,
+    Speed,
+    Settings,
+    Microphone,
+}
+impl HotkeyAction {
+    pub const ALL: [Self; 8] = [
+        Self::Downloads,
+        Self::Limits,
+        Self::Battery,
+        Self::Media,
+        Self::Mixer,
+        Self::Speed,
+        Self::Settings,
+        Self::Microphone,
+    ];
+}
+
+/// Temporary key state exists only while a recording row is selected.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Modifiers {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recording {
+    pub action: HotkeyAction,
+    pub held: Modifiers,
+}
+
+/// Kept for the existing microphone preference and callers.
+pub type MicKey = Hotkey;
+
 /// A system-wide opt-in. The inner chord stays private because function
 /// and numpad keys are allowed here but must never be sent to Spotify.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(try_from = "String", into = "String")]
-pub struct MicKey(Option<Chord>);
+pub struct Hotkey(Option<Chord>);
 
 #[allow(non_upper_case_globals)] // Preserve the original public variant names.
-impl MicKey {
+impl Hotkey {
     pub const Off: Self = Self(None);
     pub const CtrlAltM: Self = Self(Some(Chord {
         ctrl: true,
@@ -62,6 +107,14 @@ impl MicKey {
             VK_F12 => return None,
             VK_F4 if alt || ctrl => return None,
             VK_NUMPAD0..=VK_NUMPAD9 if !ctrl && !alt => return None,
+            // Explicit three-key assignments are distinct from editing shortcuts.
+            // Keep the stricter dispatch rules for Spotify's synthetic key events.
+            VK_A..=VK_Z if ctrl && shift => Chord {
+                ctrl,
+                alt,
+                shift,
+                key,
+            },
             VK_F1..=VK_F24 | VK_NUMPAD0..=VK_NUMPAD9 => Chord {
                 ctrl,
                 alt,
@@ -87,7 +140,7 @@ impl MicKey {
     }
 }
 
-impl TryFrom<String> for MicKey {
+impl TryFrom<String> for Hotkey {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
         match value.as_str() {
@@ -96,17 +149,17 @@ impl TryFrom<String> for MicKey {
             "ctrl_shift_m" => Ok(Self::CtrlShiftM),
             text => Chord::parse_parts(text)
                 .and_then(|(ctrl, alt, shift, key)| Self::from_parts(ctrl, alt, shift, key))
-                .ok_or("invalid microphone shortcut"),
+                .ok_or("invalid hotkey"),
         }
     }
 }
 
-impl From<MicKey> for String {
-    fn from(value: MicKey) -> Self {
+impl From<Hotkey> for String {
+    fn from(value: Hotkey) -> Self {
         match value {
-            MicKey::Off => "off".into(),
-            MicKey::CtrlAltM => "ctrl_alt_m".into(),
-            MicKey::CtrlShiftM => "ctrl_shift_m".into(),
+            Hotkey::Off => "off".into(),
+            Hotkey::CtrlAltM => "ctrl_alt_m".into(),
+            Hotkey::CtrlShiftM => "ctrl_shift_m".into(),
             _ => value.label(),
         }
     }
@@ -282,22 +335,22 @@ fn parse_key(token: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Chord, MicKey};
+    use super::{Chord, Hotkey};
 
     #[test]
     fn only_a_plain_erase_key_clears_the_microphone_binding() {
         for key in [super::VK_DELETE, super::VK_BACK] {
-            assert_eq!(MicKey::capture(false, false, false, key), Some(MicKey::Off));
+            assert_eq!(Hotkey::capture(false, false, false, key), Some(Hotkey::Off));
             for mask in 1..8 {
                 assert_eq!(
-                    MicKey::capture(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, key),
+                    Hotkey::capture(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, key),
                     None
                 );
             }
         }
         assert_eq!(
-            MicKey::capture(true, true, false, b'M' as u16),
-            Some(MicKey::CtrlAltM)
+            Hotkey::capture(true, true, false, b'M' as u16),
+            Some(Hotkey::CtrlAltM)
         );
     }
 
@@ -312,21 +365,21 @@ mod tests {
             (true, true, false, 0x87, "Ctrl + Alt + F24"),
             (false, true, false, 0x61, "Alt + Num 1"),
         ] {
-            let mic = MicKey::from_parts(ctrl, alt, shift, key).unwrap();
+            let mic = Hotkey::from_parts(ctrl, alt, shift, key).unwrap();
             assert_eq!(mic.label(), label);
             assert_eq!(mic.parts(), Some((ctrl, alt, shift, key)));
             let written = serde_json::to_value(mic).unwrap();
             assert_eq!(written, label);
-            assert_eq!(serde_json::from_value::<MicKey>(written).unwrap(), mic);
+            assert_eq!(serde_json::from_value::<Hotkey>(written).unwrap(), mic);
         }
-        assert_eq!(MicKey::Off.parts(), None);
+        assert_eq!(Hotkey::Off.parts(), None);
         assert_eq!(
-            MicKey::from_parts(true, true, false, 0x4d),
-            Some(MicKey::CtrlAltM)
+            Hotkey::from_parts(true, true, false, 0x4d),
+            Some(Hotkey::CtrlAltM)
         );
         assert_eq!(
-            MicKey::from_parts(true, false, true, 0x4d),
-            Some(MicKey::CtrlShiftM)
+            Hotkey::from_parts(true, false, true, 0x4d),
+            Some(Hotkey::CtrlShiftM)
         );
     }
 
@@ -346,7 +399,7 @@ mod tests {
             (true, true, false, 0x5b),
             (true, true, true, u16::MAX),
         ] {
-            assert_eq!(MicKey::from_parts(ctrl, alt, shift, key), None, "{key:#x}");
+            assert_eq!(Hotkey::from_parts(ctrl, alt, shift, key), None, "{key:#x}");
         }
         for text in [
             "Ctrl + Ctrl + K",
@@ -365,9 +418,19 @@ mod tests {
             "F0001",
         ] {
             assert!(
-                serde_json::from_value::<MicKey>(text.into()).is_err(),
+                serde_json::from_value::<Hotkey>(text.into()).is_err(),
                 "{text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn hotkeys_with_ctrl_shift_do_not_expand_spotify_dispatch() {
+        for key in b"XCVZWQ" {
+            let code = u16::from(*key);
+            assert!(Hotkey::from_parts(true, false, false, code).is_none());
+            assert!(Hotkey::from_parts(true, false, true, code).is_some());
+            assert!(Chord::from_parts(true, false, true, code).is_none());
         }
     }
 

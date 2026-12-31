@@ -25,7 +25,7 @@ fn named_pipe_imports_never_replace_another_profile_or_the_primary_file() {
     fs::create_dir(&dir).unwrap();
     let data = br#"{"profile":{"id":"spoof","active":true},"rate_limits":{"five_hour":{"used_percentage":15}}}"#;
     assert!(feed(&dir, "claude", data));
-    let root = dir.join("Barlets");
+    let root = dir.join(barlets::storage::PROFILE);
     let main = fs::read_to_string(root.join("claude.json")).unwrap();
     assert!(!main.contains("profile"));
     let home = root.join("profiles/claude.home.json");
@@ -91,7 +91,7 @@ fn rejected_input_cannot_replace_the_last_success_or_escape_provider_folder() {
     fs::create_dir(&root).unwrap();
     let valid = br#"{"user":"secret-example","rate_limits":{"five_hour":{"used_percentage":15}}}"#;
     assert!(feed(&root, "claude", valid));
-    let path = root.join("Barlets/claude.json");
+    let path = root.join(barlets::storage::PROFILE).join("claude.json");
     let first = fs::read_to_string(&path).expect("a successful import must create a snapshot");
     assert!(!first.contains("secret-example"));
     assert!(first.contains("85.0"));
@@ -141,7 +141,7 @@ fn statusline_can_supply_live_quotas_without_exposing_other_client_fields() {
         ),
         ""
     );
-    let file = root.join("Barlets/claude.json");
+    let file = root.join(barlets::storage::PROFILE).join("claude.json");
     assert!(!file.exists());
     let data=br#"{"model":{"id":"do-not-log"},"rate_limits":{"five_hour":{"used_percentage":70},"seven_day":{"used_percentage":2}}}"#;
     let text = statusline(&root, "claude", data);
@@ -213,7 +213,7 @@ fn a_newer_snapshot_survives_an_older_external_update() {
     assert!(send(
         br#"{"windows":[{"period":"monthly","remainingPercent":33.25}],"account":"discard-this"}"#
     ));
-    let file = dir.join("Barlets/cursor.json");
+    let file = dir.join(barlets::storage::PROFILE).join("cursor.json");
     let first = fs::read_to_string(&file).unwrap();
     assert!(!first.contains("discard-this"));
     assert!(!send(
@@ -243,7 +243,7 @@ fn native_clients_discover_switches_and_independent_defaults_without_saved_paths
             .success()
     );
     fs::copy(&codex, &agy).unwrap();
-    let root = base.join("Barlets");
+    let root = base.join(barlets::storage::PROFILE);
     let run = |mode: &str, id: &str, case: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_barlets-feed"));
         cmd.args([mode, id])

@@ -7,6 +7,9 @@ publish = false
 default-run = "barlets"
 description = "Native Windows taskbar indicators for wireless devices, media and AI quotas"
 
+[features]
+local-preview = []
+
 [dependencies]
 tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 tiny-skia = { version = "0.11.4", default-features = false, features = ["std", "simd"] }

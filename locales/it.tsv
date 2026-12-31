@@ -2,7 +2,7 @@ app_save_failed	Impostazioni non salvate
 app_result_failed	Risultato non salvato
 app_site_denied	Il sito ha rifiutato il comando
 app_canceled	È cambiato il brano o la finestra
-app_mic_key_taken	Scorciatoia in uso per il microfono
+app_barlets_key_taken	Barlets usa già questa scorciatoia
 app_demo_offline	Richieste disattivate in anteprima
 app_app_managed	Dati forniti dall’app
 app_key_busy	Scorciatoia in uso. Scegline un’altra.
@@ -210,6 +210,11 @@ cfg_mute	Disattiva
 cfg_finding_mic	Ricerca microfono…
 cfg_missing_mic	Microfono predefinito non disponibile
 cfg_shortcut	Scorciatoia
+cfg_hotkeys	Scorciatoie
+hotkey_settings	Impostazioni
+hotkey_mic	Disattiva mic.
+hotkey_press	Premi i tasti
+hotkey_conflict	Già in uso per «{action}»
 cfg_busy_shortcut	Scorciatoia in uso. Scegline un’altra.
 cfg_indicator	Indicatore
 cfg_icon	Icona

@@ -42,6 +42,19 @@ The [manifest verifier](../delivery/src/manifest.rs) checks the Ed25519 signatur
 
 Updates are staged in a separate version directory. The [installer transaction](../delivery/src/transaction.rs) checks whether the new process starts and responds. Failure restores the previous build and blocks the failed version. A fresh check can retry an interrupted transfer. Preferences survive both paths.
 
+## Testing beside a stable install
+
+A branch or commit cannot trigger the stable updater. A newer published release with a valid signed manifest is required. A fresh profile gets the default taskbar layout. Updating an existing profile preserves its selections.
+
+Use a separate target directory for an isolated development build.
+
+```powershell
+cargo build --locked --release --features local-preview --target-dir target/preview-build --bin barlets --bin barlets-feed --bin barlets-speed
+./target/preview-build/release/barlets.exe
+```
+
+This build uses `%LOCALAPPDATA%\Barlets Preview`, a separate window class and its own quota feed. It skips release checks and usage reporting. It yields to the stable app and installer when idle. Use the feed built alongside it for development. The normal packaging command builds without this feature.
+
 ## Build and verify
 
 Run from the root of a Windows x64 checkout with Rust MSVC and the Windows SDK.

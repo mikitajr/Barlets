@@ -10,6 +10,8 @@ The 0.1.4 preview reuses cropped DirectWrite text masks for unchanged labels. Ea
 
 When [usage statistics](privacy.md) are disabled, the app creates no reporting timer, worker or journal. Participating installations use a one-shot timer and start a worker only when a report is due. Repeated interactions with the same widget during a UTC day only check a flag in memory. In a release-mode simulation of 16 days offline, the seven-day journal peaked at 1,807 bytes. This measured the local queue with simulated acknowledgements and no network traffic.
 
+Global shortcuts use Windows hotkey registration. Disabled assignments hold no keys. The recorder handles key messages only while a row is selected. Clipboard access runs on demand for the Downloads shortcut. There is no background keyboard or clipboard polling.
+
 ## Display checks
 
 Run `cargo test --locked --bin barlets cards_fit_scaled_desktops` for window placement, including screens to the left and above the primary display. Run `cargo test --locked --lib layout::` for taskbar spacing and blocked regions. The calculations use synthetic work areas and leave Windows display settings unchanged.

@@ -213,10 +213,11 @@ impl Host {
         let traffic_on = |row: &[Window; barlets::layout::N]| {
             monitoring && row[Widget::Speed as usize].visible()
         };
-        if self
-            .slots
-            .iter()
-            .any(|row| music_on(row) || sheen_on(row) || traffic_on(row))
+        if self.mode.preview()
+            || self
+                .slots
+                .iter()
+                .any(|row| music_on(row) || sheen_on(row) || traffic_on(row))
         {
             self.exposure
                 .get_or_insert_with(|| Exposure::attach(self.control.raw, &self.desktop));

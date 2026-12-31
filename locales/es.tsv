@@ -2,7 +2,7 @@ app_save_failed	No se guardaron los ajustes
 app_result_failed	No se guardó el resultado
 app_site_denied	El sitio rechazó la orden
 app_canceled	Cambió la canción o la ventana
-app_mic_key_taken	El micrófono ya usa ese atajo
+app_barlets_key_taken	Barlets ya usa este atajo
 app_demo_offline	Sin solicitudes en esta vista previa
 app_app_managed	Datos de la aplicación
 app_key_busy	Atajo en uso. Elige otro.
@@ -210,6 +210,11 @@ cfg_mute	Silenciar
 cfg_finding_mic	Buscando micrófono…
 cfg_missing_mic	Sin micrófono predeterminado
 cfg_shortcut	Atajo
+cfg_hotkeys	Atajos
+hotkey_settings	Ajustes
+hotkey_mic	Silenciar micro
+hotkey_press	Pulsa las teclas
+hotkey_conflict	Ya se usa para «{action}»
 cfg_busy_shortcut	Atajo en uso. Elige otro.
 cfg_indicator	Indicador
 cfg_icon	Icono

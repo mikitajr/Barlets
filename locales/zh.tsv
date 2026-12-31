@@ -2,7 +2,7 @@ app_save_failed	无法保存设置
 app_result_failed	无法保存本次结果
 app_site_denied	网站拒绝了此操作
 app_canceled	歌曲或窗口已切换，操作已取消
-app_mic_key_taken	此快捷键已用于控制麦克风
+app_barlets_key_taken	Barlets 已在使用此快捷键
 app_demo_offline	预览模式下不发送请求
 app_app_managed	数据由应用提供
 app_key_busy	快捷键已被占用，请换一个
@@ -210,6 +210,11 @@ cfg_mute	静音
 cfg_finding_mic	正在查找麦克风…
 cfg_missing_mic	默认麦克风不可用
 cfg_shortcut	快捷键
+cfg_hotkeys	快捷键
+hotkey_settings	设置
+hotkey_mic	切换麦克风静音
+hotkey_press	请按键
+hotkey_conflict	已分配给“{action}”
 cfg_busy_shortcut	快捷键已被占用，请换一个
 cfg_indicator	指示器
 cfg_icon	图标

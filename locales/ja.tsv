@@ -2,7 +2,7 @@ app_save_failed	設定を保存できませんでした
 app_result_failed	結果を保存できませんでした
 app_site_denied	サイトが操作を拒否しました
 app_canceled	曲かウィンドウが変わり、操作を中止しました
-app_mic_key_taken	マイクで使用中のキーです
+app_barlets_key_taken	Barlets で使用中のキーです
 app_demo_offline	プレビューではリクエストできません
 app_app_managed	アプリから取得
 app_key_busy	使用中です。別のキーを選んでください
@@ -210,6 +210,11 @@ cfg_mute	ミュート
 cfg_finding_mic	マイクを検索中…
 cfg_missing_mic	既定のマイクを利用できません
 cfg_shortcut	ショートカット
+cfg_hotkeys	ショートカット
+hotkey_settings	設定
+hotkey_mic	マイクのミュート切替
+hotkey_press	キーを入力
+hotkey_conflict	「{action}」に割り当て済みです
 cfg_busy_shortcut	使用中です。別のキーを選んでください
 cfg_indicator	表示
 cfg_icon	アイコン

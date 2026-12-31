@@ -9,6 +9,7 @@ use barlets::{
     music::{Player, Source},
     notice::Corner,
     screens::{NoticeScreen, Route},
+    shortcut::HotkeyAction,
     storage::wide,
     view::{Action, Detail, DownloadAction as D, Hits, OutputMenu, Page, Section, Ui},
 };
@@ -373,6 +374,102 @@ fn mixer_wheel_is_scoped_and_expires_without_opening_a_card() {
 
 #[test]
 #[ignore = "requires an interactive desktop with the Explorer taskbar"]
+fn hotkey_recorder_routes_cards_without_consuming_the_desktop_keyboard() {
+    // The smoke child owns simulated registrations with the same IDs and
+    // dispatch code. Never register a shortcut or access the real clipboard.
+    use HotkeyAction as A;
+    let (_guard, owned) = synthetic();
+    let control = find("Barlets.Smoke.v1", &owned.0);
+    let player = find("Barlets.Smoke.v1.Player", &owned.0);
+    let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
+    let trigger = |id, code| send(control, WM_HOTKEY, 0x1000 + id, point(0, i32::from(code)));
+    wait(|| visible(player));
+    send(player, WM_RBUTTONUP, 0, 0);
+    let panel = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Hotkeys);
+    for (i, action) in A::ALL.into_iter().enumerate() {
+        if action == A::Downloads {
+            panel.click(Action::ToggleHotkey(action));
+            key(fly, VK_ESCAPE);
+            panel.click(Action::ToggleHotkey(action));
+        } else {
+            panel.click(Action::RecordHotkey(action));
+        }
+        key(fly, VK_F1 + i as u16);
+    }
+    // A real WM_HOTKEY from another row must stay inside the recorder.
+    panel.click(Action::RecordHotkey(A::Battery));
+    trigger(1, VK_F2);
+    key(fly, VK_ESCAPE);
+    sleep(Duration::from_millis(100));
+    assert!(visible(fly));
+    Panel::settings(fly, Section::Hotkeys, Detail::Main);
+    // Re-enter the existing chord. One Esc now closes Settings.
+    panel.click(Action::RecordHotkey(A::Battery));
+    trigger(2, VK_F3);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    trigger(0, VK_F1);
+    Panel::page(fly, Page::Downloads);
+    trigger(0, VK_F1);
+    sleep(Duration::from_millis(100));
+    assert!(visible(fly));
+    for (i, page) in [
+        Page::Limits,
+        Page::Battery,
+        Page::Media,
+        Page::Mixer,
+        Page::Speed,
+        Page::Settings,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = i + 1;
+        trigger(id, VK_F1 + id as u16);
+        Panel::page(fly, page);
+        trigger(id, VK_F1 + id as u16);
+        wait(|| !visible(fly));
+    }
+    trigger(6, VK_F7);
+    let keys = Panel::prepared(fly, Page::Settings, |ui| {
+        ui.section = Section::Hotkeys;
+        for (i, action) in A::ALL.into_iter().enumerate() {
+            ui.cfg.set_hotkey(
+                action,
+                barlets::shortcut::Hotkey::from_parts(false, false, false, VK_F1 + i as u16)
+                    .unwrap(),
+            );
+        }
+    });
+    // Pausing releases the key without deleting the chord. A stale event
+    // cannot fire after the switch is toggled back on with a fresh ID.
+    keys.click(Action::ToggleHotkey(A::Battery));
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    trigger(2, VK_F3);
+    sleep(Duration::from_millis(100));
+    assert!(!visible(fly), "paused shortcut still dispatched");
+    trigger(6, VK_F7);
+    wait(|| visible(fly));
+    keys.click(Action::ToggleHotkey(A::Battery));
+    keys.click(Action::ClearHotkey(A::Limits));
+    keys.click(Action::RecordHotkey(A::Downloads));
+    key(fly, VK_DELETE);
+    key(fly, VK_ESCAPE);
+    wait(|| !visible(fly));
+    trigger(0, VK_F1);
+    trigger(1, VK_F2);
+    sleep(Duration::from_millis(140));
+    assert!(!visible(fly), "retired hotkeys were still active");
+    trigger(2, VK_F3);
+    sleep(Duration::from_millis(100));
+    assert!(!visible(fly), "stale key id remained live");
+    trigger(8, VK_F3);
+    Panel::page(fly, Page::Battery);
+}
+
+#[test]
+#[ignore = "requires an interactive desktop with the Explorer taskbar"]
 fn microphone_key_recorder_consumes_escape_and_accepts_a_function_key() {
     let (_guard, owned) = synthetic();
     let player = find("Barlets.Smoke.v1.Player", &owned.0);
@@ -381,13 +478,13 @@ fn microphone_key_recorder_consumes_escape_and_accepts_a_function_key() {
     send(player, WM_RBUTTONUP, 0, 0);
     let sound = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::Sound);
     let anchor = position(fly);
-    sound.click(Action::RecordMic);
+    sound.click(Action::RecordHotkey(HotkeyAction::Microphone));
     key(fly, VK_ESCAPE);
     send(fly, WM_KEYDOWN, VK_ESCAPE as usize, 1 << 30);
     sleep(Duration::from_millis(150));
     assert!(visible(fly));
     assert_eq!(position(fly), anchor);
-    sound.click(Action::RecordMic);
+    sound.click(Action::RecordHotkey(HotkeyAction::Microphone));
     key(fly, VK_F8);
     sleep(Duration::from_millis(150));
     assert!(visible(fly));
@@ -1157,7 +1254,7 @@ fn one_quick_test_from_the_button() {
         .unwrap()
         .join(format!("target/transfer-{}", std::process::id()));
     std::fs::create_dir(&base).unwrap();
-    let data = base.join("Barlets");
+    let data = base.join(barlets::storage::PROFILE);
     std::fs::create_dir(&data).unwrap();
     let prefs = data.join("settings.json");
     std::fs::write(
@@ -1309,7 +1406,7 @@ fn download_button_completes_after_closing_the_card() {
         .unwrap()
         .join(format!("target/transfer-qa-{}", std::process::id()));
     std::fs::create_dir(&base).unwrap();
-    let data = base.join("Barlets");
+    let data = base.join(barlets::storage::PROFILE);
     std::fs::create_dir(&data).unwrap();
     let prefs = data.join("settings.json");
     let config = serde_json::json!({"ai":false,"media":false,"microphone":false,"battery":false,"speed":false,"mixer":false,

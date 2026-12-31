@@ -1,4 +1,7 @@
 mod buttons;
+mod hotkeys;
+mod layout_compat;
+pub use hotkeys::Hotkeys;
 mod profiles;
 use crate::layout::Widget;
 use crate::model::{Accent, Appearance, BatteryStyle, Density, Effect, Filter, Priority};
@@ -71,7 +74,13 @@ pub struct Settings {
     pub mixer: bool,
     pub microphone: bool,
     #[serde(default, deserialize_with = "soft_setting")]
-    pub mic_key: crate::shortcut::MicKey,
+    pub mic_key: crate::shortcut::Hotkey,
+    #[serde(
+        default,
+        deserialize_with = "soft_setting",
+        skip_serializing_if = "Hotkeys::is_empty"
+    )]
+    pub hotkeys: Hotkeys,
     pub audio_step: u8,
     pub active_only: bool,
     pub speed: bool,
@@ -125,6 +134,45 @@ pub enum SpeedView {
     Live,
 }
 impl Settings {
+    /// Initial presentation for a PC with no preferences. Keep Default as
+    /// the migration baseline for partial profiles written by older clients.
+    /// No inventory, OS display IDs, paths, accounts or shortcuts belong here.
+    pub fn first_run() -> Self {
+        use crate::charge::{Change, Space, Weight};
+        use crate::layout::{Anchor::*, Anchors, Widget::*};
+        let mut cfg = Self {
+            positions: Anchors([
+                Left(0),
+                Before(Battery),
+                Before(Microphone),
+                Left(364),
+                Left(0),
+                Right(0),
+                After(Player),
+            ]),
+            follow_windows: true,
+            control_gap: 7,
+            title_limit: 200,
+            effect: Effect::Rhythm,
+            motion: false,
+            mixer: true,
+            microphone: true,
+            audio_step: 5,
+            active_only: true,
+            extended: true,
+            live_traffic: true,
+            downloads: false,
+            priority: Priority::Weekly,
+            ..Self::default()
+        };
+        cfg.adjust_limit(None, Change::Style(BatteryStyle::Arc));
+        if let Some(i) = CLIENTS.iter().position(|&(id, _)| id == "antigravity") {
+            cfg.adjust_limit(Some(i), Change::Weight(Weight::Bold));
+            cfg.adjust_limit(Some(i), Change::Space(Space::Airy));
+        }
+        cfg
+    }
+
     pub fn widget_size(&self, widget: Widget) -> Density {
         match widget {
             Widget::Player | Widget::Battery => self.density[widget as usize],
@@ -260,6 +308,7 @@ impl Default for Settings {
             mixer: false,
             microphone: false,
             mic_key: Default::default(),
+            hotkeys: Default::default(),
             audio_step: 2,
             active_only: false,
             speed: false,
@@ -308,7 +357,7 @@ pub fn folder() -> io::Result<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::other("LOCALAPPDATA missing"))?;
-    Ok(base.join("Barlets"))
+    Ok(base.join(PROFILE))
 }
 fn file(key: &str) -> io::Result<PathBuf> {
     if !matches!(
@@ -321,7 +370,11 @@ fn file(key: &str) -> io::Result<PathBuf> {
     Ok(folder()?.join(format!("{key}.json")))
 }
 pub fn save(key: &str, value: &impl Serialize) -> io::Result<()> {
-    let bytes = serde_json::to_vec(value)?;
+    let bytes = if key == "settings" {
+        layout_compat::encode(value)?
+    } else {
+        serde_json::to_vec(value)?
+    };
     if bytes.len() as u64 > LIMIT {
         return Err(io::Error::other("Snapshot too large"));
     }
@@ -372,7 +425,7 @@ pub fn devices(now: i64) -> crate::devices::DeviceBook {
 }
 pub fn settings() -> Settings {
     let Some(value) = read::<serde_json::Value>("settings") else {
-        return Settings::default();
+        return Settings::first_run();
     };
     decode_settings(value)
 }
@@ -419,6 +472,7 @@ fn read_density<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Density; 3], 
     Ok(density)
 }
 fn decode_settings(mut value: serde_json::Value) -> Settings {
+    layout_compat::restore(&mut value);
     if let Some(fields) = value.as_object_mut()
         && fields.contains_key("battery_style")
     {
@@ -455,6 +509,7 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     cfg.hidden_bluetooth.retain(|key| *key != 0);
     cfg.hidden_bluetooth.truncate(128);
     cfg.accounts.normalize();
+    cfg.normalize_hotkeys();
     if !matches!(cfg.notice_secs, 5 | 8 | 15) {
         cfg.notice_secs = 8;
     }
@@ -494,8 +549,25 @@ fn valid_snapshot(provider: &str, s: &Snapshot) -> bool {
                 }
         })
 }
-pub const CLASS: &str = "Barlets.Anchor.v1";
-pub const CHANGE: &str = "Barlets.QuotaChanged.v1";
+/// Preview builds use their own files and window messages even if the
+/// executable has the same file name as a public build.
+pub const PREVIEW: bool = cfg!(feature = "local-preview");
+pub const PROFILE: &str = if PREVIEW {
+    "Barlets Preview"
+} else {
+    "Barlets"
+};
+pub const STABLE_CLASS: &str = "Barlets.Anchor.v1";
+pub const CLASS: &str = if PREVIEW {
+    "Barlets.Preview.Anchor.v1"
+} else {
+    STABLE_CLASS
+};
+pub const CHANGE: &str = if PREVIEW {
+    "Barlets.Preview.QuotaChanged.v1"
+} else {
+    "Barlets.QuotaChanged.v1"
+};
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -560,6 +632,91 @@ mod tests {
         assert_eq!(json["buttons"]["regular"]["play"], true);
         assert_eq!(json["buttons"]["regular"]["favorite"], false);
     }
+    #[test]
+    fn paused_hotkeys_survive_restart_and_free_their_keys_until_explicitly_enabled() {
+        use crate::shortcut::{Chord, Hotkey, HotkeyAction as A};
+        let chord = Chord::parse("Ctrl + Shift + M").unwrap();
+        let mut settings = Settings::default();
+        for action in A::ALL {
+            assert_eq!(settings.active_hotkey(action), Hotkey::Off);
+            assert!(!settings.enable_hotkey(action, true));
+            settings.set_hotkey(action, Hotkey::CtrlShiftM);
+            assert_eq!(settings.active_hotkey(action), Hotkey::CtrlShiftM);
+            assert!(settings.uses_chord(chord));
+            assert!(settings.enable_hotkey(action, false));
+            assert!(!settings.uses_chord(chord));
+            assert_eq!(settings.active_hotkey(action), Hotkey::Off);
+            assert_eq!(settings.hotkey(action), Hotkey::CtrlShiftM);
+        }
+        let serialized = serde_json::to_value(&settings).unwrap();
+        assert_eq!(
+            serialized["hotkeys"]["paused"].as_array().unwrap().len(),
+            A::ALL.len()
+        );
+        let mut restored = decode_settings(serialized);
+        assert_eq!(restored, settings);
+        assert!(restored.enable_hotkey(A::Downloads, true));
+        assert_eq!(
+            restored.conflicting_hotkey(A::Limits, Hotkey::CtrlShiftM),
+            Some(A::Downloads)
+        );
+        assert!(!restored.enable_hotkey(A::Limits, true));
+        assert_eq!(restored.active_hotkey(A::Limits), Hotkey::Off);
+        assert_eq!(
+            decode_settings(serde_json::to_value(&restored).unwrap()),
+            restored
+        );
+        restored.set_hotkey(A::Downloads, Hotkey::Off);
+        assert!(restored.enable_hotkey(A::Limits, true));
+        for action in A::ALL {
+            restored.set_hotkey(action, Hotkey::Off);
+        }
+        assert_eq!(restored.hotkeys, Default::default());
+        let old = decode_settings(serde_json::json!({"mic_key":"ctrl_shift_m"}));
+        assert_eq!(old.active_hotkey(A::Microphone), Hotkey::CtrlShiftM);
+    }
+
+    #[test]
+    fn hotkeys_do_not_claim_defaults_or_lose_the_microphone_binding() {
+        use crate::shortcut::{Hotkey, HotkeyAction as A};
+        let empty = decode_settings(serde_json::json!({}));
+        assert!(A::ALL.into_iter().all(|a| empty.hotkey(a) == Hotkey::Off));
+        assert!(
+            serde_json::to_value(empty)
+                .unwrap()
+                .get("hotkeys")
+                .is_none()
+        );
+        let mut cfg = decode_settings(serde_json::json!({
+            "mic_key": "ctrl_shift_m",
+            "hotkeys": { "limits": "F7", "battery": "Ctrl + Shift + B", "mixer": true,
+                         "settings": "F12", "media": "invalid", "downloads": "ctrl_shift_m" },
+            "audio_step": 5
+        }));
+        assert_eq!(cfg.audio_step, 5);
+        assert_eq!(cfg.hotkey(A::Microphone), Hotkey::CtrlShiftM);
+        assert_eq!(cfg.hotkey(A::Downloads), Hotkey::Off);
+        assert_eq!(cfg.hotkey(A::Limits).label(), "F7");
+        assert_eq!(cfg.hotkey(A::Battery).label(), "Ctrl + Shift + B");
+        for a in [A::Media, A::Mixer, A::Settings, A::Speed] {
+            assert_eq!(cfg.hotkey(a), Hotkey::Off);
+        }
+        let old = cfg.clone();
+        let other = cfg.hotkey(A::Battery);
+        assert_eq!(cfg.conflicting_hotkey(A::Limits, other), Some(A::Battery));
+        assert_eq!(cfg.conflicting_hotkey(A::Battery, other), None);
+        assert_eq!(cfg.conflicting_hotkey(A::Media, Hotkey::Off), None);
+        assert_eq!(cfg, old);
+        for (i, a) in A::ALL.into_iter().enumerate() {
+            let key = Hotkey::from_parts(true, false, true, u16::from(b'A') + i as u16).unwrap();
+            cfg.set_hotkey(a, key);
+            assert_eq!(cfg.hotkey(a), key);
+        }
+        let saved = serde_json::to_value(&cfg).unwrap();
+        assert_eq!(saved["hotkeys"].as_object().unwrap().len(), 7);
+        assert_eq!(decode_settings(saved), cfg);
+    }
+
     #[test]
     fn microphone_hotkey_needs_an_explicit_supported_choice() {
         use crate::shortcut::{Chord, MicKey};

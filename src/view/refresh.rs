@@ -121,11 +121,8 @@ impl Ui {
         let now = Instant::now();
         let entry = self.refreshes.entries.iter().find(|e| e.action == action);
         let state = entry.map_or(State::Idle, |e| e.state(now));
-        if area.1 + area.3 > 0
-            && crate::canvas::px(area.1, p.s.dpi) < p.s.size().1 as i32
-            && let Some(ms) = entry.and_then(|e| Refreshes::deadline(e, now, self.reduced))
-        {
-            p.hits.2 = Some(p.hits.2.map_or(ms, |prev| prev.min(ms)));
+        if let Some(ms) = entry.and_then(|e| Refreshes::deadline(e, now, self.reduced)) {
+            p.wake_after(area, ms);
         }
         let t = p.t;
         let (mark, text, ink) = match state {

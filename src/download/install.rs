@@ -301,7 +301,7 @@ mod tests {
         assert!(std::env::var_os("PATH").is_none_or(|v| v.is_empty()));
         assert!(local.read_dir().unwrap().next().is_none());
         let root = crate::storage::folder().unwrap();
-        assert_eq!(root, local.join("Barlets"));
+        assert_eq!(root, local.join(crate::storage::PROFILE));
         for tool in [Tool::Video, Tool::Gallery] {
             let item = package(tool);
             let dir = root.join("tools").join(tool.name());

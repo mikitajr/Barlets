@@ -37,6 +37,7 @@ pub enum Update {
     ),
     Speed(barlets::speed::Event),
     Download(usize, barlets::download::Event),
+    DownloadPaste(usize, Option<String>),
     DownloadService(crate::download_control::Message),
     DownloadFolder(
         barlets::view::DownloadAction,

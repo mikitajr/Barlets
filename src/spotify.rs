@@ -409,8 +409,8 @@ impl Host {
         match pending.target {
             Intent::Direct(desired) => self.local_favorite(local::Task::Set(desired)),
             Intent::Fallback(key) => {
-                if self.ui.cfg.mic_key.matches(key.chord) {
-                    self.key_error(barlets::tr!(app_mic_key_taken));
+                if self.ui.cfg.uses_chord(key.chord) {
+                    self.key_error(barlets::tr!(app_barlets_key_taken));
                     return;
                 }
                 match Dispatch::start(revision, key, pending.foreground) {
@@ -524,7 +524,7 @@ impl Host {
             || !self.ui.cfg.media
             || !self.ui.spotify_track()
             || self.ui.track.revision != delivery.revision
-            || self.ui.cfg.mic_key.matches(delivery.shortcut)
+            || self.ui.cfg.uses_chord(delivery.shortcut)
         {
             self.ui.saving = false;
             self.repaint();

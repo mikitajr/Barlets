@@ -131,7 +131,7 @@ pub fn installed(tool: Tool) -> Option<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
     {
-        let dir = app.join("Barlets").join("tools").join(name);
+        let dir = app.join(crate::storage::PROFILE).join("tools").join(name);
         let path = dir.join(&filename);
         if local(&dir) && executable(&path).is_some() {
             return Some(path);

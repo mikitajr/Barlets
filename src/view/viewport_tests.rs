@@ -68,6 +68,91 @@ fn translated_control_widths() {
     assert_eq!(count, 0);
 }
 
+/// Stress the longest supported keycaps, live recording and error labels.
+#[test]
+#[ignore = "DirectWrite width audit for hotkeys in all languages and window sizes"]
+fn translated_hotkey_states() {
+    use crate::shortcut::{Hotkey, HotkeyAction as A, Modifiers, Recording};
+    let previous = i18n::language();
+    let mut violations = std::collections::BTreeSet::new();
+    let mut draws = 0;
+    for language in Language::ALL.into_iter().filter(|l| *l != Language::System) {
+        i18n::set_language(language);
+        for (limit, dpi) in [(404, 96), (404, 192), (624, 120), (706, 144)] {
+            let mut ui = Ui::demo(NOW);
+            ui.max_width = limit;
+            ui.section = Section::Hotkeys;
+            for (i, action) in A::ALL.into_iter().enumerate() {
+                ui.cfg.set_hotkey(
+                    action,
+                    Hotkey::from_parts(true, true, true, 0x60 + i as u16).unwrap(),
+                );
+            }
+            let (w, h) = ui.size(Some(Page::Settings));
+            let mut s = Surface::new(w, h, dpi).unwrap();
+            s.overflow = Some(Vec::new());
+            for state in 0..6 {
+                ui.cfg.enable_hotkey(A::Downloads, state != 5);
+                ui.section = if state == 4 {
+                    Section::Sound
+                } else {
+                    Section::Hotkeys
+                };
+                ui.status = if state == 3 {
+                    crate::tr!(hotkey_conflict, action = A::Microphone.title())
+                } else {
+                    String::new()
+                };
+                ui.key_unavailable[A::Battery as usize] = state == 0;
+                ui.recording = matches!(state, 1..=3).then_some(Recording {
+                    action: A::Microphone,
+                    held: if state == 2 {
+                        Modifiers {
+                            ctrl: true,
+                            alt: true,
+                            shift: true,
+                            win: false,
+                        }
+                    } else {
+                        Modifiers::default()
+                    },
+                });
+                let hits = ui.draw(&mut s, Some(Page::Settings), NOW, None);
+                if ui.section == Section::Hotkeys {
+                    for a in A::ALL {
+                        assert!(hits.contains(Action::RecordHotkey(a)));
+                        assert!(hits.contains(Action::ToggleHotkey(a)));
+                        assert_eq!(
+                            hits.contains(Action::ClearHotkey(a)),
+                            ui.recording.is_none_or(|r| r.action != a)
+                        );
+                    }
+                }
+                for &(R(x, y, w, h), a) in &hits.0 {
+                    assert_eq!(
+                        hits.hit(x + w / 2, y + h / 2),
+                        Some(a),
+                        "{language:?} at {limit} for {a:?}"
+                    );
+                }
+                draws += 1;
+                for (rect, label, actual) in s.overflow.as_mut().unwrap().drain(..) {
+                    violations.insert(format!(
+                        "{language:?} at {limit} / {dpi}, {:?} {actual}/{} {label}",
+                        (rect.0, rect.1),
+                        rect.2
+                    ));
+                }
+            }
+        }
+    }
+    i18n::set_language(previous);
+    let count = violations.len();
+    let report = violations.into_iter().collect::<Vec<_>>().join("\n");
+    eprintln!("{draws} hotkey states. {count} lines wider than their slots.\n{report}");
+    assert_eq!(count, 0);
+}
+
 #[test]
 #[ignore = "off-screen checks for the Spotify favorite state in every supported language"]
 fn spotify_confirmation_text_fits_the_player() {

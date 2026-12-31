@@ -6,6 +6,8 @@ These previews use the native 0.1.4 renderer with sample tracks, devices, screen
 
 ## Give each screen a job
 
+On a fresh profile the player and mixer use the left edge. AI limits, battery indicators and the microphone sit on the right. Network speed and Downloads start hidden. The interface follows the Windows language and theme.
+
 In **Display**, choose which controls to show, pick a size for each and lock the layout when everything is in place. The microphone can stay on the taskbar even if the mixer is hidden.
 
 <p align="center">
@@ -89,6 +91,18 @@ Turn down a game while keeping chat audible. Scroll over the mixer icon to chang
   <img src="images/mixer.png" alt="Volume and mute for the active Windows audio sessions" width="46%">
   <img src="images/output.png" alt="Switch the Windows media output between headphones, speakers and a monitor" width="46%">
 </p>
+
+## Shortcuts
+
+Open **Shortcuts** to assign a key to Downloads, AI limits, batteries, the player, mixer, speed, settings or microphone mute. All eight start off. The examples below show an active setup with F8 paused.
+
+<p align="center">
+  <img src="images/hotkeys.png" alt="Five active actions, a paused F8 shortcut and two unassigned actions" width="706">
+</p>
+
+Select a row and press a combination such as Ctrl + Shift + D. Escape cancels. Switch the row off to release the keys and keep the assignment. Select × to clear it. If the combination is busy, Barlets keeps the previous working shortcut.
+
+The Downloads shortcut fills in a single web link from the clipboard. Review the link and press Enter to start. Other card shortcuts open or close their card. The microphone shortcut changes mute directly.
 
 ## One style for each device
 

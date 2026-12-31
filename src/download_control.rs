@@ -1,6 +1,7 @@
 //! A transfer owns a single cancellable worker. Closing the card never owns
 //! the lifetime of the operation. Completion events carry a generation number.
 mod options;
+mod prefill;
 mod proxy;
 use super::*;
 use barlets::{
@@ -24,6 +25,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Transfer {
     id: usize,
+    prefill: prefill::Prefill,
     active: Option<(Arc<Control>, JoinHandle<()>)>,
     installing: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
     scan: bool,
@@ -108,7 +110,10 @@ impl Host {
         }
     }
     fn start_transfer(&mut self) {
-        if self.transfer.active.is_some() || self.ui.download.folder_busy {
+        if self.transfer.prefill.pending()
+            || self.transfer.active.is_some()
+            || self.ui.download.folder_busy
+        {
             return;
         }
         let url = match download::validate(self.ui.download.link.value()) {
@@ -273,6 +278,9 @@ impl Host {
         }
     }
     pub(super) fn download_action(&mut self, d: D) {
+        if matches!(d, D::Clear | D::Reset | D::Paste | D::Field) {
+            self.transfer.prefill.cancel();
+        }
         let size = self.ui.size(Some(Page::Downloads)).1;
         if self.ui.download.folder_busy {
             return;
@@ -345,6 +353,20 @@ impl Host {
         let ctrl = unsafe { GetKeyState(VK_CONTROL as i32) } < 0;
         let shift = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
         let key = w as u16;
+        // Editing or moving the caret takes priority over a delayed paste.
+        // Leave Enter gated until the new draft arrives to avoid starting
+        // the previous URL. An edit does not queue a download.
+        if msg == WM_PASTE
+            || msg == WM_LBUTTONDOWN && self.fly.hit(l) == Some(Action::Download(D::Field))
+            || msg == WM_CHAR && key >= 32 && !ctrl
+            || msg == WM_KEYDOWN
+                && (edit_key(key).is_some()
+                    || key == VK_TAB
+                    || ctrl && matches!(key, VK_A | VK_C | VK_V | VK_X)
+                    || shift && key == VK_INSERT)
+        {
+            self.transfer.prefill.cancel();
+        }
         let paste = msg == WM_PASTE
             || msg == WM_KEYDOWN && (ctrl && key == u16::from(b'V') || shift && key == VK_INSERT);
         let before = self.ui.size(Some(Page::Downloads)).1;

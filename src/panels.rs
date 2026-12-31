@@ -167,9 +167,22 @@ impl Host {
             }
             let mut r = match (display, anchor) {
                 (Some(s), Some(w)) => self.widget_at(s, w).rect(),
+                _ if self.origin > 0 && self.origin < self.ui.displays.len() => {
+                    // A shortcut may target a hidden widget or Settings. Keep the
+                    // fallback above this monitor, even when it has no taskbar.
+                    let d = self.ui.displays[self.origin];
+                    let x = d.x + d.width / 2;
+                    let y = d.y + d.height - 1;
+                    RECT {
+                        left: x,
+                        right: x,
+                        top: y,
+                        bottom: y,
+                    }
+                }
                 _ => native::tray_rect(self.control.raw),
             };
-            let bar = display.unwrap_or(0);
+            let bar = display.unwrap_or(self.origin);
             if let Some(Some(bar)) = self.desktop.bars.get(bar) {
                 r.top = bar.bounds.top;
                 r.bottom = bar.bounds.bottom;

@@ -2,7 +2,7 @@ app_save_failed	Не удалось сохранить настройки
 app_result_failed	Не удалось сохранить результат
 app_site_denied	Сайт отклонил команду
 app_canceled	Команда отменена. Сменился трек или окно
-app_mic_key_taken	Сочетание занято микрофоном
+app_barlets_key_taken	Barlets уже использует это сочетание
 app_demo_offline	В примере нет запросов
 app_app_managed	Данные передаёт клиент
 app_key_busy	Сочетание уже занято. Выберите другое.
@@ -94,7 +94,7 @@ cfg_display	Отображение
 cfg_displays	Мониторы
 cfg_no_equipment	Нет совместимых устройств
 cfg_assign_key	Назначить
-cfg_key_hint	Ctrl или Alt + клавиша либо клавиша F1–F24
+cfg_key_hint	Ctrl или Alt с буквой или цифрой, либо F-клавиша
 cfg_refreshed	Обновлено
 cfg_refresh_failed	Ошибка
 cfg_updating	Обновляю
@@ -210,6 +210,11 @@ cfg_mute	Выключить
 cfg_finding_mic	Ищем микрофон…
 cfg_missing_mic	Микрофон по умолчанию недоступен
 cfg_shortcut	Горячая клавиша
+cfg_hotkeys	Горячие клавиши
+hotkey_settings	Настройки
+hotkey_mic	Мут микрофона
+hotkey_press	Нажмите клавиши
+hotkey_conflict	Назначено для «{action}»
 cfg_busy_shortcut	Сочетание занято. Выберите другое.
 cfg_indicator	Индикатор
 cfg_icon	Значок

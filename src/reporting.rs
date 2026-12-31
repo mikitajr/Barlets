@@ -21,8 +21,12 @@ fn category(page: Page) -> Option<Module> {
 
 impl Host {
     pub(super) fn restore_usage(&mut self) {
-        self.usage =
-            Session::resume(self.ui.program.installed, self.mode.isolated(), now()).map(Box::new);
+        self.usage = Session::resume(
+            self.ui.program.installed,
+            barlets::storage::PREVIEW || self.mode.isolated(),
+            now(),
+        )
+        .map(Box::new);
         self.arm_usage();
     }
 

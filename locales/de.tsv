@@ -2,7 +2,7 @@ app_save_failed	Einstellungen nicht gespeichert
 app_result_failed	Ergebnis nicht gespeichert
 app_site_denied	Website hat den Befehl abgelehnt
 app_canceled	Titel oder Fenster gewechselt
-app_mic_key_taken	Kürzel steuert das Mikrofon
+app_barlets_key_taken	Barlets nutzt dieses Kürzel bereits
 app_demo_offline	Keine Anfragen in der Vorschau
 app_app_managed	Daten von der App
 app_key_busy	Kürzel belegt. Anderes wählen.
@@ -210,6 +210,11 @@ cfg_mute	Stummschalten
 cfg_finding_mic	Mikrofon wird gesucht…
 cfg_missing_mic	Kein Standardmikrofon verfügbar
 cfg_shortcut	Tastenkürzel
+cfg_hotkeys	Tastenkürzel
+hotkey_settings	Einstellungen
+hotkey_mic	Mikrofon stumm
+hotkey_press	Tasten drücken
+hotkey_conflict	Schon vergeben für „{action}“
 cfg_busy_shortcut	Kürzel belegt. Anderes wählen.
 cfg_indicator	Anzeige
 cfg_icon	Symbol
