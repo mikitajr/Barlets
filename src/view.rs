@@ -3083,6 +3083,11 @@ mod tests {
         }
         assert_eq!(releases[0].newer(), None);
         assert_eq!(releases.last().unwrap().older(), None);
+        assert_eq!(Release::V015.published().unwrap().to_string(), "2026-12-31");
+        assert_eq!(
+            Release::V015.url().as_deref(),
+            Some("https://github.com/mikitajr/Barlets/releases/tag/v0.1.5")
+        );
         assert_eq!(Release::V014.published().unwrap().to_string(), "2026-12-31");
         assert_eq!(
             Release::V014.url().as_deref(),
@@ -4511,9 +4516,9 @@ mod tests {
                                 ui.max_width = 404;
                             }
                             ui.detail = Detail::Release(if name.ends_with("stable") {
-                                crate::updates::Release::V013
+                                crate::updates::Release::ALL[1]
                             } else {
-                                crate::updates::Release::V014
+                                crate::updates::Release::ALL[0]
                             });
                             Section::App
                         }

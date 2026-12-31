@@ -2,7 +2,7 @@
 
 # A closer look
 
-These screenshots use sample tracks, devices and quota readings. The preview adds the hover cards, player group, icon weights and profile addresses shown below. [Latest public release](https://github.com/mikitajr/Barlets/releases/latest)
+These screenshots use sample tracks, devices and quota readings. [Latest public release](https://github.com/mikitajr/Barlets/releases/latest)
 
 ## Preview a single item
 
@@ -168,5 +168,5 @@ Open **General → Updates** in an installed or portable copy. Read [update hist
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
-  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.4 and 0.1.3" width="55%">
+  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.5 and 0.1.4" width="55%">
 </p>

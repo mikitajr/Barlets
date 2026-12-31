@@ -252,18 +252,24 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
     let app = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::App);
     let anchor = position(fly);
     let select = |release| Action::Detail(Detail::Release(release));
-    app.click(select(Release::V014));
+    app.click(select(Release::ALL[0]));
     sleep(Duration::from_millis(330));
-    let notes = Panel::settings(fly, Section::App, Detail::Release(Release::V014));
-    notes.click(select(Release::V013));
+    let notes = Panel::settings(fly, Section::App, Detail::Release(Release::ALL[0]));
+    // The list shows the latest two versions. Older entries must remain
+    // reachable from the detail page after the next stable release.
+    notes.click(select(Release::ALL[1]));
+    for pair in Release::ALL[1..].windows(2) {
+        sleep(Duration::from_millis(330));
+        Panel::settings(fly, Section::App, Detail::Release(pair[0])).click(select(pair[1]));
+    }
     sleep(Duration::from_millis(240));
     assert_eq!(position(fly), anchor);
     key(fly, VK_ESCAPE);
     sleep(Duration::from_millis(330));
     assert!(visible(fly), "escape should return to updates");
-    app.click(select(Release::V013));
+    app.click(select(Release::ALL[1]));
     sleep(Duration::from_millis(330));
-    Panel::settings(fly, Section::App, Detail::Release(Release::V013))
+    Panel::settings(fly, Section::App, Detail::Release(Release::ALL[1]))
         .click(Action::Detail(Detail::Main));
     sleep(Duration::from_millis(330));
     assert_eq!(position(fly), anchor);

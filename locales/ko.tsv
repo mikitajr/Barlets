@@ -73,6 +73,12 @@ release_history	업데이트 기록
 release_notes	새로운 기능
 release_preview	미리 보기 버전
 release_date	%Y.%m.%d
+release_title_015	플레이어 그룹 및 미리 보기
+release_015_player	여러 플레이어를 묶고 각 표지 아래에서 재생 위치를 확인하세요.
+release_015_hover	곡, 기기, AI 프로필, 다운로드 위에 마우스를 올리면 세부 정보가 표시됩니다.
+release_015_ai	Codex와 Antigravity 프로필에 확인된 이메일 주소가 표시됩니다.
+release_015_general	마우스 오버 지연 시간과 아이콘 두께를 조절하세요.
+release_015_alerts	Windows 애니메이션을 켜면 알림이 아래에서 부드럽게 올라옵니다.
 release_title_014	다운로드 및 작업 표시줄 설정
 release_title_013	모니터 및 음악
 release_014_downloads	링크를 붙여넣고 진행 상황을 확인한 뒤 기록에서 파일을 여세요.

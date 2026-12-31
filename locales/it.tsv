@@ -73,6 +73,12 @@ release_history	Cronologia aggiornamenti
 release_notes	Novità
 release_preview	Versione di anteprima
 release_date	%d/%m/%Y
+release_title_015	Lettori e anteprime
+release_015_player	Raggruppa i lettori e segui i brani sotto le copertine.
+release_015_hover	Passa il mouse su un brano, dispositivo, profilo IA o download.
+release_015_ai	I profili Codex e Antigravity mostrano l’indirizzo email verificato.
+release_015_general	Regola il ritardo al passaggio e lo spessore delle icone.
+release_015_alerts	Le notifiche scorrono se le animazioni di Windows sono attive.
 release_title_014	Download e barra delle applicazioni
 release_title_013	Schermi e musica
 release_014_downloads	Incolla un link, segui il download e apri i file dalla cronologia.

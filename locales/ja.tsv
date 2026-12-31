@@ -73,6 +73,12 @@ release_history	更新履歴
 release_notes	新機能
 release_preview	プレビュー版
 release_date	%Y/%m/%d
+release_title_015	プレーヤーのグループ化とプレビュー
+release_015_player	複数のプレーヤーをまとめ、各カバーの下に再生位置を表示できます。
+release_015_hover	曲、デバイス、AI プロフィール、ダウンロードにカーソルを合わせると詳細が表示されます。
+release_015_ai	Codex と Antigravity のプロフィールに確認済みメールアドレスを表示します。
+release_015_general	ホバー時の待ち時間とアイコンの太さを設定できます。
+release_015_alerts	Windows のアニメーションが有効な場合、通知が下からスライドします。
 release_title_014	ダウンロードとタスクバー設定
 release_title_013	モニターと音楽
 release_014_downloads	リンクを貼り付け、進行状況を確認し、履歴からファイルを開けます。

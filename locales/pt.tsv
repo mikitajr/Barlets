@@ -73,6 +73,12 @@ release_history	Histórico de atualizações
 release_notes	Novidades
 release_preview	Versão de prévia
 release_date	%d/%m/%Y
+release_title_015	Players em grupo e prévias
+release_015_player	Agrupe players e veja o progresso sob cada capa.
+release_015_hover	Passe o mouse sobre uma faixa, dispositivo, perfil de IA ou download.
+release_015_ai	Os perfis do Codex e do Antigravity mostram o e-mail verificado.
+release_015_general	Ajuste o atraso ao passar o mouse e o traço dos ícones.
+release_015_alerts	Os avisos deslizam com as animações do Windows ativadas.
 release_title_014	Downloads e barra de tarefas
 release_title_013	Telas e música
 release_014_downloads	Cole um link, acompanhe o progresso e abra os arquivos pelo histórico.

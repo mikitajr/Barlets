@@ -73,6 +73,12 @@ release_history	Historia aktualizacji
 release_notes	Co nowego
 release_preview	Wersja zapoznawcza
 release_date	%d.%m.%Y
+release_title_015	Grupy odtwarzaczy i podgląd
+release_015_player	Grupuj odtwarzacze i śledź postęp pod każdą okładką.
+release_015_hover	Najedź na utwór, urządzenie, profil AI lub pobierany plik.
+release_015_ai	Profile Codex i Antigravity pokazują potwierdzone adresy e-mail.
+release_015_general	Dostosuj opóźnienie po najechaniu i grubość ikon.
+release_015_alerts	Powiadomienia wysuwają się, gdy animacje Windows są włączone.
 release_title_014	Pobieranie i pasek zadań
 release_title_013	Monitory i muzyka
 release_014_downloads	Wklej link, śledź postęp i otwieraj pliki z historii pobierania.

@@ -73,6 +73,12 @@ release_history	更新历史
 release_notes	更新内容
 release_preview	预览版
 release_date	%Y/%m/%d
+release_title_015	播放器分组和悬停预览
+release_015_player	将多个播放器组合在一起，在各张封面下方查看播放进度。
+release_015_hover	将鼠标悬停在曲目、设备、AI 账户或下载任务上即可查看详情。
+release_015_ai	Codex 和 Antigravity 的个人资料会显示已确认的电子邮箱地址。
+release_015_general	可调整悬停延迟和图标线条粗细。
+release_015_alerts	启用 Windows 动画后，通知会从下方滑入和滑出。
 release_title_014	下载与任务栏设置
 release_title_013	显示器与音乐
 release_014_downloads	粘贴链接即可查看下载进度，并从历史记录打开文件。

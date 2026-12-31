@@ -73,6 +73,12 @@ release_history	Updateverlauf
 release_notes	Neuerungen
 release_preview	Vorschauversion
 release_date	%d.%m.%Y
+release_title_015	Playergruppen und Vorschau
+release_015_player	Player gruppieren und den Fortschritt unter jedem Cover sehen.
+release_015_hover	Für Details auf Titel, Gerät, KI-Profil oder Download zeigen.
+release_015_ai	Codex und Antigravity zeigen bestätigte E-Mail-Adressen im Profil.
+release_015_general	Verzögerung beim Zeigen und Symbolstärke einstellen.
+release_015_alerts	Bei aktiven Windows-Animationen gleiten Hinweise ins Bild.
 release_title_014	Downloads und Taskleiste
 release_title_013	Monitore und Musik
 release_014_downloads	Link einfügen, Fortschritt verfolgen und Dateien aus dem Verlauf öffnen.

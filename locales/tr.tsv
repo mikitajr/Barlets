@@ -73,6 +73,12 @@ release_history	Güncelleme geçmişi
 release_notes	Yenilikler
 release_preview	Önizleme sürümü
 release_date	%d.%m.%Y
+release_title_015	Gruplu oynatıcılar ve önizlemeler
+release_015_player	Oynatıcıları gruplayın. İlerlemeyi her kapağın altında görün.
+release_015_hover	Parça, cihaz, yapay zekâ profili veya indirmenin üzerine gelin.
+release_015_ai	Codex ve Antigravity profilleri doğrulanmış e-postayı gösterir.
+release_015_general	Üzerine gelme gecikmesini ve simge kalınlığını ayarlayın.
+release_015_alerts	Windows animasyonları açıksa bildirimler kayarak görünür.
 release_title_014	İndirmeler ve görev çubuğu
 release_title_013	Ekranlar ve müzik
 release_014_downloads	Bağlantı yapıştırın, ilerlemeyi izleyin ve dosyaları geçmişten açın.

@@ -77,7 +77,7 @@ The redraw uses the previous frame’s text masks. A new string still needs text
 
 ## Player and hover preview
 
-The preview uses a single taskbar window per player group. Its animation updates the playing sections of that window. Paused sessions retain their own controls. Moving between nearby items with no hover delay keeps the same popup open.
+Barlets uses a single taskbar window per player group. Its animation updates the playing sections of that window. Paused sessions retain their own controls. Moving between nearby items with no hover delay keeps the same popup open.
 
 Notifications and hover cards share a 240 ms entrance and a 176 ms exit. Barlets reuses the rendered pixels during motion. It submits position, visible height and opacity together through [UpdateLayeredWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-updatelayeredwindow). The visible edge stays clear of the taskbar. The animation uses elapsed time and a temporary [window timer](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-settimer). At rest, a notification schedules just one wake-up for dismissal. Disabling animations in Windows skips both transitions.
 

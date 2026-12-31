@@ -243,7 +243,15 @@ fn run(mode: Mode) {
         Ok(true)
     );
     let _guard = wait_for("transaction exit", || t.lock(false).ok());
-    t.delete(old).unwrap();
+    // The launcher can confirm the new app before the old update helper
+    // returns from waiting on setup. Only the test retires the rollback
+    // directory this early. Keep the final cleanup and all other errors strict.
+    wait_for("previous updater exit", || match t.delete(old) {
+        Ok(()) => Some(()),
+        Err(Error::Io) if t.dir(old).join(files::UPDATER).is_file() => None,
+        Err(error) => panic!("failed to remove test predecessor: {error:?}"),
+    });
+    assert!(!t.dir(old).exists());
     t.delete(state.active).unwrap();
     t.clear().unwrap();
     for file in [

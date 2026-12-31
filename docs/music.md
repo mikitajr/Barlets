@@ -6,7 +6,7 @@ Open **Player → Sources**. Check **All players** or select individual players.
 
 <p align="center"><img src="images/sources.png" alt="Music source picker" width="706"></p>
 
-## Multiple players in the preview build
+## Multiple players
 
 Turn on **Player → Show multiple players** to keep Spotify, Apple Music and a browser together. The switch starts off. With two or more eligible sessions, you can pause each track independently and click its cover for its full controls. Drag the group as one widget. Pausing a track keeps its place.
 
