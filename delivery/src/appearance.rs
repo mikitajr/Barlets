@@ -142,12 +142,7 @@ impl Screen {
             s.fill(R(x, 99, 4, 16), 2, INK);
         }
         s.prepare_effect(
-            EffectSpec {
-                art,
-                style: Effect::Light,
-                accent: 0xff9a81,
-                light: false,
-            },
+            EffectSpec::new(art, Effect::Silk, 0xff9a81, false),
             Some(&image),
         );
         s.play_effect(11);

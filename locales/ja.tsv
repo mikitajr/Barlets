@@ -74,6 +74,12 @@ release_notes	新機能
 release_preview	プレビュー版
 cfg_preview_updates	更新は安定版で行えます
 release_date	%Y/%m/%d
+release_title_017	シルク・プリズムとUSB充電
+release_017_effects	シルクとプリズム効果を追加し、カバーも音に呼応します。
+release_017_devices	USBケーブル充電中のマウスもそのまま表示され続けます。
+release_017_browser	拡張機能なしでブラウザーを直接メディア元に使えます。
+release_017_menus	開いたパネルをドラッグ移動でき、クリックで滑らかに展開。
+release_017_nav	設定画面に戻る矢印を追加し、マウスのサイドボタンに対応。
 release_title_016	プレーヤー音量とエフェクト
 release_016_volume	ホイールでそのアプリの音量を変えます。
 release_016_motion	エフェクトが音量レベルに反応します。
@@ -174,9 +180,9 @@ cfg_width	幅
 cfg_gap	ボタンとの間隔
 cfg_media_buttons	ボタン
 cfg_off	オフ
-cfg_wave	波
+cfg_silk	シルク
 cfg_rhythm	ビート
-cfg_flow	流れ
+cfg_prism	プリズム
 cfg_backdrop	背景効果
 cfg_cover	カバーの色を使う
 cfg_clear	リセット
@@ -310,6 +316,7 @@ charge_reading	Bluetoothの残量を取得中…
 charge_no_data	Bluetoothの残量データなし
 charge_items	Bluetoothのバッテリー残量（{count}台）
 device_mouse	ワイヤレスマウス
+device_controller	コントローラー
 device_mic_off	マイクをミュートしました
 device_mic_on	マイクのミュートを解除しました
 device_mic_unknown	マイクの状態を確認できません

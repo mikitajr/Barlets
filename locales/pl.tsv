@@ -74,6 +74,12 @@ release_notes	Co nowego
 release_preview	Wersja zapoznawcza
 cfg_preview_updates	Aktualizacje w wersji stabilnej
 release_date	%d.%m.%Y
+release_title_017	Jedwab, Pryzmat i ładowanie USB
+release_017_effects	Efekty Jedwab i Pryzmat oraz puls okładki w rytm muzyki.
+release_017_devices	Myszy są widoczne także podczas ładowania kablem USB.
+release_017_browser	Przeglądarka działa jako źródło multimediów bez rozszerzeń.
+release_017_menus	Otwarte panele można przeciągać, a podgląd płynnie się rozwija.
+release_017_nav	Strzałka Wstecz w ustawieniach i boczne przyciski myszy.
 release_title_016	Głośność i efekty mediów
 release_016_volume	Zmień głośność odtwarzacza kółkiem myszy.
 release_016_motion	Efekty reagują na poziom dźwięku.
@@ -174,9 +180,9 @@ cfg_width	Szerokość
 cfg_gap	Odstęp
 cfg_media_buttons	Przyciski
 cfg_off	Wył.
-cfg_wave	Fala
+cfg_silk	Jedwab
 cfg_rhythm	Rytm
-cfg_flow	Przepływ
+cfg_prism	Pryzmat
 cfg_backdrop	Efekt tła
 cfg_cover	Kolory okładki
 cfg_clear	Resetuj
@@ -310,6 +316,7 @@ charge_reading	Odczyt poziomu baterii urządzeń Bluetooth…
 charge_no_data	Brak danych o bateriach urządzeń Bluetooth
 charge_items	Baterie urządzeń Bluetooth ({count})
 device_mouse	Mysz bezprzewodowa
+device_controller	Kontroler
 device_mic_off	Mikrofon wyciszony
 device_mic_on	Mikrofon włączony
 device_mic_unknown	Stan mikrofonu niedostępny

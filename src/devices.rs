@@ -315,13 +315,13 @@ fn exchange(device: &OwnedHandle, packet: &mut [u8], send: bool, timeout: u32) -
     }
 }
 #[derive(Clone, Copy)]
-enum Operation {
+pub(super) enum Operation {
     Write,
     Read,
     SetFeature,
     GetFeature,
 }
-fn transfer(
+pub(super) fn transfer(
     device: &OwnedHandle,
     packet: &mut [u8],
     op: Operation,
@@ -379,15 +379,21 @@ fn transfer(
 }
 mod alias;
 pub mod bluetooth;
+pub mod cable;
+pub mod catalog;
+pub mod drivers;
 mod profiles;
 pub use alias::NameEdit;
 pub use profiles::{DeviceDraft, Profiles};
 mod low;
 pub use low::LowCharge;
 mod history;
-pub use history::{DeviceBook, DeviceState, History, LastReading};
+pub use history::{DeviceBook, DeviceState, ExtraDevice, History, LastReading};
 mod peripherals;
-pub use peripherals::{Connection, Peripheral, Product, Sample, discover_devices, poll_devices};
+pub use peripherals::{
+    Connection, DeviceKind, DeviceSlot, ModelName, Peripheral, Product, Sample, ScanReport,
+    discover_all, discover_devices, poll_devices,
+};
 #[cfg(test)]
 use peripherals::{parse_headset, parse_keyboard, voltage_level};
 
@@ -593,16 +599,33 @@ mod peripheral_tests {
         }
     }
     #[test]
-    #[ignore = "read-only battery requests on the allowlisted local equipment"]
+    #[ignore = "read-only battery requests on all connected wireless peripherals"]
     fn read_known_peripherals() {
-        let samples = poll_devices([true; 3]);
-        for (i, s) in samples.iter().enumerate() {
-            println!("{} {s:?}", s.label(Peripheral::ALL[i]));
+        let report = discover_all([true; 3], [false; 3], true, &[]);
+        for (i, s) in report.primary.iter().enumerate() {
+            println!("primary[{i}] {} {s:?}", s.label(Peripheral::ALL[i]));
         }
+        for e in &report.extras {
+            println!(
+                "extra[{:016x}] {:?} {} {:?}",
+                e.key,
+                e.kind,
+                e.state.sample.kind_label(e.kind),
+                e.state.sample
+            );
+        }
+        println!("bt_container_keys={}", report.bt_container_keys.len());
         assert!(
-            samples
+            report
+                .primary
                 .iter()
                 .all(|s| s.battery.is_none_or(|b| b.percent <= 100))
+        );
+        assert!(
+            report
+                .extras
+                .iter()
+                .all(|e| e.state.sample.battery.is_none_or(|b| b.percent <= 100))
         );
     }
 }
@@ -634,6 +657,7 @@ mod history_tests {
         input[0] = Sample {
             connection: Connection::Wireless,
             product: None,
+            model: ModelName::default(),
             battery: Some(Battery {
                 percent: 18,
                 charging: true,
@@ -662,6 +686,7 @@ mod history_tests {
             samples[2] = Sample {
                 connection: Connection::Wireless,
                 product: None,
+                model: ModelName::default(),
                 battery: Some(Battery {
                     percent,
                     charging: false,
@@ -681,6 +706,7 @@ mod history_tests {
         samples[2] = Sample {
             connection: Connection::Wireless,
             product: None,
+            model: ModelName::default(),
             battery: Some(Battery {
                 percent: 67,
                 charging: true,
@@ -716,6 +742,7 @@ mod history_tests {
         s[2] = Sample {
             connection: Connection::Wireless,
             product: None,
+            model: ModelName::default(),
             battery: Some(Battery {
                 percent: 58,
                 charging: true,

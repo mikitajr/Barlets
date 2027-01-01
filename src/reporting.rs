@@ -45,13 +45,15 @@ impl Host {
             return;
         }
         let module = match action {
-            Action::Star | Action::CopyTrack(_) | Action::Control(_) | Action::Seek(_) => {
-                Module::Player
-            }
+            Action::CopyTrack(_) | Action::Control(_) | Action::Seek(_) => Module::Player,
             Action::Refresh(_) => Module::Limits,
             Action::RunSpeed | Action::StopSpeed | Action::SpeedPage(_) => Module::Speed,
             Action::Download(_) => Module::Downloads,
-            Action::Tab(_) | Action::GoTo(_) | Action::Detail(_) => Module::Settings,
+            Action::Tab(_)
+            | Action::GoTo(_)
+            | Action::Detail(_)
+            | Action::Back
+            | Action::WidgetSettings(_) => Module::Settings,
             Action::ReadDevices | Action::NextDevices => Module::Devices,
             Action::UseOutput(_) | Action::Outputs(_) => Module::Mixer,
             _ => return,

@@ -6,28 +6,25 @@ pub enum MediaButton {
     Previous,
     Play,
     Next,
-    Favorite,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PlayerButtons {
     pub previous: bool,
     pub play: bool,
     pub next: bool,
-    pub favorite: bool,
 }
 impl PlayerButtons {
     pub const PLAY_ONLY: Self = Self {
         previous: false,
         play: true,
         next: false,
-        favorite: false,
     };
     pub fn enabled(self, which: MediaButton) -> bool {
         match which {
             MediaButton::Previous => self.previous,
             MediaButton::Play => self.play,
             MediaButton::Next => self.next,
-            MediaButton::Favorite => self.favorite,
         }
     }
     pub fn toggle(&mut self, which: MediaButton) {
@@ -35,7 +32,6 @@ impl PlayerButtons {
             MediaButton::Previous => &mut self.previous,
             MediaButton::Play => &mut self.play,
             MediaButton::Next => &mut self.next,
-            MediaButton::Favorite => &mut self.favorite,
         };
         *key = !*key;
     }
@@ -46,7 +42,6 @@ impl Default for PlayerButtons {
             previous: true,
             play: true,
             next: true,
-            favorite: true,
         }
     }
 }
@@ -90,7 +85,7 @@ mod tests {
         cfg.player_buttons_mut().toggle(MediaButton::Previous);
         cfg.set_widget_size(Widget::Player, Density::Mini);
         assert_eq!(cfg.player_buttons(), PlayerButtons::PLAY_ONLY);
-        cfg.player_buttons_mut().toggle(MediaButton::Favorite);
+        cfg.player_buttons_mut().toggle(MediaButton::Next);
         cfg.set_widget_size(Widget::Player, Density::Compact);
         let mut restart = super::super::decode_settings(serde_json::to_value(&cfg).unwrap());
         assert_eq!(
@@ -104,7 +99,7 @@ mod tests {
         assert_eq!(
             restart.player_buttons(),
             PlayerButtons {
-                favorite: true,
+                next: true,
                 ..PlayerButtons::PLAY_ONLY
             }
         );

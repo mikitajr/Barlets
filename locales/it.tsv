@@ -74,6 +74,12 @@ release_notes	Novità
 release_preview	Versione di anteprima
 cfg_preview_updates	Aggiorna dalla versione stabile
 release_date	%d/%m/%Y
+release_title_017	Seta, Prisma e ricarica USB
+release_017_effects	Effetti Seta e Prisma con respiro della copertina a ritmo.
+release_017_devices	I mouse restano visibili durante la ricarica via cavo USB.
+release_017_browser	Il browser funziona come sorgente multimediale senza estensioni.
+release_017_menus	Trascina i menu aperti ed espandi l’anteprima con un clic.
+release_017_nav	Freccia Indietro nelle impostazioni e tasti laterali del mouse.
 release_title_016	Volume ed effetti del player
 release_016_volume	La rotella sul player regola il suo volume.
 release_016_motion	Gli effetti rispondono al livello audio.
@@ -174,9 +180,9 @@ cfg_width	Larghezza
 cfg_gap	Spazio tasti
 cfg_media_buttons	Pulsanti
 cfg_off	Off
-cfg_wave	Onda
+cfg_silk	Seta
 cfg_rhythm	Ritmo
-cfg_flow	Flusso
+cfg_prism	Prisma
 cfg_backdrop	Effetto
 cfg_cover	Colori copertina
 cfg_clear	Ripristina
@@ -310,6 +316,7 @@ charge_reading	Verifica carica Bluetooth…
 charge_no_data	Nessun dato sulle batterie Bluetooth
 charge_items	Batterie Bluetooth ({count})
 device_mouse	Mouse wireless
+device_controller	Controller
 device_mic_off	Microfono disattivato
 device_mic_on	Microfono attivo
 device_mic_unknown	Stato microfono non disponibile

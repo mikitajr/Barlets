@@ -80,7 +80,7 @@ impl Host {
         self.place_strips(false)
     }
     fn place_strips(&mut self, inspect: bool) {
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.card_drag.is_some() {
             unsafe {
                 SetTimer(self.control.raw, T_POSITION, 150, None);
             }
@@ -163,12 +163,14 @@ impl Host {
         };
         // Once open, settings and the device card are a stable target. Even if a
         // change moves the underlying slot to another screen, keep this work area.
-        let pinned = !activate
-            && self.fly.visible()
-            && matches!(
-                self.page,
-                Some(Page::Settings | Page::Battery | Page::Mixer | Page::Speed)
-            );
+        let pinned = self.fly.visible()
+            && !from_glance
+            && (self.card_dragged
+                || (!activate
+                    && matches!(
+                        self.page,
+                        Some(Page::Settings | Page::Battery | Page::Mixer | Page::Speed)
+                    )));
         let target = if pinned {
             self.fly.rect()
         } else {
@@ -221,16 +223,21 @@ impl Host {
             return;
         }
         let focus = activate && !self.mode.smoke && self.mode.sample.is_none();
-        if from_glance
-            && self.system_motion
-            && let Some(preview) = self.glance.window.as_mut()
-            && let Some(page) = self.page
-            && self
-                .fly
-                .expand_from(preview, &self.ui, page, (point, dpi), focus)
-        {
-            self.start_expansion();
-            return;
+        if from_glance && self.system_motion {
+            let key = self.glance.active_key().cloned();
+            if let Some(preview) = self.glance.window.as_mut() {
+                if preview.render_pending() || !preview.visible() {
+                    preview.paint_glance(&self.ui, key.as_ref(), now());
+                }
+                if let Some(page) = self.page
+                    && self
+                        .fly
+                        .expand_from(preview, &self.ui, page, (point, dpi), focus)
+                {
+                    self.start_expansion();
+                    return;
+                }
+            }
         }
         self.fly.show(point, size, dpi, focus);
         if from_glance {

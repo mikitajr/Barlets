@@ -6,8 +6,48 @@ use super::*;
 use crate::charge::{Label, Space};
 use crate::{
     charge::{Border, Icon, Look, Scope},
-    devices::DeviceState,
+    devices::{DeviceKind, DeviceSlot, DeviceState},
 };
+
+#[derive(Clone, Copy)]
+pub(super) enum ItemKind {
+    Primary(Peripheral),
+    Extra(u64, DeviceKind),
+    Bluetooth(u64),
+}
+
+impl ItemKind {
+    pub(super) fn primary(self) -> Option<Peripheral> {
+        match self {
+            Self::Primary(p) => Some(p),
+            _ => None,
+        }
+    }
+    pub(super) fn kind(self) -> Option<DeviceKind> {
+        match self {
+            Self::Primary(p) => Some(DeviceKind::from_peripheral(p)),
+            Self::Extra(_, k) => Some(k),
+            Self::Bluetooth(_) => None,
+        }
+    }
+    pub(super) fn glance(self) -> Glance {
+        match self {
+            Self::Primary(p) => Glance::Device(p),
+            Self::Extra(k, _) => Glance::ExtraDevice(k),
+            Self::Bluetooth(k) => Glance::Bluetooth(k),
+        }
+    }
+    pub(super) fn scope(self) -> Scope {
+        match self {
+            Self::Primary(p) => Scope::Device(p),
+            Self::Extra(_, k) => match k.primary() {
+                Some(p) => Scope::Device(p),
+                None => Scope::Common,
+            },
+            Self::Bluetooth(_) => Scope::Common,
+        }
+    }
+}
 
 pub(super) fn level(d: DeviceState) -> (String, Option<u8>, bool) {
     match d.display() {
@@ -38,17 +78,22 @@ fn usb_label_describes_the_connection_even_with_an_old_wireless_reading() {
         percent: 81,
         charging: true,
     });
-    assert_eq!(state_label(device, 60), "Подключено по кабелю");
+    assert_eq!(state_label(device, 60), "Заряжается");
     assert_eq!(level(device), ("81%".into(), Some(81), true));
+    device.sample.battery = Some(Battery {
+        percent: 100,
+        charging: false,
+    });
+    assert_eq!(state_label(device, 60), "Подключено по кабелю");
+    assert_eq!(level(device), ("100%".into(), Some(100), true));
 }
 pub(super) fn state_label(d: DeviceState, now: i64) -> String {
     let s = d.sample;
-    if s.connection == Connection::Usb {
-        return crate::tr!(charge_wired).into();
-    }
     if let Some(b) = s.battery {
         let power = if b.charging {
             crate::tr!(charge_charging)
+        } else if s.connection == Connection::Usb {
+            crate::tr!(charge_wired)
         } else {
             crate::tr!(charge_connected)
         };
@@ -56,6 +101,9 @@ pub(super) fn state_label(d: DeviceState, now: i64) -> String {
             return crate::tr!(charge_estimated, power = power, mv = mv);
         }
         return power.to_string();
+    }
+    if s.connection == Connection::Usb {
+        return crate::tr!(charge_wired).into();
     }
     let status = match s.connection {
         Connection::Usb => "USB",
@@ -84,20 +132,25 @@ pub(super) fn unit(look: Look) -> i32 {
 }
 
 pub(super) fn icon_mark(device: Option<Peripheral>, icon: Icon) -> Mark {
-    let choices = match device {
-        Some(Peripheral::Mouse) => [
+    kind_icon_mark(device.map(DeviceKind::from_peripheral), icon)
+}
+
+pub(super) fn kind_icon_mark(kind: Option<DeviceKind>, icon: Icon) -> Mark {
+    let choices = match kind {
+        Some(DeviceKind::Mouse) => [
             Mark::Mouse,
             Mark::MouseSplit,
             Mark::MouseGame,
             Mark::MouseTrack,
         ],
-        Some(Peripheral::Keyboard) => [
+        Some(DeviceKind::Keyboard) => [
             Mark::Keyboard,
             Mark::KeysSmall,
             Mark::KeysLow,
             Mark::KeysPad,
         ],
-        Some(Peripheral::Headset) => [Mark::Headphones, Mark::Studio, Mark::Headset, Mark::Buds],
+        Some(DeviceKind::Headset) => [Mark::Headphones, Mark::Studio, Mark::Headset, Mark::Buds],
+        Some(DeviceKind::Controller) => [Mark::Game, Mark::Game, Mark::Game, Mark::Game],
         None => [Mark::Bluetooth, Mark::Game, Mark::Buds, Mark::AudioBox],
     };
     choices[icon as usize]
@@ -134,14 +187,18 @@ impl Ui {
             })
             .take(8)
     }
-    fn extra(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
+    fn extra(&self) -> impl Iterator<Item = (ItemKind, DeviceState, &str)> {
         self.visible_bluetooth().map(|a| {
             let mut sample = Sample::status(Connection::Wireless);
             sample.battery = Some(Battery {
                 percent: a.percent,
                 charging: false,
             });
-            (None, DeviceState { sample, last: None }, a.name.as_str())
+            (
+                ItemKind::Bluetooth(a.key),
+                DeviceState { sample, last: None },
+                a.name.as_str(),
+            )
         })
     }
     /// A profile supplies order and preferences, never evidence of hardware.
@@ -152,26 +209,69 @@ impl Ui {
             .into_iter()
             .filter(|&device| self.cfg.battery && self.devices.0[device as usize].present())
     }
-    fn equipment(&self) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
-        self.detected_devices()
-            .map(|d| {
+    pub(super) fn detected_slots(&self) -> Vec<(DeviceSlot, DeviceKind, DeviceState)> {
+        let mut out = Vec::new();
+        for p in self.detected_devices() {
+            out.push((
+                DeviceSlot::Primary(p),
+                DeviceKind::from_peripheral(p),
+                self.devices.0[p as usize],
+            ));
+        }
+        if self.cfg.battery {
+            for e in &self.devices.1 {
+                if e.state.present() {
+                    out.push((DeviceSlot::Extra(e.key), e.kind, e.state));
+                }
+            }
+        }
+        out
+    }
+    fn equipment(&self) -> impl Iterator<Item = (ItemKind, DeviceState, &str)> {
+        let primary = self.detected_devices().map(|d| {
+            (
+                ItemKind::Primary(d),
+                self.devices.0[d as usize],
+                self.cfg
+                    .profiles
+                    .reported_label(d, &self.devices.0[d as usize].sample),
+            )
+        });
+        let extras = self
+            .devices
+            .1
+            .iter()
+            .filter(|e| self.cfg.battery && e.state.present())
+            .map(|e| {
                 (
-                    Some(d),
-                    self.devices.0[d as usize],
+                    ItemKind::Extra(e.key, e.kind),
+                    e.state,
                     self.cfg
                         .profiles
-                        .reported_label(d, self.devices.0[d as usize].sample),
+                        .extra_label(e.key, e.kind, &e.state.sample),
                 )
-            })
-            .chain(self.extra())
+            });
+        primary.chain(extras).chain(self.extra())
     }
-    pub(super) fn devices_visible(
-        &self,
-    ) -> impl Iterator<Item = (Option<Peripheral>, DeviceState, &str)> {
-        self.equipment().filter(|&(device, d, _)| {
+    pub(super) fn item_enabled(&self, item: ItemKind) -> bool {
+        match item {
+            ItemKind::Primary(dev) => self.cfg.enabled_devices[dev as usize],
+            ItemKind::Extra(key, _) => self.cfg.extra_device_visible(key),
+            ItemKind::Bluetooth(_) => true,
+        }
+    }
+    pub(super) fn item_threshold(&self, item: ItemKind) -> u8 {
+        match item {
+            ItemKind::Primary(dev) => self.cfg.profiles.threshold(Some(dev), self.cfg.low_level),
+            ItemKind::Extra(key, _) => self.cfg.profiles.extra_threshold(key, self.cfg.low_level),
+            ItemKind::Bluetooth(_) => self.cfg.low_level,
+        }
+    }
+    pub(super) fn devices_visible(&self) -> impl Iterator<Item = (ItemKind, DeviceState, &str)> {
+        self.equipment().filter(|&(item, d, _)| {
             self.cfg.battery
-                && device.is_none_or(|dev| self.cfg.enabled_devices[dev as usize])
-                && d.sample.connection != Connection::Usb
+                && self.item_enabled(item)
+                && !(d.sample.connection == Connection::Usb && d.sample.battery.is_none())
                 && (d.sample.battery.is_some() || (self.cfg.show_offline && d.present()))
         })
     }
@@ -199,15 +299,13 @@ impl Ui {
     pub(super) fn device_card_height(&self) -> i32 {
         self.gallery_y() + if self.bluetooth_footer() { 88 } else { 58 }
     }
-    pub(super) fn battery_tiles(
-        &self,
-    ) -> impl Iterator<Item = (R, Option<Peripheral>, DeviceState, Look)> {
-        self.devices_visible().scan(0, |left, (device, d, _)| {
-            let look = self.cfg.look(Scope::from_device(device));
+    pub(super) fn battery_tiles(&self) -> impl Iterator<Item = (R, ItemKind, DeviceState, Look)> {
+        self.devices_visible().scan(0, |left, (item, d, _)| {
+            let look = self.cfg.look(item.scope());
             let w = unit(look);
             let area = R(*left, 0, w, 40);
             *left += w;
-            Some((area, device, d, look))
+            Some((area, item, d, look))
         })
     }
     pub fn battery_width(&self) -> i32 {
@@ -219,22 +317,11 @@ impl Ui {
             return;
         }
         p.bare(R(x, 0, width, 40), Action::Open(Page::Battery));
-        let mut blue = self.visible_bluetooth();
-        for (mut r, device, d, look) in self.battery_tiles() {
+        for (mut r, item, d, look) in self.battery_tiles() {
             r.0 += x;
-            if let Some(key) = device
-                .map(Glance::Device)
-                .or_else(|| blue.next().map(|a| Glance::Bluetooth(a.key)))
-            {
-                p.hits.3.push((r, key));
-            }
-            let ink = charge_color(
-                p.t,
-                d,
-                self.cfg.profiles.threshold(device, self.cfg.low_level),
-                self.light_bar,
-            );
-            p.device_tile(r, device, d, look, ink);
+            p.hits.3.push((r, item.glance()));
+            let ink = charge_color(p.t, d, self.item_threshold(item), self.light_bar);
+            p.device_tile_kind(r, item.kind(), d, look, ink);
         }
     }
     pub(super) fn device_card(&self, p: &mut Paint) {
@@ -274,17 +361,11 @@ impl Ui {
                 t.ink,
             );
         }
-        for (i, (device, d, name)) in self.equipment().skip(page * 3).take(3).enumerate() {
+        for (i, (item, d, name)) in self.equipment().skip(page * 3).take(3).enumerate() {
             let y = 53 + i as i32 * 74;
-            let on =
-                device.is_none_or(|dev| self.cfg.enabled_devices[dev as usize]) && self.cfg.battery;
+            let on = self.item_enabled(item) && self.cfg.battery;
             let (value, pct, fresh) = level(d);
-            let color = charge_color(
-                t,
-                d,
-                self.cfg.profiles.threshold(device, self.cfg.low_level),
-                self.cfg.light,
-            );
+            let color = charge_color(t, d, self.item_threshold(item), self.cfg.light);
             let ink = if on && (fresh || d.sample.connection == Connection::Usb) {
                 t.ink
             } else {
@@ -293,7 +374,7 @@ impl Ui {
             p.rule(18, y - 2, W - 36);
             p.s.mark(
                 R(18, y + 13, 24, 24),
-                icon_mark(device, self.cfg.look(Scope::from_device(device)).icon),
+                kind_icon_mark(item.kind(), self.cfg.look(item.scope()).icon),
                 if on && fresh { color } else { t.dim },
             );
             p.s.left(R(54, y + 8, 218, 23), name, 14, 650, ink);
@@ -308,7 +389,7 @@ impl Ui {
                     t.dim
                 },
             );
-            let status = if device.is_none() {
+            let status = if matches!(item, ItemKind::Bluetooth(_)) {
                 crate::tr!(charge_windows).to_string()
             } else if on {
                 state_label(d, p.now)
@@ -321,7 +402,7 @@ impl Ui {
                     R(54, y + 54, 284, 6),
                     v,
                     color,
-                    self.cfg.look(Scope::from_device(device)).style == BatteryStyle::Cells,
+                    self.cfg.look(item.scope()).style == BatteryStyle::Cells,
                 );
             }
         }
@@ -381,6 +462,17 @@ impl Paint<'_> {
         look: Look,
         color: Color,
     ) {
+        self.device_tile_kind(r, device.map(DeviceKind::from_peripheral), d, look, color);
+    }
+
+    pub(super) fn device_tile_kind(
+        &mut self,
+        r: R,
+        kind: Option<DeviceKind>,
+        d: DeviceState,
+        look: Look,
+        color: Color,
+    ) {
         let R(x, y, w, _) = r;
         let t = self.t;
         let (pct, live) = match d.display() {
@@ -394,8 +486,13 @@ impl Paint<'_> {
         let factor = look.weight.icon_stroke() * self.s.icon_weight();
         let tile = Gauge::device(look).tile(r);
         let lower = self.indicator_track(r, &tile, look, pct, color);
-        self.s
-            .styled_mark(tile.icon, icon_mark(device, look.icon), icon, factor, lower);
+        self.s.styled_mark(
+            tile.icon,
+            kind_icon_mark(kind, look.icon),
+            icon,
+            factor,
+            lower,
+        );
         if tile.value.is_some() {
             let ink = if live
                 && (t.levels.is_some()
@@ -619,5 +716,68 @@ mod customization_tests {
                 assert_ne!(blue.as_slice(), surface.pixels(), "{style:?} {light}");
             }
         }
+    }
+
+    #[test]
+    fn usb_charging_and_extra_controllers_render_and_paginate_cleanly() {
+        let mut ui = Ui::demo(0);
+        ui.cfg.bluetooth = false;
+        // Primary keyboard is on USB with no battery reading -> hidden from taskbar
+        assert_eq!(ui.devices_visible().count(), 2);
+        // Plug mouse into USB charging with live % -> stays visible on taskbar & shows "Заряжается"
+        ui.devices.0[0].sample = Sample {
+            connection: Connection::Usb,
+            product: None,
+            model: crate::devices::ModelName::from_product("ATK A9 ULTRA MAX 2.0"),
+            battery: Some(Battery {
+                percent: 81,
+                charging: true,
+            }),
+            mv: None,
+        };
+        assert_eq!(ui.devices_visible().count(), 2);
+        assert_eq!(state_label(ui.devices.0[0], 60), "Заряжается");
+        // Full on USB cable -> still visible on taskbar with 100%, menu says "Подключено по кабелю"
+        ui.devices.0[0].sample.battery = Some(Battery {
+            percent: 100,
+            charging: false,
+        });
+        assert_eq!(ui.devices_visible().count(), 2);
+        assert_eq!(state_label(ui.devices.0[0], 60), "Подключено по кабелю");
+
+        // Add an extra controller -> 4 total detected devices -> 2 pages & Game icon
+        ui.devices.1.push(crate::devices::ExtraDevice {
+            key: 0x1234,
+            kind: DeviceKind::Controller,
+            state: DeviceState {
+                sample: Sample {
+                    connection: Connection::Wireless,
+                    product: None,
+                    model: crate::devices::ModelName::from_product("DualSense"),
+                    battery: Some(Battery {
+                        percent: 75,
+                        charging: false,
+                    }),
+                    mv: None,
+                },
+                last: None,
+            },
+        });
+        assert_eq!(
+            kind_icon_mark(Some(DeviceKind::Controller), Icon::default()),
+            Mark::Game
+        );
+        assert_eq!(ui.devices_visible().count(), 3);
+        assert_eq!(ui.device_pages(), 2);
+        ui.section = Section::Devices;
+        let (w, h) = ui.size(Some(Page::Settings));
+        let mut s = Surface::new(w, h, 96).unwrap();
+        let hits = ui.draw(&mut s, Some(Page::Settings), 0, None);
+        assert!(hits.contains(Action::NextDevices));
+        assert!(hits.contains(Action::EditDevice(Peripheral::Mouse)));
+        ui.device_page = 1;
+        let hits2 = ui.draw(&mut s, Some(Page::Settings), 0, None);
+        assert!(hits2.contains(Action::EditExtraDevice(0x1234)));
+        assert!(hits2.contains(Action::ExtraDevice(0x1234)));
     }
 }

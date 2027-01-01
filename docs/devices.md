@@ -10,22 +10,24 @@ Use **Devices** to rename or hide devices and set their alert thresholds. The Bl
 
 ![Animated battery layout examples](images/styles.gif)
 
-The taskbar shows wireless devices. Wired devices stay in the list. A USB radio receiver can still report a wireless device. A missing reading stays unknown, and `≈` marks an estimate. A disconnected device can show its last reading and age for up to seven days. Only the latest reading is kept.
+The taskbar shows wireless devices — including wireless devices plugged into a USB cable whenever they report a live battery level (such as charging over USB). Wired-only connections with no live battery reading stay in the Devices card and settings menu. A USB radio receiver can still report a wireless device, and Barlets automatically merges a wireless receiver with its USB charging cable into a single device entry when the cable is connected. A missing reading stays unknown, and `≈` marks an estimate. A disconnected device can show its last reading and age for up to seven days. Only the latest reading is kept.
 
 ## What appears after installation
 
 Barlets starts with an empty inventory. It checks the current PC when the indicator starts, after a device change and when you select **Refresh** in **Devices**. A saved name, old reading or supported model cannot add a device to the list on its own. A receiver can be present while the wireless device is asleep. In that case the card shows the connection state separately from its last known level.
 
-The 0.1.3 device list could show three preset names on a PC with no matching hardware. Barlets 0.1.4 checks the connected hardware before displaying a name. A generic keyboard descriptor gets a generic label. No personal device list is distributed with the installer.
+Barlets checks connected hardware before displaying a name. Generic radio descriptors keep generic labels, and purely wired peripherals without battery telemetry are not listed. No personal device list is distributed with the installer.
 
 ## Hardware
 
-- **COMPX mouse receiver** (`373B:11FE`) reports a percentage and charging status. [Protocol notes](https://github.com/S1berla/vxe-r1-pro-max-battery/blob/main/docs/protocol.md)
-- **HyperX Cloud Core Wireless** (`0951:173F`) supplies a radio link status and battery voltage. The percentage is estimated. [Device report](https://github.com/LennardKittner/HyperHeadset/issues/59) and [voltage curve reference](https://github.com/davidsantanaalves/HyperBatteryMonitor/blob/e8c324b6aef4b7c5e441b2faf78c210b07048238/Devices/CloudStingerCoreWirelessDevice.cs)
-- **WOBKEY Rainy75** (`320F:5055` wired, `320F:5088` receiver) reports a wired connection on the tested USB revision. [Echoed requests](https://github.com/battery-hub/battery-hub/issues/407) are discarded. The wireless query still needs validation with this keyboard unplugged.
-- **Bluetooth** starts off on a fresh profile. Turn it on in **Devices** and open the row to select accessories. Barlets reads the [battery property](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-batterylife) of connected accessories when their driver publishes it.
+Barlets uses a native Win32 read-only battery engine (no background helpers or subprocesses) covering:
 
-Barlets normally queries known devices about once a minute. Reconnects, wake and a manual refresh can trigger an earlier read. Barlets checks the keyboard less often while wired or absent. A detected receiver without a radio link stays on the normal schedule so the keyboard can wake without a USB reconnect.
+- **Multi-vendor HID & 2.4 GHz receivers / USB cables**: Logitech HID++ 2.0 / 1.0 (including Lightspeed and Bolt multi-slot receivers), Razer (mice, keyboards, headsets, docks), COMPX / ATK / VXE / MADLIONS / Kysona / Pulsar / Scyrox / Dareu / VGN, SteelSeries, Corsair, HyperX (including Cloud Core Wireless voltage curve and Instant Pair), ASUS ROG (including Omni / SpeedNova), WOBKEY Rainy75 & EVision / Sonix / Akko / CHERRY, SinoWealth (Glorious, LAMZU, WLmouse, Attack Shark), Beken, MCHOSE, RAWM, Rapoo, YJX, GearHub, ZOWIE, Turtle Beach, Audeze, Sony INZONE & PULSE 3D, plus 530+ declarative HID profiles derived from [Battery Hub](https://github.com/battery-hub/battery-hub) (MIT).
+- **Game controllers**: PlayStation DualSense / DualSense Edge / DualShock 4, Nintendo Switch Pro / Joy-Con, Flydigi, 8BitDo, GameSir, Steam Controller, NVIDIA SHIELD, Amazon Luna, SInput, and wireless Xbox / XInput controllers (`xinput1_4.dll`).
+- **Standard HID Power / Battery Strength** (`0x06:0x20`, `0x85:0x66`) fallback for devices whose report descriptor declares battery usages.
+- **Bluetooth**: reads the Windows [battery property](https://learn.microsoft.com/en-us/windows/win32/properties/props-system-devices-batterylife) of connected accessories and deduplicates devices already read over HID by Windows PnP `ContainerId`.
+
+Barlets normally queries known devices about once a minute. Reconnects, wake and a manual refresh can trigger an earlier read. Barlets checks the keyboard less often while wired without telemetry or absent. A detected receiver without a radio link stays on the normal schedule so the device can wake without a USB reconnect.
 
 ## Low battery
 

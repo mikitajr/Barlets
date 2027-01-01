@@ -438,15 +438,25 @@ fn check_switch(provider: &str) -> Result<()> {
 fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--devices"] {
-        use barlets::devices::{Peripheral, poll_devices};
+        use barlets::devices::{Peripheral, discover_all};
         let now = chrono::Utc::now().timestamp();
         let mut book = storage::devices(now);
-        let samples = poll_devices([true; 3]);
-        book.observe(samples, now);
+        let report = discover_all([true; 3], [false; 3], true, &[]);
+        book.observe_report(report, now);
         storage::save("devices", &book.history()).map_err(|_| "Cannot save device status")?;
-        for (item, sample) in Peripheral::ALL.iter().zip(samples) {
-            if book.0[*item as usize].present() {
-                println!("{}: {sample:?}", sample.label(*item));
+        for item in Peripheral::ALL {
+            let state = book.0[item as usize];
+            if state.present() {
+                println!("{}: {:?}", state.sample.label(item), state.sample);
+            }
+        }
+        for extra in &book.1 {
+            if extra.state.present() {
+                println!(
+                    "{}: {:?}",
+                    extra.state.sample.kind_label(extra.kind),
+                    extra.state.sample
+                );
             }
         }
         return Ok(());

@@ -252,7 +252,7 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
     let app = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::App);
     let anchor = position(fly);
     let select = |release| Action::Detail(Detail::Release(release));
-    assert_eq!(Release::ALL[0], Release::V016);
+    assert_eq!(Release::ALL[0], Release::V017);
     for (i, release) in Release::ALL.into_iter().enumerate() {
         assert_eq!(app.hits.contains(select(release)), i < 2);
     }
@@ -274,9 +274,9 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
     app.click(select(Release::ALL[1]));
     sleep(Duration::from_millis(330));
     Panel::settings(fly, Section::App, Detail::Release(Release::ALL[1]))
-        .click(select(Release::V016));
+        .click(select(Release::V017));
     sleep(Duration::from_millis(330));
-    Panel::settings(fly, Section::App, Detail::Release(Release::V016))
+    Panel::settings(fly, Section::App, Detail::Release(Release::V017))
         .click(Action::Detail(Detail::Main));
     sleep(Duration::from_millis(330));
     assert_eq!(position(fly), anchor);
@@ -876,11 +876,8 @@ fn media_sources_are_nested_and_keep_settings_pinned() {
     music.click(Action::AllSources);
     music.click(Action::Source(Source::app(Player::Spotify)));
     music.click(Action::Source(Source::app(Player::Apple)));
+    music.click(Action::Source(Source::app(Player::Browser)));
     music.click(Action::AllSources);
-    music.click(Action::WebMusic);
-    music.click(Action::Detail(Detail::Sites));
-    stable();
-    key(fly, VK_ESCAPE);
     stable();
     key(fly, VK_ESCAPE);
     stable();
@@ -1203,12 +1200,12 @@ fn native_clicks_anchor_the_flyout_and_release_resources() {
     wait(|| width(battery) == initial);
 
     let music = reordered.tab(Section::Player);
-    // Hiding the taskbar button must not invoke a transport or edit a library.
+    // Hiding a taskbar button must not invoke a transport or close the panel.
     let before = width(player);
-    let star = Action::MediaButton(barlets::storage::MediaButton::Favorite);
-    music.click(star);
+    let next = Action::MediaButton(barlets::storage::MediaButton::Next);
+    music.click(next);
     wait(|| width(player) < before);
-    music.click(star);
+    music.click(next);
     wait(|| width(player) == before);
     assert!(visible(fly));
 
@@ -1821,15 +1818,13 @@ fn item_hover_waits_for_the_specific_item_and_never_steals_focus() {
 
 #[test]
 #[ignore = "isolated native player buttons and drag threshold"]
-fn star_click_with_small_horizontal_motion_does_not_drag_the_widget() {
+fn transport_click_with_small_horizontal_motion_does_not_drag_the_widget() {
     let (_guard, owned) = synthetic();
     let player = find("Barlets.Smoke.v1.Player", &owned.0);
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
     wait(|| visible(player));
     sleep(Duration::from_millis(150));
     let before = position(player);
-    click(player, 8, 20);
-    wait(|| visible(fly));
     let at = |offset| point(width(player) - scale(player, offset), scale(player, 20));
     send(player, WM_LBUTTONDOWN, 1, at(21));
     send(player, WM_MOUSEMOVE, 1, at(7));
@@ -1837,19 +1832,10 @@ fn star_click_with_small_horizontal_motion_does_not_drag_the_widget() {
     assert_eq!(
         position(player),
         before,
-        "the star started moving the taskbar item"
-    );
-    assert!(
-        visible(fly),
-        "drag handler swallowed the click and closed the player"
+        "a transport button started moving the taskbar item"
     );
     send(player, WM_LBUTTONUP, 0, at(7));
     sleep(Duration::from_millis(120));
-    assert!(visible(fly));
-    key(fly, VK_ESCAPE);
-    wait(|| !visible(fly));
-    click(player, 294, 20);
-    sleep(Duration::from_millis(100));
     assert!(!visible(fly));
     assert!(
         owned_window(null_mut(), "Barlets.Smoke.v1.Glance", &owned.0).is_none_or(|h| !visible(h))
@@ -1863,55 +1849,64 @@ fn preview_click_expands_from_the_visible_card_without_a_gap() {
     let mut motion = 1i32;
     unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut motion).cast(), 0) };
     let fly = find("Barlets.Smoke.Flyout.v1", &owned.0);
-    for part in ["Metrics", "Battery", "Downloads"] {
-        let strip = find(&format!("Barlets.Smoke.v1.{part}"), &owned.0);
-        wait(|| visible(strip));
-        send(
-            strip,
-            WM_MOUSEMOVE,
-            0,
-            point(scale(strip, 6), scale(strip, 20)),
-        );
-        let mini = find("Barlets.Smoke.v1.Glance", &owned.0);
-        wait(|| visible(mini));
-        sleep(Duration::from_millis(300));
-        let start = rect(mini);
-        let from = (start.right - start.left, start.bottom - start.top);
-        let mut sizes = vec![from];
-        click(mini, 35, 25);
-        let now = Instant::now();
-        while now.elapsed() < Duration::from_millis(460) {
-            assert!(
-                visible(mini) || visible(fly),
-                "lost both windows while opening {part}"
+    for click_strip in [false, true] {
+        for part in ["Metrics", "Battery", "Downloads"] {
+            let strip = find(&format!("Barlets.Smoke.v1.{part}"), &owned.0);
+            wait(|| visible(strip));
+            send(
+                strip,
+                WM_MOUSEMOVE,
+                0,
+                point(scale(strip, 6), scale(strip, 20)),
             );
-            if visible(fly) {
-                let r = rect(fly);
-                assert!(r.bottom <= rect(strip).top);
-                let size = (r.right - r.left, r.bottom - r.top);
-                if sizes.last() != Some(&size) {
-                    sizes.push(size);
-                }
+            let mini = find("Barlets.Smoke.v1.Glance", &owned.0);
+            wait(|| visible(mini));
+            sleep(Duration::from_millis(300));
+            let start = rect(mini);
+            let from = (start.right - start.left, start.bottom - start.top);
+            let mut sizes = vec![from];
+            if click_strip {
+                click(strip, 6, 20);
+            } else {
+                click(mini, 35, 25);
             }
-            sleep(Duration::from_millis(4));
+            let now = Instant::now();
+            while now.elapsed() < Duration::from_millis(460) {
+                assert!(
+                    visible(mini) || visible(fly),
+                    "lost both windows while opening {part} (click_strip={click_strip})"
+                );
+                if visible(fly) {
+                    let r = rect(fly);
+                    assert!(r.bottom <= rect(strip).top);
+                    let size = (r.right - r.left, r.bottom - r.top);
+                    if sizes.last() != Some(&size) {
+                        sizes.push(size);
+                    }
+                }
+                sleep(Duration::from_millis(4));
+            }
+            eprintln!("{part} (click_strip={click_strip}) handoff {sizes:?}");
+            assert!(visible(fly) && !visible(mini));
+            let end = *sizes.last().unwrap();
+            assert!(end.0 > from.0 && end.1 > from.1);
+            if motion != 0 {
+                assert!(
+                    sizes.len() >= 5,
+                    "no intermediate sizes for {part} (click_strip={click_strip})"
+                );
+                assert!(
+                    sizes
+                        .windows(2)
+                        .all(|s| s[0].0 <= s[1].0 && s[0].1 <= s[1].1)
+                );
+            } else {
+                assert_eq!(sizes, [from, end]);
+            }
+            key(fly, VK_ESCAPE);
+            wait(|| !visible(fly));
+            send(strip, 0x02a3, 0, 0);
         }
-        eprintln!("{part} handoff {sizes:?}");
-        assert!(visible(fly) && !visible(mini));
-        let end = *sizes.last().unwrap();
-        assert!(end.0 > from.0 && end.1 > from.1);
-        if motion != 0 {
-            assert!(sizes.len() >= 5, "no intermediate sizes for {part}");
-            assert!(
-                sizes
-                    .windows(2)
-                    .all(|s| s[0].0 <= s[1].0 && s[0].1 <= s[1].1)
-            );
-        } else {
-            assert_eq!(sizes, [from, end]);
-        }
-        key(fly, VK_ESCAPE);
-        wait(|| !visible(fly));
-        send(strip, 0x02a3, 0, 0);
     }
 }
 

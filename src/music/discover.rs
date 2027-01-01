@@ -16,7 +16,6 @@ use windows_sys::Win32::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Inventory {
     pub installed: Sources,
-    pub browser: bool,
 }
 fn package(name: &str) -> bool {
     let mut count = 0;
@@ -157,13 +156,19 @@ pub fn detect() -> Inventory {
         "BraveSoftware/Brave-Browser/Application/brave.exe",
         "Google/Chrome/Application/chrome.exe",
         "Microsoft/Edge/Application/msedge.exe",
+        "Mozilla Firefox/firefox.exe",
         "Vivaldi/Application/vivaldi.exe",
         "Programs/Opera/opera.exe",
+        "Programs/Opera GX/opera.exe",
         "Yandex/YandexBrowser/Application/browser.exe",
+        "Zen Browser/zen.exe",
     ]
     .iter()
     .any(|path| exists(path) || registered(path.rsplit('/').next().unwrap()));
-    Inventory { installed, browser }
+    if browser {
+        installed.include(Source::app(Browser));
+    }
+    Inventory { installed }
 }
 
 #[test]
@@ -172,14 +177,12 @@ fn live_music_sources() {
     let start = std::time::Instant::now();
     let inventory = detect();
     eprintln!(
-        "detected {:?}, Chromium={}, elapsed={:?}",
+        "detected {:?}, elapsed={:?}",
         inventory
             .installed
             .iter()
             .map(|s| s.player.name())
             .collect::<Vec<_>>(),
-        inventory.browser,
         start.elapsed()
     );
-    assert!(inventory.installed.sites().is_empty());
 }

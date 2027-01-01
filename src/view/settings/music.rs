@@ -1,9 +1,6 @@
 //! Source picker shares the same settings pane as the charge editor.
 use super::*;
-use crate::music::{
-    Player, Source, Sources,
-    web::{Link, PORT, is_web},
-};
+use crate::music::{Player, Source, Sources};
 const ROWS: usize = 6;
 #[derive(Clone, Copy)]
 enum Check {
@@ -42,16 +39,7 @@ impl Paint<'_> {
 }
 impl Ui {
     pub fn music_sources(&self) -> Sources {
-        let mut seen = self.inventory.installed.merge(self.sessions);
-        // The last session snapshot can outlive a change of settings.
-        if !self.cfg.multiple_players {
-            seen = seen.without(Source::app(Player::Browser));
-        }
-        if self.cfg.web_music {
-            seen
-        } else {
-            seen.apps()
-        }
+        self.inventory.installed.merge(self.sessions).apps()
     }
     pub fn music_pages(&self) -> usize {
         self.music_sources().count().div_ceil(ROWS).max(1)
@@ -63,17 +51,12 @@ impl Ui {
                 .any(|t| t.source == Some(Kind::Spotify))
     }
     fn source_playing(&self, source: Source) -> Option<bool> {
-        // Windows identifies the browser, while WebNowPlaying identifies a site.
         // If a source has several sessions, a playing one takes precedence.
         self.player_tracks()
             .filter(|t| match t.source {
                 None => false,
-                Some(Kind::Browser) if !is_web(t.revision) => {
-                    source == Source::app(Player::Browser)
-                }
-                Some(kind) => {
-                    source.web == (kind == Kind::Browser) && t.name == source.player.name()
-                }
+                Some(Kind::Browser) => source == Source::app(Player::Browser),
+                Some(_) => t.name == source.player.name(),
             })
             .map(|t| t.playing)
             .max()
@@ -95,8 +78,6 @@ impl Ui {
         let count = 1 + selected.count();
         if count > 1 {
             crate::tr!(music_selected_count, count = count, total = sources.count())
-        } else if first.web {
-            crate::tr!(music_site_name, name = first.player.caption())
         } else {
             first.player.caption().into()
         }
@@ -224,22 +205,11 @@ impl Ui {
             let text = b.x + 81;
             let width = b.w - if current.is_some() { 173 } else { 91 };
             p.s.left(
-                R(text, y + 2, width, 23),
+                R(text, y, width, 45),
                 source.player.caption(),
                 b.text(),
                 630,
                 if on { t.ink } else { t.muted },
-            );
-            p.s.left(
-                R(text, y + 23, width, 19),
-                if source.web {
-                    crate::tr!(music_source_web)
-                } else {
-                    crate::tr!(music_source_app)
-                },
-                12,
-                490,
-                t.dim,
             );
             if let Some(playing) = current {
                 let signal = if self.cfg.light { 0x007451 } else { 0x48deac };
@@ -268,38 +238,6 @@ impl Ui {
                     blend(t.bg, t.edge, 0.64),
                 );
             }
-        }
-        if self.inventory.browser || self.cfg.web_music {
-            p.rule(b.x, b.y + 407, b.w);
-            p.check(
-                b,
-                417,
-                crate::tr!(music_browser_music),
-                Action::WebMusic,
-                self.cfg.web_music,
-            );
-            let status = match self.web_link {
-                Link::Off if self.cfg.web_music && !self.cfg.media => crate::tr!(music_player_off),
-                Link::Off if self.cfg.web_music => crate::tr!(music_connecting),
-                Link::Off => "WebNowPlaying",
-                Link::Connected if sources.sites().is_empty() => crate::tr!(music_play_site),
-                Link::Connected => crate::tr!(music_connected),
-                Link::Listening => crate::tr!(music_waiting),
-                Link::Busy => crate::tr!(music_port_busy),
-            };
-            p.s.left(
-                R(b.x, b.y + 461, b.w - 126, 34),
-                status,
-                if b.w < 370 { 12 } else { 13 },
-                500,
-                t.dim,
-            );
-            p.link(
-                b.end(460, 121),
-                Action::Detail(Detail::Sites),
-                crate::tr!(music_configure),
-                Mark::Right,
-            );
         }
     }
     pub(super) fn player_line_choices(&self, p: &mut Paint, r: R) {
@@ -350,67 +288,6 @@ impl Ui {
             );
         }
     }
-    pub(super) fn site_help(&self, p: &mut Paint, b: Body) {
-        let t = p.t;
-        let small = b.w < 380;
-        let line = |p: &mut Paint, y, text: &str| {
-            p.s.left(
-                R(b.x + 1, b.y + y, b.w - 2, 24),
-                text,
-                if small { 12 } else { 13 },
-                510,
-                t.muted,
-            );
-        };
-        let title = |p: &mut Paint, y, text: &str| {
-            p.s.left(R(b.x, b.y + y, b.w, 30), text, 15, 650, t.ink);
-        };
-        title(p, 96, crate::tr!(music_get_extension));
-        line(p, 127, crate::tr!(music_browsers));
-        p.link(
-            b.row(158),
-            Action::OpenWebExtension,
-            crate::tr!(music_open_store),
-            Mark::Open,
-        );
-        title(p, 213, crate::tr!(music_add_adapter));
-        line(p, 245, "Adapters → Add custom adapter");
-        let port = R(b.x, b.y + 277, b.w, 46);
-        p.s.fill(port, 16, t.surface);
-        p.s.left(
-            R(b.x + 16, port.1, b.w - 153, 46),
-            &crate::tr!(music_port, port = PORT),
-            14,
-            640,
-            t.ink,
-        );
-        p.text_button(
-            R(b.x + b.w - 127, port.1 + 7, 118, 32),
-            Action::CopyPort,
-            crate::tr!(music_copy),
-        );
-        title(p, 343, crate::tr!(music_play_step));
-        line(p, 374, crate::tr!(music_choose_sites));
-        line(
-            p,
-            399,
-            if self.cfg.all_sources() {
-                crate::tr!(music_automatic_sites)
-            } else {
-                crate::tr!(music_manual_sites)
-            },
-        );
-        if self.status.is_empty() {
-            let caption = match self.web_link {
-                Link::Connected => crate::tr!(music_connected),
-                Link::Busy => crate::tr!(music_port_unavailable),
-                Link::Listening => crate::tr!(music_waiting),
-                Link::Off if !self.cfg.media => crate::tr!(music_enable_player),
-                Link::Off => crate::tr!(music_connection_off),
-            };
-            p.small(b, 469, caption);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -419,71 +296,60 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn browser_sessions_and_named_sites_have_separate_rows_and_playback_state() {
+    fn browser_and_desktop_apps_have_independent_rows_and_playback_state() {
         let mut ui = Ui::demo(0);
         ui.section = Section::Player;
         ui.detail = Detail::Music;
-        ui.cfg.multiple_players = true;
+        ui.cfg.multiple_players = false;
         ui.inventory.installed = Sources::default();
         let browser = Source::app(Player::Browser);
-        let site = Source::site(Player::Spotify);
+        let spotify = Source::app(Player::Spotify);
         assert!(!ui.music_sources().has(browser));
         ui.sessions.include(browser);
-        ui.sessions.include(site);
+        ui.sessions.include(spotify);
         assert!(ui.music_sources().has(browser));
-        assert!(!ui.music_sources().has(site));
-        ui.cfg.web_music = true;
+        assert!(ui.music_sources().has(spotify));
         let hits = crate::view::tests::disjoint_controls(&ui, 96);
         assert!(hits.contains(Action::Source(browser)));
-        assert!(hits.contains(Action::Source(site)));
-        assert!(hits.contains(Action::WebMusic));
+        assert!(hits.contains(Action::Source(spotify)));
         ui.track.source = Some(Kind::Browser);
         ui.track.name = "Brave";
+        ui.track.playing = true;
         assert_eq!(ui.source_playing(browser), Some(true));
-        assert_eq!(ui.source_playing(site), None);
-        let native = ui.track.clone();
+        assert_eq!(ui.source_playing(spotify), None);
+        let native_browser = ui.track.clone();
+        ui.track.source = Some(Kind::Spotify);
         ui.track.name = Player::Spotify.name();
-        ui.track.revision = 1 << 63;
-        ui.track.session_id = ui.track.revision + 1;
         ui.track.playing = false;
         assert_eq!(ui.source_playing(browser), None);
-        assert_eq!(ui.source_playing(site), Some(false));
-        ui.players = vec![(native, None), (ui.track.clone(), None)];
+        assert_eq!(ui.source_playing(spotify), Some(false));
+        ui.players = vec![(native_browser, None), (ui.track.clone(), None)];
         assert_eq!(ui.source_playing(browser), Some(true));
-        assert_eq!(ui.source_playing(site), Some(false));
+        assert_eq!(ui.source_playing(spotify), Some(false));
         ui.cfg.toggle_available_source(browser, ui.music_sources());
         assert!(!ui.cfg.music().allows(browser));
-        assert!(ui.cfg.music().allows(site));
-        ui.cfg.multiple_players = false;
-        assert!(!ui.music_sources().has(browser));
-        assert!(ui.music_sources().has(site));
+        assert!(ui.cfg.music().allows(spotify));
     }
 
     #[test]
-    fn picker_summary_names_lone_apps_and_sites_and_counts_multiple_selections() {
+    fn picker_summary_names_lone_sources_and_counts_multiple_selections() {
         let mut ui = Ui::demo(0);
-        ui.cfg.web_music = true;
         let app = Source::app(Player::Spotify);
-        let site = Source::site(Player::Spotify);
+        let browser = Source::app(Player::Browser);
         ui.inventory.installed = Sources::default();
         ui.inventory.installed.include(app);
         ui.sessions = Sources::default();
-        ui.sessions.include(site);
+        ui.sessions.include(browser);
         assert_eq!(ui.music_summary(), "Все плееры");
         ui.cfg.toggle_all_sources();
         assert_eq!(ui.music_summary(), "Не выбраны");
         let available = ui.music_sources();
         ui.cfg.toggle_available_source(app, available);
         assert_eq!(ui.music_summary(), "Spotify");
-        ui.cfg.toggle_available_source(site, available);
+        ui.cfg.toggle_available_source(browser, available);
         assert_eq!(ui.music_summary(), "Выбрано 2 из 2");
         ui.cfg.toggle_available_source(app, available);
-        assert_eq!(ui.music_summary(), "Spotify (сайт)");
-        ui.cfg.web_music = false;
-        assert_eq!(ui.music_summary(), "Нет доступных");
-        assert!(!ui.cfg.music().allows(app));
-        ui.cfg.web_music = true;
-        assert_eq!(ui.music_summary(), "Spotify (сайт)");
+        assert_eq!(ui.music_summary(), Player::Browser.caption());
     }
 
     #[test]
@@ -491,8 +357,6 @@ mod tests {
         let mut ui = Ui::demo(0);
         ui.section = Section::Player;
         ui.inventory.installed = Sources::example().apps();
-        ui.sessions = Sources::example().sites();
-        ui.cfg.web_music = true;
         for (width, dpi, light) in [(404, 96, false), (624, 144, true), (706, 192, false)] {
             ui.max_width = width;
             ui.cfg.light = light;
@@ -529,10 +393,9 @@ mod tests {
         ui.section = Section::Player;
         ui.detail = Detail::Music;
         ui.max_width = 404;
-        ui.cfg.web_music = true;
-        ui.sessions = Sources::example().sites();
         ui.inventory.installed = Sources::example().apps();
         ui.inventory.installed.include(Source::app(Player::Vlc));
+        ui.inventory.installed.include(Source::app(Player::Foobar));
         let available = ui.music_sources();
         assert_eq!(ui.music_pages(), 2);
         let (w, h) = ui.size(Some(Page::Settings));

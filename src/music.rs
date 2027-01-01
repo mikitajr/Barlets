@@ -1,9 +1,7 @@
-//! Music selection is an allow-list. A generic browser transport never
-//! identifies a site. Web players are opt-in and have separate identities.
+//! Music selection is an allow-list across installed players and native browser sessions.
 use crate::{model::Filter, storage::Settings};
 use serde::{Deserialize, Serialize};
 mod discover;
-pub mod web;
 pub use discover::{Inventory, detect};
 pub const MAX_SESSIONS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,9 +54,6 @@ impl Player {
         MusicBee,
         Winamp,
         Browser,
-    ];
-    const SITES: [Self; 9] = [
-        Youtube, Yandex, Apple, Soundcloud, Spotify, Vk, Deezer, Tidal, Bandcamp,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -116,17 +111,13 @@ impl Player {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Source {
     pub player: Player,
-    pub web: bool,
 }
 impl Source {
     pub const fn app(player: Player) -> Self {
-        Self { player, web: false }
-    }
-    pub const fn site(player: Player) -> Self {
-        Self { player, web: true }
+        Self { player }
     }
     const fn bit(self) -> u64 {
-        1u64 << ((self.player as u8) + (self.web as u8) * 32)
+        1u64 << (self.player as u8)
     }
 }
 /// Stable bit positions, independent of display order, discovery or locale.
@@ -134,6 +125,7 @@ impl Source {
 #[serde(transparent)]
 pub struct Sources(u64);
 impl Sources {
+    const APP_MASK: u64 = 0xffffffff & !(1u64 << (Bandcamp as u8));
     pub fn include(&mut self, source: Source) {
         self.0 |= source.bit();
     }
@@ -147,31 +139,24 @@ impl Sources {
         Self(self.0 & !source.bit())
     }
     pub fn apps(self) -> Self {
-        Self(self.0 & 0xffffffff)
-    }
-    pub fn sites(self) -> Self {
-        Self(self.0 & 0xffffffff00000000)
+        Self(self.0 & Self::APP_MASK)
     }
     pub fn iter(self) -> impl Iterator<Item = Source> {
         Player::APPS
             .into_iter()
             .map(Source::app)
-            .chain(Player::SITES.into_iter().map(Source::site))
             .filter(move |s| self.has(*s))
     }
     pub fn is_empty(self) -> bool {
-        self.0 == 0
+        self.apps().0 == 0
     }
     pub fn count(self) -> usize {
-        self.0.count_ones() as usize
+        self.apps().0.count_ones() as usize
     }
     pub fn example() -> Self {
         let mut s = Self::default();
-        for p in [Spotify, Yandex, Apple, Aimp] {
+        for p in [Spotify, Yandex, Apple, Aimp, Browser] {
             s.include(Source::app(p));
-        }
-        for p in [Youtube, Soundcloud] {
-            s.include(Source::site(p));
         }
         s
     }
@@ -179,32 +164,28 @@ impl Sources {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Policy {
     chosen: Sources,
-    pub browser: bool,
     pub multiple: bool,
 }
 impl From<Filter> for Policy {
     fn from(f: Filter) -> Self {
         let allowed = match f {
-            Filter::All => u64::MAX,
+            Filter::All => Sources::APP_MASK,
             Filter::Spotify => Source::app(Spotify).bit(),
-            Filter::NoBrowsers => 0xffffffff & !Source::app(Browser).bit(),
-            Filter::Browsers => 0xffffffff00000000 | Source::app(Browser).bit(),
+            Filter::NoBrowsers => Sources::APP_MASK & !Source::app(Browser).bit(),
+            Filter::Browsers => Source::app(Browser).bit(),
         };
         Self {
             chosen: Sources(allowed),
-            browser: false,
             multiple: false,
         }
     }
 }
 impl Policy {
     pub fn allows(self, s: Source) -> bool {
-        (!s.web || self.browser)
-            && (s.player != Browser || (self.multiple && !s.web))
-            && self.chosen.has(s)
+        self.chosen.has(s)
     }
     pub fn only(self, s: Source) -> bool {
-        self.chosen.0 == s.bit()
+        (self.chosen.0 & Sources::APP_MASK) == s.bit()
     }
 }
 impl Settings {
@@ -215,7 +196,6 @@ impl Settings {
             chosen: self
                 .music_selection
                 .unwrap_or_else(|| Policy::from(self.filter).chosen),
-            browser: self.web_music,
             multiple: self.multiple_players,
         }
     }
@@ -223,13 +203,9 @@ impl Settings {
         self.filter == Filter::All && self.music_selection.is_none()
     }
     /// Editing one row commits the visible selection across all pages. Starting
-    /// from the unrestricted mask would silently include future apps and sites.
+    /// from the unrestricted mask would silently include future apps.
     pub fn toggle_available_source(&mut self, source: Source, available: Sources) {
-        let visible = if self.web_music {
-            available
-        } else {
-            available.apps()
-        };
+        let visible = available.apps();
         if !visible.has(source) {
             return;
         }
@@ -306,35 +282,19 @@ pub fn native(id: &str) -> Option<Player> {
         _ => return None,
     })
 }
-pub fn web(name: &str) -> Option<Player> {
-    Some(match name {
-        "YouTube Music" => Youtube,
-        "Yandex Music" => Yandex,
-        "Apple Music" => Apple,
-        "Spotify" => Spotify,
-        "SoundCloud" => Soundcloud,
-        "VK" => Vk,
-        "Deezer" => Deezer,
-        "Tidal" | "TIDAL" => Tidal,
-        "Bandcamp" => Bandcamp,
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn native_browser_is_explicit_in_multi_player_and_never_a_named_site() {
+    fn native_browser_works_in_both_single_and_multi_player_modes() {
         let source = Source::app(Player::Browser);
         let mut cfg = Settings::first_run();
         assert!(!cfg.multiple_players);
         assert!(cfg.media_progress);
-        assert!(!cfg.music().allows(source));
+        assert!(cfg.music().allows(source));
         cfg.multiple_players = true;
         assert!(cfg.music().allows(source));
-        assert!(!cfg.music().allows(Source::site(Player::Youtube)));
         cfg.music_selection = Some(Sources(Source::app(Player::Spotify).bit()));
         assert!(!cfg.music().allows(source));
         for id in ["Brave", "BRAVE.EXE", "C:\\Applications\\Brave.exe"] {
@@ -375,7 +335,7 @@ mod tests {
         i18n::set_language(previous);
     }
     #[test]
-    fn a_single_checked_desktop_player_excludes_future_apps_and_sites() {
+    fn a_single_checked_desktop_player_excludes_future_apps() {
         let spotify = Source::app(Spotify);
         let apple = Source::app(Apple);
         let mut available = Sources::default();
@@ -386,12 +346,7 @@ mod tests {
         cfg.toggle_available_source(apple, available);
         assert!(!cfg.all_sources());
         assert!(cfg.music().only(spotify));
-        cfg.web_music = true;
-        for source in [
-            Source::site(Spotify),
-            Source::site(Youtube),
-            Source::app(Aimp),
-        ] {
+        for source in [Source::app(Browser), Source::app(Aimp)] {
             available.include(source);
             assert!(!cfg.music().allows(source));
         }
@@ -400,33 +355,30 @@ mod tests {
         assert!(!available.iter().any(|s| cfg.music().allows(s)));
     }
     #[test]
-    fn all_none_and_manual_selection_obey_the_browser_opt_in() {
+    fn all_none_and_manual_selection_work_for_apps_and_browser() {
         let mut cfg = Settings::default();
         let available = Sources::example();
         cfg.toggle_all_sources();
         assert!(!cfg.all_sources());
         assert!(cfg.music_selection.unwrap().is_empty());
-        cfg.toggle_available_source(Source::site(Youtube), available);
         cfg.toggle_available_source(Source::app(Vlc), available);
         assert!(cfg.music_selection.unwrap().is_empty());
         let desktop = Source::app(Spotify);
+        let browser_src = Source::app(Browser);
         cfg.toggle_available_source(desktop, available);
-        cfg.web_music = true;
         assert!(cfg.music().only(desktop));
-        cfg.toggle_available_source(Source::site(Youtube), available);
+        cfg.toggle_available_source(browser_src, available);
         assert!(cfg.music().allows(desktop));
-        assert!(cfg.music().allows(Source::site(Youtube)));
-        assert!(!cfg.music().allows(Source::site(Spotify)));
+        assert!(cfg.music().allows(browser_src));
+        assert!(!cfg.music().allows(Source::app(Apple)));
         cfg.toggle_all_sources();
         assert!(cfg.all_sources());
         assert!(available.iter().all(|s| cfg.music().allows(s)));
-        cfg.web_music = false;
-        assert!(!cfg.music().allows(Source::site(Youtube)));
         assert!(cfg.music().allows(Source::app(Vlc)));
     }
     #[test]
     fn captions_match_exactly_in_both_alphabets() {
-        for player in Player::APPS.into_iter().chain(Player::SITES) {
+        for player in Player::APPS {
             assert_eq!(
                 Player::from_label(&player.name().to_uppercase()),
                 Some(player)
@@ -448,11 +400,9 @@ mod tests {
         }
     }
     #[test]
-    fn enabling_a_group_honors_legacy_browser_filters() {
+    fn legacy_browser_filters_map_to_native_browser_source() {
         let cfg = |filter| {
             Settings {
-                multiple_players: true,
-                web_music: true,
                 filter,
                 ..Settings::default()
             }
@@ -463,11 +413,10 @@ mod tests {
         assert!(cfg(Filter::Browsers).allows(browser));
         assert!(!cfg(Filter::NoBrowsers).allows(browser));
         assert!(!cfg(Filter::Spotify).allows(browser));
-        assert!(cfg(Filter::Browsers).allows(Source::site(Youtube)));
         assert!(!cfg(Filter::Browsers).allows(Source::app(Spotify)));
     }
     #[test]
-    fn exact_clients_and_browser_services_do_not_alias_other_players() {
+    fn exact_clients_do_not_alias_other_players() {
         use Player::*;
         for (id, music) in [
             ("Spotify.exe", Spotify),
@@ -509,75 +458,47 @@ mod tests {
         ] {
             assert_eq!(native(id), None, "{id}");
         }
-        for (name, expected) in [
-            ("Spotify", Spotify),
-            ("Apple Music", Apple),
-            ("YouTube Music", Youtube),
-            ("SoundCloud", Soundcloud),
-            ("Deezer", Deezer),
-            ("Yandex Music", Yandex),
-            ("VK", Vk),
-            ("Tidal", Tidal),
-        ] {
-            assert_eq!(web(name), Some(expected));
-        }
-        for name in [
-            "YouTube",
-            "YouTube Embeds",
-            "YouTube Music (video)",
-            "Kinopoisk",
-            "Twitch",
-            "Other",
-            "Netflix",
-            "Plex",
-            "Jellyfin",
-            "",
-        ] {
-            assert_eq!(web(name), None);
-        }
     }
     #[test]
-    fn custom_allow_list_is_independent_per_route_and_survives_restart() {
+    fn custom_allow_list_survives_restart_and_ignores_legacy_site_bits() {
         let mut cfg = Settings {
             filter: Filter::Spotify,
             ..Default::default()
         };
         let spotify = Source::app(Player::Spotify);
         let apple = Source::app(Player::Apple);
-        let browser = Source::site(Player::Spotify);
-        let yt = Source::site(Player::Youtube);
+        let browser = Source::app(Player::Browser);
         assert!(cfg.music().allows(spotify));
         assert!(!cfg.music().allows(apple));
         assert!(!cfg.music().allows(browser));
-        cfg.web_music = true;
-        cfg.toggle_available_source(yt, Sources::example());
-        assert!(cfg.music().allows(yt));
+        cfg.toggle_available_source(browser, Sources::example());
+        assert!(cfg.music().allows(browser));
         assert!(cfg.music().allows(spotify));
-        assert!(!cfg.music().allows(browser));
         cfg.toggle_available_source(spotify, Sources::example());
         assert!(!cfg.music().allows(spotify));
-        cfg.web_music = false;
-        assert!(!cfg.music().allows(yt));
         let mut next: Settings =
             serde_json::from_slice(&serde_json::to_vec(&cfg).unwrap()).unwrap();
-        next.web_music = true;
-        assert!(next.music().allows(yt));
-        next.toggle_available_source(yt, Sources::example());
+        assert!(next.music().allows(browser));
+        next.toggle_available_source(browser, Sources::example());
         next.toggle_available_source(apple, Sources::example());
-        assert!(!next.music().allows(yt));
+        assert!(!next.music().allows(browser));
         assert!(next.music().allows(apple));
         next.toggle_all_sources();
         assert!(next.music().allows(browser));
         assert!(next.music().allows(apple));
+        // Legacy upper-32-bit site masks deserialize without affecting visible sources.
+        let legacy: Sources = serde_json::from_str(&format!("{}", 1u64 << 35)).unwrap();
+        assert!(legacy.is_empty());
+        assert_eq!(legacy.count(), 0);
     }
     #[test]
     fn discovery_has_no_placeholders_and_no_duplicates() {
         let mut s = Sources::default();
         assert_eq!(s.iter().count(), 0);
         s.include(Source::app(Player::Spotify));
-        s.include(Source::site(Player::Spotify));
+        s.include(Source::app(Player::Browser));
         s.include(Source::app(Player::Spotify));
         assert_eq!(s.iter().count(), 2);
-        assert_eq!(s.apps().iter().count(), 1);
+        assert_eq!(s.apps().iter().count(), 2);
     }
 }

@@ -7,16 +7,31 @@ impl Host {
         if self.page != Some(Page::Settings) || self.ui.section != Section::Devices {
             return;
         }
-        if let Action::EditDevice(d) = a {
-            if !self.ui.devices.0[d as usize].present() {
+        let target_slot = match a {
+            Action::EditDevice(d) => Some(barlets::devices::DeviceSlot::Primary(d)),
+            Action::EditExtraDevice(k) => Some(barlets::devices::DeviceSlot::Extra(k)),
+            _ => None,
+        };
+        if let Some(slot) = target_slot {
+            let present = self
+                .ui
+                .devices
+                .slot_state(slot)
+                .is_some_and(|(_, st)| st.present());
+            if !present {
                 return;
             }
             self.ui.status.clear();
-            if self.ui.device_draft.as_ref().is_some_and(|p| p.device == d) {
+            if self
+                .ui
+                .device_draft
+                .as_ref()
+                .is_some_and(|p| p.slot == slot)
+            {
                 self.ui.device_draft = None;
                 self.fly.focus = Some(a);
             } else {
-                self.ui.device_draft = Some(self.ui.cfg.profiles.edit(d));
+                self.ui.device_draft = Some(self.ui.cfg.profiles.edit_slot(slot));
                 self.fly.focus = Some(Action::Rename);
                 let h = self.ui.size(self.page).1;
                 self.scroll_by((498 - h - self.ui.scroll).max(0), false);
@@ -36,7 +51,10 @@ impl Host {
                 Action::Rank(rank) => item.rank = rank,
                 Action::DeviceLow(level) => item.low = level,
                 Action::CancelDevice => {
-                    self.fly.focus = Some(Action::EditDevice(item.device));
+                    self.fly.focus = Some(match item.slot {
+                        barlets::devices::DeviceSlot::Primary(d) => Action::EditDevice(d),
+                        barlets::devices::DeviceSlot::Extra(k) => Action::EditExtraDevice(k),
+                    });
                     self.ui.device_draft = None;
                 }
                 _ => return,

@@ -9,10 +9,15 @@ pub(super) fn clock(ms: i64) -> String {
 }
 impl Ui {
     pub(super) fn track_brand(&self) -> Option<crate::music::Player> {
-        self.track.source?;
-        crate::music::Player::from_label(self.track.name)
+        Self::brand_for(&self.track)
     }
     pub(super) fn player_caption(&self) -> &'static str {
+        if self.track.source == Some(Kind::Browser)
+            && !self.track.name.is_empty()
+            && !self.track.name.eq_ignore_ascii_case("Browser")
+        {
+            return self.track.name;
+        }
         self.track_brand()
             .map_or(self.track.name, crate::music::Player::caption)
     }
@@ -67,8 +72,6 @@ impl Ui {
             && music.only(crate::music::Source::app(crate::music::Player::Spotify))
         {
             crate::tr!(music_open_spotify)
-        } else if self.cfg.filter == crate::model::Filter::Browsers && !self.cfg.web_music {
-            crate::tr!(music_connect_browser)
         } else if self.cfg.music_selection.is_some_and(|s| s.is_empty()) {
             crate::tr!(music_pick_player)
         } else {
@@ -154,21 +157,12 @@ impl Ui {
                 },
             );
         }
-        if self.spotify_track() {
-            self.star(p, R(296, 131 + dy, 40, 40));
-        }
         let note = if !self.status.is_empty() {
             &self.status
         } else if p.hover == Some(copy) {
             crate::tr!(music_copy_track)
         } else if self.demo {
             crate::tr!(music_demo)
-        } else if self.spotify_track() {
-            if self.checking_liked || (self.saving && self.favorite == Favorite::Unconfirmed) {
-                crate::tr!(music_checking)
-            } else {
-                self.favorite_issue.unwrap_or_else(|| self.favorite.label())
-            }
         } else {
             crate::tr!(music_source_choice)
         };

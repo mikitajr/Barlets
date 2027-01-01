@@ -63,6 +63,12 @@ pub struct Settings {
         skip_serializing_if = "Vec::is_empty"
     )]
     pub hidden_bluetooth: Vec<u64>,
+    #[serde(
+        default,
+        deserialize_with = "soft_setting",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub hidden_devices: Vec<u64>,
     // Older programs ignore the new key rather than resetting their whole
     // profile on a style name introduced after their release.
     #[serde(
@@ -125,8 +131,6 @@ pub struct Settings {
     pub filter: Filter,
     #[serde(default, deserialize_with = "soft_setting")]
     pub music_selection: Option<crate::music::Sources>,
-    #[serde(default, deserialize_with = "soft_setting")]
-    pub web_music: bool,
     #[serde(default, deserialize_with = "soft_setting")]
     pub multiple_players: bool,
     #[serde(deserialize_with = "read_progress")]
@@ -269,6 +273,22 @@ impl Settings {
             self.hidden_bluetooth.retain(|v| *v != key);
         }
     }
+    pub fn extra_device_visible(&self, key: u64) -> bool {
+        !self.hidden_devices.contains(&key)
+    }
+    pub fn toggle_extra_device(&mut self, key: u64) {
+        if key == 0 {
+            return;
+        }
+        if self.extra_device_visible(key) {
+            if self.hidden_devices.len() >= 128 {
+                self.hidden_devices.remove(0);
+            }
+            self.hidden_devices.push(key);
+        } else {
+            self.hidden_devices.retain(|v| *v != key);
+        }
+    }
     pub fn provider_visible(&self, id: &str) -> bool {
         !self.hidden_providers.iter().any(|entry| entry == id)
     }
@@ -294,7 +314,7 @@ impl Default for Settings {
             control_gap: 0,
             hover_delay_ms: 0,
             title_limit: 144,
-            effect: Effect::Light,
+            effect: Effect::Silk,
             artwork_colors: true,
             accent: Accent::White,
             level_colors: false,
@@ -304,6 +324,7 @@ impl Default for Settings {
             battery: true,
             bluetooth: true,
             hidden_bluetooth: Vec::new(),
+            hidden_devices: Vec::new(),
             style: BatteryStyle::Under,
             charge: Default::default(),
             enabled_devices: [true; 3],
@@ -335,7 +356,6 @@ impl Default for Settings {
             media: true,
             filter: Filter::All,
             music_selection: None,
-            web_music: false,
             multiple_players: false,
             media_progress: true,
             thin_icons: false,
@@ -541,6 +561,8 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     }
     cfg.hidden_bluetooth.retain(|key| *key != 0);
     cfg.hidden_bluetooth.truncate(128);
+    cfg.hidden_devices.retain(|key| *key != 0);
+    cfg.hidden_devices.truncate(128);
     cfg.accounts.normalize();
     cfg.normalize_hotkeys();
     if !matches!(cfg.notice_secs, 5 | 8 | 15) {
@@ -670,7 +692,7 @@ mod tests {
         }
         assert!(!saved.media && saved.speed);
         assert_eq!(json["buttons"]["regular"]["play"], true);
-        assert_eq!(json["buttons"]["regular"]["favorite"], false);
+        assert!(json["buttons"]["regular"].get("favorite").is_none());
     }
     #[test]
     fn hover_opens_immediately_by_default_and_saved_delays_have_bounded_precision() {
@@ -1470,6 +1492,26 @@ mod tests {
         assert_eq!(
             s,
             serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn legacy_wave_and_flow_effects_migrate_to_silk_and_prism() {
+        for old in ["line", "wave", "both", "light", "silk"] {
+            let cfg = decode_settings(serde_json::json!({"effect": old}));
+            assert_eq!(cfg.effect, Effect::Silk, "{old}");
+        }
+        for old in ["sweep", "halo", "prism"] {
+            let cfg = decode_settings(serde_json::json!({"effect": old}));
+            assert_eq!(cfg.effect, Effect::Prism, "{old}");
+        }
+        assert_eq!(
+            decode_settings(serde_json::json!({"effect": "dashes"})).effect,
+            Effect::Rhythm
+        );
+        assert_eq!(
+            decode_settings(serde_json::json!({"effect": "dots"})).effect,
+            Effect::Dots
         );
     }
 }

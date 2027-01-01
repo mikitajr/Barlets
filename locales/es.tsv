@@ -74,6 +74,12 @@ release_notes	Novedades
 release_preview	Versión preliminar
 cfg_preview_updates	Actualiza desde la versión estable
 release_date	%d/%m/%Y
+release_title_017	Seda, Prisma y carga por USB
+release_017_effects	Efectos Seda y Prisma con pulso de portada al ritmo.
+release_017_devices	Los ratones siguen visibles al cargar por cable USB.
+release_017_browser	El navegador funciona como fuente multimedia sin extensión.
+release_017_menus	Arrastra menús abiertos y amplía vistas previas al pulsar.
+release_017_nav	Flecha Atrás en ajustes y botones laterales del ratón.
 release_title_016	Volumen por app y efectos
 release_016_volume	La rueda cambia el volumen del reproductor.
 release_016_motion	Los efectos responden al nivel de audio.
@@ -174,9 +180,9 @@ cfg_width	Ancho
 cfg_gap	Separación
 cfg_media_buttons	Botones
 cfg_off	No
-cfg_wave	Onda
+cfg_silk	Seda
 cfg_rhythm	Ritmo
-cfg_flow	Flujo
+cfg_prism	Prisma
 cfg_backdrop	Efecto
 cfg_cover	Colores de la portada
 cfg_clear	Restaurar
@@ -310,6 +316,7 @@ charge_reading	Leyendo baterías Bluetooth…
 charge_no_data	Sin datos de batería Bluetooth
 charge_items	Baterías Bluetooth ({count})
 device_mouse	Ratón inalámbrico
+device_controller	Mando
 device_mic_off	Micrófono silenciado
 device_mic_on	Micrófono activo
 device_mic_unknown	Estado del micrófono no disponible

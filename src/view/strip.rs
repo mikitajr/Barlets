@@ -65,9 +65,8 @@ impl Ui {
     }
     fn player_geometry_on(&self, canvas: Option<&Surface>, mini: bool) -> PlayerGeometry {
         let mode = self.cfg.density[Widget::Player as usize];
-        let mut buttons = self.cfg.player_buttons();
-        buttons.favorite = buttons.favorite && self.spotify_track();
-        let count = transports(buttons).count() as i32 + i32::from(buttons.favorite);
+        let buttons = self.cfg.player_buttons();
+        let count = transports(buttons).count() as i32;
         let fit = self.cfg.fit_title;
         let compact = mode == Density::Compact;
         let (text_x, size, cell) = match (mode, mini) {
@@ -157,12 +156,23 @@ impl Ui {
         } else {
             None
         };
+        let art_image = self.track.cover.as_deref().map(Vec::as_slice);
+        let freeze_cover_interior = self
+            .player_level
+            .is_some_and(|l| l.session == self.track.session_id && l.phase > 0);
+        let progress = (self.cfg.media_progress
+            && self.track.source.is_some()
+            && self.timeline.is_some_and(|v| v.total_ms > 0))
+        .then_some(R(art.0 + 2, 37, art.2 - 4, 2));
         s.prepare_effect(
             crate::canvas::EffectSpec {
                 art,
                 style: self.cfg.effect,
                 accent: t.accent,
                 light: self.light_bar,
+                art_image,
+                freeze_cover_interior,
+                protect: [progress, None],
             },
             cover,
         );
@@ -213,7 +223,6 @@ impl Ui {
                 previous: false,
                 play: false,
                 next: false,
-                favorite: false,
             };
             g.width = (g.text_x + g.text_w).max(40);
         }
@@ -274,11 +283,6 @@ impl Ui {
             p.transport(track, R(x, oy + 4, g.cell, 32), action);
             x += g.cell;
         }
-        if g.buttons.favorite {
-            // Spend the trailing padding on separation from Next. The same
-            // rectangle controls painting, hover and the actual click.
-            self.star(p, R(x + 2, oy + 4, g.cell, 32));
-        }
     }
 }
 
@@ -293,8 +297,8 @@ mod tests {
     fn player_sizes_respect_the_selected_text_width() {
         let mut ui = Ui::demo(0);
         for (mode, width) in [
-            (Density::Full, 308),
-            (Density::Compact, 278),
+            (Density::Full, 280),
+            (Density::Compact, 256),
             (Density::Mini, 66),
         ] {
             ui.cfg.density[Widget::Player as usize] = mode;
@@ -327,19 +331,17 @@ mod tests {
             ui.cfg.fit_title = fit;
             for source in [Kind::Spotify, Kind::Browser] {
                 ui.track.source = Some(source);
-                for mask in 0..16 {
-                    let [previous, play, next, favorite] = [1, 2, 4, 8].map(|bit| mask & bit != 0);
+                for mask in 0..8 {
+                    let [previous, play, next] = [1, 2, 4].map(|bit| mask & bit != 0);
                     *ui.cfg.player_buttons_mut() = PlayerButtons {
                         previous,
                         play,
                         next,
-                        favorite,
                     };
                     let expected = [
                         previous.then_some(Action::Control(Transport::Previous)),
                         play.then_some(Action::Control(Transport::Toggle)),
                         next.then_some(Action::Control(Transport::Next)),
-                        (favorite && source == Kind::Spotify).then_some(Action::Star),
                     ];
                     let actions = expected.into_iter().flatten();
                     let count = actions.clone().count() as i32;
@@ -364,16 +366,9 @@ mod tests {
                         assert_eq!(hits.0.len(), count as usize + 1);
                         assert_eq!(hits.0[0], (R(0, 0, open, 40), Action::Open(Page::Media)));
                         for (i, action) in actions.clone().enumerate() {
-                            // The star uses the two trailing DIPs as a gap before
-                            // the hit target. All transport targets stay put.
-                            let gap = if action == Action::Star { 2 } else { 0 };
-                            let rect = R(start + i as i32 * cell + gap, 4, cell, 32);
+                            let rect = R(start + i as i32 * cell, 4, cell, 32);
                             assert_eq!(hits.0[i + 1], (rect, action));
                             assert!(rect.scaled(dpi).right <= px(width, dpi));
-                            if action == Action::Star {
-                                assert_eq!(hits.hit(width - 1, 20), Some(Action::Star));
-                                assert_eq!(hits.hit(rect.0 + cell / 2, 20), Some(Action::Star));
-                            }
                         }
                     }
                 }
@@ -474,7 +469,7 @@ mod tests {
                 ui.draw(&mut s, PLAYER, 0, None);
                 let still = s.pixels().to_vec();
                 ui.cfg.motion = true;
-                for style in [Effect::Light, Effect::Rhythm, Effect::Sweep, Effect::Dots] {
+                for style in [Effect::Silk, Effect::Rhythm, Effect::Prism, Effect::Dots] {
                     ui.cfg.effect = style;
                     ui.frame = 0;
                     ui.draw(&mut s, PLAYER, 0, None);
@@ -482,10 +477,27 @@ mod tests {
                     ui.frame = 45;
                     ui.draw_motion(&mut s, None);
                     let mut moving = [false; 3];
+                    let mut cover_moved = false;
                     let mut highlights = 0usize;
+                    let halo_right = (left + crate::canvas::px(5, dpi) as usize).min(w);
                     for (i, &p) in s.pixels().iter().enumerate() {
                         let x = i % w;
-                        if x < left || still[i] >> 24 == 255 || i / w == 0 || i / w == h - 1 {
+                        let y = i / w;
+                        assert!(
+                            [0, 8, 16].iter().all(|shift| (p >> shift) & 255 <= p >> 24),
+                            "invalid premul {p:#010x} in {mode:?} {dpi} {style:?}"
+                        );
+                        if y == 0 || y == h - 1 {
+                            assert_eq!(p, still[i]);
+                        } else if x < left {
+                            if p != start[i] {
+                                cover_moved = true;
+                            }
+                        } else if x < halo_right {
+                            if p != start[i] {
+                                moving[3 * (x - left) / (w - left)] = true;
+                            }
+                        } else if still[i] >> 24 == 255 {
                             assert_eq!(p, still[i]);
                         } else {
                             if p != start[i] {
@@ -494,13 +506,16 @@ mod tests {
                             let delta = (p >> 24).abs_diff(still[i] >> 24);
                             assert!(delta <= 72);
                             highlights += usize::from(delta > 51);
-                            assert!([0, 8, 16].iter().all(|shift| (p >> shift) & 255 <= p >> 24));
                         }
                     }
                     assert!(highlights < w * h / 8, "bright crests should stay local");
                     assert!(
                         moving.iter().all(|&v| v),
                         "{mode:?} {dpi} {style:?} {moving:?}"
+                    );
+                    assert!(
+                        cover_moved,
+                        "cover should animate for {mode:?} {dpi} {style:?}"
                     );
                     for frame in [87, 119, 120] {
                         ui.frame = frame;

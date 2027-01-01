@@ -76,6 +76,7 @@ impl LowCharge {
                 items.push(Charge {
                     device: Peripheral::ALL.get(i).copied(),
                     product: samples.get(i).and_then(|s| s.product),
+                    model: samples.get(i).map(|s| s.model).unwrap_or_default(),
                     percent: pct,
                     estimated: approx,
                 });
@@ -119,6 +120,7 @@ mod tests {
             }),
             mv: None,
             product: None,
+            model: crate::devices::ModelName::default(),
         }
     }
     #[test]

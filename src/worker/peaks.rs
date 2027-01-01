@@ -18,7 +18,7 @@ const UNKNOWN: u8 = 255;
 // The array follows prepared layers, so a paused neighbor never consumes a peak.
 fn mapping(ui: &Ui) -> (Targets, Levels) {
     let mut apps = [None; MAX_SESSIONS];
-    let mut defaults = [None; MAX_SESSIONS];
+    let defaults = [None; MAX_SESSIONS];
     for (i, t) in ui
         .player_tracks()
         .filter(|t| t.playing)
@@ -26,9 +26,6 @@ fn mapping(ui: &Ui) -> (Targets, Levels) {
         .enumerate()
     {
         apps[i] = t.audio_app;
-        if t.site_volume == Some(0) {
-            defaults[i] = Some(0);
-        }
     }
     (apps, defaults)
 }
@@ -157,15 +154,14 @@ impl Peaks {
 mod tests {
     use super::*;
     #[test]
-    fn paused_cells_do_not_consume_a_level_and_sites_do_not_borrow_a_browser() {
+    fn paused_cells_do_not_consume_a_level_and_unbound_tracks_stay_neutral() {
         let mut ui = Ui::demo(1000);
         barlets::view::sample::players(&mut ui, 3);
         ui.players[0].0.playing = false;
         ui.players[1].0.audio_app = None;
-        ui.players[1].0.site_volume = Some(0);
         let (targets, levels) = mapping(&ui);
         assert_eq!(targets[0], None);
-        assert_eq!(levels[0], Some(0));
+        assert_eq!(levels[0], None);
         assert_eq!(targets[1], Some(App::Browser("Brave")));
         assert!(targets[2..].iter().all(Option::is_none));
         ui.players[2].0.playing = false;

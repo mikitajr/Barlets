@@ -25,20 +25,14 @@ pub enum Detail {
     History,
     Release(crate::updates::Release),
     Music,
-    Sites,
 }
 impl Detail {
     pub fn parent(self) -> Self {
-        if self == Self::Sites {
-            Self::Music
-        } else {
-            Self::Main
-        }
+        Self::Main
     }
     pub fn depth(self) -> u8 {
         match self {
             Self::Main => 0,
-            Self::Sites => 2,
             _ => 1,
         }
     }
@@ -358,7 +352,6 @@ impl Ui {
                 Detail::Music => crate::tr!(cfg_sources),
                 Detail::History => crate::tr!(dl_history),
                 Detail::Release(_) => crate::tr!(release_notes),
-                Detail::Sites => crate::tr!(cfg_browser),
                 Detail::Main => unreachable!(),
             };
             let refresh = match self.detail {
@@ -442,6 +435,7 @@ impl Ui {
             } else {
                 144
             };
+            let compact_displays = self.section == Section::Panel && self.can_back && b.w < 360;
             let inset = if self.section.parent().is_some() {
                 p.head_icon(
                     R(b.x - 5, offset + 20, 32, 32),
@@ -450,11 +444,19 @@ impl Ui {
                     20,
                 );
                 36
+            } else if self.can_back {
+                p.head_icon(
+                    R(b.x - 5, offset + 20, 32, 32),
+                    Action::Back,
+                    Mark::Back,
+                    20,
+                );
+                36
             } else {
                 0
             };
             let reserved = if self.section == Section::Panel {
-                207
+                if compact_displays { 128 } else { 207 }
             } else {
                 reserved
             };
@@ -463,7 +465,8 @@ impl Ui {
                 indicators::caption_size(p.s, title, area.2, if w < 500 { 19 } else { 22 }, 700);
             p.s.left(area, title, font, 700, t.ink);
             if self.section == Section::Panel {
-                let x = close.0 - 121;
+                let width = if compact_displays { 32 } else { 111 };
+                let x = close.0 - width - 10;
                 let toggle = R(x - 73, offset + 18, 62, 36);
                 p.s.mark(
                     R(toggle.0, toggle.1 + 9, 18, 18),
@@ -475,12 +478,21 @@ impl Ui {
                     if self.cfg.locked { t.ink } else { t.dim },
                 );
                 p.switch(toggle, Action::Lock, self.cfg.locked);
-                p.link(
-                    R(x, offset + 20, 111, 32),
-                    Action::Detail(Detail::Screens),
-                    crate::tr!(cfg_displays),
-                    Mark::Right,
-                );
+                if compact_displays {
+                    p.head_icon(
+                        R(x, offset + 20, 32, 32),
+                        Action::Detail(Detail::Screens),
+                        Mark::Layout,
+                        18,
+                    );
+                } else {
+                    p.link(
+                        R(x, offset + 20, 111, 32),
+                        Action::Detail(Detail::Screens),
+                        crate::tr!(cfg_displays),
+                        Mark::Right,
+                    );
+                }
             }
             if let Some(page) = page {
                 let (caption, ww) = match page {
@@ -541,7 +553,6 @@ impl Ui {
             Detail::LimitStyle(provider) => self.limit_options(p, b, provider),
             Detail::Screens => self.screen_options(p, b),
             Detail::Music => self.music_options(p, b),
-            Detail::Sites => self.site_help(p, b),
             Detail::Bluetooth => self.bluetooth_options(p, b),
             Detail::Accounts => self.account_options(p, b),
             Detail::History => self.download_history(p, b),
@@ -849,11 +860,8 @@ impl Ui {
 
     fn player_display_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
-        use crate::music::{Player, Source};
-        let favorite = self.spotify_installed() && c.music().allows(Source::app(Player::Spotify));
         let buttons = c.player_buttons();
-        let has_buttons =
-            buttons.previous || buttons.play || buttons.next || (favorite && buttons.favorite);
+        let has_buttons = buttons.previous || buttons.play || buttons.next;
         self.player_sample(p, R(b.x, b.y + 122, b.w, 54), None);
         // Full-width switches need less height than the segmented controls.
         // Keep the gap slider above the status line even with every option on.
@@ -874,13 +882,13 @@ impl Ui {
         );
         self.player_line_choices(p, b.end(246, b.width()));
         p.label(b, 246, crate::tr!(player_text));
-        self.button_options(p, b, 285, favorite);
+        self.button_options(p, b, 285);
         let y = 324;
         let choices = [
             (crate::tr!(cfg_off), Action::Motion(None)),
-            (crate::tr!(cfg_wave), Action::Motion(Some(Effect::Light))),
+            (crate::tr!(cfg_silk), Action::Motion(Some(Effect::Silk))),
+            (crate::tr!(cfg_prism), Action::Motion(Some(Effect::Prism))),
             (crate::tr!(cfg_rhythm), Action::Motion(Some(Effect::Rhythm))),
-            (crate::tr!(cfg_flow), Action::Motion(Some(Effect::Sweep))),
             (crate::tr!(charge_dots), Action::Motion(Some(Effect::Dots))),
         ];
         p.s.left(
@@ -984,34 +992,25 @@ impl Ui {
         }
         p.s.right(b.end(y, space - 4), &text, 13, 600, t.ink);
     }
-    fn button_options(&self, p: &mut Paint, b: Body, y: i32, available: bool) {
-        use crate::storage::MediaButton::{Favorite, Next, Play, Previous};
+    fn button_options(&self, p: &mut Paint, b: Body, y: i32) {
+        use crate::storage::MediaButton::{Next, Play, Previous};
         let options = self.cfg.player_buttons();
-        let count = if available { 4 } else { 3 };
         let rail = b.end(y, b.width());
         let gap = 6;
-        let width = (rail.2 + gap) / count;
+        let width = (rail.2 + gap) / 3;
         p.label(b, y, crate::tr!(cfg_media_buttons));
-        for (i, key) in [Previous, Play, Next, Favorite]
-            .into_iter()
-            .take(count as usize)
-            .enumerate()
-        {
+        for (i, key) in [Previous, Play, Next].into_iter().enumerate() {
             let on = options.enabled(key);
             let ink = if on { p.t.contrast } else { p.t.muted };
             let background = if on { p.t.accent } else { p.t.surface };
             let r = R(rail.0 + i as i32 * width, rail.1 + 1, width - gap, 34);
             p.button(r, Action::MediaButton(key), background, 17);
-            if key == Favorite {
-                p.s.mark(R(r.0 + r.2 / 2 - 9, r.1 + 8, 18, 18), Mark::Star, ink);
-            } else {
-                let transport = match key {
-                    Previous => Transport::Previous,
-                    Next => Transport::Next,
-                    _ => Transport::Toggle,
-                };
-                p.transport_glyph(r, transport, false, ink);
-            }
+            let transport = match key {
+                Previous => Transport::Previous,
+                Next => Transport::Next,
+                Play => Transport::Toggle,
+            };
+            p.transport_glyph(r, transport, false, ink);
         }
     }
     fn profile_controls(&self, p: &mut Paint, b: Body, draft: &crate::devices::DeviceDraft) {
@@ -1049,11 +1048,19 @@ impl Ui {
             p.s.fill(R(field.0 + length + 1, y + 10, 1, 18), 0, t.ink);
         }
         if shown.is_empty() {
+            let placeholder = match draft.slot {
+                crate::devices::DeviceSlot::Primary(dev) => {
+                    self.devices.0[dev as usize].sample.label(dev)
+                }
+                crate::devices::DeviceSlot::Extra(key) => self
+                    .devices
+                    .extra(key)
+                    .map(|e| e.state.sample.kind_label(e.kind))
+                    .unwrap_or(""),
+            };
             p.s.left(
                 R(field.0 + 5, y, field.2 - 5, 38),
-                self.devices.0[draft.device as usize]
-                    .sample
-                    .label(draft.device),
+                placeholder,
                 size,
                 500,
                 t.dim,
@@ -1089,7 +1096,7 @@ impl Ui {
             }
         }
         let mut b = b;
-        if count > 1 {
+        if draft.primary().is_some() && count > 1 {
             p.row(
                 b,
                 353,
@@ -1160,30 +1167,42 @@ impl Ui {
             self.display_link(p, b, 126);
             return;
         }
+        let slots = self.detected_slots();
+        let pages = slots.len().div_ceil(3).max(1);
+        let page = self.device_page % pages;
         let mut rows = 0;
-        for (rank, device) in self.detected_devices().enumerate() {
+        for (rank, (slot, kind, d)) in slots.iter().copied().skip(page * 3).take(3).enumerate() {
             rows += 1;
-            let i = device as usize;
             let row = b.row(82 + rank as i32 * 44);
-            let d = self.devices.0[i];
-            let enabled = c.enabled_devices[i];
+            let (enabled, threshold, edit, toggle, scope) = match slot {
+                crate::devices::DeviceSlot::Primary(device) => (
+                    c.enabled_devices[device as usize],
+                    c.profiles.threshold(Some(device), c.low_level),
+                    Action::EditDevice(device),
+                    Action::Device(device),
+                    crate::charge::Scope::Device(device),
+                ),
+                crate::devices::DeviceSlot::Extra(key) => (
+                    c.extra_device_visible(key),
+                    c.profiles.extra_threshold(key, c.low_level),
+                    Action::EditExtraDevice(key),
+                    Action::ExtraDevice(key),
+                    kind.primary()
+                        .map(crate::charge::Scope::Device)
+                        .unwrap_or(crate::charge::Scope::Common),
+                ),
+            };
             let ink = if enabled { t.ink } else { t.dim };
             let (value, _, live) = equipment::level(d);
             let color = if enabled && live {
-                equipment::charge_color(
-                    t,
-                    d,
-                    c.profiles.threshold(Some(device), c.low_level),
-                    c.light,
-                )
+                equipment::charge_color(t, d, threshold, c.light)
             } else {
                 t.dim
             };
-            let edit = Action::EditDevice(device);
             let active = self
                 .device_draft
                 .as_ref()
-                .is_some_and(|item| item.device == device);
+                .is_some_and(|item| item.slot == slot);
             let editable = R(b.x - 6, row.1, b.w - 43, 36);
             p.target(editable, edit);
             if active || p.hover == Some(edit) {
@@ -1199,13 +1218,10 @@ impl Ui {
             }
             p.s.mark(
                 R(b.x + 3, row.1 + 8, 20, 20),
-                equipment::icon_mark(
-                    Some(device),
-                    self.cfg.look(crate::charge::Scope::Device(device)).icon,
-                ),
+                equipment::kind_icon_mark(Some(kind), self.cfg.look(scope).icon),
                 ink,
             );
-            let label = c.profiles.reported_label(device, d.sample);
+            let label = c.profiles.slot_label(slot, kind, &d.sample);
             let level = if enabled { &value } else { crate::tr!(cfg_off) };
             let (name_rect, pt, level_rect) = b.device_fields(p.s, row.1, label, level);
             p.s.left(name_rect, label, pt, 500, ink);
@@ -1220,11 +1236,16 @@ impl Ui {
                     t.dim
                 },
             );
-            p.switch(
-                b.end(82 + rank as i32 * 44, 42),
-                Action::Device(device),
-                enabled,
+            p.switch(b.end(82 + rank as i32 * 44, 42), toggle, enabled);
+        }
+        if pages > 1 {
+            let turn = R(b.x + b.w - 69, b.y + 82 + rows * 44, 69, 32);
+            p.text_button(
+                turn,
+                Action::NextDevices,
+                &format!("{} / {}  ›", page + 1, pages),
             );
+            rows += 1;
         }
         if rows == 0 && (!c.bluetooth || self.accessories.is_empty()) {
             p.s.left(b.row(82), self.inventory_status(), 13, 500, t.muted);
@@ -1262,7 +1283,7 @@ impl Ui {
                 Action::Low(c.low_level),
             );
         }
-        if c.enabled_devices.contains(&true) {
+        if c.enabled_devices.contains(&true) || !self.devices.1.is_empty() {
             p.check(
                 b,
                 if threshold { 397 } else { 352 },

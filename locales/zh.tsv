@@ -74,6 +74,12 @@ release_notes	更新内容
 release_preview	预览版
 cfg_preview_updates	请在稳定版中更新
 release_date	%Y/%m/%d
+release_title_017	丝绸、棱镜与USB充电
+release_017_effects	新增丝绸与棱镜效果，封面随节奏律动呼吸。
+release_017_devices	无线鼠标插线USB充电时依然保持显示与电量读取。
+release_017_browser	浏览器无需安装扩展即可直接作为媒体来源。
+release_017_menus	打开的面板可自由拖动，点击组件平滑展开预览。
+release_017_nav	设置顶部新增返回箭头，并支持鼠标侧键前进后退。
 release_title_016	播放器音量与效果
 release_016_volume	在播放器上滚动滚轮可调该应用音量。
 release_016_motion	播放器效果会随音频音量响应。
@@ -174,9 +180,9 @@ cfg_width	宽度
 cfg_gap	文字与按钮间距
 cfg_media_buttons	按钮
 cfg_off	关
-cfg_wave	波浪
+cfg_silk	丝光
 cfg_rhythm	节拍
-cfg_flow	流动
+cfg_prism	棱镜
 cfg_backdrop	特效
 cfg_cover	使用封面配色
 cfg_clear	重置
@@ -310,6 +316,7 @@ charge_reading	正在读取 Bluetooth 设备电量…
 charge_no_data	暂无 Bluetooth 设备电量数据
 charge_items	Bluetooth 设备电量（{count}）
 device_mouse	无线鼠标
+device_controller	手柄
 device_mic_off	麦克风已静音
 device_mic_on	麦克风已取消静音
 device_mic_unknown	无法获取麦克风状态

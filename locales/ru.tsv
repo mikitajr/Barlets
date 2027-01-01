@@ -74,6 +74,12 @@ release_notes	Что нового
 release_preview	Предварительная версия
 cfg_preview_updates	Обновления в стабильной версии
 release_date	%d.%m.%Y
+release_title_017	Шёлк, Призма и зарядка по USB
+release_017_effects	Эффекты «Шёлк» и «Призма» и дыхание обложки в такт.
+release_017_devices	Мыши не пропадают при подключении кабеля для зарядки.
+release_017_browser	Браузер работает как источник медиа без расширений.
+release_017_menus	Открытые меню перетаскиваются, а превью плавно раскрывается.
+release_017_nav	Стрелка «Назад» в настройках и кнопки мыши Вперёд/Назад.
 release_title_016	Громкость и эффекты плеера
 release_016_volume	Колёсико над плеером меняет его громкость.
 release_016_motion	Эффекты реагируют на уровень звука.
@@ -174,9 +180,9 @@ cfg_width	Ширина
 cfg_gap	До кнопок
 cfg_media_buttons	Кнопки
 cfg_off	Выкл
-cfg_wave	Волна
+cfg_silk	Шёлк
 cfg_rhythm	Ритм
-cfg_flow	Поток
+cfg_prism	Призма
 cfg_backdrop	Фон
 cfg_cover	Цвета обложки
 cfg_clear	Сброс
@@ -310,6 +316,7 @@ charge_reading	Получаем данные Bluetooth…
 charge_no_data	Нет данных о заряде Bluetooth
 charge_items	Устройства Bluetooth с зарядом ({count})
 device_mouse	Беспроводная мышь
+device_controller	Геймпад
 device_mic_off	Микрофон выключен
 device_mic_on	Микрофон включён
 device_mic_unknown	Не удалось проверить звук

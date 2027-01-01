@@ -35,7 +35,7 @@ impl std::fmt::Debug for Accessory {
 
 // Stable FNV-1a over the canonical byte order of the Windows container GUID.
 // This only identifies a local selection. Zero is reserved for an invalid key.
-fn local_key(container: windows_core::GUID) -> u64 {
+pub(crate) fn local_key(container: windows_core::GUID) -> u64 {
     let mut key = 0xcbf2_9ce4_8422_2325u64;
     for byte in container.to_u128().to_be_bytes() {
         key = (key ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);

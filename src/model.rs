@@ -231,12 +231,12 @@ pub enum Density {
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
     #[default]
-    #[serde(rename = "line", alias = "both", alias = "wave")]
-    Light,
-    #[serde(rename = "dashes")]
+    #[serde(alias = "line", alias = "both", alias = "wave", alias = "light")]
+    Silk,
+    #[serde(alias = "sweep", alias = "halo")]
+    Prism,
+    #[serde(rename = "dashes", alias = "rhythm")]
     Rhythm,
-    #[serde(alias = "halo")]
-    Sweep,
     Dots,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

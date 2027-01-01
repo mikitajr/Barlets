@@ -74,6 +74,12 @@ release_notes	What’s new
 release_preview	Preview build
 cfg_preview_updates	Use the stable app for updates
 release_date	%m/%d/%Y
+release_title_017	Silk, Prism and USB charging
+release_017_effects	Silk and Prism join player effects, with cover breathing.
+release_017_devices	Wireless mice stay visible while charging over USB.
+release_017_browser	Browsers work directly as media sources without extensions.
+release_017_menus	Drag open panels freely. Clicking a widget expands its preview.
+release_017_nav	Settings has a Back arrow and Mouse4/Mouse5 navigation.
 release_title_016	Player volume and effects
 release_016_volume	Scroll over a player to change its volume.
 release_016_motion	Effects respond to the audio level.
@@ -174,9 +180,9 @@ cfg_width	Width
 cfg_gap	Button gap
 cfg_media_buttons	Buttons
 cfg_off	Off
-cfg_wave	Wave
+cfg_silk	Silk
 cfg_rhythm	Beat
-cfg_flow	Flow
+cfg_prism	Prism
 cfg_backdrop	Effect
 cfg_cover	Use cover colors
 cfg_clear	Reset
@@ -310,6 +316,7 @@ charge_reading	Reading Bluetooth battery levels…
 charge_no_data	No Bluetooth battery data
 charge_items	Bluetooth battery levels ({count})
 device_mouse	Wireless mouse
+device_controller	Controller
 device_mic_off	Microphone muted
 device_mic_on	Microphone unmuted
 device_mic_unknown	Mic status unavailable

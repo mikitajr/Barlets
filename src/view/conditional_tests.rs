@@ -160,7 +160,6 @@ fn level_colors_hide_only_the_unused_controls() {
 fn settings_have_one_editor_per_preference() {
     use crate::shortcut::HotkeyAction as Key;
     let mut ui = Ui::demo(NOW);
-    ui.cfg.web_music = true;
     ui.cfg.bluetooth = true;
     ui.cfg.check_updates = true;
     ui.cfg.mixer = true;
@@ -178,7 +177,6 @@ fn settings_have_one_editor_per_preference() {
             (Section::Panel, Detail::Screens),
             (Section::Devices, Detail::Bluetooth),
             (Section::Player, Detail::Music),
-            (Section::Player, Detail::Sites),
             (Section::Limits, Detail::Accounts),
             (Section::Downloads, Detail::History),
         ])
@@ -194,6 +192,7 @@ fn settings_have_one_editor_per_preference() {
                     | Action::Open(_)
                     | Action::GoTo(_)
                     | Action::WidgetSettings(_)
+                    | Action::Back
                     | Action::Close
                     | Action::ReadDevices
                     | Action::RefreshMusic
@@ -219,7 +218,6 @@ fn settings_have_one_editor_per_preference() {
         (Action::MultiplePlayers, Section::Player, Detail::Main),
         (Action::MediaProgress, Section::Player, Detail::Main),
         (Action::Bluetooth, Section::Devices, Detail::Main),
-        (Action::WebMusic, Section::Player, Detail::Music),
         (
             Action::RecordHotkey(Key::Microphone),
             Section::Hotkeys,
@@ -473,20 +471,6 @@ fn hidden_indicators_retain_independent_commands() {
 }
 
 #[test]
-fn hide_favorite_in_the_picker_when_only_the_website_is_available() {
-    let mut ui = Ui::demo(NOW);
-    ui.section = Section::Player;
-    ui.inventory.installed = crate::music::Sources::default();
-    ui.sessions = crate::music::Sources::default();
-    ui.sessions
-        .include(crate::music::Source::site(crate::music::Player::Spotify));
-    ui.track = Default::default();
-    let actions = options(&ui);
-    assert!(!actions.contains(&Action::MediaButton(crate::storage::MediaButton::Favorite)));
-    assert!(actions.contains(&Action::MediaButton(crate::storage::MediaButton::Play)));
-}
-
-#[test]
 fn each_screen_control_has_a_distinct_keyboard_target() {
     let mut ui = Ui::demo(NOW);
     ui.section = Section::Panel;
@@ -543,12 +527,6 @@ fn gap_needs_at_least_one_available_button() {
     ui.cfg.buttons.regular = crate::storage::PlayerButtons::PLAY_ONLY;
     assert!(has_gap(&ui));
     ui.cfg.buttons.regular.play = false;
-    assert!(!has_gap(&ui));
-    ui.cfg.buttons.regular.favorite = true;
-    assert!(has_gap(&ui));
-    ui.inventory.installed = crate::music::Sources::default();
-    ui.sessions = crate::music::Sources::default();
-    ui.track = Default::default();
     assert!(!has_gap(&ui));
     ui.cfg.buttons.regular.next = true;
     assert!(has_gap(&ui));

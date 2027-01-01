@@ -1,30 +1,7 @@
-//! User-assigned system hotkeys and a separate, restricted Spotify chord.
+//! User-assigned system hotkeys.
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_A, VK_BACK, VK_DELETE, VK_F1, VK_F4, VK_F12, VK_F24, VK_NUMPAD0, VK_NUMPAD9, VK_Z,
 };
-/// Observed on the current Spotify track only. Unconfirmed means a command
-/// was attempted and no trustworthy change was visible before the deadline.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Favorite {
-    #[default]
-    Unknown,
-    Saved,
-    Absent,
-    Unconfirmed,
-}
-impl Favorite {
-    pub fn from_observation(saved: bool) -> Self {
-        if saved { Self::Saved } else { Self::Absent }
-    }
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Unknown => crate::tr!(system_unknown),
-            Self::Saved => crate::tr!(system_favorites),
-            Self::Absent => crate::tr!(system_absent),
-            Self::Unconfirmed => crate::tr!(system_unconfirmed),
-        }
-    }
-}
 
 /// Declaration order is also the order in Settings. Persist names, never these indices.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]

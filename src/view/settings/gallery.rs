@@ -227,7 +227,7 @@ impl Ui {
                 let Some((device, state, _)) = items.next() else {
                     break;
                 };
-                let mut look = self.cfg.look(Scope::from_device(device));
+                let mut look = self.cfg.look(device.scope());
                 if let Some(size) = size {
                     look.size = size;
                 }
@@ -242,10 +242,10 @@ impl Ui {
                 let color = equipment::charge_color(
                     p.t,
                     state,
-                    self.cfg.profiles.threshold(device, self.cfg.low_level),
+                    self.item_threshold(device),
                     self.cfg.light,
                 );
-                p.device_tile(R(edge, top, w, 40), device, state, look, color);
+                p.device_tile_kind(R(edge, top, w, 40), device.kind(), state, look, color);
                 edge += w;
             }
         }

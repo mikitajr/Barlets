@@ -10,6 +10,18 @@ impl Host {
         if self.page != Some(Page::Mixer) {
             return;
         }
+        if self.ui.outputs.is_some() != open {
+            let _ = self.record_nav(nav::NavTarget::Card {
+                page: Page::Mixer,
+                outputs: open,
+            });
+        }
+        self.set_outputs(open);
+    }
+    pub(crate) fn set_outputs(&mut self, open: bool) {
+        if self.page != Some(Page::Mixer) {
+            return;
+        }
         self.release_slider();
         self.controls.wheel = None;
         self.ui.status.clear();

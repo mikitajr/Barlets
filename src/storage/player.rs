@@ -77,7 +77,7 @@ mod tests {
             let mut cfg = Settings::default();
             cfg.set_widget_size(Widget::Player, old);
             for (artist, title) in [(true, false), (false, false), (false, true), (true, true)] {
-                cfg.player_buttons_mut().toggle(MediaButton::Favorite);
+                cfg.player_buttons_mut().toggle(MediaButton::Next);
                 let before = cfg.player_buttons();
                 cfg.set_player_artist(artist);
                 cfg.set_player_title(title);

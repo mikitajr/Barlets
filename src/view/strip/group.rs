@@ -214,7 +214,7 @@ impl Ui {
             }
             Self::art_for(track, p, art, light);
             if track.cover.is_some()
-                && let Some(brand) = Player::from_label(track.name)
+                && let Some(brand) = Self::brand_for(track)
             {
                 let badge = R(art.0 + art.2 - 11, art.1 + art.3 - 11, 14, 14);
                 p.s.fill(badge, 7, t.bg);
@@ -255,7 +255,7 @@ impl Ui {
     }
 
     pub(in crate::view) fn group_effect(&self, s: &mut Surface, t: Theme) {
-        for (index, (cell, track, _)) in self.cells(surface_width(s), false).enumerate() {
+        for (index, (cell, track, line)) in self.cells(surface_width(s), false).enumerate() {
             if !track.playing {
                 continue;
             }
@@ -264,6 +264,21 @@ impl Ui {
             } else {
                 None
             };
+            let art_image = track.cover.as_deref().map(Vec::as_slice);
+            let freeze_cover_interior = self
+                .player_level
+                .is_some_and(|l| l.session == track.session_id && l.phase > 0);
+            let progress = (self.cfg.media_progress
+                && track.source.is_some()
+                && line.is_some_and(|v| v.total_ms > 0))
+            .then_some(R(cell.art.0 + 2, 37, cell.art.2 - 4, 2));
+            let badge = (track.cover.is_some() && Player::from_label(track.name).is_some())
+                .then_some(R(
+                    cell.art.0 + cell.art.2 - 11,
+                    cell.art.1 + cell.art.3 - 11,
+                    14,
+                    14,
+                ));
             s.prepare_effect_in(
                 cell.area,
                 EffectSpec {
@@ -271,6 +286,9 @@ impl Ui {
                     style: self.cfg.effect,
                     accent: t.accent,
                     light: self.light_bar,
+                    art_image,
+                    freeze_cover_interior,
+                    protect: [progress, badge],
                 },
                 cover,
                 index as u32 * 37,

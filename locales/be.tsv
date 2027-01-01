@@ -74,6 +74,12 @@ release_notes	Што новага
 release_preview	Тэставая версія
 cfg_preview_updates	Абнаўленні ў стабільнай версіі
 release_date	%d.%m.%Y
+release_title_017	Шоўк, Прызма і зарадка па USB
+release_017_effects	Эфекты «Шоўк» і «Прызма» і дыханне вокладкі ў рытм.
+release_017_devices	Мышы застаюцца бачнымі пры зарадцы праз USB-кабель.
+release_017_browser	Браўзер працуе як крыніца медыя без пашырэнняў.
+release_017_menus	Адкрытыя меню перацягваюцца, а прэв’ю плаўна раскрываецца.
+release_017_nav	Стрэлка «Назад» у наладах і бакавыя кнопкі мышы.
 release_title_016	Гучнасць і эфекты плэера
 release_016_volume	Кола мышы над плэерам мяняе яго гучнасць.
 release_016_motion	Эфекты рэагуюць на ўзровень гуку.
@@ -174,9 +180,9 @@ cfg_width	Шырыня
 cfg_gap	Да кнопак
 cfg_media_buttons	Кнопкі
 cfg_off	Выкл
-cfg_wave	Хваля
+cfg_silk	Шоўк
 cfg_rhythm	Рытм
-cfg_flow	Плынь
+cfg_prism	Прызма
 cfg_backdrop	Фон
 cfg_cover	Колеры вокладкі
 cfg_clear	Скінуць
@@ -310,6 +316,7 @@ charge_reading	Праверка зараду прылад Bluetooth…
 charge_no_data	Няма даных пра зарад прылад Bluetooth
 charge_items	Зарад прылад Bluetooth ({count})
 device_mouse	Бесправадная мыш
+device_controller	Геймпад
 device_mic_off	Мікрафон выключаны
 device_mic_on	Мікрафон уключаны
 device_mic_unknown	Стан мікрафона невядомы

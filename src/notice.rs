@@ -39,14 +39,25 @@ impl Corner {
 pub struct Charge {
     pub device: Option<Peripheral>,
     pub product: Option<crate::devices::Product>,
+    pub model: crate::devices::ModelName,
     pub percent: u8,
     pub estimated: bool,
 }
 impl Charge {
-    pub fn label(self) -> &'static str {
-        self.device
-            .map(|d| d.product_name(self.product))
-            .unwrap_or("Bluetooth")
+    pub fn label(&self) -> &str {
+        if let Some(d) = self.device {
+            if self.product.is_some() {
+                d.product_name(self.product)
+            } else if let Some(m) = self.model.as_str() {
+                m
+            } else {
+                d.label()
+            }
+        } else if let Some(m) = self.model.as_str() {
+            m
+        } else {
+            "Bluetooth"
+        }
     }
     pub fn value(self) -> String {
         format!("{}{}%", if self.estimated { "≈" } else { "" }, self.percent)
@@ -64,6 +75,7 @@ impl Notice {
             items: vec![Charge {
                 device: Some(Peripheral::Mouse),
                 product: None,
+                model: crate::devices::ModelName::default(),
                 percent: 12,
                 estimated: false,
             }],

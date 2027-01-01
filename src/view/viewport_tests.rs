@@ -47,17 +47,20 @@ fn translated_control_widths() {
             let (w, h) = ui.size(Some(Page::Settings));
             let mut s = Surface::new(w, h, dpi).unwrap();
             s.overflow = Some(Vec::new());
-            for (section, detail) in settings_pages() {
-                ui.section = section;
-                ui.detail = detail;
-                ui.draw(&mut s, Some(Page::Settings), NOW, None);
-                draws += 1;
-                for (rect, label, actual) in s.overflow.as_mut().unwrap().drain(..) {
-                    violations.insert(format!(
-                        "{section:?}/{detail:?} {language:?} at {limit}, {:?} {actual}/{} {label}",
-                        (rect.0, rect.1),
-                        rect.2
-                    ));
+            for can_back in [false, true] {
+                ui.can_back = can_back;
+                for (section, detail) in settings_pages() {
+                    ui.section = section;
+                    ui.detail = detail;
+                    ui.draw(&mut s, Some(Page::Settings), NOW, None);
+                    draws += 1;
+                    for (rect, label, actual) in s.overflow.as_mut().unwrap().drain(..) {
+                        violations.insert(format!(
+                            "{section:?}/{detail:?} back={can_back} {language:?} at {limit}, {:?} {actual}/{} {label}",
+                            (rect.0, rect.1),
+                            rect.2
+                        ));
+                    }
                 }
             }
         }
@@ -67,6 +70,51 @@ fn translated_control_widths() {
     let report = violations.into_iter().collect::<Vec<_>>().join("\n");
     eprintln!("{draws} layouts. {count} lines wider than their slots.\n{report}");
     assert_eq!(count, 0);
+}
+
+#[test]
+fn settings_header_back_button_tracks_navigation_history() {
+    let mut ui = Ui::demo(NOW);
+    ui.data[0].profile = crate::quota::Profile::new("local-00000000000000000000000000000000", "#1");
+    for (limit, side, pad) in [(706, 194, 26), (404, 62, 16)] {
+        ui.max_width = limit;
+        let (w, h) = ui.size(Some(Page::Settings));
+        let mut s = Surface::new(w, h, 96).unwrap();
+        let bx = side + pad;
+        for section in [
+            Section::Panel,
+            Section::Player,
+            Section::Devices,
+            Section::Limits,
+            Section::Sound,
+            Section::Network,
+            Section::Downloads,
+        ] {
+            ui.section = section;
+            ui.detail = Detail::Main;
+            ui.can_back = false;
+            let without = ui.draw(&mut s, Some(Page::Settings), NOW, None);
+            assert!(!without.contains(Action::Back), "{section:?} at {limit}");
+
+            ui.can_back = true;
+            let with = ui.draw(&mut s, Some(Page::Settings), NOW, None);
+            assert!(with.contains(Action::Back), "{section:?} at {limit}");
+            assert_eq!(
+                with.hit(bx - 5 + 16, 20 + 16),
+                Some(Action::Back),
+                "{section:?} at {limit}"
+            );
+        }
+        // General sub-sections preserve Action::GoTo(Section::General).
+        ui.section = Section::App;
+        ui.detail = Detail::Main;
+        ui.can_back = true;
+        let app = ui.draw(&mut s, Some(Page::Settings), NOW, None);
+        assert_eq!(
+            app.hit(bx - 5 + 16, 20 + 16),
+            Some(Action::GoTo(Section::General))
+        );
+    }
 }
 
 /// Stress the longest supported keycaps, live recording and error labels.
@@ -148,42 +196,6 @@ fn translated_hotkey_states() {
     let report = violations.into_iter().collect::<Vec<_>>().join("\n");
     eprintln!("{draws} hotkey states. {count} lines wider than their slots.\n{report}");
     assert_eq!(count, 0);
-}
-
-#[test]
-#[ignore = "off-screen checks for the Spotify favorite state in every supported language"]
-fn spotify_confirmation_text_fits_the_player() {
-    let previous = i18n::language();
-    let mut violations = Vec::new();
-    let mut draws = 0;
-    for language in Language::ALL {
-        if language == Language::System {
-            continue;
-        }
-        i18n::set_language(language);
-        let mut ui = Ui::demo(NOW);
-        ui.demo = false;
-        ui.favorite = Favorite::Unconfirmed;
-        assert!(ui.spotify_track());
-        for dpi in [96, 120, 144, 192] {
-            let page = Some(Page::Media);
-            let (w, h) = ui.size(page);
-            let mut s = Surface::new(w, h, dpi).unwrap();
-            s.overflow = Some(Vec::new());
-            for waiting in [false, true] {
-                ui.saving = waiting;
-                let hits = ui.draw(&mut s, page, NOW, None);
-                assert_eq!(hits.0.iter().any(|(_, a)| *a == Action::Star), !waiting);
-                draws += 1;
-                for (_, label, _) in s.overflow.as_mut().unwrap().drain(..) {
-                    violations.push(format!("{language:?} at {dpi} {label}"));
-                }
-            }
-        }
-    }
-    i18n::set_language(previous);
-    assert!(violations.is_empty(), "{violations:?}");
-    eprintln!("{draws} player layouts, including confirmation and waiting.");
 }
 
 /// Exercise controls that disappear or move when their parent switch changes.

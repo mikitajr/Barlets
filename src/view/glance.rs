@@ -7,6 +7,7 @@ use crate::{devices::DeviceState, download::Stage};
 pub enum Glance {
     Limit(usize, Option<Box<str>>),
     Device(Peripheral),
+    ExtraDevice(u64),
     Bluetooth(u64),
     Download,
 }
@@ -15,7 +16,9 @@ impl Glance {
     pub fn action(&self) -> Action {
         match *self {
             Self::Limit(..) => Action::Open(Page::Limits),
-            Self::Device(_) | Self::Bluetooth(_) => Action::Open(Page::Battery),
+            Self::Device(_) | Self::ExtraDevice(_) | Self::Bluetooth(_) => {
+                Action::Open(Page::Battery)
+            }
             Self::Download => Action::Open(Page::Downloads),
         }
     }
@@ -31,7 +34,7 @@ impl Hits {
 }
 enum Content<'a> {
     Limit(usize, &'a Snapshot),
-    Device(Option<Peripheral>, DeviceState, &'a str),
+    Device(equipment::ItemKind, DeviceState, &'a str),
     Download,
 }
 const CARD: i32 = 288;
@@ -58,17 +61,16 @@ impl Ui {
                 .map(|(i, s)| Content::Limit(i, s)),
             Glance::Device(d) => self
                 .devices_visible()
-                .find(|(i, _, _)| i.as_ref() == Some(d))
-                .map(|(dev, state, title)| Content::Device(dev, state, title)),
+                .find(|(item, _, _)| item.primary() == Some(*d))
+                .map(|(item, state, title)| Content::Device(item, state, title)),
+            Glance::ExtraDevice(id) => self
+                .devices_visible()
+                .find(|(item, _, _)| matches!(item, equipment::ItemKind::Extra(k, _) if *k == *id))
+                .map(|(item, state, title)| Content::Device(item, state, title)),
             Glance::Bluetooth(id) => self
-                .visible_bluetooth()
-                .position(|a| a.key == *id)
-                .and_then(|pos| {
-                    self.devices_visible()
-                        .filter(|(i, _, _)| i.is_none())
-                        .nth(pos)
-                })
-                .map(|(dev, state, title)| Content::Device(dev, state, title)),
+                .devices_visible()
+                .find(|(item, _, _)| matches!(item, equipment::ItemKind::Bluetooth(k) if *k == *id))
+                .map(|(item, state, title)| Content::Device(item, state, title)),
             Glance::Download if self.cfg.downloads => Some(Content::Download),
             _ => None,
         }
@@ -217,24 +219,19 @@ impl Ui {
     fn glance_device(
         &self,
         p: &mut Paint,
-        dev: Option<Peripheral>,
+        item: equipment::ItemKind,
         state: DeviceState,
         title: &str,
     ) {
         let t = p.t;
         let (value, pct, fresh) = equipment::level(state);
-        let color = equipment::charge_color(
-            t,
-            state,
-            self.cfg.profiles.threshold(dev, self.cfg.low_level),
-            self.cfg.light,
-        );
+        let color = equipment::charge_color(t, state, self.item_threshold(item), self.cfg.light);
         let ink = if fresh { color } else { t.dim };
-        let look = self.cfg.look(crate::charge::Scope::from_device(dev));
+        let look = self.cfg.look(item.scope());
         p.s.fill(R(PAD, 12, 36, 36), 12, blend(t.bg, ink, 0.1));
         p.s.mark(
             R(PAD + 6, 18, 24, 24),
-            equipment::icon_mark(dev, look.icon),
+            equipment::kind_icon_mark(item.kind(), look.icon),
             ink,
         );
         let val_w = (p.s.text_width(&value, 17, 670) + 4).max(40);

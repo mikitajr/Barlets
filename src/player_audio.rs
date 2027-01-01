@@ -7,15 +7,12 @@ use std::time::Instant;
 use worker::master::{Wheel, preview};
 
 pub(super) const T_PLAYER_VOLUME: usize = 28;
-pub(super) const T_SITE_VOLUME: usize = 29;
-const ACK_MS: u32 = 700;
 
 struct Lane {
     session: u64,
     app: Option<App>,
     wheel: Wheel,
     requests: Feedback,
-    site: Option<(u8, Instant)>,
     example: u8,
 }
 
@@ -66,7 +63,6 @@ impl PlayerAudio {
                     app,
                     wheel: Default::default(),
                     requests: Default::default(),
-                    site: None,
                     example: 50,
                 };
             }
@@ -77,19 +73,9 @@ impl PlayerAudio {
             app,
             wheel: Default::default(),
             requests: Default::default(),
-            site: None,
             example: 50,
         });
         self.lanes.last_mut().unwrap()
-    }
-
-    #[cfg(test)]
-    pub(super) fn age_site(&mut self, session: u64, ms: u64) {
-        if let Some(lane) = self.lanes.iter_mut().find(|l| l.session == session)
-            && let Some((_, sent)) = &mut lane.site
-        {
-            *sent = Instant::now() - std::time::Duration::from_millis(ms);
-        }
     }
 
     #[cfg(test)]
@@ -151,8 +137,6 @@ impl Host {
             return;
         };
         let app = track.audio_app;
-        let site_volume = track.site_volume;
-        let revision = track.revision;
         let step = self.ui.cfg.audio_step;
         let lane = self.player_audio.lane(session, app);
         let Some(amount) = lane.wheel.points(delta, step) else {
@@ -162,84 +146,15 @@ impl Host {
         if self.mode.isolated() || self.mode.smoke {
             lane.example = preview(lane.example, amount);
             level = Some(lane.example);
-        } else if let Some(app) = app {
-            lane.site = None;
-            if let Some(serial) = lane.wheel.change_player(&self.tx, amount, session, app) {
-                lane.requests.request(screen, serial, amount);
-                self.player_audio.active = Some(session);
-                return;
-            }
-        } else if let Some(current) = site_volume
-            && barlets::music::web::is_web(revision)
+        } else if let Some(app) = app
+            && let Some(serial) = lane.wheel.change_player(&self.tx, amount, session, app)
         {
-            // A WebNowPlaying site has its own gain and tab identity. Never
-            // redirect a rejected site action to the browser or desktop app.
-            let prior = lane
-                .site
-                .filter(|(_, sent)| sent.elapsed().as_millis() < u128::from(ACK_MS));
-            let base = prior.map_or(current, |(v, _)| v);
-            let next = preview(base, amount);
-            if next == base {
-                level = Some(next);
-            } else if let Some(sent) = self
-                .media
-                .as_ref()
-                .and_then(|m| m.control(revision, barlets::media::Transport::Volume(next)))
-            {
-                lane.site = Some((next, sent));
-                level = Some(next);
-                unsafe {
-                    SetTimer(self.control.raw, T_SITE_VOLUME, ACK_MS, None);
-                }
-            } else {
-                lane.site = None;
-            }
-        } else {
-            lane.site = None;
+            lane.requests.request(screen, serial, amount);
+            self.player_audio.active = Some(session);
+            return;
         }
         self.player_audio.active = Some(session);
         self.show_player_level(screen, session, level);
-    }
-
-    /// Correct an unsupported or quantized web request from the actual
-    /// value reported by the site. Late intermediate values never reverse a burst.
-    pub(super) fn reconcile_site_level(&mut self) {
-        unsafe {
-            KillTimer(self.control.raw, T_SITE_VOLUME);
-        }
-        let Some(v) = self.player_audio.visible else {
-            return;
-        };
-        let Some(lane) = self
-            .player_audio
-            .lanes
-            .iter_mut()
-            .find(|l| l.session == v.session)
-        else {
-            return;
-        };
-        let Some((target, sent)) = lane.site.take() else {
-            return;
-        };
-        let age = sent.elapsed().as_millis();
-        if age < u128::from(ACK_MS) {
-            lane.site = Some((target, sent));
-            unsafe {
-                SetTimer(self.control.raw, T_SITE_VOLUME, ACK_MS - age as u32, None);
-            }
-            return;
-        }
-        let Some((track, _)) = self.ui.player_by_id(v.session) else {
-            self.tick_player_level();
-            return;
-        };
-        let current = track
-            .site_volume
-            .filter(|_| barlets::music::web::is_web(track.revision));
-        let shown = (!v.unavailable).then_some(v.meter.level);
-        if current != shown {
-            self.show_player_level(v.meter.screen, v.session, current);
-        }
     }
 
     pub(super) fn player_result(

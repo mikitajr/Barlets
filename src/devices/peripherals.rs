@@ -1,9 +1,15 @@
-//! Battery telemetry only, on a small allowlist. Models which share USB IDs are checked
-//! against product names, vendor collections and report sizes before any command.
+//! Battery telemetry engine: universal multi-vendor HID/PnP/XInput discovery plus
+//! Barlets' verified WOBKEY Rainy 75 and HyperX Cloud Core Wireless probes.
 use super::*;
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashSet,
+    fmt,
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
 pub(super) const CELL_MV: std::ops::RangeInclusive<u16> = 3000..=4450;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[repr(usize)]
 pub enum Peripheral {
@@ -11,6 +17,151 @@ pub enum Peripheral {
     Keyboard,
     Headset,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceKind {
+    Mouse,
+    Keyboard,
+    Headset,
+    Controller,
+}
+
+impl DeviceKind {
+    pub fn primary(self) -> Option<Peripheral> {
+        match self {
+            Self::Mouse => Some(Peripheral::Mouse),
+            Self::Keyboard => Some(Peripheral::Keyboard),
+            Self::Headset => Some(Peripheral::Headset),
+            Self::Controller => None,
+        }
+    }
+
+    pub fn from_peripheral(p: Peripheral) -> Self {
+        match p {
+            Peripheral::Mouse => Self::Mouse,
+            Peripheral::Keyboard => Self::Keyboard,
+            Peripheral::Headset => Self::Headset,
+        }
+    }
+
+    pub fn generic_label(self) -> &'static str {
+        match self {
+            Self::Mouse => crate::tr!(device_mouse),
+            Self::Keyboard => crate::tr!(charge_keyboard),
+            Self::Headset => crate::tr!(charge_headset),
+            Self::Controller => crate::tr!(device_controller),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceSlot {
+    Primary(Peripheral),
+    Extra(u64),
+}
+
+/// Compact `Copy` inline factory model name (up to 56 UTF-8 bytes) with privacy-safe `Debug`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ModelName {
+    buf: [u8; 56],
+    len: u8,
+}
+
+impl Default for ModelName {
+    fn default() -> Self {
+        Self {
+            buf: [0; 56],
+            len: 0,
+        }
+    }
+}
+
+impl fmt::Debug for ModelName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ModelName").field(&self.len).finish()
+    }
+}
+
+fn is_generic_model_name(s: &str) -> bool {
+    let low = s.trim().to_ascii_lowercase();
+    if low.len() < 2 {
+        return true;
+    }
+    matches!(
+        low.as_str(),
+        "wireless gaming keyboard"
+            | "wireless keyboard"
+            | "gaming keyboard"
+            | "wireless mouse"
+            | "gaming mouse"
+            | "2.4g mouse"
+            | "2.4g wireless mouse"
+            | "usb gaming mouse"
+            | "wireless receiver"
+            | "usb receiver"
+            | "2.4g receiver"
+            | "2.4g wireless receiver"
+            | "usb input device"
+            | "usb composite device"
+            | "hid-compliant device"
+            | "hid-compliant mouse"
+            | "hid keyboard device"
+            | "hid-compliant vendor-defined device"
+            | "dongle"
+            | "receiver"
+            | "wireless mouse 8k nano dongle-l"
+            | "wireless mouse 8k nano dongle"
+            | "wireless headset"
+            | "gaming headset"
+            | "wireless controller"
+    ) || low.ends_with(" dongle")
+        || low.ends_with(" dongle-l")
+        || low.ends_with(" receiver")
+}
+
+impl ModelName {
+    pub fn from_product(raw: &str) -> Self {
+        let mut clean = String::with_capacity(raw.len().min(56));
+        let mut prev_space = true;
+        for ch in raw.chars() {
+            if ch.is_control() {
+                continue;
+            }
+            if ch.is_whitespace() {
+                if !prev_space {
+                    clean.push(' ');
+                    prev_space = true;
+                }
+            } else {
+                clean.push(ch);
+                prev_space = false;
+            }
+        }
+        let trimmed = clean.trim();
+        if is_generic_model_name(trimmed) {
+            return Self::default();
+        }
+        let mut end = trimmed.len().min(56);
+        while end > 0 && !trimmed.is_char_boundary(end) {
+            end -= 1;
+        }
+        let slice = trimmed[..end].trim_end();
+        let mut buf = [0u8; 56];
+        buf[..slice.len()].copy_from_slice(slice.as_bytes());
+        Self {
+            buf,
+            len: slice.len() as u8,
+        }
+    }
+
+    pub fn as_str(&self) -> Option<&str> {
+        if self.len == 0 {
+            return None;
+        }
+        std::str::from_utf8(&self.buf[..usize::from(self.len)]).ok()
+    }
+}
+
 /// Only a specific, validated product string may select a model name.
 /// Never infer one from a slot, history, USB IDs or a generic radio descriptor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,13 +201,29 @@ pub enum Connection {
 pub struct Sample {
     pub connection: Connection,
     pub product: Option<Product>,
+    pub model: ModelName,
     pub battery: Option<Battery>,
-    /// Available for the HyperX voltage estimate only.
+    /// Available for voltage-estimated devices.
     pub mv: Option<u16>,
 }
 impl Sample {
-    pub fn label(self, slot: Peripheral) -> &'static str {
-        slot.product_name(self.product)
+    pub fn label(&self, slot: Peripheral) -> &str {
+        if self.product.is_some() {
+            slot.product_name(self.product)
+        } else if let Some(name) = self.model.as_str() {
+            name
+        } else {
+            slot.label()
+        }
+    }
+    pub fn kind_label(&self, kind: DeviceKind) -> &str {
+        if let Some(p) = kind.primary() {
+            self.label(p)
+        } else if let Some(name) = self.model.as_str() {
+            name
+        } else {
+            kind.generic_label()
+        }
     }
     pub fn status(connection: Connection) -> Self {
         Self {
@@ -80,18 +247,228 @@ impl Sample {
         {
             self
         } else {
+            let keep_name = !matches!(
+                self.connection,
+                Connection::Absent | Connection::Unavailable
+            );
             Self {
-                product: if matches!(
-                    self.connection,
-                    Connection::Absent | Connection::Unavailable
-                ) {
-                    None
+                product: keep_name.then_some(self.product).flatten(),
+                model: if keep_name {
+                    self.model
                 } else {
-                    self.product
+                    ModelName::default()
                 },
                 ..Self::status(self.connection)
             }
         }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ScanReport {
+    pub primary: [Sample; 3],
+    pub extras: Vec<ExtraDevice>,
+    pub bt_container_keys: Vec<u64>,
+}
+
+fn shared_driver_state() -> &'static Mutex<drivers::DriverState> {
+    static STATE: OnceLock<Mutex<drivers::DriverState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(drivers::DriverState::default()))
+}
+
+fn rank_merged(m: &cable::MergedDevice) -> (u8, u8, u8) {
+    let conn_score = match (m.sample.connection, m.sample.battery.is_some()) {
+        (Connection::Wireless, true) => 5,
+        (Connection::Usb, true) => 4,
+        (Connection::Usb, false) => 3,
+        (Connection::Detected, _) => 2,
+        (Connection::NoLink, _) => 1,
+        _ => 0,
+    };
+    let prod_score = u8::from(m.sample.product.is_some());
+    let model_score = u8::from(m.sample.model.as_str().is_some());
+    (conn_score, prod_score, model_score)
+}
+
+/// Universal multi-vendor HID, PnP & XInput battery discovery + 3-tier dongle↔cable merging.
+pub fn discover_all(
+    query: [bool; 3],
+    identify_only: [bool; 3],
+    read_extras: bool,
+    skip_extras: &[u64],
+) -> ScanReport {
+    if !query.contains(&true) && !identify_only.contains(&true) && !read_extras {
+        return ScanReport::default();
+    }
+    let Ok(grouped) = catalog::list_logical_devices(drivers::is_candidate_raw) else {
+        return ScanReport {
+            primary: std::array::from_fn(|i| {
+                if query[i] || identify_only[i] {
+                    Sample::status(Connection::Unavailable)
+                } else {
+                    Sample::default()
+                }
+            }),
+            extras: Vec::new(),
+            bt_container_keys: Vec::new(),
+        };
+    };
+
+    let mut active_paths: HashSet<Vec<u16>> = HashSet::new();
+    for dev in &grouped {
+        for ch in &dev.channels {
+            active_paths.insert(ch.path.clone());
+        }
+    }
+
+    let logicals = drivers::hidpp::expand_receivers(grouped);
+
+    let mut state = shared_driver_state()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    state.listeners.retain_paths(&active_paths);
+
+    let mut probed = Vec::new();
+    for dev in &logicals {
+        let Some(driver) = drivers::detect_driver(dev) else {
+            continue;
+        };
+        let kind = drivers::device_kind(driver, dev);
+        let family = cable::family_of(dev, driver);
+        let approx_key =
+            cable::stable_hash(family.as_ref().map(|f| f.key.as_str()).unwrap_or(&dev.id));
+        let (want_query, want_identify) = if skip_extras.contains(&approx_key) {
+            (false, true)
+        } else if let Some(slot) = kind.primary() {
+            let idx = slot as usize;
+            if identify_only[idx] {
+                (false, true)
+            } else if query[idx] {
+                (true, false)
+            } else {
+                (false, false)
+            }
+        } else if read_extras {
+            (true, false)
+        } else {
+            (false, false)
+        };
+        if !want_query && !want_identify {
+            continue;
+        }
+        let hw_id = if want_query {
+            drivers::hardware_identity(driver, dev)
+        } else {
+            None
+        };
+        let outcome = if want_identify {
+            drivers::DriverOutcome::Waiting
+        } else {
+            drivers::read_device(driver, dev, &mut state)
+        };
+        let cable_powered = state.cable_powered.contains(&dev.id);
+        probed.push(cable::ProbedEndpoint {
+            id: dev.id.clone(),
+            vid: dev.vid,
+            pid: dev.pid,
+            product: dev.display_product().to_owned(),
+            driver,
+            kind,
+            is_bluetooth: dev.is_bluetooth,
+            container_key: dev.container_key,
+            hw_id,
+            family,
+            outcome,
+            identify_only: want_identify,
+            cable_powered,
+        });
+    }
+    drop(state);
+
+    let mut merged = cable::merge_endpoints(probed);
+
+    // XInput wireless controllers (Xbox Wireless Adapter / BT), deduplicated against HID XInput-capable pads.
+    if read_extras {
+        let has_hid_xinput = merged.iter().any(|m| {
+            m.kind == DeviceKind::Controller && m.is_xinput_vendor && m.sample.battery.is_some()
+        });
+        if !has_hid_xinput {
+            for pad in drivers::xinput::poll_wireless() {
+                let key = cable::stable_hash(&format!("xinput:{}", pad.slot));
+                let skipped = skip_extras.contains(&key);
+                merged.push(cable::MergedDevice {
+                    stable_key: key,
+                    kind: DeviceKind::Controller,
+                    sample: if skipped {
+                        Sample::status(Connection::Detected)
+                    } else {
+                        Sample {
+                            connection: Connection::Wireless,
+                            product: None,
+                            model: ModelName::from_product("Xbox Controller"),
+                            battery: Some(Battery {
+                                percent: pad.percent,
+                                charging: false,
+                            }),
+                            mv: None,
+                        }
+                    },
+                    container_keys: Vec::new(),
+                    is_xinput_vendor: true,
+                });
+            }
+        }
+    }
+
+    let mut bt_container_keys = Vec::new();
+    for m in &merged {
+        for &ck in &m.container_keys {
+            if !bt_container_keys.contains(&ck) {
+                bt_container_keys.push(ck);
+            }
+        }
+    }
+
+    // Assign primary slots `[Mouse, Keyboard, Headset]` and overflow + controllers to `extras` (max 16).
+    let mut primary = [Sample::default(); 3];
+    let mut taken = vec![false; merged.len()];
+    for slot in Peripheral::ALL {
+        let want_kind = DeviceKind::from_peripheral(slot);
+        let best = merged
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| !taken[*i] && m.kind == want_kind)
+            .max_by(|(_, a), (_, b)| {
+                rank_merged(a)
+                    .cmp(&rank_merged(b))
+                    .then_with(|| b.stable_key.cmp(&a.stable_key))
+            })
+            .map(|(i, _)| i);
+        if let Some(idx) = best {
+            primary[slot as usize] = merged[idx].sample;
+            taken[idx] = true;
+        }
+    }
+
+    let mut extras = Vec::new();
+    for (i, m) in merged.into_iter().enumerate() {
+        if taken[i] || extras.len() >= 16 {
+            continue;
+        }
+        extras.push(ExtraDevice {
+            key: m.stable_key,
+            kind: m.kind,
+            state: DeviceState {
+                sample: m.sample,
+                last: None,
+            },
+        });
+    }
+
+    ScanReport {
+        primary,
+        extras,
+        bt_container_keys,
     }
 }
 fn one(list: &[Collection], id: Id, page: u16, usage: u16) -> Option<&Collection> {
@@ -210,7 +587,7 @@ fn scan<H>(
     let headset = inspect(2, HYPERX, 0xff00, 1);
     [mouse, keyboard, headset]
 }
-pub(super) fn parse_keyboard(reply: &[u8], sequence: u16) -> Option<Battery> {
+pub(crate) fn parse_keyboard(reply: &[u8], sequence: u16) -> Option<Battery> {
     let data = reply.get(..10)?;
     // A pure echo of the fixed radio command carries a 06 in byte four.
     // Zero with no distinct status or payload is indistinguishable from that echo.
@@ -370,7 +747,7 @@ fn wired_status(file: &OwnedHandle) -> io::Result<Sample> {
 }
 // Rounded millivolt calibration knots from HyperBatteryMonitor, see licenses and
 // docs/devices.md. Cloud Core exposes a voltage. Its percentage is an estimate.
-pub(super) fn voltage_level(mv: u16, charging: bool) -> u8 {
+pub(crate) fn voltage_level(mv: u16, charging: bool) -> u8 {
     let steps: [u16; 11] = if charging {
         [
             3400, 3831, 3871, 3916, 3930, 3946, 3967, 4000, 4050, 4090, 4130,
@@ -391,7 +768,7 @@ pub(super) fn voltage_level(mv: u16, charging: bool) -> u8 {
     }
     100
 }
-pub(super) fn parse_headset(data: &[u8]) -> Option<Sample> {
+pub(crate) fn parse_headset(data: &[u8]) -> Option<Sample> {
     if data.len() < 13 || data[..3] != [0xff, 0x12, 5] {
         return None;
     }
@@ -410,6 +787,7 @@ pub(super) fn parse_headset(data: &[u8]) -> Option<Sample> {
         battery: Some(Battery { percent, charging }),
         mv: Some(mv),
         product: None,
+        model: ModelName::default(),
     })
 }
 fn feature(file: &OwnedHandle, command: &[u8], header: [u8; 3]) -> io::Result<Option<[u8; 64]>> {
@@ -706,6 +1084,7 @@ mod tests {
                     }),
                     mv: Some(3946),
                     product: None,
+                    model: ModelName::default(),
                 },
             ),
         ] {

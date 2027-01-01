@@ -220,13 +220,8 @@ impl Layer {
 mod tests {
     use super::super::{Effect, EffectSpec, R, Surface};
 
-    fn dots_spec(art: R, light: bool) -> EffectSpec {
-        EffectSpec {
-            art,
-            style: Effect::Dots,
-            accent: 0x68dcff,
-            light,
-        }
+    fn dots_spec(art: R, light: bool) -> EffectSpec<'static> {
+        EffectSpec::new(art, Effect::Dots, 0x68dcff, light)
     }
 
     fn alpha_sum(pixels: &[u32]) -> u64 {

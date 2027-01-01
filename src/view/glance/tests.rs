@@ -59,10 +59,10 @@ fn accessory_keys_survive_reordering() {
 }
 
 #[test]
-fn players_are_click_only_including_the_cover_star_and_idle_state() {
+fn players_are_click_only_including_the_cover_transports_and_idle_state() {
     let mut ui = Ui::demo(NOW);
     let single = strip(&ui, Widget::Player);
-    assert!(single.contains(Action::Star));
+    assert!(single.contains(Action::Control(Transport::Next)));
     assert_eq!(single.hit(10, 20), Some(Action::Open(Page::Media)));
     assert!(
         single.3.is_empty(),

@@ -74,6 +74,12 @@ release_notes	Yenilikler
 release_preview	Önizleme sürümü
 cfg_preview_updates	Güncellemeler kararlı sürümde
 release_date	%d.%m.%Y
+release_title_017	İpek, Prizma ve USB şarjı
+release_017_effects	İpek ve Prizma efektleri ile ritme duyarlı kapak nefesi.
+release_017_devices	Fareler USB kabloyla şarj olurken listede görünür kalır.
+release_017_browser	Tarayıcı eklenti gerekmeden doğrudan medya kaynağı olur.
+release_017_menus	Açık menüler sürüklenebilir, önizleme tıklayınca açılır.
+release_017_nav	Ayarlarda Geri oku ve fare yan düğmeleriyle gezinme.
 release_title_016	Oynatıcı sesi ve efektler
 release_016_volume	Oynatıcıda tekerlek kendi sesini ayarlar.
 release_016_motion	Efektler ses düzeyine tepki verir.
@@ -174,9 +180,9 @@ cfg_width	Genişlik
 cfg_gap	Düğme aralığı
 cfg_media_buttons	Düğmeler
 cfg_off	Kapalı
-cfg_wave	Dalga
+cfg_silk	İpek
 cfg_rhythm	Ritim
-cfg_flow	Akış
+cfg_prism	Prizma
 cfg_backdrop	Efekt
 cfg_cover	Kapak renklerini kullan
 cfg_clear	Sıfırla
@@ -310,6 +316,7 @@ charge_reading	Bluetooth pil düzeyleri okunuyor…
 charge_no_data	Bluetooth pil verisi yok
 charge_items	Bluetooth pil düzeyleri ({count})
 device_mouse	Kablosuz fare
+device_controller	Kontrolcü
 device_mic_off	Mikrofon kapalı
 device_mic_on	Mikrofon açık
 device_mic_unknown	Mikrofon durumu bilinmiyor

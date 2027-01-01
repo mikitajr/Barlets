@@ -6,11 +6,8 @@ use crate::{
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Track {
     pub source: Option<Kind>,
-    /// Derived only from the OS session identity. An extension supplies a
-    /// site, which cannot identify the browser's Windows mixer session.
+    /// Derived from the OS media session identity.
     pub audio_app: Option<crate::mixer::App>,
-    /// Current 0..=100 site gain only when that site also supports changing it.
-    pub site_volume: Option<u8>,
     pub name: &'static str,
     pub cover: Option<Arc<Vec<u8>>>,
     pub title: String,
@@ -30,30 +27,6 @@ pub enum Transport {
     Toggle,
     Next,
     Seek(i64, i64),
-    Volume(u8),
-}
-/// The local accessibility worker compares these fields with the active player.
-#[derive(Clone)]
-pub struct Selection {
-    title: String,
-    artist: String,
-}
-impl Selection {
-    /// UIA exposes the title followed by the artist links in the player region.
-    /// Require both fields, preserving order and punctuation. Never accept a
-    /// prefix of a long title or an album version with the same artist.
-    pub fn matches_links(&self, links: &[String]) -> bool {
-        let Some((title, artists)) = links.split_first() else {
-            return false;
-        };
-        let same = |full: &str, shown: &str| {
-            full.chars().count() < 160 && !shown.is_empty() && clean(full) == shown
-        };
-        !artists.is_empty() && same(title, &self.title) && same(&artists.join(", "), &self.artist)
-    }
-    pub fn matches(&self, track: &Track) -> bool {
-        track.can_select() && self.title == track.title && self.artist == track.artist
-    }
 }
 impl Track {
     /// Artwork can arrive separately without changing the target of a click.
@@ -70,17 +43,6 @@ impl Track {
             && self.seekable == other.seekable
             && self.next == other.next
     }
-    pub fn can_select(&self) -> bool {
-        self.source == Some(Kind::Spotify)
-            && !self.title.trim().is_empty()
-            && !self.artist.trim().is_empty()
-    }
-    pub fn selection(&self) -> Option<Selection> {
-        self.can_select().then(|| Selection {
-            title: self.title.clone(),
-            artist: self.artist.clone(),
-        })
-    }
     pub fn allows(&self, revision: u64, action: Transport) -> bool {
         self.source.is_some()
             && self.revision == revision
@@ -89,12 +51,6 @@ impl Track {
                 Transport::Toggle => self.toggle,
                 Transport::Next => self.next,
                 Transport::Seek(_, _) => self.seekable,
-                Transport::Volume(v) => {
-                    v <= 100
-                        && self.site_volume.is_some()
-                        && self.audio_app.is_none()
-                        && music::web::is_web(revision)
-                }
             }
     }
 }
@@ -141,15 +97,12 @@ use windows::{
     core::Result,
 };
 type Notify = Arc<dyn Fn() + Send + Sync>;
-fn player_for(id: &str, multiple: bool) -> Option<(Player, &'static str)> {
+fn player_for(id: &str) -> Option<(Player, &'static str)> {
     if let Some(player) = music::native(id) {
         return Some((player, player.name()));
     }
     // A native browser session identifies the browser, never a site or tab.
-    if multiple {
-        return music::browser(id).map(|name| (Player::Browser, name));
-    }
-    None
+    music::browser(id).map(|name| (Player::Browser, name))
 }
 fn accepted_media(player: Player, media: Option<MediaPlaybackType>) -> bool {
     match media {
@@ -589,7 +542,7 @@ impl Watch {
             let Some((player, name)) = session
                 .SourceAppUserModelId()
                 .ok()
-                .and_then(|id| player_for(&id.to_string_lossy(), filter.multiple))
+                .and_then(|id| player_for(&id.to_string_lossy()))
             else {
                 continue;
             };
@@ -787,11 +740,6 @@ impl Watch {
             .find(|i| i.id == id && !i.metadata_dirty.load(Ordering::Acquire))
             .map(|item| (item, track)))
     }
-    pub fn confirm_spotify(&mut self, filter: Policy, revision: u64) -> Result<bool> {
-        Ok(self
-            .verify(filter, revision)?
-            .is_some_and(|(_, track)| track.can_select()))
-    }
     pub fn control(&mut self, filter: Policy, revision: u64, action: Transport) -> Result<bool> {
         let Some((item, track)) = self.verify(filter, revision)? else {
             return Ok(false);
@@ -902,7 +850,6 @@ fn live_media_probe() {
                 );
             }
             assert!(track.session_id != 0 && track.revision != 0);
-            assert!(multiple || track.source != Some(Kind::Browser));
         }
         println!("timeline subscriptions={bindings} reverified sessions={verified}");
         watch.stop_position();
@@ -1130,15 +1077,11 @@ mod tests {
         assert_eq!(selected.len(), music::MAX_SESSIONS);
     }
     #[test]
-    fn only_known_opted_in_browsers_can_surface_video() {
-        assert_eq!(player_for("brave.exe", false), None);
+    fn known_browsers_are_recognized_and_can_surface_video() {
+        assert_eq!(player_for("brave.exe"), Some((Player::Browser, "Brave")));
+        assert_eq!(player_for("unknown.exe"), None);
         assert_eq!(
-            player_for("brave.exe", true),
-            Some((Player::Browser, "Brave"))
-        );
-        assert_eq!(player_for("unknown.exe", true), None);
-        assert_eq!(
-            player_for("AppleMusic.exe", true),
+            player_for("AppleMusic.exe"),
             Some((Player::Apple, "Apple Music"))
         );
         assert!(accepted_media(
@@ -1205,32 +1148,6 @@ fn art(
     decode_cover(
         windows::Graphics::Imaging::BitmapDecoder::CreateAsync(&stream)?.join()?,
         size,
-    )
-}
-pub(crate) fn web_art(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
-    use windows::Graphics::Imaging::BitmapDecoder;
-    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
-    if bytes.len() < 24
-        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-        || &bytes[12..16] != b"IHDR"
-        || !art_size(
-            u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
-            u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
-            bytes.len() as u64,
-        )
-    {
-        return Ok(None);
-    }
-    let _runtime = Runtime::new()?;
-    let stream = InMemoryRandomAccessStream::new()?;
-    let writer = DataWriter::CreateDataWriter(&stream)?;
-    writer.WriteBytes(bytes)?;
-    writer.StoreAsync()?.join()?;
-    writer.DetachStream()?;
-    stream.Seek(0)?;
-    decode_cover(
-        BitmapDecoder::CreateWithIdAsync(BitmapDecoder::PngDecoderId()?, &stream)?.join()?,
-        bytes.len() as u64,
     )
 }
 /// Only still-image signatures qualify for a public preview. The SMTC

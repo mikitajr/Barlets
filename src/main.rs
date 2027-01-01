@@ -16,9 +16,9 @@ mod reporting;
 mod slider;
 use motion::{T_EXPOSURE, T_SELECTOR, VISIBILITY};
 mod native;
+mod nav;
 mod scrub;
 use scrub::T_PLAYHEAD;
-mod spotify;
 mod toast;
 mod updater;
 mod worker;
@@ -29,7 +29,6 @@ use barlets::{
     model::{Filter, animate},
     quota::CLIENTS,
     screens::NoticeScreen,
-    shortcut::Favorite,
     storage::{self, wide},
     view::{Action, Detail, DownloadAction, Page, Section, Ui},
 };
@@ -222,6 +221,8 @@ struct Host {
     desktop: native::Desktop,
     origin: usize,
     drag: Option<drag::Drag>,
+    card_drag: Option<drag::CardDrag>,
+    card_dragged: bool,
     anchor: Option<Widget>,
     fly: Window,
     toast: toast::Toast,
@@ -251,6 +252,8 @@ struct Host {
 
     popup_epoch: usize,
     pointer_was_down: bool,
+    xbuttons_were_down: (bool, bool),
+    nav: nav::NavHistory,
     down: Option<(HWND, Action)>,
     period: u32,
     exposure: Option<motion::Exposure>,
@@ -267,12 +270,6 @@ struct Host {
     attempts: [i64; 2],
     scans: refresh_control::Scans,
     transfer: download_control::Transfer,
-    shortcut: Option<spotify::Pending>,
-    delivery: Option<spotify::Dispatch>,
-    last_shortcut: Option<std::time::Instant>,
-    favorite_previewed: bool,
-    liked: spotify::local::Gate,
-    favorite_feedback: spotify::Feedback,
 }
 impl Host {
     fn new(mode: Mode) -> Option<Self> {
@@ -380,6 +377,8 @@ impl Host {
             origin: 0,
             slots: Vec::new(),
             drag: None,
+            card_drag: None,
+            card_dragged: false,
             anchor: None,
             fly,
             toast: Default::default(),
@@ -409,6 +408,8 @@ impl Host {
 
             popup_epoch: 0,
             pointer_was_down: false,
+            xbuttons_were_down: (false, false),
+            nav: nav::NavHistory::default(),
             down: None,
             period: 0,
             exposure: None,
@@ -425,12 +426,6 @@ impl Host {
             attempts: [0; 2],
             scans: Default::default(),
             transfer: Default::default(),
-            shortcut: None,
-            delivery: None,
-            last_shortcut: None,
-            favorite_previewed: false,
-            liked: Default::default(),
-            favorite_feedback: Default::default(),
         })
     }
     fn start(&mut self) {
@@ -464,6 +459,7 @@ impl Host {
             for (state, active) in self.ui.devices.0.iter_mut().zip(enabled.hid) {
                 if !active && state.present() {
                     let product = state.sample.product;
+                    let model = state.sample.model;
                     state.sample = Sample::status(
                         if state.sample.connection == barlets::devices::Connection::Usb {
                             barlets::devices::Connection::Usb
@@ -472,17 +468,20 @@ impl Host {
                         },
                     );
                     state.sample.product = product;
+                    state.sample.model = model;
                 }
             }
             if let Some(h) = &mut self.hardware {
+                h.set_skip_extras(self.ui.cfg.hidden_devices.clone());
                 self.ui.probing |= h.configure(enabled);
             } else {
                 self.ui.probing = true;
                 self.hardware = Some(Hardware::start(
                     self.tx.clone(),
                     enabled,
-                    self.ui.devices,
+                    self.ui.devices.clone(),
                     !self.mode.isolated(),
+                    self.ui.cfg.hidden_devices.clone(),
                 ));
             }
         } else {
@@ -492,6 +491,7 @@ impl Host {
             for state in &mut self.ui.devices.0 {
                 state.sample = Sample::default();
             }
+            self.ui.devices.1.clear();
         }
         if self.ui.cfg.media {
             if let Some(m) = &mut self.media {
@@ -502,7 +502,6 @@ impl Host {
         } else {
             self.media = None;
             self.ui.sessions = Default::default();
-            self.ui.web_link = Default::default();
             self.ui.players.clear();
             self.ui.track = Default::default();
             self.ui.timeline = None;
@@ -525,11 +524,16 @@ impl Host {
         }
     }
     fn open(&mut self, page: Page) {
-        self.open_card(page, false)
+        let from_glance = self.page.is_none()
+            && !self.fly.visible()
+            && self.glance.can_expand(self.origin, self.anchor, page);
+        self.open_card(page, from_glance)
     }
     fn open_card(&mut self, page: Page, from_glance: bool) {
         self.step_expansion(true);
-        if !from_glance {
+        if from_glance {
+            self.clear_nav();
+        } else {
             self.hide_glance();
         }
         self.opened(page);
@@ -569,6 +573,7 @@ impl Host {
         self.sync_audio();
         if !self.mode.smoke && self.mode.sample.is_none() {
             self.pointer_was_down = native::mouse_down();
+            self.xbuttons_were_down = native::xbuttons_down();
             // The desktop, title bars and other MA_NOACTIVATE surfaces need not send
             // WM_ACTIVATE. Check the physical button only while a flyout is visible.
             unsafe {
@@ -584,9 +589,6 @@ impl Host {
         if from_glance {
             self.hide_glance();
         }
-        if page == Page::Media && self.ui.favorite != Favorite::Unconfirmed {
-            self.read_liked();
-        }
         self.schedule();
     }
     fn outside(&mut self) {
@@ -599,8 +601,20 @@ impl Host {
             }
             return;
         }
-        if self.drag.is_some() {
+        if self.drag.is_some() || self.card_drag.is_some() {
             return;
+        }
+        let x_now = native::xbuttons_down();
+        let x_prev = self.xbuttons_were_down;
+        self.xbuttons_were_down = x_now;
+        if self.page.is_some() && ((x_now.0 && !x_prev.0) || (x_now.1 && !x_prev.1)) {
+            let at = native::cursor();
+            let over_owned =
+                self.fly.contains(at) || self.slots.iter().flatten().any(|w| w.contains(at));
+            if !over_owned && unsafe { GetForegroundWindow() } == self.fly.raw {
+                self.navigate_step(x_now.0 && !x_prev.0);
+                return;
+            }
         }
         let current = native::mouse_down();
         let pressed = current && !self.pointer_was_down;
@@ -623,6 +637,7 @@ impl Host {
         self.close();
     }
     fn close(&mut self) {
+        self.abort_card_drag();
         if self.fly.expanding() {
             unsafe {
                 KillTimer(self.control.raw, glance::T_EXPAND);
@@ -643,12 +658,9 @@ impl Host {
             KillTimer(self.control.raw, T_OUTSIDE);
         }
         self.page = None;
+        self.clear_nav();
         self.refresh_clock();
         self.sync_audio();
-        if self.shortcut.take().is_some() {
-            self.liked.advance();
-            self.ui.saving = false;
-        }
         self.fly.hide();
         self.down = None;
         self.ui.status.clear();
@@ -668,15 +680,13 @@ impl Host {
         !self.mode.isolated()
             && !self.download_busy()
             && self.drag.is_none()
+            && self.card_drag.is_none()
             && self.down.is_none()
             && self.scrub.is_none()
             && self.slider.is_none()
             && self.speed.is_none()
-            && self.shortcut.is_none()
-            && self.delivery.is_none()
             && !self.ui.mic_busy()
             && !self.ui.defer_install
-            && !self.ui.saving
             && self.ui.recording.is_none()
             && self.ui.device_draft.is_none()
             && self.ui.accounts.edit.is_none()
@@ -783,13 +793,14 @@ impl Host {
         let mut changed = false;
         while let Ok(event) = self.rx.try_recv() {
             match event {
-                Update::Devices(binding, samples, accessories, bluetooth_complete)
+                Update::Devices(binding, report, accessories, bluetooth_complete)
                     if self.ui.cfg.battery
                         && self.hardware.as_ref().is_some_and(|h| h.binding == binding) =>
                 {
                     self.readings += 1;
                     let scanned = bluetooth_complete
-                        && !samples
+                        && !report
+                            .primary
                             .iter()
                             .any(|s| s.connection == barlets::devices::Connection::Unavailable);
                     self.ui.refreshes.finish(Action::ReadDevices, scanned);
@@ -798,7 +809,7 @@ impl Host {
                         let before = self.low_charge;
                         if let Some(items) = self.low_charge.observe_visible_at(
                             self.ui.cfg.profiles.thresholds(self.ui.cfg.low_level),
-                            &samples,
+                            &report.primary,
                             accessories
                                 .iter()
                                 .filter(|a| self.ui.cfg.bluetooth_visible(a.key)),
@@ -820,17 +831,18 @@ impl Host {
                     let width = self.ui.battery_width();
                     let old_height =
                         (self.page == Some(Page::Battery)).then(|| self.ui.size(self.page).1);
-                    let dirty = self.ui.devices.observe(samples, time)
+                    let dirty = self.ui.devices.observe_report(report, time)
                         || self.ui.probing
                         || self.ui.accessories != accessories;
                     self.ui.accessories = accessories;
                     self.ui.device_page %= self.ui.device_pages();
-                    if self
-                        .ui
-                        .device_draft
-                        .as_ref()
-                        .is_some_and(|d| !self.ui.devices.0[d.device as usize].present())
-                    {
+                    if self.ui.device_draft.as_ref().is_some_and(|d| {
+                        !self
+                            .ui
+                            .devices
+                            .slot_state(d.slot)
+                            .is_some_and(|(_, st)| st.present())
+                    }) {
                         self.ui.device_draft = None;
                         self.fly.focus = Some(Action::ReadDevices);
                     }
@@ -875,11 +887,10 @@ impl Host {
                         self.playback_clock();
                     }
                 }
-                Update::Players(key, found, link)
+                Update::Players(key, found)
                     if self.media.as_ref().is_some_and(|m| m.binding == key) =>
                 {
                     self.ui.sessions = found;
-                    self.ui.web_link = link;
                     if matches!(self.page, Some(Page::Media | Page::Settings)) {
                         self.fly.repaint();
                     }
@@ -909,7 +920,7 @@ impl Host {
                     if self.ui.track.revision != t.revision
                         && matches!(
                             self.down,
-                            Some((_, Action::Star | Action::Control(_) | Action::CopyTrack(_)))
+                            Some((_, Action::Control(_) | Action::CopyTrack(_)))
                         )
                     {
                         self.down = None;
@@ -924,20 +935,17 @@ impl Host {
                         || t.title != self.ui.track.title
                         || t.artist != self.ui.track.artist;
                     if new_track {
-                        self.invalidate_favorite();
                         // A click can be queued between this update and the strip paint.
                         // Only the single-player buttons depend on the current selection.
                         // Group controls already carry a checked session revision.
                         for row in &mut self.slots {
-                            row[Widget::Player as usize].hits.0.retain(|(_, action)| {
-                                !matches!(action, Action::Star | Action::Control(_))
-                            });
+                            row[Widget::Player as usize]
+                                .hits
+                                .0
+                                .retain(|(_, action)| !matches!(action, Action::Control(_)));
                         }
                     }
                     self.ui.track = t;
-                    if new_track && self.page == Some(Page::Media) {
-                        self.read_liked();
-                    }
                     changed = true;
                 }
                 Update::Outputs(epoch, ticket, list, result) => {
@@ -985,14 +993,6 @@ impl Host {
                         }
                     }
                 }
-                Update::WebFailure(key, revision)
-                    if self.media.as_ref().is_some_and(|m| m.binding == key)
-                        && self.ui.player_tracks().any(|t| t.revision == revision)
-                        && self.page == Some(Page::Media) =>
-                {
-                    self.reject_seek(revision, None);
-                    self.message(barlets::tr!(app_site_denied));
-                }
                 Update::SeekFailed(key, revision, sent)
                     if self.media.as_ref().is_some_and(|m| m.binding == key) =>
                 {
@@ -1006,13 +1006,6 @@ impl Host {
                 Update::DownloadPaste(epoch, text) => self.paste_ready(epoch, text),
                 Update::DownloadFolder(how, result) => self.folder_reply(how, result),
                 Update::DownloadService(message) => self.service_update(message),
-                Update::DesktopFavorite(result) => self.apply_liked(result),
-                Update::Shortcut(key, revision, confirmed)
-                    if self.media.as_ref().is_some_and(|m| m.binding == key) =>
-                {
-                    self.confirm_favorite(revision, confirmed);
-                    changed = true;
-                }
                 Update::Quotas(data) => {
                     self.scans.loading = false;
                     if std::mem::take(&mut self.scans.reload_queued) {
@@ -1100,6 +1093,10 @@ impl Host {
         if self.page != Some(Page::Settings) {
             return;
         }
+        let saved = self.record_nav(nav::NavTarget::Settings {
+            section,
+            detail: Detail::Main,
+        });
         self.ui.device_draft = None;
         self.leave_download_options();
         self.ui.accounts.edit = None;
@@ -1114,7 +1111,7 @@ impl Host {
             self.discover_music();
         }
         self.ui.detail = Detail::Main;
-        self.ui.scroll = 0;
+        self.ui.scroll = saved.unwrap_or(0).clamp(0, self.ui.max_scroll());
         self.ui.speed_page = 0;
         self.ui.status.clear();
         self.fly.focus = Some(if section.parent().is_some() {
@@ -1164,13 +1161,38 @@ impl Host {
             Action::WidgetSettings(widget) => {
                 return self.select_section(Section::from_widget(widget));
             }
+            Action::Back => {
+                self.navigate_step(true);
+                return;
+            }
             Action::Open(p) => {
-                if p == Page::Settings
+                let next_section = if p == Page::Settings
                     && let Some(from) = self.page
                 {
-                    self.ui.section = Section::from_page(from);
-                }
+                    Section::from_page(from)
+                } else {
+                    self.ui.section
+                };
+                let dest = if p == Page::Settings {
+                    nav::NavTarget::Settings {
+                        section: next_section,
+                        detail: Detail::Main,
+                    }
+                } else {
+                    nav::NavTarget::Card {
+                        page: p,
+                        outputs: false,
+                    }
+                };
+                let saved = self.record_nav(dest);
+                self.ui.section = next_section;
                 self.open(p);
+                if p == Page::Settings
+                    && let Some(scroll) = saved
+                {
+                    self.ui.scroll = scroll.clamp(0, self.ui.max_scroll());
+                    self.fly.repaint();
+                }
                 return;
             }
             Action::Close => {
@@ -1300,7 +1322,6 @@ impl Host {
                     return;
                 }
                 if self.ui.track.session_id != session {
-                    self.invalidate_favorite();
                     self.cancel_scrub();
                     self.ui.select_player(session);
                 }
@@ -1339,21 +1360,11 @@ impl Host {
                     m.control(self.ui.track.revision, action);
                 }
             }
-            Action::Star => {
-                self.request_favorite();
-                return;
-            }
             Action::AllSources => cfg.toggle_all_sources(),
             Action::Source(v) => {
                 let available = self.ui.music_sources();
                 if available.has(v) {
                     self.ui.cfg.toggle_available_source(v, available);
-                }
-            }
-            Action::WebMusic => {
-                cfg.web_music = !cfg.web_music;
-                if !cfg.web_music {
-                    self.ui.web_link = Default::default();
                 }
             }
             Action::RefreshMusic => {
@@ -1380,41 +1391,22 @@ impl Host {
                 }
                 return;
             }
-            Action::CopyPort => {
-                if !self.mode.isolated() && self.ui.detail == Detail::Sites {
-                    let ok = native::clipboard::copy(
-                        self.fly.raw,
-                        &barlets::music::web::PORT.to_string(),
-                    );
-                    self.message(if ok {
-                        barlets::tr!(app_port_copied)
-                    } else {
-                        barlets::tr!(app_port_failed)
-                    });
-                }
-                return;
-            }
-            Action::OpenWebExtension => {
-                if !self.mode.isolated() && self.ui.detail == Detail::Sites {
-                    let result = unsafe {
-                        windows_sys::Win32::UI::Shell::ShellExecuteW(
-                            self.fly.raw,
-                            null(),
-                            wide(barlets::music::web::EXTENSION).as_ptr(),
-                            null(),
-                            null(),
-                            SW_SHOWNORMAL,
-                        )
-                    };
-                    if result as isize <= 32 {
-                        self.message(barlets::tr!(app_no_store));
-                    }
-                }
-                return;
-            }
             Action::Detail(detail) => {
                 let origin = self.ui.detail.indicator_link();
                 let from = self.ui.detail;
+                let next_section = match detail {
+                    Detail::History => Section::Downloads,
+                    Detail::Release(_) => Section::App,
+                    Detail::Bluetooth => Section::Devices,
+                    Detail::Accounts => Section::Limits,
+                    Detail::Battery(_) | Detail::LimitStyle(_) | Detail::Screens => Section::Panel,
+                    Detail::Music => Section::Player,
+                    Detail::Main => self.ui.section,
+                };
+                let saved = self.record_nav(nav::NavTarget::Settings {
+                    section: next_section,
+                    detail,
+                });
                 self.leave_download_options();
                 self.ui.accounts.edit = None;
                 match detail {
@@ -1431,15 +1423,12 @@ impl Host {
                         self.ui.screen_page = 0;
                         self.ui.section = Section::Panel;
                     }
-                    Detail::Music | Detail::Sites => {
+                    Detail::Music => {
                         self.ui.section = Section::Player;
                         if self.ui.detail == Detail::Main {
                             self.ui.music_page = 0;
                         }
-                        if !self.mode.isolated()
-                            && self.page == Some(Page::Settings)
-                            && detail == Detail::Music
-                        {
+                        if !self.mode.isolated() && self.page == Some(Page::Settings) {
                             self.discover_music();
                         }
                     }
@@ -1452,7 +1441,7 @@ impl Host {
                 self.ui.device_draft = None;
                 self.turn_detail(detail);
                 self.ui.detail = detail;
-                self.ui.scroll = 0;
+                self.ui.scroll = saved.unwrap_or(0).clamp(0, self.ui.max_scroll());
                 if detail == Detail::History {
                     self.history_request(0, false);
                 } else if detail == Detail::Main && self.ui.section == Section::Downloads {
@@ -1484,7 +1473,6 @@ impl Host {
                     }
                     Detail::Release(_) => Some(Action::Detail(Detail::Main)),
                     Detail::Bluetooth | Detail::Music | Detail::History | Detail::Accounts => None,
-                    Detail::Sites => None,
                     Detail::Screens => None,
                 };
                 self.fly.repaint();
@@ -1544,6 +1532,7 @@ impl Host {
                 return;
             }
             Action::EditDevice(_)
+            | Action::EditExtraDevice(_)
             | Action::Rename
             | Action::DefaultName
             | Action::Rank(_)
@@ -1556,12 +1545,18 @@ impl Host {
                 let Some(draft) = self.ui.device_draft.take() else {
                     return;
                 };
-                self.fly.focus = Some(Action::EditDevice(draft.device));
+                self.fly.focus = Some(match draft.slot {
+                    barlets::devices::DeviceSlot::Primary(d) => Action::EditDevice(d),
+                    barlets::devices::DeviceSlot::Extra(k) => Action::EditExtraDevice(k),
+                });
                 cfg.profiles.apply(draft);
             }
             Action::Device(device) => {
                 let v = &mut cfg.enabled_devices[device as usize];
                 *v = !*v;
+            }
+            Action::ExtraDevice(key) => {
+                cfg.toggle_extra_device(key);
             }
             Action::Low(level) => cfg.low_level = level,
             Action::DeferUpdate => {
@@ -1611,12 +1606,17 @@ impl Host {
                     Some(barlets::notice::Notice::Battery { preview: true, .. }) => {
                         self.dismiss_notice()
                     }
-                    Some(barlets::notice::Notice::Battery { .. }) => self.open(Page::Battery),
+                    Some(barlets::notice::Notice::Battery { .. }) => {
+                        self.clear_nav();
+                        self.open(Page::Battery)
+                    }
                     Some(barlets::notice::Notice::Microphone { .. }) => {
+                        self.clear_nav();
                         self.ui.section = Section::Sound;
                         self.open(Page::Settings)
                     }
                     Some(barlets::notice::Notice::Update { .. }) => {
+                        self.clear_nav();
                         self.ui.section = Section::App;
                         self.open(Page::Settings)
                     }
@@ -1739,6 +1739,7 @@ impl Host {
                 || old.music() != self.ui.cfg.music()
                 || old.battery != self.ui.cfg.battery
                 || old.enabled_devices != self.ui.cfg.enabled_devices
+                || old.hidden_devices != self.ui.cfg.hidden_devices
                 || old.bluetooth != self.ui.cfg.bluetooth
             {
                 self.sync_workers()
@@ -1753,10 +1754,6 @@ impl Host {
                     self.ui.track = Default::default();
                     self.ui.timeline = None;
                     self.cancel_scrub();
-                }
-                self.invalidate_favorite();
-                if self.shortcut.take().is_some() {
-                    self.ui.saving = false;
                 }
             }
             if old.ai != self.ui.cfg.ai {
@@ -1797,9 +1794,7 @@ impl Host {
             T_IDENTIFY => self.labels.clear(),
             master::T_VOLUME => self.expire_volume(),
             player_audio::T_PLAYER_VOLUME => self.tick_player_level(),
-            player_audio::T_SITE_VOLUME => self.reconcile_site_level(),
             refresh_control::T_REFRESH => self.fly.repaint(),
-            spotify::T_SHORTCUT => self.advance_shortcut(),
             T_EXPOSURE => self.exposure_changed(),
             updater::T_UPDATE => self.release_tick(),
             reporting::T_REPORT => self.usage_tick(),
@@ -2055,6 +2050,7 @@ impl Host {
             // that is still hidden. Keyboard commands use the final layout.
             match msg {
                 WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP => return Some(0),
+                WM_XBUTTONDOWN | WM_XBUTTONUP => self.step_expansion(true),
                 WM_KEYDOWN if w as u16 != VK_ESCAPE => self.step_expansion(true),
                 _ => {}
             }
@@ -2170,6 +2166,9 @@ impl Host {
         {
             return Some(0);
         }
+        if card && self.card_drag_event(msg, w, l) {
+            return Some(0);
+        }
         if let Some(widget) = part {
             self.hover_item(screen, widget, msg, l);
         }
@@ -2230,19 +2229,52 @@ impl Host {
                         {
                             self.close()
                         }
+                        if !card && matches!(a, Action::Open(_) | Action::OpenPlayer(_)) {
+                            self.clear_nav();
+                        }
                         self.action(a);
                     }
+                }
+                if let Some(widget) = part
+                    && self.page.is_none()
+                {
+                    self.refresh_glance(screen, widget);
                 }
             }
             WM_RBUTTONUP => {
                 if part.is_some() {
+                    self.clear_nav();
                     self.origin = screen;
-                }
-                self.anchor = part;
-                if let Some(item) = part {
-                    self.ui.section = Section::from_widget(item);
+                    self.anchor = part;
+                    if let Some(item) = part {
+                        self.ui.section = Section::from_widget(item);
+                    }
+                } else if card && let Some(from) = self.page.filter(|&p| p != Page::Settings) {
+                    let section = Section::from_page(from);
+                    let _ = self.record_nav(nav::NavTarget::Settings {
+                        section,
+                        detail: Detail::Main,
+                    });
+                    self.ui.section = section;
                 }
                 self.open(Page::Settings)
+            }
+            WM_XBUTTONDOWN if card || (part.is_some() && self.page.is_some()) => {
+                self.xbuttons_were_down = native::xbuttons_down();
+                match ((w >> 16) & 0xffff) as u16 {
+                    XBUTTON1 => {
+                        self.navigate_step(true);
+                    }
+                    XBUTTON2 => {
+                        self.navigate_step(false);
+                    }
+                    _ => {}
+                }
+                return Some(1);
+            }
+            WM_XBUTTONUP if card || (part.is_some() && self.page.is_some()) => {
+                self.xbuttons_were_down = native::xbuttons_down();
+                return Some(1);
             }
             WM_MOUSEMOVE => {
                 let action = win.hit(l);
@@ -2253,15 +2285,6 @@ impl Host {
                     // its own leave events instead of moving a user's cursor.
                     if !self.mode.smoke {
                         watch_leave(hwnd);
-                    }
-                    if action == Some(Action::Star)
-                        && part == Some(Widget::Player)
-                        && !self.favorite_previewed
-                        && self.ui.favorite == Favorite::Unknown
-                        && self.ui.favorite_issue.is_none()
-                        && self.down.is_none()
-                    {
-                        self.read_liked();
                     }
                 }
                 if action.is_some() {
@@ -2357,6 +2380,7 @@ impl Host {
                     && w == self.popup_epoch
                     && !self.ui.download.folder_busy
                     && self.drag.is_none()
+                    && self.card_drag.is_none()
                     && unsafe { GetForegroundWindow() } != self.fly.raw
                 {
                     self.close()
@@ -2399,10 +2423,8 @@ impl Host {
                             && self.ui.download_panel.proxy.is_none()
                             && self.ui.recording.is_none()
                             && !self.ui.mic_busy()
-                            && !self.ui.saving
-                            && self.delivery.is_none()
-                            && self.shortcut.is_none()
                             && self.drag.is_none()
+                            && self.card_drag.is_none()
                             && self.down.is_none()
                             && self.scrub.is_none()
                             && self.slider.is_none()
@@ -2495,31 +2517,41 @@ impl Host {
             }
             worker::WAKE => self.updates(),
             native::TRAY => match l as u32 & 0xffff {
-                WM_CONTEXTMENU | WM_RBUTTONUP => self.open(Page::Settings),
-                NIN_SELECT | WM_LBUTTONUP | 1025 => self.open(if self.ui.cfg.ai {
-                    Page::Limits
-                } else if self.ui.cfg.media {
-                    Page::Media
-                } else if self.ui.cfg.battery {
-                    Page::Battery
-                } else {
-                    Page::Settings
-                }),
+                WM_CONTEXTMENU | WM_RBUTTONUP => {
+                    self.clear_nav();
+                    self.open(Page::Settings)
+                }
+                NIN_SELECT | WM_LBUTTONUP | 1025 => {
+                    self.clear_nav();
+                    self.open(if self.ui.cfg.ai {
+                        Page::Limits
+                    } else if self.ui.cfg.media {
+                        Page::Media
+                    } else if self.ui.cfg.battery {
+                        Page::Battery
+                    } else {
+                        Page::Settings
+                    })
+                }
                 _ => {}
             },
             REQUEST if w == 6 => {
+                self.clear_nav();
                 self.ui.section = Section::App;
                 self.open(Page::Settings);
             }
-            REQUEST => self.open(match w {
-                1 => Page::Media,
-                2 => Page::Battery,
-                3 => Page::Limits,
-                4 => Page::Speed,
-                5 => Page::Mixer,
-                7 => Page::Downloads,
-                _ => Page::Settings,
-            }),
+            REQUEST => {
+                self.clear_nav();
+                self.open(match w {
+                    1 => Page::Media,
+                    2 => Page::Battery,
+                    3 => Page::Limits,
+                    4 => Page::Speed,
+                    5 => Page::Mixer,
+                    7 => Page::Downloads,
+                    _ => Page::Settings,
+                })
+            }
             _ => return None,
         }
         Some(0)

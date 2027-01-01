@@ -183,6 +183,7 @@ impl Host {
         // window under a pointer gesture. An active transfer is not modal.
         if self.ui.download.folder_busy
             || self.drag.is_some()
+            || self.card_drag.is_some()
             || self.down.is_some()
             || self.scrub.is_some()
             || self.slider.is_some()
@@ -199,6 +200,7 @@ impl Host {
         let at = native::cursor();
         self.origin = screen_at(&self.ui.displays, at);
         self.anchor = None;
+        self.clear_nav();
         self.open(page);
         if page == Page::Downloads {
             self.prefill_download();

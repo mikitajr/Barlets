@@ -48,6 +48,21 @@ impl Preview {
             .as_ref()
             .is_some_and(|t| t.screen == screen && t.widget == widget)
     }
+    pub(super) fn open_action(&self, screen: usize, widget: Widget) -> Option<Action> {
+        self.target
+            .as_ref()
+            .filter(|t| t.screen == screen && t.widget == widget && t.opened.is_some())
+            .map(|t| t.key.action())
+    }
+    pub(super) fn can_expand(&self, screen: usize, widget: Option<Widget>, page: Page) -> bool {
+        widget.and_then(|w| self.open_action(screen, w)) == Some(Action::Open(page))
+    }
+    pub(super) fn active_key(&self) -> Option<&Glance> {
+        self.target
+            .as_ref()
+            .filter(|t| t.opened.is_some())
+            .map(|t| &t.key)
+    }
 }
 impl Host {
     pub(super) fn start_expansion(&mut self) {
@@ -162,6 +177,12 @@ impl Host {
             self.hide_glance();
         }
     }
+    fn pending_glance_click(&self) -> bool {
+        self.drag.as_ref().is_none_or(|d| !d.moved())
+            && self.glance.target.as_ref().is_some_and(|t| {
+                t.opened.is_some() && matches!(self.down, Some((_, a)) if a == t.key.action())
+            })
+    }
     pub(super) fn hover_item(&mut self, screen: usize, widget: Widget, msg: u32, l: LPARAM) {
         match msg {
             WM_MOUSEMOVE
@@ -240,15 +261,31 @@ impl Host {
                 }
             }
             MOUSE_LEAVE if self.glance.source(screen, widget) => self.leave_glance(),
-            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_CONTEXTMENU | WM_CANCELMODE
-            | WM_CAPTURECHANGED => self.hide_glance(),
+            WM_LBUTTONDOWN => {
+                if self
+                    .glance
+                    .open_action(screen, widget)
+                    .is_some_and(|open| self.widget_at(screen, widget).hit(l) == Some(open))
+                {
+                    self.enter_glance();
+                } else {
+                    self.hide_glance();
+                }
+            }
+            WM_CAPTURECHANGED => {
+                if !self.pending_glance_click() {
+                    self.hide_glance();
+                }
+            }
+            WM_RBUTTONDOWN | WM_CONTEXTMENU | WM_CANCELMODE => self.hide_glance(),
             _ => {}
         }
     }
     fn glance_anchor(&self) -> Option<(RECT, (i32, i32))> {
+        let dragging = self.drag.as_ref().is_some_and(drag::Drag::moved);
         if self.page.is_some()
-            || self.drag.is_some()
-            || self.down.is_some()
+            || dragging
+            || (!self.pending_glance_click() && (self.drag.is_some() || self.down.is_some()))
             || self.ui.notice.is_some()
         {
             return None;
@@ -361,6 +398,7 @@ impl Host {
             && t.opened.is_some()
         {
             if t.leave.is_none()
+                && !self.pending_glance_click()
                 && !self.over_source(area)
                 && !self
                     .glance
@@ -480,5 +518,20 @@ mod tests {
         target.leave = Some(ms(1450));
         assert_eq!(target.pending(ms(1610)), Some(40));
         assert_eq!(target.pending(ms(1650)), None);
+        let mut preview = Preview::default();
+        assert_eq!(preview.open_action(1, Widget::Limits), None);
+        assert!(!preview.can_expand(1, Some(Widget::Limits), Page::Limits));
+        preview.target = Some(target);
+        assert_eq!(
+            preview.open_action(1, Widget::Limits),
+            Some(Action::Open(Page::Limits))
+        );
+        assert!(preview.can_expand(1, Some(Widget::Limits), Page::Limits));
+        assert!(!preview.can_expand(0, Some(Widget::Limits), Page::Limits));
+        assert!(!preview.can_expand(1, Some(Widget::Battery), Page::Limits));
+        assert!(!preview.can_expand(1, Some(Widget::Limits), Page::Battery));
+        preview.target.as_mut().unwrap().opened = None;
+        assert_eq!(preview.open_action(1, Widget::Limits), None);
+        assert!(!preview.can_expand(1, Some(Widget::Limits), Page::Limits));
     }
 }

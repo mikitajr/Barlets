@@ -202,6 +202,24 @@ impl Window {
             }
         }
     }
+    pub fn place_at(&self, pt: POINT) {
+        if self.visible() {
+            let r = self.rect();
+            if r.left != pt.x || r.top != pt.y {
+                unsafe {
+                    SetWindowPos(
+                        self.raw,
+                        null_mut(),
+                        pt.x,
+                        pt.y,
+                        0,
+                        0,
+                        SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+                    );
+                }
+            }
+        }
+    }
     pub fn destroy(&mut self) {
         if self.valid() {
             unsafe {
@@ -692,9 +710,20 @@ pub fn mouse_down() -> bool {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
     // Use only the high bit, which reflects current physical state. No global
     // hooks, button capture or input redirection to the popup.
-    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2]
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
         .into_iter()
         .any(|b| unsafe { GetAsyncKeyState(b as i32) < 0 })
+}
+pub fn xbuttons_down() -> (bool, bool) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_XBUTTON1, VK_XBUTTON2,
+    };
+    unsafe {
+        (
+            GetAsyncKeyState(VK_XBUTTON1 as i32) < 0,
+            GetAsyncKeyState(VK_XBUTTON2 as i32) < 0,
+        )
+    }
 }
 pub fn cursor() -> POINT {
     let mut p = POINT::default();

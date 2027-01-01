@@ -3,12 +3,30 @@ use super::{Color, R, Surface, blend, over};
 use crate::model::Effect;
 
 mod dots;
+mod silk_prism;
 
-pub struct EffectSpec {
+pub struct EffectSpec<'a> {
     pub art: R,
     pub style: Effect,
     pub accent: Color,
     pub light: bool,
+    pub art_image: Option<&'a [u8]>,
+    pub freeze_cover_interior: bool,
+    pub protect: [Option<R>; 2],
+}
+
+impl<'a> EffectSpec<'a> {
+    pub fn new(art: R, style: Effect, accent: Color, light: bool) -> Self {
+        Self {
+            art,
+            style,
+            accent,
+            light,
+            art_image: None,
+            freeze_cover_interior: false,
+            protect: [None, None],
+        }
+    }
 }
 fn rgb(hue: f32, low: f32, high: f32) -> Color {
     let channel = |offset: f32| {
@@ -105,17 +123,20 @@ fn contrast(ink: Color, light: bool) -> Color {
     }
 }
 
-/// Only cache the playing segment to the right of its cover. Its immutable
-/// foreground is column-major, like the narrow spans updated on each frame.
+/// Cached player segment. Column-major foreground preserves glyphs and buttons.
 pub(super) struct Layer {
+    write_left: usize,
     left: usize,
     top: usize,
+    width: usize,
     height: usize,
     offset: u32,
     foreground: Vec<u32>,
     columns: Vec<Column>,
     style: Effect,
     samples: Vec<u8>,
+    silk_prism: Option<silk_prism::SilkPrism>,
+    cover_breath: Option<silk_prism::CoverBreath>,
 }
 
 struct Column {
@@ -184,74 +205,35 @@ fn peak_hold(phase: f32, attack: f32) -> (f32, f32) {
     }
 }
 
-/// Travelling packet envelope: focused leading arrival followed by a dispersing
-/// luminous wake `(intensity, vertical_fan)`.
-fn comet(phase: f32) -> (f32, f32) {
-    let u = phase.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
-    if u < 0.13 {
-        let rise = smooth(u / 0.13);
-        (0.08 + 0.92 * rise, 0.66 + 0.20 * rise)
-    } else {
-        let tail = (u - 0.13) / 0.87;
-        let rem = (1. - tail / 0.78).clamp(0., 1.);
-        let glow = smooth(rem * (1.30 - 0.30 * rem));
-        let fan = 0.66 + 0.90 * smooth(tail / 0.34) * smooth(rem);
-        (0.08 + 0.92 * glow, fan)
-    }
-}
-
 const LOOP: u32 = 120;
 const MAX_LAYERS: usize = 16;
 const STEPS: usize = 8;
 
-/// Signed-distance vertical profiles per layer, sampled at 1/8 physical pixel
+/// Signed-distance vertical profiles for `Effect::Rhythm`, sampled at 1/8 physical pixel
 /// around `h * STEPS`. Normalize the vertical axis to 40 units so shorter rows
 /// preserve the same silhouette and leave both top and bottom borders clear.
 fn samples(style: Effect, h: usize) -> Vec<u8> {
+    debug_assert_eq!(style, Effect::Rhythm);
     let span = 2 * h * STEPS;
     let center = (h * STEPS) as f32;
     let scale = 40. / h as f32;
     let aa = 0.45 + 0.45 * scale;
-    let slices = if style == Effect::Rhythm { 3 } else { 2 };
-    let mut out = Vec::with_capacity(slices * span);
-    for slice in 0..slices {
+    let mut out = Vec::with_capacity(3 * span);
+    for slice in 0..3 {
         for i in 0..span {
             let d = (i as f32 - center) / STEPS as f32 * scale;
-            let v = match (style, slice) {
-                (Effect::Dots, _) => unreachable!("dots use a separate grid"),
-                (Effect::Light, 0) => {
-                    // Luminous leading ridge with a soft aurora veil flowing below.
-                    let r = d / 1.80;
-                    0.45 * smooth(1. - r * r)
-                        + 0.55 * smooth((d + 1.80) / 1.80) * smooth(1. - d / 12.)
-                }
-                (Effect::Light, _) => {
-                    // Counter-harmonic ridge with an airy upward veil.
-                    let r = d / 1.85;
-                    0.54 * smooth(1. - r * r)
-                        + 0.46 * smooth((1.85 - d) / 1.85) * smooth(1. + d / 9.5)
-                }
-                (Effect::Rhythm, 0) => {
+            let v = match slice {
+                0 => {
                     // Rounded bar top with a bright crown tapering down the grounded stem.
                     smooth(0.5 + d / (2. * aa)) * (0.66 + 0.34 * smooth(1. - (d - 0.9) / 6.2))
                 }
-                (Effect::Rhythm, 1) => {
+                1 => {
                     // Crisp floating peak-hold tick.
                     smooth(1. - d.abs() / (1.05 + 0.40 * scale))
                 }
-                (Effect::Rhythm, _) => {
+                _ => {
                     // Grounded rounded bar base mask.
                     smooth(0.5 - d / (2. * aa))
-                }
-                (Effect::Sweep, 0) => {
-                    // Focused packet core with a soft spectral halo.
-                    let r = d / 1.88;
-                    0.72 * smooth(1. - r * r) + 0.28 * smooth(1. - d.abs() / 5.4)
-                }
-                (Effect::Sweep, _) => {
-                    // Secondary travelling spectrum stream and dispersing wake.
-                    let r = d / 1.92;
-                    0.68 * smooth(1. - r * r) + 0.32 * smooth(1. - d.abs() / 6.0)
                 }
             };
             out.push((255. * v.clamp(0., 1.)).round() as u8);
@@ -288,14 +270,6 @@ impl Sampler {
 }
 
 enum Span {
-    Layered {
-        front: Sampler,
-        rear: Sampler,
-        front_gain: u32,
-        rear_gain: u32,
-        low: f32,
-        high: f32,
-    },
     Rhythm {
         top: Sampler,
         tick: Sampler,
@@ -309,118 +283,64 @@ enum Span {
 impl Span {
     fn bounds(&self) -> (f32, f32) {
         match *self {
-            Self::Layered { low, high, .. } | Self::Rhythm { low, high, .. } => (low, high),
+            Self::Rhythm { low, high, .. } => (low, high),
         }
     }
 }
 
 /// Integer time harmonics join seamlessly at the 120-frame loop.
-fn column_span(style: Effect, h: usize, col: &Column, t: f32, drive: Drive) -> Span {
-    match style {
-        Effect::Dots => unreachable!("dots use a separate grid"),
-        Effect::Light => {
-            let x = col.phase;
-            let swell = 0.5 + 0.5 * (0.9 * x - t + 0.5 * (1.8 * x - 2. * t).sin()).sin();
-            let near_wave = 7.0 * (x - t).sin()
-                + 2.3 * (2.05 * x - 2. * t + 0.65).sin()
-                + 0.9 * (3.3 * x - 3. * t - 0.4).sin();
-            let far_wave = 6.6 * (0.78 * x + t + 1.9).sin()
-                + 2.3 * (1.7 * x - 2. * t + 0.3).sin()
-                + 0.9 * (2.8 * x - 3. * t - 1.1).sin();
-            let near_y = 18.2 - 1.6 * drive.amp + drive.amp * near_wave;
-            let far_y = 21.4 + 1.1 * drive.amp + drive.amp * far_wave;
-            let near_spread = (0.47 + 0.53 * drive.amp) * (0.86 + 0.28 * swell);
-            let far_spread = (0.46 + 0.51 * drive.amp) * (0.88 + 0.24 * (1. - swell));
-            Span::Layered {
-                front: Sampler::new(0, h, near_y, near_spread),
-                rear: Sampler::new(1, h, far_y, far_spread),
-                front_gain: 256,
-                rear_gain: 204,
-                low: (near_y - 2. * near_spread).min(far_y - 9.7 * far_spread),
-                high: (near_y + 12.2 * near_spread).max(far_y + 2. * far_spread),
-            }
-        }
-        Effect::Rhythm => {
-            let x = col.phase;
-            let bar = col.seed;
-            let skew = x + 0.42 * (x * 1.3).cos();
-            let band_a = 0.5 + 0.5 * (skew * 1.35 + 0.3).sin();
-            let band_b = 0.5 + 0.5 * (x * 2.7 - 0.9).sin();
-            let grain = 0.5 + 0.5 * (bar * 2.39996 + 0.7).sin();
-            let cluster = 0.32 + 0.68 * (0.52 * band_a + 0.30 * band_b + 0.18 * grain);
+fn column_span(h: usize, col: &Column, t: f32, drive: Drive) -> Span {
+    let x = col.phase;
+    let bar = col.seed;
+    let skew = x + 0.42 * (x * 1.3).cos();
+    let band_a = 0.5 + 0.5 * (skew * 1.35 + 0.3).sin();
+    let band_b = 0.5 + 0.5 * (x * 2.7 - 0.9).sin();
+    let grain = 0.5 + 0.5 * (bar * 2.39996 + 0.7).sin();
+    let cluster = 0.32 + 0.68 * (0.52 * band_a + 0.30 * band_b + 0.18 * grain);
 
-            let phi1 = 1.45 * x + 0.85 * (bar * 1.7).sin();
-            let phi2 = -2.1 * x + 1.15 * bar;
-            let p2 = strike(2. * t - phi1, 0.19);
-            let p3 = strike(3. * t + phi2, 0.17);
-            let p4 = strike(4. * t - 0.8 * x - 0.6 * bar, 0.22);
-            let w3 = 0.32 + 0.36 * grain;
-            let (lead, sub) = if w3 > 0.5 { (p3, p2) } else { (p2, p3) };
-            let pulse = 0.74 * lead.max(0.82 * p4) + 0.26 * sub;
+    let phi1 = 1.45 * x + 0.85 * (bar * 1.7).sin();
+    let phi2 = -2.1 * x + 1.15 * bar;
+    let p2 = strike(2. * t - phi1, 0.19);
+    let p3 = strike(3. * t + phi2, 0.17);
+    let p4 = strike(4. * t - 0.8 * x - 0.6 * bar, 0.22);
+    let w3 = 0.32 + 0.36 * grain;
+    let (lead, sub) = if w3 > 0.5 { (p3, p2) } else { (p2, p3) };
+    let pulse = 0.74 * lead.max(0.82 * p4) + 0.26 * sub;
 
-            let (h2, g2) = peak_hold(2. * t - phi1, 0.19);
-            let (h3, g3) = peak_hold(3. * t + phi2, 0.17);
-            let (hold_pulse, hold_glow) = if w3 > 0.5 { (h3, g3) } else { (h2, g2) };
+    let (h2, g2) = peak_hold(2. * t - phi1, 0.19);
+    let (h3, g3) = peak_hold(3. * t + phi2, 0.17);
+    let (hold_pulse, hold_glow) = if w3 > 0.5 { (h3, g3) } else { (h2, g2) };
 
-            let span_scale = drive.amp * (0.68 + 0.32 * drive.live);
-            let floor_h = 2.8 + drive.amp * 3.4;
-            let energy = cluster * (0.24 + 0.76 * pulse);
-            let bar_h = floor_h + 28.5 * span_scale * energy;
-            let raw_top = (36.2 - bar_h).clamp(4.2, 33.0);
+    let span_scale = drive.amp * (0.68 + 0.32 * drive.live);
+    let floor_h = 2.8 + drive.amp * 3.4;
+    let energy = cluster * (0.24 + 0.76 * pulse);
+    let bar_h = floor_h + 28.5 * span_scale * energy;
+    let raw_top = (36.2 - bar_h).clamp(4.2, 33.0);
 
-            let peak_energy = cluster * (0.24 + 0.76 * hold_pulse.max(pulse));
-            let peak_h = floor_h + 28.5 * span_scale * peak_energy + 1.3 + 1.3 * drive.live;
-            let raw_tick = (36.2 - peak_h).clamp(2.6, raw_top - 1.5);
-            let sep = ((raw_top - raw_tick - 1.35) / 1.8).clamp(0., 1.);
-            let live_mix = 0.35 + 0.65 * drive.live;
-            let cluster_mix = 0.35 + 0.65 * cluster;
-            let tick_gain = (250. * hold_glow * sep * live_mix * cluster_mix).round() as u32;
+    let peak_energy = cluster * (0.24 + 0.76 * hold_pulse.max(pulse));
+    let peak_h = floor_h + 28.5 * span_scale * peak_energy + 1.3 + 1.3 * drive.live;
+    let raw_tick = (36.2 - peak_h).clamp(2.6, raw_top - 1.5);
+    let sep = ((raw_top - raw_tick - 1.35) / 1.8).clamp(0., 1.);
+    let live_mix = 0.35 + 0.65 * drive.live;
+    let cluster_mix = 0.35 + 0.65 * cluster;
+    let tick_gain = (250. * hold_glow * sep * live_mix * cluster_mix).round() as u32;
 
-            let top_y = raw_top + col.cap;
-            let tick_y = raw_tick + col.cap;
-            let base_y = 36.2 - col.cap;
-            let pad = 1.8 + 40. / h as f32;
-            let high_top = if tick_gain > 0 {
-                top_y.min(tick_y)
-            } else {
-                top_y
-            };
-            Span::Rhythm {
-                top: Sampler::new(0, h, top_y, 1.),
-                tick: Sampler::new(1, h, tick_y, 1.),
-                base: Sampler::new(2, h, base_y, 1.),
-                tick_gain,
-                low: high_top - pad,
-                high: base_y + pad,
-            }
-        }
-        Effect::Sweep => {
-            let x = col.phase;
-            let base_phase = 2. * t - 2.35 * x;
-            let far_phase = base_phase + std::f32::consts::PI + 0.48 * (t - 0.8 * x).sin();
-            let (near_env, near_fan) = comet(base_phase);
-            let (far_env, far_fan) = comet(far_phase);
-            let near_path = 6.2 * (1.55 * x - 2. * t).sin()
-                + 2.4 * (2.9 * x - 3. * t + 0.7).sin()
-                + 0.8 * drive.live * near_env * (4.8 * x - 4. * t).sin();
-            let far_path =
-                -5.8 * (1.55 * x - 2. * t - 0.55).sin() + 2.5 * (2.4 * x + t - 0.4).sin();
-            let near_y = 17.6 - 1.2 * drive.amp + drive.amp * near_path;
-            let far_y = 22.4 + 1.2 * drive.amp + drive.amp * far_path;
-            let base_spread = (0.48 + 0.54 * drive.amp)
-                * (1.0 + (drive.amp - 0.13) * (1.488_874_2 - 1.236_000_5 * drive.amp));
-            let fan_scale = 0.35 + 0.65 * drive.live;
-            let near_spread = base_spread * (0.86 + 0.52 * fan_scale * (near_fan - 0.66));
-            let far_spread = base_spread * (0.84 + 0.46 * fan_scale * (far_fan - 0.66));
-            Span::Layered {
-                front: Sampler::new(0, h, near_y, near_spread),
-                rear: Sampler::new(1, h, far_y, far_spread),
-                front_gain: (near_env * 256.).round() as u32,
-                rear_gain: (far_env * 254.).round() as u32,
-                low: (near_y - 5.6 * near_spread).min(far_y - 6.2 * far_spread),
-                high: (near_y + 5.6 * near_spread).max(far_y + 6.2 * far_spread),
-            }
-        }
+    let top_y = raw_top + col.cap;
+    let tick_y = raw_tick + col.cap;
+    let base_y = 36.2 - col.cap;
+    let pad = 1.8 + 40. / h as f32;
+    let high_top = if tick_gain > 0 {
+        top_y.min(tick_y)
+    } else {
+        top_y
+    };
+    Span::Rhythm {
+        top: Sampler::new(0, h, top_y, 1.),
+        tick: Sampler::new(1, h, tick_y, 1.),
+        base: Sampler::new(2, h, base_y, 1.),
+        tick_gain,
+        low: high_top - pad,
+        high: base_y + pad,
     }
 }
 
@@ -478,7 +398,7 @@ impl Surface {
             }
         }
     }
-    pub fn prepare_effect(&mut self, spec: EffectSpec, cover: Option<&[u8]>) {
+    pub fn prepare_effect(&mut self, spec: EffectSpec<'_>, cover: Option<&[u8]>) {
         self.effects.clear();
         let bounds = super::RECT {
             left: 0,
@@ -494,7 +414,7 @@ impl Surface {
     pub fn prepare_effect_in(
         &mut self,
         area: R,
-        spec: EffectSpec,
+        spec: EffectSpec<'_>,
         cover: Option<&[u8]>,
         offset: u32,
     ) {
@@ -504,39 +424,121 @@ impl Surface {
     fn add_effect(
         &mut self,
         area: super::RECT,
-        spec: EffectSpec,
+        spec: EffectSpec<'_>,
         cover: Option<&[u8]>,
         offset: u32,
     ) {
-        let left = area.left.max(spec.art.scaled(self.dpi).right).max(0) as usize;
+        let seg_left = area.left.max(0) as usize;
         let right = area.right.clamp(0, self.w as i32) as usize;
+        let left = area
+            .left
+            .max(spec.art.scaled(self.dpi).right)
+            .clamp(0, right as i32) as usize;
         let top = area.top.max(0) as usize;
         let bottom = area.bottom.clamp(0, self.h as i32) as usize;
+        let has_art_img = spec
+            .art_image
+            .is_some_and(|b| b.len() == silk_prism::COVER_SIDE * silk_prism::COVER_SIDE * 4);
+        let write_left = if has_art_img {
+            seg_left.min(left)
+        } else {
+            left
+        };
         // Reject overlapping writes. A later frame must never restore stale
         // foreground on top of a neighbor's animation.
-        if right <= left
+        if right <= write_left
             || bottom <= top + 2
             || self.effects.len() >= MAX_LAYERS
             || self.effects.iter().any(|e| {
-                left < e.left + e.columns.len()
-                    && right > e.left
+                write_left < e.left + e.width
+                    && right > e.write_left
                     && top < e.top + e.height
                     && bottom > e.top
             })
         {
             return;
         }
-        let (width, height) = (right - left, bottom - top);
         let colors = palette(cover, spec.accent, spec.light).map(|c| contrast(c, spec.light));
+        let seg_area = super::RECT {
+            left: seg_left as i32,
+            top: top as i32,
+            right: right as i32,
+            bottom: bottom as i32,
+        };
+        let cover_breath = silk_prism::CoverBreath::new(
+            seg_area,
+            left,
+            spec.art,
+            self.dpi,
+            colors,
+            spec.light,
+            spec.art_image,
+            spec.freeze_cover_interior,
+            spec.protect,
+            self.pixels(),
+            self.w,
+        );
+        let (width, height) = (right - left, bottom - top);
+        if width == 0 {
+            if let Some(cover_breath) = cover_breath {
+                self.effects.push(Layer {
+                    write_left,
+                    left,
+                    top,
+                    width: 0,
+                    height,
+                    offset: offset % LOOP,
+                    foreground: Vec::new(),
+                    columns: Vec::new(),
+                    style: spec.style,
+                    samples: Vec::new(),
+                    silk_prism: None,
+                    cover_breath: Some(cover_breath),
+                });
+            }
+            return;
+        }
+        let stride = self.w;
+        let pixels = self.pixels();
+        let mut foreground = Vec::with_capacity(width * height);
+        for col in 0..width {
+            let start = top * stride + left + col;
+            foreground.extend(pixels[start..].iter().step_by(stride).take(height));
+        }
+
+        if matches!(spec.style, Effect::Silk | Effect::Prism) {
+            let clamped = super::RECT {
+                left: left as i32,
+                top: top as i32,
+                right: right as i32,
+                bottom: bottom as i32,
+            };
+            let x_offset_dip = left.saturating_sub(seg_left) as f32 * (96.0 / self.dpi as f32);
+            let state =
+                silk_prism::SilkPrism::new(clamped, x_offset_dip, self.dpi, colors, spec.light);
+            self.effects.push(Layer {
+                write_left,
+                left,
+                top,
+                width,
+                height,
+                offset: offset % LOOP,
+                foreground,
+                columns: Vec::new(),
+                style: spec.style,
+                samples: Vec::new(),
+                silk_prism: Some(state),
+                cover_breath,
+            });
+            return;
+        }
+
         let scale = 96. / self.dpi as f32;
         let span = width as f32 * scale;
         let fade = (span * 0.3).min(23.);
         let cycles = (span / 126.).clamp(0.7, 4.);
         let level = if spec.light { 68. } else { 72. };
         let mut columns = Vec::with_capacity(width);
-        let mut foreground = Vec::with_capacity(width * height);
-        let stride = self.w;
-        let pixels = self.pixels();
         for col in 0..width {
             let x = (col as f32 + 0.5) * scale;
             // Keep each bar on a common 4-DIP grid across fractional DPIs. Its
@@ -560,13 +562,10 @@ impl Surface {
                 [0; 2]
             } else {
                 let position = x / span;
-                let (front_stop, rear_stop) = match spec.style {
-                    Effect::Light => (0.10 + 0.72 * position, 1. - 0.34 * position),
-                    Effect::Rhythm => (position, 1. - 0.32 * position),
-                    Effect::Sweep => (0.06 + 0.86 * position, 1. - 0.52 * position),
-                    Effect::Dots => unreachable!(),
-                };
-                [color_at(colors, front_stop), color_at(colors, rear_stop)]
+                [
+                    color_at(colors, position),
+                    color_at(colors, 1. - 0.32 * position),
+                ]
             };
             columns.push(Column {
                 phase: std::f32::consts::TAU * cycles * at / span,
@@ -576,18 +575,20 @@ impl Surface {
                 visible: (height - 1)..1,
                 gain: (gain * 256.).round() as u16,
             });
-            let start = top * stride + left + col;
-            foreground.extend(pixels[start..].iter().step_by(stride).take(height));
         }
         let mut layer = Layer {
+            write_left,
             left,
             top,
+            width,
             height,
             offset: offset % LOOP,
             foreground,
             columns,
             style: spec.style,
             samples: Vec::new(),
+            silk_prism: None,
+            cover_breath,
         };
         if spec.style == Effect::Dots {
             layer.init_dots(colors, spec.light, scale);
@@ -619,11 +620,35 @@ impl Surface {
 
 impl Layer {
     fn draw(&mut self, pixels: &mut [u32], stride: usize, frame: u32, level: Option<u8>) {
-        if self.style == Effect::Dots {
-            self.draw_dots(pixels, stride, frame, level);
-            return;
+        let step = (frame + self.offset) % LOOP;
+        if let Some(cb) = &self.cover_breath {
+            cb.restore_overlap(pixels, stride);
         }
-        let t = std::f32::consts::TAU * ((frame + self.offset) % LOOP) as f32 / LOOP as f32;
+        if self.width > 0 {
+            if let Some(sp) = &self.silk_prism {
+                sp.draw(
+                    self.style,
+                    pixels,
+                    stride,
+                    self.left,
+                    self.top,
+                    &self.foreground,
+                    step,
+                    level,
+                );
+            } else if self.style == Effect::Dots {
+                self.draw_dots(pixels, stride, frame, level);
+            } else {
+                self.draw_rhythm(pixels, stride, step, level);
+            }
+        }
+        if let Some(cb) = &self.cover_breath {
+            cb.draw(pixels, stride, step, level);
+        }
+    }
+
+    fn draw_rhythm(&mut self, pixels: &mut [u32], stride: usize, step: u32, level: Option<u8>) {
+        let t = std::f32::consts::TAU * step as f32 / LOOP as f32;
         let drive = drive_for(level);
         let drive_gain = (drive.gain * 256.).round() as u32;
         let h = self.height;
@@ -643,7 +668,7 @@ impl Layer {
                 continue;
             }
             // Restore the old footprint as the new one moves through it.
-            let span = column_span(self.style, h, col, t, drive);
+            let span = column_span(h, col, t, drive);
             let (low, high) = span.bounds();
             let vis_start = ((low * density - 0.5).floor().max(1.) as usize).min(last);
             let vis_end = ((high * density + 0.5).ceil().max(1.) as usize).clamp(vis_start, last);
@@ -656,24 +681,6 @@ impl Layer {
             };
             let samples = &self.samples;
             match span {
-                Span::Layered {
-                    front,
-                    rear,
-                    front_gain,
-                    rear_gain,
-                    ..
-                } => {
-                    for row in start..end {
-                        let fg = base[row];
-                        let a = (front.at(samples, row) * front_gain + 128) >> 8;
-                        let b = (rear.at(samples, row) * rear_gain + 128) >> 8;
-                        pixels[(self.top + row) * stride + self.left + x] = if a + b == 0 {
-                            fg
-                        } else {
-                            behind(fg, col_gain, col.tint, a, b)
-                        };
-                    }
-                }
                 Span::Rhythm {
                     top,
                     tick,
@@ -704,13 +711,8 @@ impl Layer {
 mod tests {
     use super::*;
 
-    fn spec(art: R, style: Effect, light: bool) -> EffectSpec {
-        EffectSpec {
-            art,
-            style,
-            light,
-            accent: 0x68dcff,
-        }
+    fn spec(art: R, style: Effect, light: bool) -> EffectSpec<'static> {
+        EffectSpec::new(art, style, 0x68dcff, light)
     }
 
     #[test]
@@ -721,9 +723,9 @@ mod tests {
             let mut expected = vec![0; strip.pixels().len()];
             let (w, _) = strip.size();
             for (x, width, style, offset) in [
-                (4, 176, Effect::Light, 0),
+                (4, 176, Effect::Silk, 0),
                 (212, 56, Effect::Rhythm, 19),
-                (268, 84, Effect::Sweep, u32::MAX),
+                (268, 84, Effect::Prism, u32::MAX),
             ] {
                 let area = R(x, 4, width, 36);
                 strip.prepare_effect_in(
@@ -748,7 +750,7 @@ mod tests {
                 }
             }
             for area in [R(-16, 0, 8, 40), R(350, 8, -8, 40), R(0, 0, 12, 0)] {
-                strip.prepare_effect_in(area, spec(R::default(), Effect::Sweep, true), None, 1);
+                strip.prepare_effect_in(area, spec(R::default(), Effect::Prism, true), None, 1);
             }
             for frame in [u32::MAX, 119, 157] {
                 strip.play_effect(frame);
@@ -767,7 +769,7 @@ mod tests {
     fn each_style_keeps_a_visible_crest_in_both_themes() {
         let mut s = Surface::new(240, 40, 96).unwrap();
         for light in [true, false] {
-            for style in [Effect::Light, Effect::Rhythm, Effect::Sweep] {
+            for style in [Effect::Silk, Effect::Rhythm, Effect::Prism] {
                 s.clear(0);
                 s.prepare_effect(spec(R(3, 3, 34, 34), style, light), None);
                 for frame in (0..120).step_by(5) {
@@ -844,13 +846,13 @@ mod tests {
         strip.clear(0);
         let slots = [
             (4, 112, Effect::Rhythm, 7, Some(0u8)),
-            (132, 108, Effect::Light, 23, None),
-            (248, 104, Effect::Sweep, 91, Some(100)),
+            (132, 108, Effect::Silk, 23, None),
+            (248, 104, Effect::Prism, 91, Some(100)),
         ];
         // Rejected off-screen area before valid layers must not shift prepared layer offsets.
         strip.prepare_effect_in(
             R(-20, 0, 8, 40),
-            spec(R::default(), Effect::Light, false),
+            spec(R::default(), Effect::Silk, false),
             None,
             3,
         );
@@ -879,7 +881,7 @@ mod tests {
 
         let mut fallback = Surface::new(160, 40, dpi).unwrap();
         fallback.clear(0);
-        fallback.prepare_effect(spec(R(4, 4, 32, 32), Effect::Sweep, false), None);
+        fallback.prepare_effect(spec(R(4, 4, 32, 32), Effect::Prism, false), None);
         fallback.play_effect(29);
         let by_default = fallback.pixels().to_vec();
         fallback.play_effect_levels(29, &[]);
@@ -892,7 +894,7 @@ mod tests {
     fn smooth_peak_levels_scale_from_calm_zero_to_pronounced_high_in_all_styles() {
         let mut s = Surface::new(240, 40, 96).unwrap();
         for light in [false, true] {
-            for style in [Effect::Rhythm, Effect::Light, Effect::Sweep] {
+            for style in [Effect::Rhythm, Effect::Silk, Effect::Prism] {
                 s.clear(0);
                 s.prepare_effect(spec(R(3, 3, 34, 34), style, light), None);
                 let mut measure = |lvl: u8| {
@@ -956,7 +958,7 @@ mod tests {
             }
         }
         let baseline = s.pixels().to_vec();
-        for style in [Effect::Rhythm, Effect::Light, Effect::Sweep] {
+        for style in [Effect::Rhythm, Effect::Silk, Effect::Prism] {
             s.buf().copy_from_slice(&baseline);
             s.prepare_effect(spec(R(4, 4, 28, 28), style, false), None);
             for (frame, lvl) in [(5, Some(100)), (38, Some(0)), (77, None), (113, Some(0))] {
@@ -1048,9 +1050,9 @@ mod tests {
         };
 
         let mut s = Surface::new(240, 40, 96).unwrap();
-        let mut wave_frame = Vec::new();
-        let mut flow_frame = Vec::new();
-        for style in [Effect::Light, Effect::Rhythm, Effect::Sweep, Effect::Dots] {
+        let mut silk_frame = Vec::new();
+        let mut prism_frame = Vec::new();
+        for style in [Effect::Silk, Effect::Rhythm, Effect::Prism, Effect::Dots] {
             s.clear(0);
             s.prepare_effect(spec(R(3, 3, 34, 34), style, false), Some(&peach_cover));
             s.play_effect_levels(24, &[Some(30)]);
@@ -1069,17 +1071,164 @@ mod tests {
                 "{style:?}: red_crest_cols={red_crest_cols}"
             );
 
-            if style == Effect::Light {
-                wave_frame = buf.to_vec();
-            } else if style == Effect::Sweep {
-                flow_frame = buf.to_vec();
+            if style == Effect::Silk {
+                silk_frame = buf.to_vec();
+            } else if style == Effect::Prism {
+                prism_frame = buf.to_vec();
             }
         }
-        let diverged = wave_frame
+        let diverged = silk_frame
             .iter()
-            .zip(&flow_frame)
+            .zip(&prism_frame)
             .filter(|&(&a, &b)| (a >> 24).abs_diff(b >> 24) >= 14)
             .count();
-        assert!(diverged >= 520, "wave/flow mid-level divergence={diverged}");
+        assert!(
+            diverged >= 520,
+            "silk/prism mid-level divergence={diverged}"
+        );
+    }
+
+    #[test]
+    fn silk_and_prism_have_wide_smooth_top_and_bottom_vertical_fade() {
+        let mut s = Surface::new(240, 40, 96).unwrap();
+        for light in [false, true] {
+            for style in [Effect::Silk, Effect::Prism] {
+                s.clear(0);
+                s.prepare_effect(spec(R(3, 3, 34, 34), style, light), None);
+                let mut row_max = [0u32; 40];
+                for frame in (0..120).step_by(6) {
+                    s.play_effect_levels(frame, &[Some(100)]);
+                    let buf = s.pixels();
+                    for (y, slot) in row_max.iter_mut().enumerate() {
+                        let m = buf[y * 240 + 48..y * 240 + 220]
+                            .iter()
+                            .map(|&p| p >> 24)
+                            .max()
+                            .unwrap_or(0);
+                        *slot = (*slot).max(m);
+                    }
+                }
+                assert_eq!(row_max[0], 0, "{style:?} top edge");
+                assert_eq!(row_max[39], 0, "{style:?} bottom edge");
+                assert!(
+                    row_max[1] <= 4 && row_max[38] <= 4,
+                    "{style:?} near edge: {row_max:?}"
+                );
+                let mid = row_max[18..=21].iter().copied().max().unwrap();
+                assert!(mid >= 56, "{style:?} light={light} mid={mid}");
+                assert!(
+                    row_max[5] * 100 <= mid * 35 && row_max[34] * 100 <= mid * 35,
+                    "{style:?} light={light}: row5={} row34={} mid={mid}",
+                    row_max[5],
+                    row_max[34]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn all_four_effects_breathe_cover_in_rhythm_without_comet_rim() {
+        let cover_bgra = [120u8, 175, 245, 255].repeat(80 * 80);
+        let art = R(3, 3, 34, 34);
+        let progress = R(5, 37, 30, 2);
+        let styles = [Effect::Silk, Effect::Prism, Effect::Rhythm, Effect::Dots];
+
+        let mut cover_snapshots: Vec<Vec<u32>> = Vec::new();
+        for style in styles {
+            let mut s = Surface::new(240, 40, 96).unwrap();
+            s.clear(0);
+            s.art(art, &cover_bgra);
+            s.fill(progress, 1, 0xffffff);
+            let mut spec = EffectSpec::new(art, style, 0x68dcff, false);
+            spec.art_image = Some(&cover_bgra);
+            spec.protect = [Some(progress), None];
+            s.prepare_effect(spec, Some(&cover_bgra));
+
+            // Silence (`Some(0)`): cover stays completely steady across frames (no spinning comet or glare).
+            s.play_effect_levels(0, &[Some(0)]);
+            let cover_slice = |buf: &[u32], max_x: usize| -> Vec<u32> {
+                (0..40)
+                    .flat_map(|y| buf[y * 240..y * 240 + max_x].iter().copied())
+                    .collect()
+            };
+            let silent0 = cover_slice(s.pixels(), 35);
+            for frame in [29, 73] {
+                s.play_effect_levels(frame, &[Some(0)]);
+                assert_eq!(
+                    cover_slice(s.pixels(), 35),
+                    silent0,
+                    "{style:?}: cover moved at silence on frame {frame}"
+                );
+            }
+
+            // Rhythm response: cover + aura alpha energy increases monotonically with audio peak.
+            let cover_energy = |buf: &[u32]| -> u64 {
+                (1..39)
+                    .flat_map(|y| buf[y * 240..y * 240 + 37].iter())
+                    .map(|&p| u64::from(p >> 24))
+                    .sum()
+            };
+            s.play_effect_levels(18, &[Some(0)]);
+            let e0 = cover_energy(s.pixels());
+            s.play_effect_levels(18, &[Some(50)]);
+            let e50 = cover_energy(s.pixels());
+            s.play_effect_levels(18, &[Some(100)]);
+            let e100 = cover_energy(s.pixels());
+            assert!(
+                e50 > e0 && e100 > e50,
+                "{style:?}: expected monotonic cover breath energy {e0} < {e50} < {e100}"
+            );
+
+            // Capture cover pixels left of `art.right - 2` at (frame=18, level=100) for cross-style identity.
+            cover_snapshots.push(cover_slice(s.pixels(), 35));
+
+            // Top/bottom borders stay clear and protected progress bar stays crisp white.
+            assert!(s.pixels()[..240].iter().all(|&p| p == 0));
+            assert!(s.pixels()[240 * 39..].iter().all(|&p| p == 0));
+            assert_eq!(s.pixels()[37 * 240 + 18], 0xffffffff);
+
+            // Shrinking back from peak 100 to 0 leaves zero ghost trail in overlap zone.
+            s.play_effect_levels(45, &[Some(0)]);
+            let after_decay = s.pixels().to_vec();
+            let mut fresh = Surface::new(240, 40, 96).unwrap();
+            fresh.clear(0);
+            fresh.art(art, &cover_bgra);
+            fresh.fill(progress, 1, 0xffffff);
+            let mut fresh_spec = EffectSpec::new(art, style, 0x68dcff, false);
+            fresh_spec.art_image = Some(&cover_bgra);
+            fresh_spec.protect = [Some(progress), None];
+            fresh.prepare_effect(fresh_spec, Some(&cover_bgra));
+            fresh.play_effect_levels(45, &[Some(0)]);
+            assert_eq!(
+                after_decay,
+                fresh.pixels(),
+                "{style:?}: stale overlap pixels after peak decay"
+            );
+
+            // Seamless loop when level is None.
+            s.play_effect_levels(0, &[None]);
+            let loop_start = s.pixels().to_vec();
+            s.play_effect_levels(120, &[None]);
+            assert_eq!(s.pixels(), loop_start, "{style:?}: loop seam mismatch");
+        }
+
+        // All four effects render the exact same clean breathing cover (no Prism comet rim).
+        for (idx, style) in styles.iter().enumerate().skip(1) {
+            assert_eq!(
+                cover_snapshots[idx], cover_snapshots[0],
+                "{style:?} cover diverged from Silk"
+            );
+        }
+
+        // `freeze_cover_interior = true` preserves the temporary volume overlay inside the cover.
+        let mut s = Surface::new(240, 40, 96).unwrap();
+        s.clear(0);
+        s.fill(art, 6, 0x224466);
+        let mut frozen = EffectSpec::new(art, Effect::Prism, 0x68dcff, false);
+        frozen.art_image = Some(&cover_bgra);
+        frozen.freeze_cover_interior = true;
+        s.prepare_effect(frozen, Some(&cover_bgra));
+        s.play_effect_levels(24, &[Some(100)]);
+        assert_eq!(s.pixels()[20 * 240 + 20], 0xff224466);
     }
 }

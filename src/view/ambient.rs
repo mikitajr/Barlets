@@ -52,12 +52,8 @@ impl Ui {
                 if !look.shine {
                     continue;
                 }
-                let color = equipment::charge_color(
-                    t,
-                    d,
-                    self.cfg.profiles.threshold(device, self.cfg.low_level),
-                    self.light_bar,
-                );
+                let color =
+                    equipment::charge_color(t, d, self.item_threshold(device), self.light_bar);
                 let tile = indicators::Gauge::device(look).tile(r);
                 let offset = (i * 17 + 8) as u8;
                 if !tile.track_sheen(s, look, color, self.light_bar, offset, b.percent > 0) {

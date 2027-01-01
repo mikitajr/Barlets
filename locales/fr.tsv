@@ -74,6 +74,12 @@ release_notes	Nouveautés
 release_preview	Version préliminaire
 cfg_preview_updates	Mises à jour dans la version stable
 release_date	%d/%m/%Y
+release_title_017	Soie, Prisme et charge USB
+release_017_effects	Effets Soie et Prisme avec pulsation de pochette en rythme.
+release_017_devices	Les souris restent visibles pendant la charge par câble USB.
+release_017_browser	Le navigateur sert directement de source média sans extension.
+release_017_menus	Déplacez les menus ouverts et agrandissez l’aperçu au clic.
+release_017_nav	Flèche Retour dans les réglages et boutons latéraux souris.
 release_title_016	Volume et effets du lecteur
 release_016_volume	La molette sur un lecteur règle son volume.
 release_016_motion	Les effets réagissent au niveau audio.
@@ -174,9 +180,9 @@ cfg_width	Largeur
 cfg_gap	Espacement
 cfg_media_buttons	Boutons
 cfg_off	Arrêt
-cfg_wave	Vague
+cfg_silk	Soie
 cfg_rhythm	Rythme
-cfg_flow	Flux
+cfg_prism	Prisme
 cfg_backdrop	Effet
 cfg_cover	Couleurs de la pochette
 cfg_clear	Rétablir
@@ -310,6 +316,7 @@ charge_reading	Lecture des batteries Bluetooth…
 charge_no_data	Aucune donnée de charge Bluetooth
 charge_items	Batteries Bluetooth ({count})
 device_mouse	Souris sans fil
+device_controller	Manette
 device_mic_off	Micro coupé
 device_mic_on	Micro activé
 device_mic_unknown	État du micro indisponible

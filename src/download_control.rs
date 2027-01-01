@@ -331,6 +331,10 @@ impl Host {
                     }
                     D::Tools if self.ui.download.stage == Stage::Failed(Error::EngineMissing) => {
                         self.ui.download.edited();
+                        let _ = self.record_nav(nav::NavTarget::Settings {
+                            section: Section::Downloads,
+                            detail: Detail::Main,
+                        });
                         self.ui.section = Section::Downloads;
                         self.open(Page::Settings);
                         return;

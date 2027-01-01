@@ -82,19 +82,18 @@ fn first_run_and_upgrade() {
     assert_eq!(cfg.hover_delay_ms, 0);
     assert_eq!(
         (cfg.title_limit, cfg.control_gap, cfg.effect),
-        (144, 0, Effect::Light)
+        (144, 0, Effect::Silk)
     );
     assert!(cfg.fit_title && cfg.artwork_colors && cfg.motion && cfg.media_progress);
     assert!(cfg.player_artist() && cfg.player_title() && !cfg.multiple_players);
     assert_eq!(cfg.filter, Filter::All);
-    assert!(cfg.music_selection.is_none() && !cfg.web_music);
+    assert!(cfg.music_selection.is_none());
     assert_eq!(
         cfg.buttons.regular,
         PlayerButtons {
             previous: true,
             play: true,
             next: true,
-            favorite: true
         }
     );
     assert_eq!(cfg.buttons.mini, PlayerButtons::PLAY_ONLY);

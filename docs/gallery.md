@@ -6,7 +6,7 @@ These screenshots use sample tracks, devices and quota readings. [Latest public 
 
 ## Preview a single item
 
-Point at an AI profile, device or download to see its card. The card opens immediately. Under **General → Hover delay**, set a delay of up to three seconds in 100 ms steps. Click a preview card to expand it smoothly into the full panel. Players open on click without a hover preview.
+Point at an AI profile, device or download to see its card. The card opens immediately. Under **General → Hover delay**, set a delay of up to three seconds in 100 ms steps. Click a taskbar item or its preview card to expand it smoothly into the full panel, and drag any open card or settings window by an empty area to reposition it. Players open on click without a hover preview.
 
 <p align="center">
   <img src="images/glances.png" alt="Hover cards for AI limits, devices and downloads" width="648">
@@ -64,7 +64,7 @@ With more screens, use the arrows or scroll to the next group. If none of the se
 Click the player preview on **Taskbar** to open **Player**. Choose **Artist** and **Title** independently. One line sits in the middle. Turn off both to keep the artwork and your chosen buttons.
 
 <p align="center">
-  <img src="images/player-buttons.png" alt="Player preview with the artist and title enabled, four buttons and a dynamic width limit" width="706">
+  <img src="images/player-buttons.png" alt="Player preview with the artist and title enabled, three transport buttons and a dynamic width limit" width="706">
 </p>
 
 Click a player on the taskbar to open its controls, or scroll over the player or its open card to adjust that app's volume. Enable **Show multiple players** to group active sources together with independent controls and wheel volume for each track.
@@ -73,11 +73,11 @@ Click a player on the taskbar to open its controls, or scroll over the player or
   <img src="images/player-group.png" alt="Player settings with three independently controlled tracks grouped on one taskbar" width="706">
 </p>
 
-Select one player, several or all of them. Desktop apps and connected music sites have independent checkboxes. The small green bars mark the playing source. [How music sources work](music.md)
+Select one player, several or all of them. Desktop apps and your browser appear together as Windows media sessions. The small green bars mark the playing source. [How music sources work](music.md)
 
 <p align="center">
-  <img src="images/sources.png" alt="Playback sources with separate desktop and browser controls" width="60%">
-  <img src="images/player.png" alt="Now playing with artwork, a seek bar, transport controls and Spotify favorites" width="35%">
+  <img src="images/sources.png" alt="Playback sources for desktop apps and your browser" width="60%">
+  <img src="images/player.png" alt="Now playing with artwork, a seek bar and transport controls" width="35%">
 </p>
 
 ## A link, a preview and a place to find it later
@@ -168,5 +168,5 @@ Open **General → Updates** in an installed or portable copy. Read [update hist
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
-  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.6 and 0.1.5" width="55%">
+  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.7 and 0.1.6" width="55%">
 </p>

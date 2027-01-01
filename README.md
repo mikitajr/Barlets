@@ -23,9 +23,9 @@ Choose which widgets to show in **Taskbar**. One scale fits the whole bar. Hover
 
 Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute the microphone. Each action starts off.
 
-### New in 0.1.6
+### New in 0.1.7
 
-Scroll over a player or its open card to adjust that app's volume, even in a [group](docs/music.md#multiple-players). Beat, Wave, Flow and Dots respond to [per-player peak levels](docs/music.md#peak-meters) without recording audio. Click a player to open its controls. Clicking an AI, device or download [preview](docs/gallery.md#preview-a-single-item) expands it smoothly into the full panel.
+**Silk** and **Prism** join **Beat** and **Dots** in **Player**, with gentle rhythm-driven cover breathing across all four [peak-meter effects](docs/music.md#peak-meters). Wireless mice and peripherals stay on the taskbar with live battery levels [even while charging over a USB cable](docs/devices.md), and browsers work directly as [media sources](docs/music.md) without extensions. Drag any open card or settings window to move it, navigate with the Settings **Back** arrow or **Mouse4** / **Mouse5**, and click any AI, device or download widget or its [preview](docs/gallery.md#preview-a-single-item) to expand it smoothly into the full panel.
 
 <p align="center">
   <img src="docs/images/glances.png" alt="Hover cards for AI limits, devices and downloads on the taskbar" width="648">
@@ -43,7 +43,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Control music and sound
 
-**Music** follows the [players you choose](docs/music.md). Click a player to open its controls, or scroll over it to adjust that app's volume. Pause, skip, seek or copy the track and artist. The star adds or removes [Spotify favorites](docs/music.md#spotify-favorites) through the desktop app. Enable YouTube Music in your browser while leaving regular YouTube out.
+**Music** follows the [players you choose](docs/music.md), including desktop players and your browser directly through Windows media sessions. Click a player to open its controls, or scroll over it to adjust that app's volume. Pause, skip, seek or copy the track and artist.
 
 **Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Scroll over the mixer icon to adjust master output volume. Give your microphone a taskbar button or record your own shortcut.
 

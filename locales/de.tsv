@@ -74,6 +74,12 @@ release_notes	Neuerungen
 release_preview	Vorschauversion
 cfg_preview_updates	Updates in der stabilen Version
 release_date	%d.%m.%Y
+release_title_017	Seide, Prisma und USB-Laden
+release_017_effects	Effekte Seide und Prisma sowie Cover-Puls im Takt.
+release_017_devices	Mäuse bleiben beim Laden per USB-Kabel sichtbar.
+release_017_browser	Browser funktionieren direkt als Medienquelle ohne Add-on.
+release_017_menus	Offene Menüs sind verschiebbar, Vorschauen klappen weich auf.
+release_017_nav	Zurück-Pfeil in Einstellungen und Seitentasten der Maus.
 release_title_016	App-Lautstärke und Effekte
 release_016_volume	Mausrad am Player regelt seine Lautstärke.
 release_016_motion	Effekte reagieren auf den Audiopegel.
@@ -174,9 +180,9 @@ cfg_width	Breite
 cfg_gap	Tastenabstand
 cfg_media_buttons	Tasten
 cfg_off	Aus
-cfg_wave	Welle
+cfg_silk	Seide
 cfg_rhythm	Takt
-cfg_flow	Fluss
+cfg_prism	Prisma
 cfg_backdrop	Effekt
 cfg_cover	Coverfarben nutzen
 cfg_clear	Standard
@@ -310,6 +316,7 @@ charge_reading	Bluetooth-Akkustände werden gelesen…
 charge_no_data	Keine Bluetooth-Akkudaten
 charge_items	Bluetooth-Akkustände ({count})
 device_mouse	Funkmaus
+device_controller	Controller
 device_mic_off	Mikrofon stummgeschaltet
 device_mic_on	Mikrofon eingeschaltet
 device_mic_unknown	Mikrofonstatus nicht verfügbar

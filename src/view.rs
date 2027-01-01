@@ -5,7 +5,7 @@ use crate::{
     media::{Track, Transport},
     model::{BatteryStyle, Density, Effect, Kind, Priority},
     quota::{Quota, Snapshot},
-    shortcut::{Favorite, HotkeyAction, Recording},
+    shortcut::{HotkeyAction, Recording},
     storage::Settings,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +37,7 @@ pub enum Action {
     ClearHotkey(HotkeyAction),
     ToggleHotkey(HotkeyAction),
     Open(Page),
+    Back,
     Close,
     Clock,
     More,
@@ -51,7 +52,6 @@ pub enum Action {
     Control(Transport),
     Seek(u64),
     CopyTrack(u64),
-    Star,
     Mixer,
     AudioStep(u8),
     ActiveOnly,
@@ -77,15 +77,14 @@ pub enum Action {
     Source(crate::music::Source),
     RefreshMusic,
     MusicPage(usize),
-    WebMusic,
     MultiplePlayers,
     MediaProgress,
-    CopyPort,
-    OpenWebExtension,
     Theme(crate::model::Appearance),
     Battery,
     Device(Peripheral),
+    ExtraDevice(u64),
     EditDevice(Peripheral),
+    EditExtraDevice(u64),
     Rename,
     DefaultName,
     Rank(usize),
@@ -189,6 +188,7 @@ pub struct Ui {
     pub defer_install: bool,
     pub section: Section,
     pub detail: Detail,
+    pub can_back: bool,
     pub cfg: Settings,
     pub audio: crate::mixer::Snapshot,
     pub master_level: Option<u8>,
@@ -213,7 +213,6 @@ pub struct Ui {
     pub players: Vec<(Track, Option<crate::media::Timeline>)>,
     pub inventory: crate::music::Inventory,
     pub sessions: crate::music::Sources,
-    pub web_link: crate::music::web::Link,
     pub music_page: usize,
     pub timeline: Option<crate::media::Timeline>,
     pub clock_ms: i64,
@@ -239,10 +238,6 @@ pub struct Ui {
     pub status: String,
     pub refreshing: bool,
     pub refreshes: refresh::Refreshes,
-    pub favorite: Favorite,
-    pub favorite_issue: Option<&'static str>,
-    pub checking_liked: bool,
-    pub saving: bool,
     pub demo: bool,
 }
 mod ambient;
@@ -497,7 +492,6 @@ impl Ui {
             },
             inventory: crate::music::Inventory {
                 installed: crate::music::Sources::example().apps(),
-                browser: true,
             },
             sessions: crate::music::Sources::default(),
             timeline: Some(crate::media::Timeline {
@@ -511,7 +505,6 @@ impl Ui {
             track: Track {
                 source: Some(Kind::Spotify),
                 audio_app: Some(crate::mixer::App::Native(crate::music::Player::Spotify)),
-                site_volume: None,
                 title: "Peach Skies".into(),
                 name: "Spotify",
                 cover: Some(sample::cover(0)),
@@ -714,9 +707,6 @@ impl Ui {
                 0
             }
     }
-    pub fn spotify_track(&self) -> bool {
-        self.track.can_select()
-    }
     /// Measure enabled strips once in DIPs, then project the same advances to
     /// either display. An empty strip occupies no slot on either taskbar.
     pub fn strip_widths(&self) -> Widths {
@@ -869,50 +859,23 @@ impl Ui {
             p.s.cover_meter(r, level.level, level.phase);
         }
     }
+    pub(super) fn brand_for(track: &Track) -> Option<crate::music::Player> {
+        match track.source? {
+            Kind::Browser => Some(crate::music::Player::Browser),
+            _ => crate::music::Player::from_label(track.name),
+        }
+    }
     fn art_for(track: &Track, p: &mut Paint, r: R, light: bool) {
         if let Some(cover) = &track.cover {
             p.s.art(r, cover)
         } else {
             p.s.fill(r, (r.3 / 5).clamp(4, 14), p.t.raised);
             let glyph = r.inset((r.3 / 6).max(2));
-            if let Some(player) = track
-                .source
-                .and_then(|_| crate::music::Player::from_label(track.name))
-            {
+            if let Some(player) = Self::brand_for(track) {
                 p.s.player_brand(glyph, player, light);
             } else {
                 p.s.mark(glyph, Mark::Music, p.t.muted);
             }
-        }
-    }
-    fn star(&self, p: &mut Paint, r: R) {
-        let saved = self.favorite == Favorite::Saved;
-        if !self.saving {
-            p.bare(r, Action::Star);
-        }
-        let size = if r.3 >= 40 {
-            22
-        } else if r.2 <= 20 {
-            15
-        } else {
-            17
-        };
-        let glyph = R(r.0 + (r.2 - size) / 2, r.1 + (r.3 - size) / 2, size, size);
-        if self.saving {
-            p.s.mark(glyph, Mark::Clock, p.t.ink);
-        } else {
-            let warning = self.favorite_issue.is_some() || self.favorite == Favorite::Unconfirmed;
-            let ink = if warning {
-                p.t.warning
-            } else if saved {
-                p.t.accent
-            } else {
-                p.t.ink
-            };
-            if saved {
-                p.s.styled_mark(glyph, Mark::Star, ink, 0., None);
-            }
-            p.s.mark(glyph, Mark::Star, ink);
         }
     }
 }
@@ -1425,19 +1388,19 @@ mod tests {
             ("USB".into(), None, false)
         );
         assert_eq!(equipment::level(ui.devices.0[2]).0, "≈58%");
-        assert_eq!(ui.widths(96)[2], 84);
+        assert_eq!(ui.widths(96)[2], 84); // USB without a battery reading stays menu-only.
         ui.devices.0[1].sample.battery = Some(Battery {
             percent: 70,
             charging: true,
         });
-        assert_eq!(ui.widths(96)[2], 84); // USB is listed only in menus, even if it supplies a level.
+        assert_eq!(ui.widths(96)[2], 126); // USB charging with a live level shows on the taskbar.
         ui.devices.0[2].sample = Sample::status(Connection::NoLink);
         assert_eq!(
             equipment::level(ui.devices.0[2]),
             ("~58%".into(), Some(58), false)
         );
         ui.cfg.show_offline = false;
-        assert_eq!(ui.widths(96)[2], 42);
+        assert_eq!(ui.widths(96)[2], 84);
         ui.devices.0[1].sample.connection = Connection::Wireless;
         assert_eq!(ui.widths(96)[2], 84);
         ui.cfg.enabled_devices[1] = false;
@@ -1651,25 +1614,11 @@ mod tests {
         ui.inventory = Default::default();
         ui.sessions = Sources::default();
         ui.track = Default::default();
-        let hits = disjoint_controls(&ui, 96);
-        assert!(hits.0.iter().all(|(_, a)| !matches!(
-            a,
-            Action::MediaButton(crate::storage::MediaButton::Favorite)
-        )));
         let spot = Source::app(Spotify);
-        let ytm = Source::site(Youtube);
-        ui.inventory.browser = true;
+        let browser = Source::app(Browser);
         ui.inventory.installed.include(spot);
         ui.sessions.include(spot);
-        ui.sessions.include(ytm);
-        ui.detail = Detail::Music;
-        let off = disjoint_controls(&ui, 96);
-        assert!(
-            off.0
-                .iter()
-                .all(|(_, a)| !matches!(a,Action::Source(s) if *s==ytm))
-        );
-        ui.cfg.web_music = true;
+        ui.sessions.include(browser);
         for width in [404, 474, 623, 624, 706] {
             ui.max_width = width;
             for dpi in [96, 144] {
@@ -1686,19 +1635,10 @@ mod tests {
                         }
                     })
                     .collect();
-                assert_eq!(items, vec![spot, ytm]);
-                for action in [
-                    Action::WebMusic,
-                    Action::Detail(Detail::Sites),
-                    Action::RefreshMusic,
-                    Action::AllSources,
-                ] {
+                assert_eq!(items, vec![spot, browser]);
+                for action in [Action::RefreshMusic, Action::AllSources] {
                     assert!(list.0.iter().any(|e| e.1 == action), "{action:?}");
                 }
-                ui.detail = Detail::Sites;
-                let guide = disjoint_controls(&ui, dpi);
-                assert!(guide.0.iter().any(|e| e.1 == Action::Detail(Detail::Music)));
-                assert!(guide.0.iter().any(|e| e.1 == Action::CopyPort));
             }
         }
         ui.detail = Detail::Music;
@@ -2270,7 +2210,7 @@ mod tests {
     fn each_strip_has_its_own_frame_and_hit_region() {
         let ui = Ui::demo(NOW);
         let widths = ui.widths(96);
-        assert_eq!(widths, [308, 210, 84, 0, 0, 0, 36]);
+        assert_eq!(widths, [280, 210, 84, 0, 0, 0, 36]);
         for (i, w) in crate::layout::ALL.into_iter().take(3).enumerate() {
             let (s, h) = render(&ui, Some(Page::Strip(w)), 96);
             assert_eq!(s.size(), (widths[i] as usize, 40));
@@ -2479,7 +2419,7 @@ mod tests {
         assert!(ui.size(None).0 < full);
     }
     #[test]
-    fn player_settings_only_choose_taskbar_buttons_for_the_selected_players() {
+    fn player_settings_offer_the_three_transport_buttons_while_media_is_enabled() {
         use crate::storage::MediaButton::*;
         let mut ui = Ui::demo(NOW);
         ui.section = Section::Player;
@@ -2490,15 +2430,10 @@ mod tests {
         };
         for mode in [Density::Full, Density::Mini] {
             ui.cfg.set_widget_size(Widget::Player, mode);
-            for b in [Previous, Play, Next, Favorite] {
+            for b in [Previous, Play, Next] {
                 assert!(has(&ui, b));
             }
         }
-        let mut other = crate::music::Sources::default();
-        other.include(crate::music::Source::app(crate::music::Player::Apple));
-        ui.cfg.music_selection = Some(other);
-        assert!(has(&ui, Play));
-        assert!(!has(&ui, Favorite));
         ui.cfg.media = false;
         assert!(!has(&ui, Play));
     }
@@ -2935,23 +2870,6 @@ mod tests {
         }
     }
     #[test]
-    fn only_spotify_track_can_offer_a_star() {
-        let mut ui = Ui::demo(NOW);
-        let has_star = |ui: &Ui| {
-            render(ui, Some(Page::Media), 96)
-                .1
-                .0
-                .iter()
-                .any(|(_, a)| *a == Action::Star)
-        };
-        assert!(has_star(&ui));
-        ui.track.source = Some(Kind::Browser);
-        assert!(!has_star(&ui));
-        ui.track.source = Some(Kind::Spotify);
-        ui.track.title.clear();
-        assert!(!has_star(&ui));
-    }
-    #[test]
     fn quota_timer_cools_failed_attempts_and_skips_disabled_clients() {
         let mut ui = Ui::demo(NOW);
         assert_eq!(ui.refresh_delays(NOW, [0; 2]), [Some(480), Some(480)]);
@@ -3025,7 +2943,7 @@ mod tests {
         ui.cfg.profiles.apply(draft);
         let visible = ui
             .devices_visible()
-            .map(|(d, _, label)| (d.unwrap(), label))
+            .map(|(d, _, label)| (d.primary().unwrap(), label))
             .collect::<Vec<_>>();
         assert_eq!(
             visible,
@@ -3117,7 +3035,7 @@ mod tests {
     fn release_history_is_offline_and_cannot_install_or_change_the_update_policy() {
         use crate::updates::{Activity, Check, Release, Version};
         let releases = Release::ALL;
-        assert_eq!(releases[0], Release::V016);
+        assert_eq!(releases[0], Release::V017);
         assert_eq!(releases[0].version(), Version::current());
         for pair in releases.windows(2) {
             assert!(pair[0].version() > pair[1].version());
@@ -3126,6 +3044,11 @@ mod tests {
         }
         assert_eq!(releases[0].newer(), None);
         assert_eq!(releases.last().unwrap().older(), None);
+        assert_eq!(Release::V017.published().unwrap().to_string(), "2027-01-01");
+        assert_eq!(
+            Release::V017.url().as_deref(),
+            Some("https://github.com/mikitajr/Barlets/releases/tag/v0.1.7")
+        );
         assert_eq!(Release::V016.published().unwrap().to_string(), "2026-12-31");
         assert_eq!(
             Release::V016.url().as_deref(),
@@ -3199,8 +3122,8 @@ mod tests {
         }
         ui.cfg.light = false;
         ui.max_width = 706;
-        ui.detail = Detail::Release(Release::V016);
-        let older = Action::Detail(Detail::Release(Release::V015));
+        ui.detail = Detail::Release(Release::V017);
+        let older = Action::Detail(Detail::Release(Release::V016));
         let (_, first) = render(&ui, Some(Page::Settings), 96);
         let r = first.0.iter().find(|e| e.1 == older).unwrap().0;
         let (x0, y0) = (r.0 as usize, (r.1 - 460) as usize);
@@ -3212,7 +3135,7 @@ mod tests {
             let star = rows
                 .chunks_exact(w)
                 .any(|row| row[x0 + 6..x0 + 30].contains(&0xffffffff));
-            assert_eq!(star, release == Release::V016);
+            assert_eq!(star, release == Release::V017);
         }
     }
 
@@ -3673,51 +3596,6 @@ mod tests {
     }
 
     #[test]
-    fn local_favorite_needs_desktop_spotify_metadata_and_never_a_helper() {
-        let mut ui = Ui::demo(NOW);
-        let star = |ui: &Ui| {
-            render(ui, Some(Page::Strip(Widget::Player)), 96)
-                .1
-                .0
-                .iter()
-                .any(|(_, a)| *a == Action::Star)
-        };
-        assert!(star(&ui));
-        let song = ui.track.selection().unwrap();
-        assert!(song.matches(&ui.track));
-        ui.saving = true;
-        assert!(!star(&ui));
-        ui.saving = false;
-        ui.favorite = Favorite::Saved;
-        assert!(star(&ui));
-        ui.favorite = Favorite::Unconfirmed;
-        assert!(star(&ui));
-        ui.favorite = Favorite::Unknown;
-        ui.track.source = Some(Kind::Browser);
-        assert!(ui.track.selection().is_none() && !star(&ui));
-        ui.track.source = Some(Kind::Spotify);
-        ui.track.artist.clear();
-        assert!(ui.track.selection().is_none() && !star(&ui));
-        assert!(!song.matches(&ui.track));
-    }
-
-    #[test]
-    fn a_failed_favorite_check_is_visible_on_the_strip_in_both_themes() {
-        let mut ui = Ui::demo(NOW);
-        ui.cfg.motion = false;
-        let page = Some(Page::Strip(Widget::Player));
-        for light in [true, false] {
-            ui.light_bar = light;
-            ui.favorite = Favorite::Unknown;
-            let (before, _) = render(&ui, page, 144);
-            ui.favorite = Favorite::Unconfirmed;
-            let (after, hits) = render(&ui, page, 144);
-            assert!(hits.contains(Action::Star));
-            assert!(before.pixels() != after.pixels(), "invisible failed check");
-        }
-    }
-
-    #[test]
     fn progress_bar_is_interactive_only_for_seekable_sessions() {
         let mut ui = Ui::demo(NOW);
         let action = Action::Seek(ui.track.revision);
@@ -3850,7 +3728,6 @@ mod tests {
                     ("playing-artist", Some(Page::Strip(Widget::Player))),
                     ("limits", Some(Page::Limits)),
                     ("media", Some(Page::Media)),
-                    ("spotify-saved", Some(Page::Media)),
                     ("speed", Some(Page::Speed)),
                     ("speed-live", Some(Page::Speed)),
                     ("speed-timeout", Some(Page::Speed)),
@@ -3896,8 +3773,6 @@ mod tests {
                     ("meter-digit", Some(Page::Strip(Widget::Mixer))),
                     ("settings-sources", Some(Page::Settings)),
                     ("settings-sources-narrow", Some(Page::Settings)),
-                    ("settings-browser", Some(Page::Settings)),
-                    ("settings-browser-narrow", Some(Page::Settings)),
                     ("settings-player", Some(Page::Settings)),
                     ("settings-player-narrow", Some(Page::Settings)),
                     ("settings-devices", Some(Page::Settings)),
@@ -4067,10 +3942,6 @@ mod tests {
                                 up: 872_255,
                             });
                             Section::Network
-                        }
-                        "spotify-saved" => {
-                            ui.favorite = Favorite::Saved;
-                            Section::Player
                         }
                         "mixer-outputs" => {
                             ui.outputs = Some(OutputMenu::example());
@@ -4312,21 +4183,12 @@ mod tests {
                             ui.track.artist = "Summer Echo".into();
                             Section::Player
                         }
-                        "settings-sources"
-                        | "settings-sources-narrow"
-                        | "settings-browser"
-                        | "settings-browser-narrow" => {
-                            ui.detail = if name.starts_with("settings-sources") {
-                                Detail::Music
-                            } else {
-                                Detail::Sites
-                            };
+                        "settings-sources" | "settings-sources-narrow" => {
+                            ui.detail = Detail::Music;
                             if name.ends_with("narrow") {
                                 ui.max_width = 404;
                             }
-                            ui.cfg.web_music = true;
                             ui.sessions = crate::music::Sources::example();
-                            ui.web_link = crate::music::web::Link::Connected;
                             Section::Player
                         }
                         "settings-player" | "settings-player-narrow" => {
