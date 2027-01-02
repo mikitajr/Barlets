@@ -47,8 +47,12 @@ fn icon(file: &str) -> usvg::Tree {
 /// Controls and player logos share a resolution-independent command stream.
 /// One signed coordinate unit = 1/256 of a logical SVG unit.
 fn encode_path(item: &usvg::Path, data: &mut Vec<i16>) {
-    use resvg::tiny_skia::PathSegment;
     assert!(item.abs_transform().is_identity());
+    encode_local_path(item, data);
+}
+
+fn encode_local_path(item: &usvg::Path, data: &mut Vec<i16>) {
+    use resvg::tiny_skia::PathSegment;
     let q = |x: f32| {
         assert!((-2.0..=26.).contains(&x));
         (x * 256.).round() as i16
@@ -76,6 +80,15 @@ fn generate_controls() {
         ("Speaker", "volume-2"),
         ("Muted", "volume-x"),
         ("Mix", "sliders-vertical"),
+        ("Appearance", "ui/appearance"),
+        ("Profiles", "ui/profiles"),
+        ("CloudDown", "ui/cloud-down"),
+        ("DownLine", "ui/down-line"),
+        ("DownCircle", "ui/down-circle"),
+        ("Wave", "ui/wave"),
+        ("Faders", "ui/faders"),
+        ("Signal", "ui/signal"),
+        ("Transfer", "ui/transfer"),
         ("Layout", "panel-bottom"),
         ("Headphones", "headphones"),
         ("Music", "eighth-notes"),
@@ -91,6 +104,25 @@ fn generate_controls() {
         ("Refresh", "refresh-cw"),
         ("Calendar", "calendar-days"),
         ("Sun", "sun"),
+        ("Dawn", "ui/daybreak"),
+        ("Contrast", "ui/contrast"),
+        ("LightPanel", "ui/light-panel"),
+        ("Bulb", "ui/bulb"),
+        ("Iris", "ui/iris"),
+        ("Hourglass", "ui/hourglass"),
+        ("Alarm", "ui/alarm"),
+        ("Processor", "ui/processor"),
+        ("Pulse", "ui/pulse"),
+        ("Histogram", "ui/histogram"),
+        ("Record", "ui/record"),
+        ("Picture", "ui/picture"),
+        ("Pin", "ui/pin"),
+        ("Pinned", "ui/pinned"),
+        ("Monitor", "ui/monitor"),
+        ("Timer", "ui/timer"),
+        ("Import", "ui/import"),
+        ("Export", "ui/export"),
+        ("Eye", "ui/eye"),
         ("Moon", "moon"),
         ("Exit", "log-out"),
         ("Up", "chevron-up"),
@@ -98,16 +130,6 @@ fn generate_controls() {
         ("Right", "chevron-right"),
         ("Left", "chevron-left"),
         ("Mouse", "mouse"),
-        ("MouseSplit", "devices/mouse-split"),
-        ("MouseGame", "devices/mouse-game"),
-        ("MouseTrack", "devices/mouse-track"),
-        ("KeysSmall", "devices/keys-small"),
-        ("KeysLow", "devices/keys-low"),
-        ("KeysPad", "devices/keys-pad"),
-        ("Studio", "devices/studio"),
-        ("Headset", "devices/headset"),
-        ("Buds", "devices/buds"),
-        ("AudioBox", "devices/audio-box"),
         ("Keyboard", "keyboard"),
         ("Edit", "pencil"),
         ("Limits", "sparkles"),
@@ -147,12 +169,58 @@ fn generate_controls() {
         writeln!(defs, "{name},").unwrap();
         writeln!(branches, "Self::{name} => &{data:?},").unwrap();
     }
-    defs.push_str("}\n");
+    defs.push_str("Device(crate::storage::DeviceFamily,crate::storage::DeviceGlyph),\n}\n");
     defs.push_str(&branches);
-    defs.push_str("}}}\n");
+    defs.push_str("Self::Device(family, glyph) => device_symbol(family, glyph).1,}}}\n");
+    generate_device_symbols(&mut defs);
     generate_players(&mut defs);
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     fs::write(out.join("controls.rs"), defs).unwrap();
+}
+
+/// These are editable contact sheets, not runtime bitmaps. Reject any transform
+/// other than the cell's translation so the native renderer sees 24-unit paths.
+fn generate_device_symbols(out: &mut String) {
+    out.push_str("fn device_symbol(family: crate::storage::DeviceFamily, glyph: crate::storage::DeviceGlyph) -> (&'static str, &'static [i16]) {\n");
+    out.push_str("let sheet: &[(&str, &[i16]); 12] = match family {\n");
+    for family in [
+        "Mouse",
+        "Keyboard",
+        "Headset",
+        "Controller",
+        "Bluetooth",
+        "Microphone",
+        "Speaker",
+    ] {
+        let file = format!("assets/devices/catalog/{}.svg", family.to_ascii_lowercase());
+        println!("cargo:rerun-if-changed={file}");
+        let source = std::fs::read_to_string(&file).unwrap();
+        let tree = usvg::Tree::from_str(&source, &usvg::Options::default()).unwrap();
+        assert_eq!((tree.size().width(), tree.size().height()), (128., 96.));
+        let cells = tree.root().children();
+        assert_eq!(cells.len(), 12, "{file}");
+        writeln!(out, "crate::storage::DeviceFamily::{family} => &[").unwrap();
+        for (i, cell) in cells.iter().enumerate() {
+            let usvg::Node::Group(group) = cell else {
+                panic!("{file} cell {i}")
+            };
+            let [usvg::Node::Path(item)] = group.children() else {
+                panic!("{file} cell {i}")
+            };
+            let (x, y) = (4 + 32 * (i % 4), 4 + 32 * (i / 4));
+            assert_eq!(
+                item.abs_transform(),
+                usvg::Transform::from_translate(x as f32, y as f32)
+            );
+            assert!(item.stroke().is_some() && item.fill().is_none());
+            assert!(!item.id().is_empty());
+            let mut data = Vec::new();
+            encode_local_path(item, &mut data);
+            writeln!(out, "({:?}, &{data:?}),", item.id()).unwrap();
+        }
+        out.push_str("],\n");
+    }
+    out.push_str("}; sheet[glyph as usize] }\n");
 }
 
 /// Keep each service's paint order, separating brand colors from themed ink.

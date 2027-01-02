@@ -2,18 +2,26 @@
 //! UI thread, window events, visibility and scheduling.
 mod account_control;
 mod audio_control;
+mod brightness_control;
 mod device_edit;
 mod download_control;
 mod drag;
 mod glance;
 mod hotkeys;
+mod insight_control;
 mod master;
+mod mic_activity;
 mod motion;
 mod panels;
 mod player_audio;
+mod player_controls;
+mod profile_control;
 mod refresh_control;
 mod reporting;
 mod slider;
+mod system_control;
+mod time_control;
+mod tool_input;
 use motion::{T_EXPOSURE, T_SELECTOR, VISIBILITY};
 mod native;
 mod nav;
@@ -141,6 +149,7 @@ impl Mode {
                 "animation"
                     | "limits"
                     | "settings"
+                    | "settings-only"
                     | "media"
                     | "static"
                     | "ambient"
@@ -149,11 +158,23 @@ impl Mode {
                     | "dual"
                     | "dual-play"
                     | "players"
+                    | "tools"
+                    | "monitor"
+                    | "monitor-card"
             );
-        let initial = if flag("--settings") || flag("--updates") || scenario == "settings" {
+        let initial = if flag("--settings")
+            || flag("--updates")
+            || matches!(scenario, "settings" | "settings-only")
+        {
             Some(Page::Settings)
         } else if flag("--mixer") || scenario == "mixer" {
             Some(Page::Mixer)
+        } else if flag("--brightness") {
+            Some(Page::Brightness)
+        } else if flag("--timers") {
+            Some(Page::Timers)
+        } else if flag("--system-monitor") || scenario == "monitor-card" {
+            Some(Page::System)
         } else if flag("--downloads") {
             Some(Page::Downloads)
         } else if flag("--speed") {
@@ -176,7 +197,9 @@ impl Mode {
         } else {
             storage::CLASS.into()
         };
-        let duration = if sample.is_some() {
+        let duration = if scenario == "settings-only" {
+            0 // This interactive sample exits when the user closes the one window.
+        } else if sample.is_some() {
             args.last()
                 .and_then(|x| x.parse::<u32>().ok())
                 .unwrap_or(30)
@@ -211,9 +234,28 @@ impl Mode {
     fn isolated(&self) -> bool {
         self.demo || self.sample.is_some()
     }
+    /// Benchmark only live read-only system data on top of the same quiet
+    /// synthetic desktop. Device writes, account access, hotkeys and persistence
+    /// all stay isolated, just like in the other demo scenarios.
+    fn sample_meters(&self) -> bool {
+        matches!(
+            self.sample.as_deref(),
+            Some("tools" | "monitor" | "monitor-card")
+        ) && !self.smoke
+    }
+    fn settings_only(&self) -> bool {
+        self.sample.as_deref() == Some("settings-only")
+    }
 }
 struct Host {
     ui: Ui,
+    light_control: brightness_control::Control,
+    system_control: system_control::Control,
+    time_control: time_control::Control,
+    mic_activity: mic_activity::Control,
+    tool_input: tool_input::Input,
+    reflow: panels::Reflow,
+    profile_file: profile_control::Files,
     updater: updater::Controller,
     usage: Option<Box<barlets::usage::Session>>,
     control: Window,
@@ -308,15 +350,36 @@ impl Host {
             } else {
                 storage::Settings::default()
             };
+            if mode.sample_meters() {
+                ui.track.playing = false;
+                ui.cfg.system = true;
+                if s == "tools" {
+                    ui.cfg.brightness = true;
+                    ui.cfg.timers = true;
+                    ui.mic_recent = false;
+                    ui.cfg
+                        .set_display_mode(Widget::Microphone, barlets::visibility::Mode::Auto);
+                }
+            }
             if s == "traffic" {
                 ui.cfg.speed = true;
                 ui.cfg.live_traffic = true;
             }
             if s == "microphone" {
-                ui.cfg.microphone = true;
+                ui.cfg
+                    .set_display_mode(Widget::Microphone, barlets::visibility::Mode::Always);
             }
             if s == "players" {
                 barlets::view::sample::players(&mut ui, 3);
+            }
+            if mode.settings_only() {
+                ui.cfg.downloads = true;
+                ui.cfg.speed = true;
+                ui.cfg.mixer = true;
+                ui.cfg.fit_title = true;
+                ui.cfg.control_gap = 0;
+                ui.sessions = barlets::music::Sources::example();
+                ui.section = Section::Player;
             }
             if s == "idle" {
                 ui.cfg.filter = Filter::Spotify;
@@ -363,6 +426,7 @@ impl Host {
             ui.section = Section::App;
         }
         let updater = updater::Controller::new(&mut ui.program, mode.isolated());
+        let transfer = download_control::Transfer::new(mode.isolated());
         let low_charge = if !mode.isolated() && ui.cfg.low_notice {
             storage::alerts(now())
         } else {
@@ -370,6 +434,13 @@ impl Host {
         };
         Some(Self {
             ui,
+            light_control: Default::default(),
+            system_control: Default::default(),
+            time_control: time_control::Control::new(mode.isolated()),
+            mic_activity: Default::default(),
+            tool_input: Default::default(),
+            reflow: Default::default(),
+            profile_file: Default::default(),
             updater,
             usage: None,
             control,
@@ -425,20 +496,31 @@ impl Host {
             low_charge,
             attempts: [0; 2],
             scans: Default::default(),
-            transfer: Default::default(),
+            transfer,
         })
     }
     fn start(&mut self) {
         if self.ui.cfg.ai && !self.mode.demo {
             self.discover_ai();
         }
+        if self.ui.cfg.media && !self.mode.isolated() {
+            self.discover_music();
+        }
+        let alerts = self.time_startup();
+        if self.mode.sample_meters() && self.ui.cfg.timers {
+            use barlets::timers::Command;
+            self.time_action(Command::SetCountdown(3_900));
+            self.time_action(Command::CountdownToggle);
+        }
+        self.sync_mic_activity();
         self.sync_workers();
         self.restore_hotkeys();
         self.sync_audio();
         self.reload();
         self.layout();
+        self.dispatch_time(alerts);
         if let Some(p) = self.mode.initial {
-            self.open(p);
+            self.open_card(p, false);
         }
         self.restore_usage();
         if self.mode.duration > 0 {
@@ -524,6 +606,7 @@ impl Host {
         }
     }
     fn open(&mut self, page: Page) {
+        self.finish_collapse();
         let from_glance = self.page.is_none()
             && !self.fly.visible()
             && self.glance.can_expand(self.origin, self.anchor, page);
@@ -532,16 +615,21 @@ impl Host {
     fn open_card(&mut self, page: Page, from_glance: bool) {
         self.step_expansion(true);
         if from_glance {
+            self.glance.remember_expanded();
             self.clear_nav();
         } else {
+            self.glance.last_expanded = None;
             self.hide_glance();
+        }
+        self.cancel_light_drag();
+        if self.page != Some(page) {
+            self.ui.pinned = false;
         }
         self.opened(page);
         self.cancel_slider();
         self.ui.language_menu = false;
         self.labels.clear();
-        self.leave_download_options();
-        self.ui.accounts.edit = None;
+        self.leave_editors();
         self.end_slide();
         self.hide_notice();
         self.ui.device_draft = None;
@@ -558,20 +646,25 @@ impl Host {
         self.ui.provider_page = 0;
         self.ui.screen_page = 0;
         self.page = Some(page);
+        if page == Page::Brightness {
+            self.brightness_open();
+        }
         if page == Page::Settings && self.ui.section == Section::Downloads {
             self.discover_tools();
         }
         if page == Page::Downloads {
-            self.ui.download_editing = !self.ui.download.stage.active()
-                && self.ui.download.stage != barlets::download::Stage::Done;
+            self.ui.download_editing = true;
             self.ui.download.unread = false;
             self.repaint_widget(Widget::Downloads);
         }
-        if !self.mode.isolated() && page == Page::Settings && self.ui.section == Section::Player {
+        if !self.mode.isolated()
+            && (page == Page::Media
+                || (page == Page::Settings && self.ui.section == Section::Player))
+        {
             self.discover_music();
         }
         self.sync_audio();
-        if !self.mode.smoke && self.mode.sample.is_none() {
+        if !self.ui.pinned && !self.mode.smoke && self.mode.sample.is_none() {
             self.pointer_was_down = native::mouse_down();
             self.xbuttons_were_down = native::xbuttons_down();
             // The desktop, title bars and other MA_NOACTIVATE surfaces need not send
@@ -592,7 +685,7 @@ impl Host {
         self.schedule();
     }
     fn outside(&mut self) {
-        if self.ui.download.folder_busy {
+        if self.ui.download.folder_busy || self.profile_dialog_open() || self.ui.pinned {
             return;
         }
         if self.page.is_none() && self.ui.notice.is_none() {
@@ -637,17 +730,24 @@ impl Host {
         self.close();
     }
     fn close(&mut self) {
+        if self.mode.settings_only() {
+            unsafe { PostQuitMessage(0) };
+            return;
+        }
+        self.ui.pinned = false;
+        self.cancel_light_drag();
         self.abort_card_drag();
         if self.fly.expanding() {
             unsafe {
                 KillTimer(self.control.raw, glance::T_EXPAND);
             }
         }
+        self.glance.collapsing = None;
+        self.glance.last_expanded = None;
         self.cancel_slider();
         self.ui.language_menu = false;
         self.labels.clear();
-        self.leave_download_options();
-        self.ui.accounts.edit = None;
+        self.leave_editors();
         self.end_slide();
         self.dismiss_notice();
         self.ui.device_draft = None;
@@ -679,6 +779,16 @@ impl Host {
     fn ready_to_restart(&self) -> bool {
         !self.mode.isolated()
             && !self.download_busy()
+            && !self.profile_dialog_open()
+            && self.ui.time_entry.is_none()
+            && self.ui.daylight.is_none()
+            && !self.ui.brightness.busy()
+            && !matches!(
+                self.ui.profile_file,
+                barlets::workspaces::FileState::Confirm(..)
+            )
+            && self.tool_input.light.is_none()
+            && !self.ui.pinned
             && self.drag.is_none()
             && self.card_drag.is_none()
             && self.down.is_none()
@@ -686,6 +796,7 @@ impl Host {
             && self.slider.is_none()
             && self.speed.is_none()
             && !self.ui.mic_busy()
+            && !self.ui.speaker_busy()
             && !self.ui.defer_install
             && self.ui.recording.is_none()
             && self.ui.device_draft.is_none()
@@ -718,9 +829,11 @@ impl Host {
     fn schedule(&mut self) {
         self.speed_clock();
         self.ui.reduced = !self.system_motion;
+        self.sync_brightness();
         self.motion();
         self.playback_clock();
         self.release_timer(false);
+        self.tool_update_timer(false);
         // All quota, device age and import timers fire at their next relevant boundary.
         unsafe {
             KillTimer(self.control.raw, T_IMPORT);
@@ -898,24 +1011,20 @@ impl Host {
                 Update::Inventory(list) => {
                     self.scans.music = false;
                     self.ui.refreshes.finish(Action::RefreshMusic, true);
+                    let inv_changed = self.ui.inventory != list;
                     self.ui.inventory = list;
-                    if self.page == Some(Page::Settings) {
+                    if matches!(self.page, Some(Page::Settings | Page::Media)) {
                         self.fly.repaint();
+                    }
+                    if inv_changed && self.ui.cfg.media {
+                        self.repaint_widget(Widget::Player);
                     }
                 }
                 Update::Music(key, mut songs)
                     if self.media.as_ref().is_some_and(|m| m.binding == key) =>
                 {
-                    if self.holding_playhead(self.ui.track.revision)
-                        && let Some((_, line)) = songs.iter_mut().find(|(t, line)| {
-                            line.is_none()
-                                && t.session_id == self.ui.track.session_id
-                                && t.revision == self.ui.track.revision
-                                && t.seekable
-                        })
-                    {
-                        *line = self.ui.timeline;
-                    }
+                    self.preserve_seek_timelines(&mut songs);
+                    self.confirm_transport(&songs);
                     let (t, value) = self.ui.bind_players(songs);
                     if self.ui.track.revision != t.revision
                         && matches!(
@@ -946,12 +1055,29 @@ impl Host {
                         }
                     }
                     self.ui.track = t;
+                    if !self.mode.isolated()
+                        && self.ui.inventory.browser_icon.is_none()
+                        && self
+                            .ui
+                            .player_tracks()
+                            .any(|track| track.source == Some(barlets::model::Kind::Browser))
+                    {
+                        self.discover_music();
+                    }
                     changed = true;
                 }
                 Update::Outputs(epoch, ticket, list, result) => {
                     self.output_update(epoch, ticket, list, result)
                 }
+                Update::Brightness(evt) => {
+                    self.brightness_event(evt);
+                    self.check_light_drag();
+                }
+                Update::MicActivity(evt) => changed |= self.mic_activity_event(evt),
+                Update::System(evt) => self.system_event(evt),
+                Update::ProfileFile(reply) => self.profile_reply(reply),
                 Update::MicResult(muted) => self.mic_result(muted),
+                Update::SpeakerResult(muted) => self.speaker_result(muted),
                 Update::Master(serial, level, settled) => {
                     self.master_result(serial, level, settled)
                 }
@@ -993,6 +1119,11 @@ impl Host {
                         }
                     }
                 }
+                Update::ControlFailed(key, revision, sent)
+                    if self.media.as_ref().is_some_and(|m| m.binding == key) =>
+                {
+                    self.reject_transport(revision, sent);
+                }
                 Update::SeekFailed(key, revision, sent)
                     if self.media.as_ref().is_some_and(|m| m.binding == key) =>
                 {
@@ -1029,7 +1160,12 @@ impl Host {
                                     }
                                 }
                             }
+                            let resets =
+                                self.ui
+                                    .insights
+                                    .observe(&data, now(), self.ui.cfg.reset_alerts);
                             self.ui.data = data;
+                            self.dispatch_resets(resets);
                             changed = true;
                         } else {
                             self.schedule();
@@ -1088,18 +1224,39 @@ impl Host {
             self.arrange();
         }
     }
+    /// Unsubmitted data belongs to the current page. In particular an
+    /// abandoned import must never offer to overwrite a later profile.
+    fn leave_editors(&mut self) {
+        self.leave_download_options();
+        self.ui.accounts.edit = None;
+        self.profile_file.leave(&mut self.ui.profile_file);
+        self.ui.time_entry = None;
+        self.ui.daylight = None;
+    }
+
     fn select_section(&mut self, section: Section) {
+        self.select_section_at(section, None);
+    }
+
+    fn select_section_at(&mut self, section: Section, target: Option<Action>) {
         self.hide_notice();
         if self.page != Some(Page::Settings) {
             return;
         }
-        let saved = self.record_nav(nav::NavTarget::Settings {
-            section,
-            detail: Detail::Main,
-        });
+        let saved = if target.is_some()
+            && let Some(from) = self.current_nav()
+        {
+            self.nav.visit(from);
+            self.ui.can_back = true;
+            None
+        } else {
+            self.record_nav(nav::NavTarget::Settings {
+                section,
+                detail: Detail::Main,
+            })
+        };
         self.ui.device_draft = None;
-        self.leave_download_options();
-        self.ui.accounts.edit = None;
+        self.leave_editors();
         self.ui.section = section;
         if section == Section::Limits {
             self.check_accounts();
@@ -1111,21 +1268,25 @@ impl Host {
             self.discover_music();
         }
         self.ui.detail = Detail::Main;
-        self.ui.scroll = saved.unwrap_or(0).clamp(0, self.ui.max_scroll());
+        self.ui.scroll = if let Some(action) = target {
+            self.ui.link_scroll(action)
+        } else {
+            saved.unwrap_or(0).clamp(0, self.ui.max_scroll())
+        };
         self.ui.speed_page = 0;
         self.ui.status.clear();
-        self.fly.focus = Some(if section.parent().is_some() {
-            Action::GoTo(Section::General)
-        } else {
-            Action::Tab(section)
-        });
+        let link = section
+            .parent()
+            .map(Action::GoTo)
+            .unwrap_or(Action::Tab(section));
+        self.fly.focus = target.or(Some(link));
         self.sync_audio();
         self.schedule();
         self.fly.repaint();
     }
 
     fn action(&mut self, a: Action) {
-        if self.ui.refreshes.busy(a) {
+        if self.profile_dialog_open() || self.ui.refreshes.busy(a) {
             return;
         }
 
@@ -1139,7 +1300,12 @@ impl Host {
         if self.ui.download_panel.proxy.is_some()
             && matches!(
                 a,
-                Action::Download(DownloadAction::Install(_)) | Action::Open(Page::Downloads)
+                Action::Download(
+                    DownloadAction::Install(_)
+                        | DownloadAction::Update(_)
+                        | DownloadAction::UpdateAll
+                        | DownloadAction::Tools
+                ) | Action::Open(Page::Downloads)
             )
             && !self.apply_proxy()
         {
@@ -1157,15 +1323,59 @@ impl Host {
         let old = self.ui.cfg.clone();
         let cfg = &mut self.ui.cfg;
         match a {
-            Action::Tab(section) | Action::GoTo(section) => return self.select_section(section),
+            Action::Pin => return self.toggle_pin(),
+            Action::ShowTools => {
+                if let Detail::Widget(w) = self.ui.detail {
+                    return self.select_section_at(Section::Panel, Some(Action::WidgetSettings(w)));
+                }
+                return self.show_tool(Widget::Brightness);
+            }
+            Action::Tool(w) => match w {
+                Widget::Brightness => cfg.brightness = !cfg.brightness,
+                Widget::Timers => cfg.timers = !cfg.timers,
+                Widget::System => cfg.system = !cfg.system,
+                _ => return,
+            },
+            Action::Profile(which) => cfg.switch_profile(which),
+            Action::Smart(w, mode) => cfg.set_display_mode(w, mode),
+            Action::Threshold(level) => cfg.visibility.threshold = level,
+            Action::TransferSettings(op) => return self.transfer_settings(op),
+            Action::ControlsLeft(left) => cfg.controls_left = left,
+            Action::Insight(command) => return self.insight_action(command),
+            Action::EditClock(field) => return self.begin_clock(field),
+            Action::SubmitClock(apply) => {
+                self.finish_clock(apply);
+                return;
+            }
+            Action::Time(cmd) => return self.clock_command(cmd),
+            Action::LapPage(by) => return self.browse_laps(i32::from(by)),
+            Action::Brightness(cmd) => return self.brightness_command(cmd),
+            Action::Daylight(edit) => return self.daylight_action(edit),
+            Action::System(cmd) => return self.system_command(cmd),
+            Action::Tab(section) => return self.select_section(section),
+            Action::GoTo(section) => {
+                let focus = self.ui.link_target(section);
+                return self.select_section_at(section, focus);
+            }
+            Action::StyleFor(widget) => return self.action(Action::Detail(Detail::Widget(widget))),
             Action::WidgetSettings(widget) => {
-                return self.select_section(Section::from_widget(widget));
+                return match widget {
+                    Widget::Brightness => self.action(Action::Open(Page::Brightness)),
+                    Widget::Timers => self.action(Action::Open(Page::Timers)),
+                    Widget::System => self.action(Action::Open(Page::System)),
+                    _ => self.select_section(Section::from_widget(widget)),
+                };
             }
             Action::Back => {
                 self.navigate_step(true);
                 return;
             }
             Action::Open(p) => {
+                if p == Page::Settings
+                    && let Some(w) = self.page.and_then(Page::tool)
+                {
+                    return self.action(Action::Detail(Detail::Widget(w)));
+                }
                 let next_section = if p == Page::Settings
                     && let Some(from) = self.page
                 {
@@ -1200,6 +1410,7 @@ impl Host {
                 return;
             }
             Action::Mixer => cfg.mixer = !cfg.mixer,
+            Action::Speaker => cfg.speaker = !cfg.speaker,
             Action::Microphone => cfg.microphone = !cfg.microphone,
             Action::Downloads => cfg.downloads = !cfg.downloads,
             Action::Download(DownloadAction::Collection(all)) => cfg.download_all = all,
@@ -1329,37 +1540,9 @@ impl Host {
                 return;
             }
             Action::PlayerControl(revision, action) => {
-                if !self.ui.player_tracks().any(|t| t.allows(revision, action)) {
-                    return;
-                }
-                if self.mode.demo {
-                    if action == barlets::media::Transport::Toggle {
-                        for (t, _) in &mut self.ui.players {
-                            if t.revision == revision {
-                                t.playing = !t.playing;
-                            }
-                        }
-                        if self.ui.track.revision == revision {
-                            self.ui.track.playing = !self.ui.track.playing;
-                        }
-                    }
-                } else if self.mode.sample.is_none()
-                    && let Some(m) = &self.media
-                {
-                    m.control(revision, action);
-                }
+                return self.issue_transport(revision, action);
             }
-            Action::Control(action) => {
-                if self.mode.demo {
-                    if action == barlets::media::Transport::Toggle {
-                        self.ui.track.playing = !self.ui.track.playing;
-                    }
-                } else if self.mode.sample.is_none()
-                    && let Some(m) = &self.media
-                {
-                    m.control(self.ui.track.revision, action);
-                }
-            }
+            Action::Control(action) => return self.issue_transport(self.ui.track.revision, action),
             Action::AllSources => cfg.toggle_all_sources(),
             Action::Source(v) => {
                 let available = self.ui.music_sources();
@@ -1393,46 +1576,61 @@ impl Host {
             }
             Action::Detail(detail) => {
                 let origin = self.ui.detail.indicator_link();
+                if self.page == Some(Page::Settings) && self.ui.detail == detail {
+                    return;
+                }
                 let from = self.ui.detail;
                 let next_section = match detail {
                     Detail::History => Section::Downloads,
                     Detail::Release(_) => Section::App,
                     Detail::Bluetooth => Section::Devices,
                     Detail::Accounts => Section::Limits,
-                    Detail::Battery(_) | Detail::LimitStyle(_) | Detail::Screens => Section::Panel,
-                    Detail::Music => Section::Player,
+                    Detail::Battery(_)
+                        if self.page == Some(Page::Settings)
+                            && self.ui.section == Section::Devices =>
+                    {
+                        Section::Devices
+                    }
+                    Detail::LimitStyle(_)
+                        if self.page == Some(Page::Settings)
+                            && self.ui.section == Section::Limits =>
+                    {
+                        Section::Limits
+                    }
+                    Detail::DeviceIcons(..)
+                        if self.page == Some(Page::Settings)
+                            && matches!(self.ui.section, Section::Devices | Section::Sound) =>
+                    {
+                        self.ui.section
+                    }
+                    Detail::Battery(_)
+                    | Detail::LimitStyle(_)
+                    | Detail::DeviceIcons(..)
+                    | Detail::Daylight
+                    | Detail::Widget(_) => Section::Appearance,
+                    Detail::Screens | Detail::Visibility | Detail::Profiles => Section::Panel,
+                    Detail::Music | Detail::PlayerLook => Section::Player,
                     Detail::Main => self.ui.section,
                 };
                 let saved = self.record_nav(nav::NavTarget::Settings {
                     section: next_section,
                     detail,
                 });
-                self.leave_download_options();
-                self.ui.accounts.edit = None;
+                self.leave_editors();
+                self.ui.section = next_section;
                 match detail {
-                    Detail::History => self.ui.section = Section::Downloads,
-                    Detail::Release(_) => self.ui.section = Section::App,
-                    Detail::Bluetooth => self.ui.section = Section::Devices,
                     Detail::Accounts => {
-                        self.ui.section = Section::Limits;
                         self.ui.accounts.page = 0;
                         self.check_accounts();
                     }
-                    Detail::Battery(_) | Detail::LimitStyle(_) => self.ui.section = Section::Panel,
-                    Detail::Screens => {
-                        self.ui.screen_page = 0;
-                        self.ui.section = Section::Panel;
-                    }
+                    Detail::Screens => self.ui.screen_page = 0,
                     Detail::Music => {
-                        self.ui.section = Section::Player;
-                        if self.ui.detail == Detail::Main {
-                            self.ui.music_page = 0;
-                        }
+                        self.ui.music_page = 0;
                         if !self.mode.isolated() && self.page == Some(Page::Settings) {
                             self.discover_music();
                         }
                     }
-                    Detail::Main => {}
+                    _ => {}
                 }
                 if self.page != Some(Page::Settings) {
                     self.open(Page::Settings)
@@ -1448,6 +1646,17 @@ impl Host {
                     self.discover_tools();
                 }
                 self.fly.focus = match detail {
+                    Detail::Widget(_) => Some(Action::Detail(detail)),
+                    Detail::DeviceIcons(family, _) => Some(Action::DeviceGlyph(
+                        family,
+                        self.ui.cfg.device_glyph(family),
+                    )),
+                    Detail::Battery(scope) if matches!(from, Detail::DeviceIcons(..)) => {
+                        Some(Action::Detail(Detail::DeviceIcons(
+                            barlets::storage::DeviceFamily::from_scope(scope),
+                            Some(scope),
+                        )))
+                    }
                     Detail::Battery(scope) => Some(Action::Tune(barlets::charge::Change::Style(
                         self.ui.cfg.look(scope).style,
                     ))),
@@ -1455,7 +1664,11 @@ impl Host {
                         barlets::charge::Change::Style(self.ui.limit_style(provider)),
                     )),
                     Detail::Main => {
-                        if let Detail::Release(v) = from {
+                        if let Detail::Widget(_) = from {
+                            Some(Action::Detail(from))
+                        } else if let Detail::DeviceIcons(family, _) = from {
+                            Some(Action::Detail(Detail::DeviceIcons(family, None)))
+                        } else if let Detail::Release(v) = from {
                             let anchor = if v == barlets::updates::Release::ALL[0] {
                                 v
                             } else {
@@ -1464,17 +1677,30 @@ impl Host {
                             self.ui.scroll = self.ui.max_scroll();
                             Some(Action::Detail(Detail::Release(anchor)))
                         } else if let Some((link, row)) = origin {
-                            let height = self.ui.size(Some(Page::Settings)).1;
-                            self.ui.scroll = (row.end + 10 - height).clamp(0, self.ui.max_scroll());
+                            if self.ui.section == Section::Appearance {
+                                let height = self.ui.size(Some(Page::Settings)).1;
+                                self.ui.scroll = saved.unwrap_or_else(|| {
+                                    (row.end + 10 - height).clamp(0, self.ui.max_scroll())
+                                });
+                            } else {
+                                self.ui.scroll = 0;
+                            }
                             Some(Action::Detail(link))
+                        } else if from == Detail::PlayerLook {
+                            Some(Action::Detail(Detail::Main))
                         } else {
                             Some(Action::Tab(self.ui.section))
                         }
                     }
+                    Detail::PlayerLook => Some(Action::Detail(Detail::PlayerLook)),
                     Detail::Release(_) => Some(Action::Detail(Detail::Main)),
                     Detail::Bluetooth | Detail::Music | Detail::History | Detail::Accounts => None,
-                    Detail::Screens => None,
+                    Detail::Profiles => Some(Action::Profile(self.ui.cfg.workspaces.active)),
+                    Detail::Screens | Detail::Visibility | Detail::Daylight => None,
                 };
+                if from == Detail::Daylight || detail == Detail::Daylight {
+                    self.sync_brightness();
+                }
                 self.fly.repaint();
                 return;
             }
@@ -1610,10 +1836,27 @@ impl Host {
                         self.clear_nav();
                         self.open(Page::Battery)
                     }
-                    Some(barlets::notice::Notice::Microphone { .. }) => {
+                    Some(
+                        barlets::notice::Notice::Microphone { .. }
+                        | barlets::notice::Notice::Speaker { .. },
+                    ) => {
                         self.clear_nav();
                         self.ui.section = Section::Sound;
                         self.open(Page::Settings)
+                    }
+                    Some(barlets::notice::Notice::Time { .. }) => {
+                        self.clear_nav();
+                        self.open(Page::Timers);
+                    }
+                    Some(barlets::notice::Notice::Limits { .. }) => {
+                        self.clear_nav();
+                        self.open(Page::Limits);
+                    }
+                    Some(barlets::notice::Notice::Profile { .. }) => {
+                        self.clear_nav();
+                        self.ui.section = Section::Panel;
+                        self.open(Page::Settings);
+                        self.action(Action::Detail(Detail::Profiles));
                     }
                     Some(barlets::notice::Notice::Update { .. }) => {
                         self.clear_nav();
@@ -1633,6 +1876,12 @@ impl Host {
             Action::MultiplePlayers => cfg.multiple_players = !cfg.multiple_players,
             Action::MediaProgress => cfg.media_progress = !cfg.media_progress,
             Action::ThinIcons(thin) => cfg.thin_icons = thin,
+            Action::DeviceGlyph(family, glyph) => cfg.icons.devices.set(family, glyph),
+            Action::ResetDeviceGlyph(family) => cfg.icons.devices.set(family, Default::default()),
+            Action::WidgetStyle(change) => cfg.icons.change(change),
+            Action::DownloadIcon(icon) => cfg.icons.downloads = icon,
+            Action::MixerIcon(icon) => cfg.icons.mixer = icon,
+            Action::SpeedIcon(icon) => cfg.icons.speed = icon,
             Action::Ai => cfg.ai = !cfg.ai,
             Action::Motion(v) => {
                 cfg.motion = v.is_some();
@@ -1703,8 +1952,31 @@ impl Host {
                 return;
             }
         }
+
+        self.settings_changed(old, false);
+    }
+
+    fn settings_changed(&mut self, old: storage::Settings, already_saved: bool) {
         if old != self.ui.cfg {
-            if old.microphone != self.ui.cfg.microphone {
+            if old.workspaces.active != self.ui.cfg.workspaces.active {
+                self.hide_glance();
+                self.hide_notice();
+                self.ui.status.clear();
+                self.ui.accounts.edit = None;
+                self.ui.device_draft = None;
+                self.ui.cfg.bind_displays(&self.ui.displays);
+                self.fly.focus = None;
+            }
+            if old.private_view() != self.ui.cfg.private_view() {
+                self.end_slide();
+                self.step_expansion(true);
+            }
+            self.sync_mic_activity();
+            self.ui.scroll = self.ui.scroll.clamp(0, self.ui.max_scroll());
+            if old.microphone != self.ui.cfg.microphone
+                || old.speaker != self.ui.cfg.speaker
+                || old.mixer_readout() != self.ui.cfg.mixer_readout()
+            {
                 self.sync_audio();
             }
             if old.notify_release(self.ui.program)
@@ -1745,6 +2017,7 @@ impl Host {
                 self.sync_workers()
             }
             if old.media != self.ui.cfg.media || old.music() != self.ui.cfg.music() {
+                self.clear_transport();
                 if self.mode.demo && old.multiple_players != self.ui.cfg.multiple_players {
                     let count = if self.ui.cfg.multiple_players { 3 } else { 1 };
                     barlets::view::sample::players(&mut self.ui, count);
@@ -1760,9 +2033,12 @@ impl Host {
                 if self.ui.cfg.ai && !self.mode.demo {
                     self.discover_ai();
                 }
+                self.ui.insights = Default::default();
                 self.reload()
             }
-            self.save();
+            if !already_saved {
+                self.save();
+            }
             if !old.auto_install && self.ui.cfg.auto_install {
                 self.enable_automatic();
             }
@@ -1775,7 +2051,7 @@ impl Host {
     fn timer(&mut self, id: usize) {
         if !matches!(
             id,
-            T_FRAME | T_DRAG | T_OUTSIDE | T_SELECTOR | glance::T_EXPAND
+            T_FRAME | T_DRAG | T_OUTSIDE | T_SELECTOR | glance::T_EXPAND | panels::T_REFLOW
         ) {
             unsafe {
                 KillTimer(self.control.raw, id);
@@ -1783,6 +2059,16 @@ impl Host {
         }
         match id {
             T_FRAME => self.next_frame(),
+            panels::T_REFLOW => self.reflow_tick(),
+            player_controls::T_TRACK_FADE => self.tick_track_fade(),
+            mic_activity::T_MIC_RECENT => {
+                if self.tick_mic_recent() {
+                    self.arrange()
+                }
+            }
+            tool_input::T_DEADLINE => self.tick_time(),
+            brightness_control::T_DAYLIGHT => self.daylight_tick(false),
+            tool_input::T_READOUT => self.tick_readout(),
             T_SELECTOR => self.tick_slide(),
             T_SPEED_VIEW if self.page == Some(Page::Speed) => {
                 self.speed_clock();
@@ -1794,9 +2080,12 @@ impl Host {
             T_IDENTIFY => self.labels.clear(),
             master::T_VOLUME => self.expire_volume(),
             player_audio::T_PLAYER_VOLUME => self.tick_player_level(),
+            player_controls::T_TRANSPORT => self.expire_transport(std::time::Instant::now()),
+            audio_control::T_MIXER_SETTLE => self.settle_mixer(),
             refresh_control::T_REFRESH => self.fly.repaint(),
             T_EXPOSURE => self.exposure_changed(),
             updater::T_UPDATE => self.release_tick(),
+            download_control::T_TOOL_UPDATE => self.tool_update_tick(),
             reporting::T_REPORT => self.usage_tick(),
             T_IMPORT => {
                 self.refresh(None);
@@ -1851,6 +2140,16 @@ impl Host {
         let page = self.ui.speed_page.saturating_add_signed(step as isize);
         self.action(Action::SpeedPage(page));
     }
+    fn show_tool(&mut self, widget: Widget) {
+        if self.page == Some(Page::Settings)
+            && self.ui.section == Section::Panel
+            && self.ui.detail == Detail::Main
+        {
+            self.ui.scroll = self.ui.max_scroll();
+            self.fly.focus = Some(Action::WidgetSettings(widget));
+            self.fly.repaint();
+        }
+    }
     fn scroll_by(&mut self, delta: i32, clear_focus: bool) {
         if self.page != Some(Page::Settings) {
             return;
@@ -1865,7 +2164,11 @@ impl Host {
         }
     }
     fn keyboard(&mut self, key: u32) {
-        if self.slider_keys(key as u16) {
+        if self.daylight_keys(key as u16)
+            || self.clock_keys(key as u16)
+            || self.light_keys(key as u16)
+            || self.slider_keys(key as u16)
+        {
             return;
         }
         if self.ui.language_menu && key == VK_ESCAPE as u32 {
@@ -1878,7 +2181,7 @@ impl Host {
         {
             if key == u32::from(b'0') {
                 self.action(Action::GoTo(Section::App));
-            } else if let Some(&section) = Section::ALL.get((key - 0x31) as usize) {
+            } else if let Some(section) = Section::numbered((key - 0x31) as usize) {
                 self.action(Action::Tab(section));
             }
             return;
@@ -1896,8 +2199,28 @@ impl Host {
             return;
         }
         match key as u16 {
+            VK_ESCAPE
+                if self.page == Some(Page::Settings)
+                    && self.ui.detail == Detail::Profiles
+                    && matches!(
+                        self.ui.profile_file,
+                        barlets::workspaces::FileState::Confirm(..)
+                    ) =>
+            {
+                self.transfer_settings(barlets::workspaces::Transfer::Cancel);
+            }
             VK_ESCAPE if self.in_download_history() && self.ui.download_panel.confirming => {
                 self.action(Action::Download(DownloadAction::ConfirmClear(false)))
+            }
+            VK_ESCAPE
+                if self.page == Some(Page::Settings)
+                    && matches!(self.ui.detail, Detail::Widget(_) | Detail::Daylight) =>
+            {
+                if self.ui.can_back {
+                    self.navigate_step(true);
+                } else {
+                    self.close();
+                }
             }
             VK_ESCAPE if self.page == Some(Page::Settings) && self.ui.detail != Detail::Main => {
                 self.action(Action::Detail(self.ui.detail.parent()))
@@ -1907,6 +2230,7 @@ impl Host {
             {
                 self.action(Action::GoTo(Section::General))
             }
+
             VK_ESCAPE if self.page == Some(Page::Mixer) && self.ui.outputs.is_some() => {
                 self.browse_outputs(false)
             }
@@ -2001,8 +2325,9 @@ impl Host {
                 }
                 let r = hits[next].0;
                 let visible = self.ui.size(self.page).1;
-                if r.1 < 10 {
-                    self.scroll_by(r.1 - 10, false)
+                let top = self.fly.hits.first_visible_y(next) + 10;
+                if r.1 < top {
+                    self.scroll_by(r.1 - top, false)
                 } else if r.1 + r.3 > visible - 10 {
                     self.scroll_by(r.1 + r.3 - visible + 10, false)
                 }
@@ -2041,16 +2366,28 @@ impl Host {
         if self.toast.window.as_ref().is_some_and(|t| t.raw == hwnd) {
             return self.toast_event(msg, w, l);
         }
-        if msg == WM_MOUSEWHEEL && (self.wheel_over_player(w, l) || self.wheel_over_mixer(w, l)) {
+        if self.profile_dialog_open()
+            && (msg == REQUEST
+                || msg == native::TRAY
+                || msg == WM_HOTKEY
+                || (msg == WM_CLOSE && hwnd == self.fly.raw))
+        {
+            return Some(0);
+        }
+        if msg == WM_MOUSEWHEEL
+            && (self.wheel_over_player(w, l)
+                || self.wheel_over_mixer(w, l)
+                || self.wheel_over_tool(w, l))
+        {
             return Some(0);
         }
         let card = hwnd == self.fly.raw;
         if card && self.fly.expanding() {
             // Never route a click through the moving surface to a control
-            // that is still hidden. Keyboard commands use the final layout.
+            // that is still hidden. Keyboard commands and wheel scrolls use the final layout.
             match msg {
                 WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP => return Some(0),
-                WM_XBUTTONDOWN | WM_XBUTTONUP => self.step_expansion(true),
+                WM_MOUSEWHEEL | WM_XBUTTONDOWN | WM_XBUTTONUP => self.step_expansion(true),
                 WM_KEYDOWN if w as u16 != VK_ESCAPE => self.step_expansion(true),
                 _ => {}
             }
@@ -2101,7 +2438,12 @@ impl Host {
         });
         let screen = found.map_or(0, |v| v.0);
         let part = found.map(|v| v.1);
-        if msg == WM_LBUTTONDOWN && part.is_some() && self.origin != screen && self.page.is_some() {
+        if msg == WM_LBUTTONDOWN
+            && part.is_some()
+            && self.origin != screen
+            && self.page.is_some()
+            && !self.ui.pinned
+        {
             self.close();
         }
         if msg == native::TRAY || (msg == REQUEST && self.page.is_none()) {
@@ -2156,6 +2498,9 @@ impl Host {
         if card && self.page == Some(Page::Media) && self.scrub_event(msg, l) {
             return Some(0);
         }
+        if card && self.page == Some(Page::Brightness) && self.light_slider_event(msg, l) {
+            return Some(0);
+        }
         if card && self.page == Some(Page::Mixer) && self.slider_event(msg, l) {
             return Some(0);
         }
@@ -2188,7 +2533,13 @@ impl Host {
                 if part == Some(Widget::Player) {
                     self.ui.player_level = self.player_audio.feedback(screen);
                 }
+                if part == Some(Widget::Brightness) {
+                    self.ui.brightness_display = screen;
+                }
                 win.paint(&self.ui, part.map(Page::Strip), now());
+                if part == Some(Widget::Timers) {
+                    self.time_strip_clock();
+                }
                 self.ui.player_level = detail;
                 self.ui.master_level = None;
                 self.ui.master_phase = None;
@@ -2221,10 +2572,17 @@ impl Host {
                                 && a == Action::OpenPlayer(self.ui.track.session_id)))
                         && self.page.is_some()
                     {
+                        if !self.ui.pinned
+                            && let Some(widget) = part
+                            && self.collapse_to_glance(screen, widget, l)
+                        {
+                            return Some(0);
+                        }
                         self.close();
                     } else {
                         if !card
                             && self.page.is_some()
+                            && !self.ui.pinned
                             && matches!(a, Action::Control(_) | Action::PlayerControl(..))
                         {
                             self.close()
@@ -2242,6 +2600,7 @@ impl Host {
                 }
             }
             WM_RBUTTONUP => {
+                let tool = part.map(Page::Strip).or(self.page).and_then(Page::tool);
                 if part.is_some() {
                     self.clear_nav();
                     self.origin = screen;
@@ -2249,7 +2608,10 @@ impl Host {
                     if let Some(item) = part {
                         self.ui.section = Section::from_widget(item);
                     }
-                } else if card && let Some(from) = self.page.filter(|&p| p != Page::Settings) {
+                } else if card
+                    && tool.is_none()
+                    && let Some(from) = self.page.filter(|&p| p != Page::Settings)
+                {
                     let section = Section::from_page(from);
                     let _ = self.record_nav(nav::NavTarget::Settings {
                         section,
@@ -2257,7 +2619,19 @@ impl Host {
                     });
                     self.ui.section = section;
                 }
-                self.open(Page::Settings)
+                if let Some(widget) = tool {
+                    if part.is_some() {
+                        self.ui.section = Section::Appearance;
+                        self.open(Page::Settings);
+                        self.ui.detail = Detail::Widget(widget);
+                        self.ui.scroll = 0;
+                        self.fly.repaint();
+                    } else {
+                        self.action(Action::Detail(Detail::Widget(widget)));
+                    }
+                } else {
+                    self.open(Page::Settings);
+                }
             }
             WM_XBUTTONDOWN if card || (part.is_some() && self.page.is_some()) => {
                 self.xbuttons_were_down = native::xbuttons_down();
@@ -2296,6 +2670,11 @@ impl Host {
                                 Some(Action::Rename | Action::Download(DownloadAction::Field))
                             ) {
                                 IDC_IBEAM
+                            } else if matches!(
+                                action,
+                                Some(Action::Insight(barlets::insights::Command::Evidence(_)))
+                            ) {
+                                IDC_ARROW
                             } else {
                                 IDC_HAND
                             },
@@ -2331,7 +2710,11 @@ impl Host {
                 self.scroll_history(-((w >> 16) as i16 as i32).signum())
             }
             WM_MOUSEWHEEL if card && self.page == Some(Page::Mixer) => self.mixer_wheel(w, l),
-            WM_MOUSEWHEEL if card => self.scroll_by(-((w >> 16) as i16 as i32) * 84 / 120, true),
+            WM_MOUSEWHEEL if card => {
+                if !self.daylight_wheel(w, l) {
+                    self.scroll_by(-((w >> 16) as i16 as i32) * 84 / 120, true)
+                }
+            }
             // The first Escape may cancel a recorder or dismiss a menu.
             // A held key must not also close the surrounding settings window.
             WM_KEYDOWN if card && w == VK_ESCAPE as usize && l & (1 << 30) != 0 => return Some(0),
@@ -2379,6 +2762,8 @@ impl Host {
                 if card
                     && w == self.popup_epoch
                     && !self.ui.download.folder_busy
+                    && !self.profile_dialog_open()
+                    && !self.ui.pinned
                     && self.drag.is_none()
                     && self.card_drag.is_none()
                     && unsafe { GetForegroundWindow() } != self.fly.raw
@@ -2419,10 +2804,13 @@ impl Host {
                                     && !self.ui.program.installed))
                             && self.ui.program.activity == barlets::updates::Activity::Idle
                             && self.ui.device_draft.is_none()
+                            && self.ui.daylight.is_none()
+                            && !self.ui.brightness.busy()
                             && self.ui.accounts.edit.is_none()
                             && self.ui.download_panel.proxy.is_none()
                             && self.ui.recording.is_none()
                             && !self.ui.mic_busy()
+                            && !self.ui.speaker_busy()
                             && self.drag.is_none()
                             && self.card_drag.is_none()
                             && self.down.is_none()
@@ -2454,6 +2842,10 @@ impl Host {
                     && matches!(msg, WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE)
                 {
                     self.ui.cfg.resolve_windows(native::light_apps());
+                }
+                if msg == WM_DISPLAYCHANGE && hwnd == self.control.raw {
+                    self.cancel_light_drag();
+                    self.brightness_topology_changed();
                 }
                 if msg == WM_SETTINGCHANGE {
                     if hwnd == self.control.raw
@@ -2501,9 +2893,22 @@ impl Host {
                     {
                         m.refresh();
                     }
+                    if msg == WM_POWERBROADCAST && w as u32 == PBT_APMSUSPEND {
+                        self.system_control.stop();
+                        self.ui.system.pause();
+                        self.daylight_power(true);
+                    }
+                    if resumed {
+                        self.cancel_light_drag();
+                        self.daylight_power(false);
+                    } else if msg == WM_TIMECHANGE {
+                        self.daylight_tick(true);
+                    }
                     if msg == WM_TIMECHANGE || resumed {
+                        self.tick_time();
                         self.usage_tick();
                         self.release_timer(true);
+                        self.tool_update_timer(true);
                         self.repaint();
                         self.schedule();
                     }
@@ -2549,6 +2954,9 @@ impl Host {
                     4 => Page::Speed,
                     5 => Page::Mixer,
                     7 => Page::Downloads,
+                    8 => Page::Brightness,
+                    9 => Page::Timers,
+                    10 => Page::System,
                     _ => Page::Settings,
                 })
             }
@@ -2694,6 +3102,9 @@ fn main() {
                 Some(Page::Speed) => 4,
                 Some(Page::Mixer) => 5,
                 Some(Page::Downloads) => 7,
+                Some(Page::Brightness) => 8,
+                Some(Page::Timers) => 9,
+                Some(Page::System) => 10,
                 _ => 0,
             };
             PostMessageW(other, REQUEST, id, 0);
@@ -2727,6 +3138,24 @@ fn main() {
                     host.tray.is_some()
                 );
             }
+            if host.mode.sample_meters() {
+                eprintln!(
+                    "system_visible={} readings={} process_list={} brightness_visible={} displays={} timer_visible={} timer_running={}",
+                    host.any_visible(Widget::System),
+                    host.ui.system.history.len(),
+                    host.ui
+                        .system
+                        .reading
+                        .as_ref()
+                        .is_some_and(|r| r.processes_read),
+                    host.any_visible(Widget::Brightness),
+                    host.ui.brightness.displays.len(),
+                    host.any_visible(Widget::Timers),
+                    host.ui.timers.countdown.running()
+                );
+            }
+            host.time_checkpoint();
+            host.system_control.stop();
             host.exposure = None;
             host.tray = None;
             host.media = None;

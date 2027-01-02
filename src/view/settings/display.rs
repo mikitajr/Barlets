@@ -3,6 +3,12 @@ use super::*;
 use crate::i18n::Language;
 
 const LANGUAGE_COLUMNS: usize = 2;
+pub(super) const WIDGET_Y: i32 = 225;
+pub(super) const ROW_STEP: i32 = 38;
+const TOOLS_Y: i32 = WIDGET_Y + 8 * ROW_STEP + 44;
+// Eight ordinary rows fit at the standard height. On the final scroll
+// step the first hidden row ends immediately below the title bar.
+pub(super) const PANEL_HEIGHT: i32 = TOOLS_Y + 3 * ROW_STEP + 41;
 
 impl Hits {
     /// System spans both columns. Up and Down stay in one column, while
@@ -92,26 +98,8 @@ impl Ui {
             ],
             Some(Action::Theme(theme)),
         );
-        let weight = b.end(193, r.2);
-        let label = R(b.x, weight.1, b.w - weight.2 - 6, 36);
-        let caption = crate::tr!(cfg_icon_weight);
-        p.s.left(
-            label,
-            caption,
-            indicators::caption_size(p.s, caption, label.2, b.text(), 550),
-            550,
-            t.ink,
-        );
-        p.choices(
-            weight,
-            &[
-                (crate::tr!(icons_regular), Action::ThinIcons(false)),
-                (crate::tr!(icons_thin), Action::ThinIcons(true)),
-            ],
-            Some(Action::ThinIcons(c.thin_icons)),
-        );
-        self.settings_slider(p, b, 243, Action::HoverDelay(c.hover_delay_ms));
-        p.rule(b.x, b.y + 300, b.w);
+        self.settings_slider(p, b, 201, Action::HoverDelay(c.hover_delay_ms));
+        p.rule(b.x, b.y + 263, b.w);
         let corner = match c.corner {
             crate::notice::Corner::TopLeft => crate::tr!(cfg_top_left),
             crate::notice::Corner::TopRight => crate::tr!(cfg_top_right),
@@ -129,9 +117,9 @@ impl Ui {
             concat!("Barlets ", env!("CARGO_PKG_VERSION"))
         };
         for (dy, section, desc, detail) in [
-            (320, Section::Alerts, corner, duration),
+            (283, Section::Alerts, corner, duration),
             (
-                406,
+                361,
                 Section::App,
                 release,
                 if c.check_updates && self.program.configurable() {
@@ -142,43 +130,46 @@ impl Ui {
             ),
         ] {
             let action = Action::GoTo(section);
-            let area = R(b.x, b.y + dy, b.w, 76);
-            p.button(area, action, t.surface, 17);
+            let area = R(b.x, b.y + dy, b.w, 68);
+            p.target(area, action);
             let (name, mark, _) = section.info();
-            let tile = R(b.x + 14, area.1 + 18, 40, 40);
-            p.s.fill(tile, 13, blend(t.surface, t.ink, 0.06));
-            p.s.mark(tile.inset(9), mark, t.ink);
-            let right = area.0 + area.2 - 40;
-            let info = (p.s.text_width(detail, 13, 550) + 12).min(b.w / 3);
-            let w = right - b.x - 66 - info;
-            let font = indicators::caption_size(p.s, name, w, 16, 650);
-            p.s.left(R(b.x + 66, area.1 + 14, w, 26), name, font, 650, t.ink);
+            if p.hover == Some(action) {
+                p.s.fill(area, 14, t.surface);
+            }
+            let tile = R(b.x + 8, area.1 + 16, 36, 36);
+            p.s.fill(tile, 12, blend(t.bg, t.ink, 0.07));
+            p.s.mark(tile.inset(8), mark, t.ink);
+            let right = area.0 + area.2 - 30;
+            let info = (p.s.text_width(detail, 12, 550) + 12).min(b.w / 3);
+            let w = right - b.x - 56 - info;
+            let font = indicators::caption_size(p.s, name, w, 15, 620);
+            p.s.left(R(b.x + 56, area.1 + 11, w, 24), name, font, 620, t.ink);
             p.s.left(
-                R(b.x + 66, area.1 + 40, w, 22),
+                R(b.x + 56, area.1 + 35, w, 21),
                 desc,
                 indicators::caption_size(p.s, desc, w, 13, 500),
                 500,
                 t.dim,
             );
             p.s.right(
-                R(right - info, area.1, info, 76),
+                R(right - info, area.1, info, area.3),
                 detail,
-                indicators::caption_size(p.s, detail, info, 13, 550),
+                indicators::caption_size(p.s, detail, info, 12, 550),
                 550,
                 t.dim,
             );
-            p.s.mark(R(right + 10, area.1 + 29, 18, 18), Mark::Right, t.muted);
+            p.s.mark(R(right + 7, area.1 + 26, 16, 16), Mark::Right, t.muted);
         }
     }
-
-    // Both pages share widget order, names, icons and settings.
-    pub(super) fn widget_rows(&self) -> [(Widget, &'static str, Mark, bool); 7] {
+    pub(in crate::view) fn widget_rows(
+        &self,
+    ) -> [(Widget, &'static str, Mark, bool); crate::layout::N] {
         let c = &self.cfg;
         [
             (
                 Widget::Player,
                 crate::tr!(screen_player),
-                Mark::Music,
+                c.icons.symbol(Widget::Player, c),
                 c.media,
             ),
             (
@@ -193,31 +184,63 @@ impl Ui {
                 Mark::Power,
                 c.battery,
             ),
-            (Widget::Speed, crate::tr!(screen_speed), Mark::Dial, c.speed),
-            (Widget::Mixer, crate::tr!(screen_mixer), Mark::Mix, c.mixer),
+            (
+                Widget::Speed,
+                crate::tr!(screen_speed),
+                c.icons.speed.mark(),
+                c.speed,
+            ),
+            (
+                Widget::Mixer,
+                crate::tr!(screen_mixer),
+                c.icons.mixer.mark(),
+                c.mixer,
+            ),
+            (
+                Widget::Speaker,
+                crate::tr!(screen_speaker),
+                c.icons.audio_mark(c, DeviceFamily::Speaker),
+                c.speaker,
+            ),
             (
                 Widget::Microphone,
                 crate::tr!(screen_microphone),
-                Mark::Mic,
+                c.icons.audio_mark(c, DeviceFamily::Microphone),
                 c.microphone,
             ),
             (
                 Widget::Downloads,
                 crate::tr!(dl_title),
-                Mark::Download,
+                c.icons.downloads.mark(),
                 c.downloads,
+            ),
+            (
+                Widget::Brightness,
+                crate::tr!(brightness_title),
+                c.icons.widgets.brightness.mark(),
+                c.brightness,
+            ),
+            (
+                Widget::Timers,
+                crate::tr!(timers_title),
+                c.icons.widgets.timers.mark(),
+                c.timers,
+            ),
+            (
+                Widget::System,
+                crate::tr!(monitor_title),
+                c.icons.widgets.system.mark(),
+                c.system,
             ),
         ]
     }
     pub(super) fn display_options(&self, p: &mut Paint, b: Body) {
         let c = &self.cfg;
         let t = p.t;
-        let selected = match p.hover {
-            Some(Action::Accent(color)) if !c.level_colors => color,
-            _ => c.accent,
-        };
-        let control_width = (b.w - 100).min(236);
-        let area = b.end(74, control_width);
+        self.profile_links(p, b);
+        let b = b.shifted(WIDGET_Y - 170);
+        let control_width = (b.w - 118).min(236);
+        let area = b.end(82, control_width);
         let active = c.panel_scale();
         let name = if active.is_some() {
             crate::tr!(panel_scale)
@@ -236,23 +259,46 @@ impl Ui {
             active.map(Action::PanelScale),
         );
 
-        for (i, (widget, label, mark, enabled)) in self.widget_rows().into_iter().enumerate() {
+        p.rule(b.x, b.y + 132, b.w);
+        let rows = self.widget_rows();
+        let count = rows.iter().filter(|row| row.3).count();
+        let heading = crate::tr!(panel_widgets);
+        let title_width = p.s.text_width(heading, 13, 630);
+        let top = b.y + 142;
+        p.s.left(R(b.x, top, title_width, 24), heading, 13, 630, t.muted);
+        p.s.left(
+            R(b.x + title_width + 10, top, 52, 24),
+            &format!("{count} / {}", rows.len()),
+            12,
+            580,
+            t.dim,
+        );
+        let label = crate::tr!(tools_heading);
+        let width = p.s.text_width(label, 12, 580) + 42;
+        let r = R(b.x + b.w - width, top - 3, width, 30);
+        let hover = p.hover == Some(Action::ShowTools);
+        p.target(r, Action::ShowTools);
+        p.s.fill(r.inset(2), 12, if hover { t.raised } else { t.surface });
+        p.s.left(R(r.0 + 12, r.1, width - 38, r.3), label, 12, 580, t.muted);
+        p.s.mark(R(r.0 + width - 24, r.1 + 8, 14, 14), Mark::Down, t.muted);
+        let b = b.shifted(170 - WIDGET_Y);
+        p.rule(b.x, b.y + TOOLS_Y - 39, b.w);
+        p.group(b, TOOLS_Y - 30, crate::tr!(tools_heading));
+        for (i, (widget, label, mark, enabled)) in rows.into_iter().enumerate() {
             let switch = match widget {
                 Widget::Player => Action::Media,
                 Widget::Limits => Action::Ai,
                 Widget::Battery => Action::Battery,
                 Widget::Speed => Action::Speed,
                 Widget::Mixer => Action::Mixer,
+                Widget::Speaker => Action::Speaker,
                 Widget::Microphone => Action::Microphone,
                 Widget::Downloads => Action::Downloads,
+                Widget::Brightness | Widget::Timers | Widget::System => Action::Tool(widget),
             };
-            let y = b.y + 114 + i as i32 * 40;
-            let row = R(b.x, y, b.w - 52, 40);
-            let action = match widget {
-                Widget::Battery => Action::Detail(Detail::Battery(crate::charge::Scope::Common)),
-                Widget::Limits => Action::Detail(Detail::LimitStyle(None)),
-                _ => Action::WidgetSettings(widget),
-            };
+            let y = b.y + WIDGET_Y + i as i32 * ROW_STEP + if i >= 8 { 44 } else { 0 };
+            let row = R(b.x, y, b.w - 52, 36);
+            let action = Action::WidgetSettings(widget);
             p.target(row, action);
             let hover = p.hover == Some(action);
             if hover {
@@ -270,7 +316,7 @@ impl Ui {
                 }
                 _ => c.widget_size(widget),
             };
-            let slot = R(row.0, y, 26, 40);
+            let slot = R(row.0, y, 26, 36);
             let glyph = Self::icon_rect(slot, density, 20);
             let cover_slot = (widget == Widget::Player
                 && enabled
@@ -279,13 +325,36 @@ impl Ui {
             .then(|| Self::icon_rect(slot, density, 26));
             match widget {
                 Widget::Player if cover_slot.is_some() => {}
+                Widget::Speaker
+                    if enabled && self.audio.output.as_ref().is_some_and(|o| o.muted) =>
+                {
+                    p.s.muted_device(
+                        glyph,
+                        mark,
+                        t.warning,
+                        Some(if hover {
+                            blend(t.bg, t.ink, 0.06)
+                        } else {
+                            t.bg
+                        }),
+                    )
+                }
                 Widget::Microphone
                     if enabled && self.audio.mic.as_ref().is_some_and(|m| m.muted) =>
                 {
-                    p.s.mark(glyph, Mark::MicOff, t.warning)
+                    p.s.muted_device(
+                        glyph,
+                        mark,
+                        t.warning,
+                        Some(if hover {
+                            blend(t.bg, t.ink, 0.06)
+                        } else {
+                            t.bg
+                        }),
+                    )
                 }
                 Widget::Speed => {
-                    super::super::speed::meter(p, Self::icon_rect(slot, density, 22), color)
+                    p.speed_mark(Self::icon_rect(slot, density, 22), c.icons.speed, color)
                 }
                 Widget::Downloads if enabled && self.download.stage.active() => {
                     let ring = Self::icon_rect(slot, density, 26);
@@ -303,20 +372,24 @@ impl Ui {
             let max = (row.2 / 2).min(165);
             let font = indicators::caption_size(p.s, label, max, 14, 550);
             let width = p.s.text_width(label, font, 550).min(max);
-            p.s.left(R(row.0 + 32, y, width, 40), label, font, 550, color);
+            p.s.left(R(row.0 + 32, y, width, 36), label, font, 550, color);
             let right = row.0 + row.2;
             p.s.mark(
-                R(right - 19, y + 12, 16, 16),
+                R(right - 19, y + 10, 16, 16),
                 Mark::Right,
                 if hover { t.ink } else { t.muted },
             );
             let x = row.0 + 32 + width + 10;
-            let sample = R(x, y, right - x - 26, 40);
+            let smart = c.smart(widget);
+            if smart {
+                p.s.mark(R(right - 44, y + 10, 16, 16), Mark::Eye, t.dim);
+            }
+            let sample = R(x, y, right - x - if smart { 50 } else { 26 }, 36);
             if enabled && sample.2 >= 48 {
                 match widget {
                     Widget::Player => self.player_sample(p, sample, cover_slot),
                     Widget::Limits | Widget::Battery => {
-                        self.level_sample(p, sample, widget, selected)
+                        self.level_sample(p, sample, widget, c.accent)
                     }
                     Widget::Speed => self.speed_sample(p, sample, density),
                     Widget::Mixer => {
@@ -330,6 +403,17 @@ impl Ui {
                             );
                         }
                     }
+                    Widget::Speaker => {
+                        if let Some(out) = &self.audio.output {
+                            let name = if out.muted {
+                                crate::tr!(cfg_muted)
+                            } else {
+                                crate::tr!(cfg_unmuted)
+                            };
+                            let font = indicators::caption_size(p.s, name, sample.2, 13, 550);
+                            p.s.right(sample, name, font, 550, t.dim);
+                        }
+                    }
                     Widget::Microphone => {
                         if let Some(mic) = &self.audio.mic {
                             let name = if mic.muted {
@@ -340,6 +424,10 @@ impl Ui {
                             let font = indicators::caption_size(p.s, name, sample.2, 13, 550);
                             p.s.right(sample, name, font, 550, t.dim);
                         }
+                    }
+                    Widget::Brightness | Widget::Timers | Widget::System => {
+                        let label = crate::tr!(cfg_open);
+                        p.s.right(sample, label, 13, 550, t.dim);
                     }
                     Widget::Downloads => {
                         if self.download.stage.active()
@@ -356,70 +444,11 @@ impl Ui {
                     }
                 }
             }
-            p.switch(R(b.x + b.w - 42, y, 42, 40), switch, enabled);
+            p.switch(R(b.x + b.w - 42, y, 42, 36), switch, enabled);
         }
-        p.rule(b.x, b.y + 397, b.w);
-        let modes = b.end(409, control_width);
-        let label = R(b.x, modes.1, b.w - modes.2 - 8, modes.3);
-        let name = crate::tr!(cfg_indicator_colors);
-        p.s.left(
-            label,
-            if p.s.text_width(name, b.text(), 550) <= label.2 {
-                name
-            } else {
-                crate::tr!(cfg_color)
-            },
-            b.text(),
-            550,
-            t.ink,
-        );
-        p.choices(
-            modes,
-            &[
-                (crate::tr!(cfg_dynamic_color), Action::LevelColors(true)),
-                (crate::tr!(cfg_single_color), Action::LevelColors(false)),
-            ],
-            Some(Action::LevelColors(c.level_colors)),
-        );
-
-        if let Some(scale) = t.levels {
-            let start = b.x + 19;
-            let span = b.w - 38;
-            for (n, label) in levels::TICKS {
-                let x = start + (span * i32::from(n) + 50) / 100;
-                p.s.center(R(x - 21, b.y + 450, 42, 23), label, 13, 600, scale.ink(n));
-            }
-            p.s.color_ramp(R(start - 4, b.y + 478, span + 8, 8), scale.stops());
-        } else {
-            let selected = if let Some(Action::Accent(color)) = p.hover {
-                color
-            } else {
-                c.accent
-            };
-            let y = b.y + 471;
-            let colors = Accent::ALL;
-            let n = colors.len() as i32;
-            for (i, color) in colors.into_iter().enumerate() {
-                let left = b.x + i as i32 * b.w / n;
-                let right = b.x + (i as i32 + 1) * b.w / n;
-                let x = (left + right) / 2;
-                let ink = color.rgb(c.light);
-                p.target(R(left, y - 20, right - left, 40), Action::Accent(color));
-                if color == c.accent {
-                    p.s.fill(R(x - 16, y - 16, 32, 32), 16, ink);
-                    p.s.fill(R(x - 14, y - 14, 28, 28), 14, t.bg);
-                }
-                let a = if color == selected { 12 } else { 11 };
-                p.s.fill(R(x - a, y - a, 2 * a, 2 * a), a, ink);
-                if color == c.accent {
-                    p.s.mark(R(x - 7, y - 7, 14, 14), Mark::Check, t.contrast);
-                }
-            }
-        }
-
         if p.hover == Some(Action::Lock) && self.status.is_empty() {
             p.s.right(
-                R(b.x, b.y + 498, b.w, 24),
+                R(b.x, b.y + PANEL_HEIGHT - 35, b.w, 24),
                 if c.locked {
                     crate::tr!(cfg_unlock)
                 } else {
@@ -507,7 +536,11 @@ impl Ui {
             }
             p.s.mark(R(b.x + b.w - 77, r.1 + 10, 16, 16), Mark::Right, t.dim);
         }
-        p.s.mark(R(b.x + 3, r.1 + 8, 20, 20), Mark::Bluetooth, t.ink);
+        p.s.mark(
+            R(b.x + 3, r.1 + 8, 20, 20),
+            DeviceFamily::Bluetooth.mark(c),
+            t.ink,
+        );
         if c.bluetooth && !self.accessories.is_empty() {
             let count = self.accessories.iter().filter(|a| a.percent <= 100).count();
             p.s.right(
@@ -554,7 +587,7 @@ impl Ui {
             };
             p.s.mark(
                 R(b.x + b.w / 2 - 16, b.y + 225, 32, 32),
-                Mark::Bluetooth,
+                DeviceFamily::Bluetooth.mark(&self.cfg),
                 t.dim,
             );
             let font = indicators::caption_size(p.s, text, b.w, 14, 550);
@@ -572,8 +605,17 @@ impl Ui {
             let ink = if on { t.ink } else { t.dim };
             let y = 84 + 45 * i as i32;
             let r = b.row(y);
-            p.s.mark(R(b.x + 4, r.1 + 9, 18, 18), Mark::Bluetooth, ink);
-            p.s.left(R(b.x + 30, r.1, b.w - 145, 36), &d.name, b.text(), 550, ink);
+            p.s.mark(
+                R(b.x + 4, r.1 + 9, 18, 18),
+                DeviceFamily::accessory(&d.name).mark(&self.cfg),
+                ink,
+            );
+            let label = if self.cfg.private_view() {
+                DeviceFamily::accessory(&d.name).title()
+            } else {
+                &d.name
+            };
+            p.s.left(R(b.x + 30, r.1, b.w - 145, 36), label, b.text(), 550, ink);
             p.s.right(
                 R(b.x + b.w - 110, r.1, 50, 36),
                 &format!("{}%", d.percent),

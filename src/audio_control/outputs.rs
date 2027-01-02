@@ -7,7 +7,20 @@ use barlets::{
 
 impl Host {
     pub(crate) fn browse_outputs(&mut self, open: bool) {
+        if open && self.page == Some(Page::Settings) && self.ui.section == Section::Sound {
+            self.record_nav(nav::NavTarget::Card {
+                page: Page::Mixer,
+                outputs: true,
+            });
+            self.open(Page::Mixer);
+            self.set_outputs(true);
+            return;
+        }
         if self.page != Some(Page::Mixer) {
+            return;
+        }
+        if !open && self.ui.outputs.is_some() && self.outputs_from_settings() {
+            self.navigate_step(true);
             return;
         }
         if self.ui.outputs.is_some() != open {

@@ -13,13 +13,60 @@ impl Ui {
         p.target(R(0, 0, w - 40, 41), Action::ReadNotice);
         p.target(R(0, 41, w, h - 41), Action::ReadNotice);
         match notice {
-            Notice::Microphone { muted } => {
-                let (mark, label, tone) = match muted {
-                    Some(true) => (Mark::MicOff, crate::tr!(device_mic_off), t.warning),
-                    Some(false) => (Mark::Mic, crate::tr!(device_mic_on), t.accent),
-                    None => (Mark::Mic, crate::tr!(device_mic_unknown), t.warning),
+            Notice::Time { .. } | Notice::Limits { .. } | Notice::Profile { .. } => {
+                let (mark, label) = match notice {
+                    Notice::Time { .. } => (Mark::Bell, crate::tr!(timers_title)),
+                    Notice::Limits { .. } => (Mark::Limits, crate::tr!(cfg_limits)),
+                    _ => (Mark::Profiles, crate::tr!(space_notification)),
                 };
-                p.s.mark(R(15, 12, 22, 22), mark, tone);
+                p.s.mark(R(15, 13, 22, 22), mark, t.ink);
+                p.s.left(R(48, 9, w - 88, 28), label, 16, 650, t.ink);
+                let mut line = |i: i32, text: &str| {
+                    let size = indicators::caption_size(p.s, text, w - 64, 13, 520);
+                    p.s.left(R(48, 37 + 23 * i, w - 64, 24), text, size, 520, t.muted);
+                };
+                match notice {
+                    Notice::Time { alerts } => {
+                        for (i, &alert) in alerts.iter().take(2).enumerate() {
+                            line(i as i32, timers::notice_label(alert));
+                        }
+                    }
+                    Notice::Limits { text } => line(0, text),
+                    Notice::Profile { profile } => line(0, profile.label()),
+                    _ => unreachable!(),
+                }
+            }
+            Notice::Microphone { muted } | Notice::Speaker { muted } => {
+                let (family, label) = if matches!(notice, Notice::Microphone { .. }) {
+                    (
+                        DeviceFamily::Microphone,
+                        match muted {
+                            Some(true) => crate::tr!(device_mic_off),
+                            Some(false) => crate::tr!(device_mic_on),
+                            None => crate::tr!(device_mic_unknown),
+                        },
+                    )
+                } else {
+                    (
+                        DeviceFamily::Speaker,
+                        match muted {
+                            Some(true) => crate::tr!(device_speaker_off),
+                            Some(false) => crate::tr!(device_speaker_on),
+                            None => crate::tr!(device_speaker_unknown),
+                        },
+                    )
+                };
+                let area = R(15, 12, 22, 22);
+                let mark = family.mark(&self.cfg);
+                if *muted == Some(true) {
+                    p.s.muted_device(area, mark, t.warning, Some(t.bg));
+                } else {
+                    p.s.mark(
+                        area,
+                        mark,
+                        if muted.is_none() { t.warning } else { t.accent },
+                    );
+                }
                 p.s.left(R(48, 6, w - 90, 34), label, 14, 630, t.ink);
             }
             Notice::Battery { items, preview } => {
@@ -45,12 +92,22 @@ impl Ui {
                 for (i, item) in items.iter().take(4).enumerate() {
                     let top = 42 + i as i32 * 48;
                     let mark = R(16, top + 9, 22, 22);
-                    if let Some(device) = item.device {
-                        p.s.peripheral(mark, device, t.muted);
-                    } else {
-                        p.s.mark(mark, Mark::Bluetooth, t.muted);
-                    }
-                    p.s.left(R(48, top, 194, 26), item.label(), 14, 550, t.ink);
+                    let family = item.device.map_or_else(
+                        || DeviceFamily::accessory(item.label()),
+                        |d| DeviceFamily::from_scope(crate::charge::Scope::Device(d)),
+                    );
+                    p.s.mark(mark, family.mark(&self.cfg), t.muted);
+                    p.s.left(
+                        R(48, top, 194, 26),
+                        if self.cfg.private_view() {
+                            crate::tr!(charge_devices)
+                        } else {
+                            item.label()
+                        },
+                        14,
+                        550,
+                        t.ink,
+                    );
                     let tone = t.levels.map_or(tone, |scale| scale.ink(item.percent));
                     p.s.right(R(249, top, 58, 26), &item.value(), 14, 680, tone);
                     p.meter(R(48, top + 32, w - 67, 5), item.percent, tone, false);

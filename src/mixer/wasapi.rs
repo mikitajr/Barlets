@@ -122,8 +122,15 @@ struct Device {
     volume: IAudioEndpointVolume,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AudioScope {
+    pub render: bool,
+    pub capture: bool,
+    pub sessions: bool,
+}
+
 pub struct Audio {
-    capture_only: bool,
+    scope: AudioScope,
     devices: IMMDeviceEnumerator,
     output: Option<Device>,
     mic: Option<Device>,
@@ -180,6 +187,22 @@ fn microphone_mute(
     )
 }
 
+fn speaker_mute(
+    devices: &IMMDeviceEnumerator,
+    key: &str,
+    volume: &IAudioEndpointVolume,
+    requested: Option<bool>,
+) -> Option<bool> {
+    // Mute is independent of master volume and per-app ISimpleAudioVolume.
+    // Never alter MasterVolumeLevelScalar or any session volume here.
+    confirmed_mute(
+        requested,
+        || default_endpoint(devices, eRender).is_some_and(|(_, current)| current == key),
+        || Some(unsafe { volume.GetMute().ok()?.as_bool() }),
+        |mute| unsafe { volume.SetMute(mute, &CONTEXT).is_ok() },
+    )
+}
+
 impl Audio {
     /// Called only on an explicit shortcut, on a fresh MTA thread. Never keep
     /// capture state alive just for a hotkey, or infer success from the write.
@@ -195,12 +218,16 @@ impl Audio {
         let mic = self.mic.as_ref().filter(|d| d.id == target)?;
         microphone_mute(&self.devices, &mic.key, &mic.volume, requested)
     }
-    pub fn open_scoped(capture_only: bool, wake: Arc<dyn Fn(bool) + Send + Sync>) -> Result<Self> {
+    pub fn speaker(&self, target: Id, requested: Option<bool>) -> Option<bool> {
+        let out = self.output.as_ref().filter(|d| d.id == target)?;
+        speaker_mute(&self.devices, &out.key, &out.volume, requested)
+    }
+    pub fn open_scoped(scope: AudioScope, wake: Arc<dyn Fn(bool) + Send + Sync>) -> Result<Self> {
         let (apartment, devices) = Apartment::open()?;
-        let sinks = Sinks::new(capture_only, wake);
+        let sinks = Sinks::new(scope, wake);
         unsafe { devices.RegisterEndpointNotificationCallback(&sinks.device)? };
         let mut audio = Self {
-            capture_only,
+            scope,
             devices,
             output: None,
             mic: None,
@@ -222,7 +249,7 @@ impl Audio {
     fn playback(&self) -> (Outputs, Vec<String>) {
         let mut list = Outputs::default();
         let mut keys = Vec::new();
-        if self.capture_only {
+        if !self.scope.sessions {
             return (list, keys);
         }
         // SAFETY: enumerate active render endpoints only, in the owning MTA.
@@ -316,6 +343,9 @@ impl Audio {
         ))
     }
     pub fn refresh_capture(&mut self) {
+        if !self.scope.capture {
+            return;
+        }
         // A one-shot command can finish after the panel has changed scope.
         // Reconcile capture without tearing down unrelated playback sessions.
         if let Some(mic) = &self.mic
@@ -332,6 +362,29 @@ impl Audio {
             }
         }
         self.mic = self.endpoint(eCapture).map(|p| p.1);
+    }
+    pub fn refresh_render(&mut self) {
+        if !self.scope.render {
+            return;
+        }
+        if let Some(output) = &self.output
+            && self
+                .default_device(eRender)
+                .is_some_and(|(_, key)| key == output.key)
+        {
+            return;
+        }
+        if self.scope.sessions {
+            self.rebind();
+            return;
+        }
+        if let Some(old) = self.output.take() {
+            // SAFETY: unregister this exact endpoint/callback pair in its MTA.
+            unsafe {
+                let _ = old.volume.UnregisterControlChangeNotify(&self.sinks.volume);
+            }
+        }
+        self.output = self.endpoint(eRender).map(|p| p.1);
     }
     fn disconnect(&mut self) {
         // SAFETY: these are precisely the associated callback instances. A device may
@@ -354,16 +407,21 @@ impl Audio {
     }
     pub fn rebind(&mut self) {
         self.disconnect();
-        self.mic = self.endpoint(eCapture).map(|p| p.1);
-        if self.capture_only {
+        if self.scope.capture {
+            self.mic = self.endpoint(eCapture).map(|p| p.1);
+        }
+        if !self.scope.render {
             return;
         }
         let endpoint = self.endpoint(eRender);
-        let mut icons = Icons::new(&mut self.icons);
         let Some((device, output)) = endpoint else {
             return;
         };
         self.output = Some(output);
+        if !self.scope.sessions {
+            return;
+        }
+        let mut icons = Icons::new(&mut self.icons);
         // SAFETY: register before retrieving the count, as required by Core Audio.
         // Session volume interfaces are held only while the panel remains open.
         unsafe {
@@ -511,7 +569,7 @@ impl Audio {
         unsafe {
             if edit.target == device.id {
                 return match edit.value {
-                    Value::Mute(b) => device.volume.SetMute(b, &CONTEXT).is_ok(),
+                    Value::Mute(b) => self.speaker(edit.target, Some(b)).is_some(),
                     Value::Level(v) => device
                         .volume
                         .SetMasterVolumeLevelScalar(scalar(v), &CONTEXT)
@@ -606,7 +664,15 @@ mod tests {
     #[ignore = "read-only Windows audio probe, requires an interactive desktop"]
     fn read_audio_without_opening_streams() {
         std::thread::spawn(|| {
-            let mut mic = Audio::open_scoped(true, Arc::new(|_| {})).unwrap();
+            let mut mic = Audio::open_scoped(
+                AudioScope {
+                    render: false,
+                    capture: true,
+                    sessions: false,
+                },
+                Arc::new(|_| {}),
+            )
+            .unwrap();
             for _ in 0..2 {
                 let state = mic.snapshot();
                 assert!(mic.outputs().entries.is_empty());
@@ -620,7 +686,36 @@ mod tests {
         .join()
         .unwrap();
         std::thread::spawn(|| {
-            let mut audio = Audio::open_scoped(false, Arc::new(|_| {})).unwrap();
+            let mut speaker = Audio::open_scoped(
+                AudioScope {
+                    render: true,
+                    capture: false,
+                    sessions: false,
+                },
+                Arc::new(|_| {}),
+            )
+            .unwrap();
+            for _ in 0..2 {
+                let state = speaker.snapshot();
+                assert!(speaker.outputs().entries.is_empty());
+                assert!(
+                    state.sessions.is_empty() && state.mic.is_none() && speaker.manager.is_none()
+                );
+                speaker.rebind();
+            }
+        })
+        .join()
+        .unwrap();
+        std::thread::spawn(|| {
+            let mut audio = Audio::open_scoped(
+                AudioScope {
+                    render: true,
+                    capture: true,
+                    sessions: true,
+                },
+                Arc::new(|_| {}),
+            )
+            .unwrap();
             let state = audio.snapshot();
             let list = audio.outputs();
             let available = super::super::policy::available();

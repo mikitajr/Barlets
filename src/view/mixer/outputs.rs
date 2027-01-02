@@ -65,18 +65,17 @@ impl OutputMenu {
         let rows = self.data.entries.len().clamp(1, self.capacity(max));
         START + STEP * rows as i32 + END
     }
-    pub(super) fn draw(&self, p: &mut Paint, max: i32, status: &str) {
+    pub(super) fn draw(&self, p: &mut Paint, max: i32, status: &str, private: bool) {
         let t = p.t;
         let h = self.height(max);
         p.head_icon(R(10, 9, 32, 32), Action::Outputs(false), Mark::Back, 20);
         p.s.left(
-            R(48, 9, 239, 32),
+            R(48, 9, W - 98, 32),
             crate::tr!(audio_output_title),
             19,
             700,
             t.ink,
         );
-        p.head_icon(R(W - 40, 9, 32, 32), Action::Close, Mark::Close, 17);
         p.rule(18, 50, W - 36);
         let pages = self.pages(max);
         let page = self.page.min(pages - 1);
@@ -149,7 +148,11 @@ impl OutputMenu {
                 t.surface
             };
             p.s.fill(r, 15, bg);
-            let mark = output_mark(&d.name);
+            let mark = if private {
+                Mark::Speaker
+            } else {
+                output_mark(&d.name)
+            };
             let circle = R(24, r.1 + 8, 34, 34);
             p.s.fill(
                 circle,
@@ -165,14 +168,17 @@ impl OutputMenu {
                 mark,
                 if active { t.contrast } else { t.muted },
             );
-            let has_duplicate = !d.name.is_empty()
+            let has_duplicate = !private
+                && !d.name.is_empty()
                 && self
                     .data
                     .entries
                     .iter()
                     .any(|e| e.id != d.id && e.name == d.name);
             let number = page * capacity + i + 1;
-            let name = if has_duplicate {
+            let name = if private {
+                std::borrow::Cow::Owned(crate::tr!(audio_numbered_output, number = number))
+            } else if has_duplicate {
                 std::borrow::Cow::Owned(format!("{number}  {}", d.name))
             } else {
                 d.display_name(number)

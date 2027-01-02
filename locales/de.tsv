@@ -50,7 +50,6 @@ audio_unmute_mic	Mikrofon einschalten
 audio_mute_mic	Mikrofon stummschalten
 audio_unmute	Ton einschalten
 audio_mute	Stummschalten
-audio_wheel	Mausrad ändert die Lautstärke um {step} %
 audio_output_title	Audioausgabe
 audio_windows_output	Windows-Standardausgabe
 audio_no_outputs	Keine Ausgabegeräte
@@ -238,6 +237,8 @@ cfg_indicator	Anzeige
 cfg_icon	Symbol
 cfg_hover_delay	Verzögerung beim Zeigen
 cfg_icon_weight	Symbolstärke
+cfg_device_icons	Gerätesymbole
+cfg_all_icons	Alle Symbole
 icons_regular	Normal
 icons_thin	Dünn
 cfg_traffic	Datenrate
@@ -420,6 +421,7 @@ quota_plan	Tarif
 quota_gemini_five	Gemini  5 h
 quota_gemini_week	Gemini  Woche
 quota_gemini_seven	Gemini  7 d
+quota_other_five	Claude/GPT  5 h
 quota_other_week	Claude/GPT  Woche
 quota_other_seven	Claude/GPT  7 d
 quota_model_input	{model} (Eingabe)
@@ -644,6 +646,7 @@ dl_proxy_error	Host und Port ohne Anmeldedaten eingeben
 dl_proxy_apply	Übernehmen
 dl_direct	Direkt
 dl_engines	Download-Tools
+dl_update_all	Alle aktualisieren
 dl_not_installed	Nicht installiert
 dl_engine_hint	Installierte Download-Tools nutzen
 dl_engine_missing	Kein passendes Download-Tool gefunden
@@ -666,3 +669,152 @@ panel_theme	Design
 panel_check	Auto-Prüfung
 panel_scale	Größe
 panel_mixed	Mehrere Größen
+screen_speaker	Lautsprecher
+cfg_speaker	Lautsprecher
+cfg_finding_speaker	Ausgabegerät wird gesucht…
+cfg_missing_speaker	Kein Standardausgang verfügbar
+audio_speaker_failed	Ton nicht umgeschaltet
+device_speaker_off	Ton stummgeschaltet
+device_speaker_on	Ton eingeschaltet
+device_speaker_unknown	Tonstatus nicht verfügbar
+nav_appearance	Design
+cfg_taskbar_icons	Taskleistensymbole
+player_controls	Steuerung
+player_design	Layout und Effekte
+cfg_style	Stil
+player_width_group	Playerbreite
+panel_widgets	Widgets
+brightness_title	Helligkeit
+brightness_displays	Monitore
+brightness_reading	Monitore werden ausgelesen…
+brightness_refresh	Aktualisieren
+brightness_wheel	Über dem Symbol scrollen, um die Helligkeit zu ändern
+brightness_link	Helligkeit aller Bildschirme ändern
+brightness_read_failed	Monitorsteuerung konnte nicht gelesen werden
+brightness_no_displays	Keine Monitore gefunden
+brightness_read_only	Nur Vorschau
+brightness_ddc_help	Bei externen Monitoren muss eventuell DDC/CI aktiviert werden.
+brightness_link_waiting	Zum Koppeln sind zwei kompatible Monitore nötig.
+brightness_link_help	Regler ändert die Helligkeit aller gekoppelten Monitore
+brightness_display	Monitor
+brightness_stale	Aktualisieren, um die aktuelle Helligkeit zu lesen
+brightness_applying	Wird angewendet…
+brightness_internal	Integriertes Display
+brightness_unsupported	Keine Helligkeitssteuerung
+brightness_ambiguous	Duplizierter oder nicht eindeutig erkannter Monitor
+brightness_unavailable	Letzter Wert. Zum Wiederholen aktualisieren
+brightness_unconfirmed	Helligkeit noch nicht bestätigt
+brightness_write_failed	Helligkeit nicht geändert. Bitte aktualisieren
+queue_single	Eine Datei
+queue_collection	Sammlung
+queue_add	Zur Warteschlange hinzufügen
+queue_waiting	In Warteschlange
+queue_private	Bei Aufnahme ausgeblendet
+queue_full	Warteschlange voll (24)
+hotkey_next_profile	Nächstes Profil
+insight_forecast_setting	Prognose des Limitverbrauchs
+insight_alert_setting	Nach bestätigtem Reset benachrichtigen
+insight_reset_confirmed	Limit von {service} zurückgesetzt
+insight_pace	Verbrauch ≈{rate} %/h
+insight_exhaustion	Aufgebraucht in ≈{duration}
+insight_at_reset	Beim Reset noch ≈{remaining} %
+insight_observed	−{spent} % in {duration}
+insight_notify_once	Beim Reset benachrichtigen
+insight_armed	Warte auf Reset
+insight_private_window	Limitzeitraum
+quality_best	Max.
+monitor_title	Systemmonitor
+monitor_cpu	CPU
+monitor_ram	RAM
+monitor_gpu	GPU
+monitor_history	Letzte 60 Sekunden
+monitor_waiting	Daten werden erfasst…
+monitor_memory_detail	{used} / {total} GiB
+monitor_gpu_temperature	GPU-Temperatur
+monitor_apps	Apps
+monitor_private	App-Details durch Profil ausgeblendet
+monitor_process	App
+monitor_apps_unavailable	App-Leistungsdaten nicht verfügbar
+monitor_mib	{value} MiB
+timers_title	Timer
+timers_timer	Timer
+timers_stopwatch	Stoppuhr
+timers_alarm	Wecker
+timers_done	Timer abgelaufen
+timers_alarm_due	Weckzeit erreicht
+timers_missed_timer	Timer während Ihrer Abwesenheit abgelaufen
+timers_missed_alarm	Weckzeit während Ihrer Abwesenheit verpasst
+timers_minutes	{value} min
+timers_minus_minute	−1 min
+timers_plus_minute	+1 min
+timers_minus_second	−1 s
+timers_plus_second	+1 s
+timers_minus_hour	−1 h
+timers_plus_hour	+1 h
+timers_start	Starten
+timers_pause	Pausieren
+timers_resume	Fortsetzen
+timers_reset	Zurücksetzen
+timers_lap	Runde
+timers_lap_number	Runde {value}
+timers_next_alarm	Klingelt {value}
+timers_repeat_daily	Täglich wiederholen
+timers_turn_off	Wecker ausschalten
+timers_set_alarm	Wecker stellen
+timers_save_failed	Zeitdaten konnten nicht lokal gespeichert werden
+player_side	Tastenposition
+player_side_left	Links
+player_side_right	Rechts
+tools_heading	Werkzeuge
+smart_title	Sichtbarkeit
+smart_music	Nur während der Wiedergabe
+smart_mic	Während der Mikrofonnutzung und 5 Minuten danach
+smart_timers	Wenn Timer, Stoppuhr oder Wecker aktiv sind
+smart_charge	Nur Geräte mit höchstens dem gewählten Akkustand
+smart_threshold	Akkustand
+smart_always	Immer
+smart_auto	Automatisch
+space_everyday	Alltag
+space_work	Arbeit
+space_gaming	Spielen
+space_recording	Aufnahme
+space_title	Taskleistenprofile
+space_personal	Ihr gespeichertes Layout
+space_work_hint	Musik, KI-Limits, Geräte und Downloads
+space_gaming_hint	Sound, Geräte und Systemauslastung
+space_recording_hint	Persönliche Details und Vorschauen ausblenden
+space_confirm	„{profile}“ mit {keys} aktiven Tastenkürzeln übernehmen?
+space_file	Einstellungen übertragen
+space_apply	Übernehmen
+space_undo	Rückgängig
+space_undo_hint	Bis zum Neustart von Barlets rückgängig machbar
+space_export	Exportieren
+space_import	Importieren
+space_privacy	Ohne Konten, Geräte-IDs oder lokale Pfade
+space_imported	Einstellungen importiert
+space_restored	Vorherige Einstellungen wiederhergestellt
+space_exported	Einstellungen in Datei gespeichert
+space_failed	Datei prüfen und erneut versuchen
+space_notification	Taskleistenprofil geändert
+queue_count	{count} in Warteschlange
+space_hidden	Ausgeblendet
+widget_percent	Prozentwert anzeigen
+widget_timer_time	Zeit anzeigen
+widget_timer_bar	Fortschrittsbalken des Timers
+widget_network_icon	Symbol neben der Geschwindigkeit
+widget_cover	Cover
+widget_source	App-Logo
+brightness_schedule	Zeitplan für Helligkeit
+daylight_short	Zeitplan
+daylight_day	Tag
+daylight_evening	Abend
+daylight_night	Nacht
+daylight_order	Uhrzeiten der Reihe nach einstellen
+daylight_choose	Bildschirm auswählen
+daylight_none	Keine steuerbaren Bildschirme
+release_title_018	Helligkeit und Widgets
+release_018_brightness	Helligkeit pro Bildschirm planen und Symbole für Widgets wählen.
+release_018_tools	Timer und Systemmonitor hinzufügen und Layouts als Profile speichern.
+release_018_player	Tasten links vom Cover platzieren. Mit Umschalt und Mausrad spulen.
+release_018_queue	Links einreihen und die gewünschte Videoqualität auswählen.
+release_018_limits	Prognose beim Zeigen ansehen und Hinweise zum Zurücksetzen aktivieren.

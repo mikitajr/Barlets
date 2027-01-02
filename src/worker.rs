@@ -30,6 +30,10 @@ use windows_sys::Win32::{
 
 pub const WAKE: u32 = WM_APP + 10;
 pub enum Update {
+    Brightness(barlets::brightness::Event),
+    System(barlets::system_monitor::Event),
+    MicActivity(crate::mic_activity::Event),
+    ProfileFile(crate::profile_control::Reply),
     Devices(
         HardwareBinding,
         ScanReport,
@@ -47,6 +51,7 @@ pub enum Update {
     Traffic(usize, Option<barlets::traffic::Rates>),
     Mixer(usize, u64, barlets::mixer::Snapshot, bool),
     MicResult(Option<bool>),
+    SpeakerResult(Option<bool>),
     Master(u64, Option<u8>, bool),
     PlayerLevel(u64, u64, Option<u8>, bool),
     Outputs(
@@ -60,6 +65,7 @@ pub enum Update {
     Inventory(music::Inventory),
     Progress(MediaBinding, u64, Option<Timeline>),
     SeekFailed(MediaBinding, u64, std::time::Instant),
+    ControlFailed(MediaBinding, u64, std::time::Instant),
     Reported(barlets::usage::Submission),
     Message(barlets::i18n::Key),
     Refreshed(bool),
@@ -332,7 +338,7 @@ impl Media {
                         if !sent && matches!(action, Transport::Seek(..)) {
                             out.post(Update::SeekFailed(key, request, issued));
                         } else if !sent {
-                            out.post(Update::Message(barlets::i18n::Key::app_media_unavailable));
+                            out.post(Update::ControlFailed(key, request, issued));
                         } else if matches!(action, Transport::Seek(_, _)) {
                             out.post(Update::Progress(
                                 key,
@@ -870,7 +876,7 @@ mod tests {
         }
         let stale = 77;
         let seek_at = media.control(stale, Transport::Seek(1000, 5000)).unwrap();
-        assert!(media.control(stale, Transport::Toggle).is_some());
+        let toggle_at = media.control(stale, Transport::Toggle).unwrap();
         match rx.recv_timeout(Duration::from_secs(3)).unwrap() {
             Update::SeekFailed(key, rev, issued) => {
                 assert_eq!((key, rev, issued), (media.binding, stale, seek_at));
@@ -879,7 +885,7 @@ mod tests {
         }
         assert!(matches!(
             rx.recv_timeout(Duration::from_secs(3)).unwrap(),
-            Update::Message(_)
+            Update::ControlFailed(key, rev, issued) if (key, rev, issued) == (media.binding, stale, toggle_at)
         ));
         assert!(rx.try_recv().is_err());
     }

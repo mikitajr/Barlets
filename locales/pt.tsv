@@ -50,7 +50,6 @@ audio_unmute_mic	Ativar microfone
 audio_mute_mic	Silenciar microfone
 audio_unmute	Ativar som
 audio_mute	Silenciar
-audio_wheel	Role para ajustar o volume em {step}%
 audio_output_title	Saída de áudio
 audio_windows_output	Saída padrão do Windows
 audio_no_outputs	Nenhuma saída disponível
@@ -238,6 +237,8 @@ cfg_indicator	Indicador
 cfg_icon	Ícone
 cfg_hover_delay	Atraso ao passar o mouse
 cfg_icon_weight	Traço dos ícones
+cfg_device_icons	Ícones dos dispositivos
+cfg_all_icons	Todos os ícones
 icons_regular	Normais
 icons_thin	Finos
 cfg_traffic	Tráfego
@@ -420,6 +421,7 @@ quota_plan	Plano
 quota_gemini_five	Gemini  5 h
 quota_gemini_week	Gemini  Semana
 quota_gemini_seven	Gemini  7 d
+quota_other_five	Claude/GPT  5 h
 quota_other_week	Claude/GPT  Semana
 quota_other_seven	Claude/GPT  7 d
 quota_model_input	{model} (entrada)
@@ -428,8 +430,8 @@ screen_identify	Identificar
 screen_primary	Principal
 screen_secondary	Secundária
 screen_disconnected	Desconectada
-screen_left	À esquerda
-screen_right	À direita
+screen_left	Esquerda
+screen_right	Direita
 screen_above	Acima
 screen_below	Abaixo
 screen_resolution	{width} × {height}
@@ -644,6 +646,7 @@ dl_proxy_error	Informe host e porta sem usuário nem senha
 dl_proxy_apply	Aplicar
 dl_direct	Direta
 dl_engines	Ferramentas de download
+dl_update_all	Atualizar tudo
 dl_not_installed	Não instalado
 dl_engine_hint	Usar ferramentas de download instaladas
 dl_engine_missing	Nenhum gerenciador de download compatível
@@ -666,3 +669,152 @@ panel_theme	Tema
 panel_check	Verificação automática
 panel_scale	Escala
 panel_mixed	Tamanhos diferentes
+screen_speaker	Alto-falante
+cfg_speaker	Alto-falante
+cfg_finding_speaker	Buscando saída…
+cfg_missing_speaker	Saída padrão indisponível
+audio_speaker_failed	Falha ao ativar ou silenciar o som
+device_speaker_off	Som silenciado
+device_speaker_on	Som ativo
+device_speaker_unknown	Estado do som indisponível
+nav_appearance	Aparência
+cfg_taskbar_icons	Ícones da barra
+player_controls	Controles
+player_design	Layout e efeitos
+cfg_style	Estilo
+player_width_group	Largura do player
+panel_widgets	Widgets
+brightness_title	Brilho
+brightness_displays	Telas
+brightness_reading	Lendo telas…
+brightness_refresh	Atualizar
+brightness_wheel	Use a roda sobre o ícone para ajustar esta tela
+brightness_link	Ajustar todas as telas juntas
+brightness_read_failed	Falha ao ler os controles das telas
+brightness_no_displays	Nenhuma tela encontrada
+brightness_read_only	Só prévia
+brightness_ddc_help	Monitores externos podem precisar de DDC/CI ativado.
+brightness_link_waiting	São necessárias duas telas compatíveis para vinculá-las.
+brightness_link_help	Mova um controle para ajustar todas as telas vinculadas
+brightness_display	Tela
+brightness_stale	Atualize para consultar o brilho atual
+brightness_applying	Aplicando…
+brightness_internal	Tela integrada
+brightness_unsupported	Controle de brilho indisponível
+brightness_ambiguous	Tela espelhada ou ambígua
+brightness_unavailable	Último valor. Atualize para tentar de novo
+brightness_unconfirmed	Brilho não confirmado pelo monitor
+brightness_write_failed	Falha ao alterar o brilho. Atualize
+queue_single	Um item
+queue_collection	Coleção
+queue_add	Adicionar à fila
+queue_waiting	Na fila
+queue_private	Oculto durante a gravação
+queue_full	Fila cheia (24)
+hotkey_next_profile	Próximo perfil
+insight_forecast_setting	Previsão de consumo da cota
+insight_alert_setting	Notificar após confirmar a renovação
+insight_reset_confirmed	Cota de {service} renovada
+insight_pace	Consumo ≈{rate}%/h
+insight_exhaustion	Esgota em ≈{duration}
+insight_at_reset	≈{remaining}% na renovação
+insight_observed	−{spent}% em {duration}
+insight_notify_once	Notificar na renovação
+insight_armed	Aguardando renovação
+insight_private_window	Período da cota
+quality_best	Máx.
+monitor_title	Monitor do sistema
+monitor_cpu	CPU
+monitor_ram	RAM
+monitor_gpu	GPU
+monitor_history	Últimos 60 segundos
+monitor_waiting	Coletando dados…
+monitor_memory_detail	{used} / {total} GiB
+monitor_gpu_temperature	Temperatura da GPU
+monitor_apps	Aplicativos
+monitor_private	Detalhes dos apps ocultos pelo perfil
+monitor_process	App
+monitor_apps_unavailable	Contadores dos apps indisponíveis
+monitor_mib	{value} MiB
+timers_title	Temporizadores
+timers_timer	Temporizador
+timers_stopwatch	Cronômetro
+timers_alarm	Alarme
+timers_done	Temporizador concluído
+timers_alarm_due	O alarme está tocando
+timers_missed_timer	O temporizador terminou na sua ausência
+timers_missed_alarm	O alarme tocou na sua ausência
+timers_minutes	{value} min
+timers_minus_minute	−1 min
+timers_plus_minute	+1 min
+timers_minus_second	−1 s
+timers_plus_second	+1 s
+timers_minus_hour	−1 h
+timers_plus_hour	+1 h
+timers_start	Iniciar
+timers_pause	Pausar
+timers_resume	Retomar
+timers_reset	Zerar
+timers_lap	Volta
+timers_lap_number	Volta {value}
+timers_next_alarm	Toca em {value}
+timers_repeat_daily	Repetir todos os dias
+timers_turn_off	Desativar alarme
+timers_set_alarm	Ativar alarme
+timers_save_failed	Falha ao salvar os dados localmente
+player_side	Posição dos botões
+player_side_left	Esquerda
+player_side_right	Direita
+tools_heading	Ferramentas
+smart_title	Visibilidade
+smart_music	Só durante a reprodução
+smart_mic	Durante o uso e por mais 5 minutos
+smart_timers	Com temporizador, cronômetro ou alarme ativo
+smart_charge	Só dispositivos com carga igual ou abaixo do nível escolhido
+smart_threshold	Nível da bateria
+smart_always	Sempre
+smart_auto	Auto
+space_everyday	Dia a dia
+space_work	Trabalho
+space_gaming	Jogos
+space_recording	Gravação
+space_title	Perfis da barra
+space_personal	Seu layout salvo
+space_work_hint	Música, limites de IA, dispositivos e downloads
+space_gaming_hint	Som, dispositivos e carga do sistema
+space_recording_hint	Oculta dados pessoais e prévias
+space_confirm	Aplicar “{profile}” com {keys} atalhos ativos?
+space_file	Transferir configurações
+space_apply	Aplicar
+space_undo	Desfazer
+space_undo_hint	Você pode desfazer até o Barlets reiniciar
+space_export	Exportar
+space_import	Importar
+space_privacy	Sem contas, IDs de dispositivos ou caminhos locais
+space_imported	Configurações importadas
+space_restored	Configurações anteriores restauradas
+space_exported	Configurações salvas em arquivo
+space_failed	Confira o arquivo e tente de novo
+space_notification	Perfil da barra alterado
+queue_count	{count} na fila
+space_hidden	Oculto
+widget_percent	Mostrar porcentagem
+widget_timer_time	Mostrar tempo
+widget_timer_bar	Mostrar progresso do temporizador
+widget_network_icon	Ícone ao lado da velocidade
+widget_cover	Capa
+widget_source	Logo do app
+brightness_schedule	Programar brilho
+daylight_short	Horários
+daylight_day	Dia
+daylight_evening	Tarde
+daylight_night	Noite
+daylight_order	Defina três horários diferentes em ordem
+daylight_choose	Escolha uma tela
+daylight_none	Nenhuma tela com controle de brilho
+release_title_018	Brilho e widgets
+release_018_brightness	Programe o brilho das telas e escolha os ícones dos widgets.
+release_018_tools	Adicione timers e um monitor do sistema. Salve layouts em perfis.
+release_018_player	Coloque os botões antes da capa. Use Shift e a roda para avançar.
+release_018_queue	Adicione links à fila e escolha a qualidade do vídeo.
+release_018_limits	Passe o mouse para ver a previsão. Receba um aviso ao renovar o limite.

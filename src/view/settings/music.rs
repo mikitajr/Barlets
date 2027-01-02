@@ -186,6 +186,15 @@ impl Ui {
                 t.muted,
             );
         }
+        let active_browser = self
+            .player_tracks()
+            .filter(|t| {
+                t.source == Some(Kind::Browser)
+                    && !t.name.is_empty()
+                    && !t.name.eq_ignore_ascii_case("Browser")
+            })
+            .max_by_key(|t| t.playing)
+            .map(|t| t.name);
         for (i, source) in sources.iter().skip(ROWS * page).take(ROWS).enumerate() {
             let y = b.y + 122 + i as i32 * 47;
             let on = settings.allows(source);
@@ -201,7 +210,13 @@ impl Ui {
                 if on { Check::On } else { Check::Off },
                 t.bg,
             );
-            p.s.player_brand(R(b.x + 42, y + 9, 27, 27), source.player, self.cfg.light);
+            self.paint_player_brand(
+                p.s,
+                R(b.x + 42, y + 9, 27, 27),
+                source.player,
+                active_browser,
+                self.cfg.light,
+            );
             let text = b.x + 81;
             let width = b.w - if current.is_some() { 173 } else { 91 };
             p.s.left(
@@ -242,12 +257,7 @@ impl Ui {
     }
     pub(super) fn player_line_choices(&self, p: &mut Paint, r: R) {
         let t = p.t;
-        let width = (r.2 - 6) / 2;
-        // Keep a consistent treatment across the pair, even in narrow translations.
-        let checks = [crate::tr!(panel_artist), crate::tr!(panel_title)]
-            .into_iter()
-            .all(|s| p.s.text_width(s, 12, 600) + 23 <= width);
-        for (i, (a, name, selected)) in [
+        let labels = [
             (
                 Action::PlayerArtist,
                 crate::tr!(panel_artist),
@@ -258,33 +268,48 @@ impl Ui {
                 crate::tr!(panel_title),
                 self.cfg.player_title(),
             ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ];
+        let available = (r.2 - 10) / 2;
+        let width = labels
+            .iter()
+            .map(|(_, text, _)| p.s.text_width(text, 13, 570) + 34)
+            .max()
+            .unwrap_or(0)
+            .clamp(74, available);
+        for (i, (a, name, selected)) in labels.into_iter().enumerate() {
             let slot = R(
-                r.0 + i as i32 * (width + 6),
-                r.1 + (r.3 - 32) / 2,
+                r.0 + r.2 - width - (1 - i as i32) * (width + 10),
+                r.1,
                 width,
-                32,
+                r.3,
             );
-            let fill = if selected { t.accent } else { t.surface };
-            let text = if selected { t.contrast } else { t.dim };
-            let tick = selected && checks;
-            let pad = if tick { 15 } else { 0 };
-            p.button(slot, a, fill, 16);
-            let font =
-                indicators::caption_size(p.s, name, slot.2 - if checks { 23 } else { 8 }, 13, 600);
-            if tick {
-                let x = slot.0 + (slot.2 - p.s.text_width(name, font, 600) - 15) / 2;
-                p.s.mark(R(x, slot.1 + 10, 12, 12), Mark::Check, text);
+            p.target(slot, a);
+            if p.hover == Some(a) {
+                p.s.fill(slot, 11, t.surface);
             }
-            p.s.center(
-                R(slot.0 + pad, slot.1, slot.2 - pad, slot.3),
+            let rect = R(slot.0 + 5, slot.1 + (slot.3 - 16) / 2, 16, 16);
+            p.s.fill(
+                rect,
+                5,
+                if selected {
+                    t.ink
+                } else {
+                    blend(t.bg, t.ink, 0.32)
+                },
+            );
+            if selected {
+                p.s.mark(rect.inset(2), Mark::Check, t.contrast);
+            } else {
+                p.s.fill(rect.inset(1), 4, t.bg);
+            }
+            let label = R(rect.0 + 23, slot.1, width - 29, slot.3);
+            let font = indicators::caption_size(p.s, name, label.2, 13, 560);
+            p.s.left(
+                label,
                 name,
                 font,
-                600,
-                text,
+                560,
+                if selected { t.ink } else { t.muted },
             );
         }
     }

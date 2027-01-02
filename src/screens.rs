@@ -238,6 +238,16 @@ fn read_slots<'de, T: Deserialize<'de> + Default, D: serde::Deserializer<'de>>(
     Ok(slots)
 }
 impl Screens {
+    /// Transfer the two-screen intent without this machine's display identities.
+    /// A secondary layout remains useful on a different pair of displays.
+    pub fn portable(&self) -> Self {
+        Self {
+            routes: self.routes,
+            secondary: self.secondary,
+            notice: self.notice,
+            ..Self::default()
+        }
+    }
     pub fn route(&self, w: Widget) -> Route {
         self.routes[w as usize]
     }
@@ -533,7 +543,7 @@ mod tests {
                 &displays,
                 i,
                 Rail::new(len, 96, 4, vec![]),
-                [348, 80, 0, 0, 0, 0, 0],
+                [348, 80, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                 &[220, 120, 68],
             );
             assert_eq!(width, expected);
@@ -550,7 +560,7 @@ mod tests {
         let mut cfg = Settings::default();
         let pair = [monitor(1), monitor(2)];
         cfg.route_on(Widget::Player, Route::Secondary, &pair);
-        let widths = [66, 0, 0, 0, 0, 34, 0];
+        let widths = [66, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0];
         let player = Widget::Player as usize;
         let mic = Widget::Microphone as usize;
         let primary = |w| Rail::new(w, 96, 4, vec![]);
@@ -571,7 +581,8 @@ mod tests {
                     let secondary = pass.arrange(&cfg, displays, 1, primary(64), widths);
                     assert_eq!(secondary, [None; N]);
                 }
-                let expected = primary(width).arrange([0, 0, 0, 0, 0, 34, 0], Anchors::default());
+                let expected =
+                    primary(width).arrange([0, 0, 0, 0, 0, 34, 0, 0, 0, 0, 0], Anchors::default());
                 let slots = pass.arrange(&cfg, displays, 0, primary(width), widths);
                 assert_eq!(slots[mic], expected[mic], "width {width}");
                 assert_eq!(slots[player].is_some(), width >= 112);
@@ -599,7 +610,7 @@ mod tests {
         cfg.route_on(Widget::Player, Route::Secondary, &displays);
         let mut pass = StripPlacement::default();
         let rail = Rail::new(768, 144, 6, vec![crate::layout::Span(310, 550)]);
-        let primary = [0, 0, 0, 108, 0, 0, 54];
+        let primary = [0, 0, 0, 108, 0, 0, 54, 0, 0, 0, 0];
         let expected = rail.arrange(primary, Anchors::default());
         let mut forced = primary;
         forced[0] = 120;
@@ -615,7 +626,7 @@ mod tests {
         let displays = [monitor(1), monitor(2)];
         let mut cfg = Settings::default();
         cfg.route_on(Widget::Mixer, Route::Secondary, &displays);
-        let widths = [66, 80, 0, 0, 36, 0, 0];
+        let widths = [66, 80, 0, 0, 36, 0, 0, 0, 0, 0, 0];
         let rail = || Rail::new(700, 96, 4, vec![]);
         let mut anchors = Anchors::default();
         anchors.0[Widget::Limits as usize] = Anchor::Left(220);
@@ -640,7 +651,7 @@ mod tests {
         cfg.toggle_screen(Widget::Player, 2, &displays);
         cfg.route_on(Widget::Battery, Route::Secondary, &displays);
         let player = Widget::Player as usize;
-        let widths = [66, 0, 0, 0, 0, 0, 0];
+        let widths = [66, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         let run = |sizes: [Option<i32>; 3], visible: [bool; 3]| {
             let mut pass = StripPlacement::default();
             let mut slots = [false; 3];
@@ -851,8 +862,8 @@ mod tests {
         cfg.toggle_screen(Widget::Speed, 2, &displays);
         cfg.set_notice_on(Some(2), &displays);
         let original = cfg.clone();
-        let widths = [30, 0, 0, 90, 0, 0, 0];
-        let only_speed = [0, 0, 0, 90, 0, 0, 0];
+        let widths = [30, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0];
+        let only_speed = [0, 0, 0, 90, 0, 0, 0, 0, 0, 0, 0];
         displays[1].taskbar = false;
         assert_eq!(cfg.screens.filter_on(0, &displays, widths)[3], 0);
         assert_eq!(cfg.screens.filter_on(1, &displays, widths), [0; N]);
@@ -887,17 +898,18 @@ mod tests {
     }
     #[test]
     fn all_routes_keep_disabled_widgets_absent_and_never_lose_the_only_copy() {
-        let widths = [164, 96, 79, 64, 32, 28, 36];
-        for mut pattern in 0..3_usize.pow(N as u32) {
+        let widths = [164, 96, 79, 64, 32, 28, 36, 34, 0, 0, 0];
+        // Keep exhaustive coverage of the original eight-widget matrix.
+        for mut pattern in 0..3_usize.pow(8) {
             let mut cfg = Settings::default();
-            for w in ALL {
+            for w in ALL[..8].iter().copied() {
                 cfg.route(
                     w,
                     [Route::Primary, Route::Secondary, Route::Both][pattern % 3],
                 );
                 pattern /= 3;
             }
-            for mask in 0..1 << N {
+            for mask in 0..1 << 8 {
                 let input =
                     std::array::from_fn(|i| if mask & (1 << i) != 0 { widths[i] } else { 0 });
                 let a = cfg.screens.filter(Screen::Primary, true, input);
@@ -923,8 +935,10 @@ mod tests {
             Route::Both,
             Route::Secondary,
             Route::Both,
+            Route::Secondary,
+            Route::Both,
         ];
-        for count in [3, 5, 6] {
+        for count in [3, 5, 6, 7, 8] {
             let screens: Screens = serde_json::from_value(serde_json::json!({
                 "routes": &routes[..count],
                 "notice": "cursor"
@@ -954,5 +968,65 @@ mod tests {
             assert_eq!(other.side(base), side);
         }
         assert!(!Display::default().connected());
+    }
+    #[test]
+    fn portable_projection_retains_intent_and_removes_every_machine_identity() {
+        let mut cfg = Settings::default();
+        let displays = [monitor(101), monitor(202), monitor(303)];
+        cfg.route_on(Widget::Brightness, Route::Secondary, &displays);
+        cfg.route_on(Widget::Timers, Route::Both, &displays);
+        cfg.toggle_screen(Widget::System, 2, &displays);
+        cfg.place_on(0, &displays, Preset::Left.anchors());
+        cfg.place_on(1, &displays, Preset::Right.anchors());
+        cfg.place_on(2, &displays, Preset::MusicAndAi.anchors());
+        cfg.set_notice_on(Some(2), &displays);
+        let source = cfg.screens.clone();
+        let portable = source.portable();
+        assert_eq!(portable.routes, source.routes);
+        assert_eq!(portable.secondary, source.secondary);
+        assert_eq!(portable.notice, source.notice);
+        assert!(no_pins(&portable.pinned));
+        assert_eq!(portable.primary_id, None);
+        assert_eq!(portable.secondary_id, None);
+        assert_eq!(portable.notice_id, None);
+        assert!(portable.layouts.is_empty());
+        assert_eq!(portable.portable(), portable);
+        assert_eq!(cfg.screens, source);
+        let saved = serde_json::to_value(&portable).unwrap();
+        for key in [
+            "pinned",
+            "primary_id",
+            "secondary_id",
+            "notice_id",
+            "layouts",
+        ] {
+            assert!(saved.get(key).is_none(), "{key}");
+        }
+        assert_eq!(serde_json::from_value::<Screens>(saved).unwrap(), portable);
+    }
+
+    #[test]
+    fn every_widget_route_preserves_disabled_and_secondary_fallback_behavior() {
+        for widget in ALL {
+            for route in [Route::Primary, Route::Secondary, Route::Both] {
+                let mut cfg = Settings::default();
+                cfg.route(widget, route);
+                for enabled in [false, true] {
+                    let mut widths = [0; N];
+                    widths[widget as usize] = if enabled { 40 } else { 0 };
+                    for secondary in [false, true] {
+                        let primary = cfg.screens.filter(Screen::Primary, secondary, widths);
+                        let other = cfg.screens.filter(Screen::Secondary, secondary, widths);
+                        for i in 0..N {
+                            assert_eq!(primary[i].max(other[i]), widths[i]);
+                            assert_eq!(
+                                primary[i] > 0 && other[i] > 0,
+                                widths[i] > 0 && secondary && route == Route::Both
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

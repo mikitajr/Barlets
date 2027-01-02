@@ -2,15 +2,21 @@
 
 # A battery indicator per device
 
-Enable the battery indicator in **Taskbar**. Click its preview to pick from twelve styles. The style determines where the percentage appears, if shown. Adjust the icon, weight, spacing and shimmer. Select a device tab to customize that device. Choose **Inherit** to restore the shared look. **Taskbar → Scale** controls the size of all widgets together.
+Enable the battery indicator in **Taskbar**. Open **Appearance → Battery style** to pick from twelve styles. The style determines where the percentage appears, if shown. Adjust the icon, weight, spacing and shimmer. Select a device tab to customize that device. Choose **Inherit** to restore the shared look. **Taskbar → Scale** controls the size of all widgets together.
 
 Use **Devices** to rename or hide devices and set their alert thresholds. The Bluetooth switch controls the whole group. Click the row to select individual accessories.
 
-**Taskbar → Indicator color → Dynamic** is the default for new profiles. It follows the remaining percentage. Each percentage has its own shade. Mint shifts to blue, orange and red, with a deeper red below 20%. The light and dark themes use different shades for contrast. Notification thresholds remain independent. Choose **Single color** to return to the saved accent.
+**Appearance → Indicator color → Dynamic** is the default for new profiles. It follows the remaining percentage. Each percentage has its own shade. Mint shifts to blue, orange and red, with a deeper red below 20%. The light and dark themes use different shades for contrast. Notification thresholds remain independent. Choose **Single color** to return to the saved accent.
 
 ![Animated battery layout examples](images/styles.gif)
 
 The taskbar shows wireless devices — including wireless devices plugged into a USB cable whenever they report a live battery level (such as charging over USB). Wired-only connections with no live battery reading stay in the Devices card and settings menu. A USB radio receiver can still report a wireless device, and Barlets automatically merges a wireless receiver with its USB charging cable into a single device entry when the cable is connected. A missing reading stays unknown, and `≈` marks an estimate. A disconnected device can show its last reading and age for up to seven days. Only the latest reading is kept.
+
+In **Appearance → Device icons**, pick a different shape for each type of device. The preview uses the same stroke weight as the taskbar. In **Taskbar → Visibility**, set Battery to **Auto** to show only devices below the chosen charge threshold or at that level.
+
+<p align="center">
+  <img src="images/tools-charge-mice.png" width="706" alt="Twelve mouse icons and the Regular and Thin stroke options">
+</p>
 
 ## What appears after installation
 

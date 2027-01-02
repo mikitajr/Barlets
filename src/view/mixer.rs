@@ -54,7 +54,8 @@ fn placeholder(name: &str) -> Mark {
 
 const TOP: i32 = 200;
 const ROW: i32 = 54;
-const FOOTER: i32 = 42;
+const BOTTOM: i32 = 12;
+const STATUS_FOOTER: i32 = 30;
 impl Ui {
     pub fn receive_audio(&mut self, snapshot: crate::mixer::Snapshot, ok: bool) {
         if self.loading_audio
@@ -67,36 +68,83 @@ impl Ui {
         }
         self.loading_audio = false;
         self.mic_pending.snapshot_ready();
+        self.speaker_pending.snapshot_ready();
         self.audio = snapshot;
         self.audio_page = self.audio_page.min(self.audio_pages() - 1);
     }
     pub fn mic_busy(&self) -> bool {
         self.mic_pending != MicPending::Idle
     }
+    pub fn speaker_busy(&self) -> bool {
+        self.speaker_pending != MicPending::Idle
+    }
+    pub(super) fn speaker_strip(&self, p: &mut Paint) {
+        self.audio_strip(p, Widget::Speaker);
+    }
     pub(super) fn microphone_strip(&self, p: &mut Paint) {
-        let r = R(0, 0, self.icon_strip_width(Widget::Microphone), 40);
-        let (mark, ink) = if self.mic_busy() || self.loading_audio {
-            (Mark::Clock, p.t.dim)
-        } else if let Some(mic) = &self.audio.mic {
-            p.bare(r, Action::Mute(mic.id));
-            if mic.muted {
-                (Mark::MicOff, p.t.warning)
+        self.audio_strip(p, Widget::Microphone);
+    }
+
+    fn audio_strip(&self, p: &mut Paint, widget: Widget) {
+        let view = self.cfg.icons.widgets.reading(widget);
+        let r = R(0, 0, self.level_width(widget, view), 40);
+        let (family, busy, device) = if widget == Widget::Microphone {
+            (
+                DeviceFamily::Microphone,
+                self.mic_busy(),
+                self.audio.mic.as_ref(),
+            )
+        } else {
+            (
+                DeviceFamily::Speaker,
+                self.speaker_busy(),
+                self.audio.output.as_ref(),
+            )
+        };
+        let mark = self.cfg.icons.audio_mark(&self.cfg, family);
+        let ink = match device {
+            Some(d) if d.muted => p.t.warning,
+            Some(_) => p.t.ink,
+            None => p.t.dim,
+        };
+        let glyph = p.level_slot(
+            r,
+            self.cfg.widget_size(widget),
+            view,
+            device.map(|d| d.volume),
+            false,
+            ink,
+        );
+        if busy || self.loading_audio {
+            p.s.mark(glyph, Mark::Clock, p.t.dim);
+        } else if let Some(device) = device {
+            p.bare(r, Action::Mute(device.id));
+            if device.muted {
+                p.s.muted_device(glyph, mark, p.t.warning, None);
             } else {
-                (Mark::Mic, p.t.ink)
+                p.s.mark(glyph, mark, p.t.ink);
             }
         } else {
             p.bare(r, Action::Open(Page::Mixer));
-            (Mark::Mic, p.t.dim)
-        };
-        p.s.mark(
-            Self::icon_rect(r, self.cfg.widget_size(Widget::Microphone), 20),
-            mark,
-            ink,
-        );
+            p.s.mark(glyph, mark, p.t.dim);
+        }
     }
+
     pub(super) fn mixer_strip(&self, p: &mut Paint) {
-        let r = R(0, 0, self.icon_strip_width(Widget::Mixer), 40);
+        let view = self.cfg.icons.widgets.mixer_level;
+        let r = R(0, 0, self.level_width(Widget::Mixer, view), 40);
         p.bare(r, Action::Open(Page::Mixer));
+        let level = self
+            .master_level
+            .or_else(|| self.audio.output.as_ref().map(|d| d.volume));
+        let glyph_rect = p.level_slot(
+            r,
+            self.cfg.widget_size(Widget::Mixer),
+            view,
+            level,
+            false,
+            p.t.ink,
+        );
         let phase = if self.reduced {
             255
         } else {
@@ -109,14 +157,16 @@ impl Ui {
                 let size = if level >= 100 && r.2 <= 28 { 13 } else { 15 };
                 surface.center(r, &digits, size, 700, ink);
             } else {
-                surface.mark(
-                    Self::icon_rect(r, self.cfg.widget_size(Widget::Mixer), 20),
-                    Mark::Mix,
-                    ink,
-                );
+                surface.mark(glyph_rect, self.cfg.icons.mixer.mark(), ink);
             }
         };
-        p.s.roll_glyph(ink, self.master_level, phase, glyph);
+        // Keep the numeric label in one place when it is permanently visible.
+        let rolling = if view.percent {
+            None
+        } else {
+            self.master_level
+        };
+        p.s.roll_glyph(ink, rolling, phase, glyph);
     }
 
     pub const METER_SIZE: (i32, i32) = (18, 108);
@@ -149,7 +199,7 @@ impl Ui {
         if self.max_height <= 0 {
             6
         } else {
-            ((self.max_height - TOP - FOOTER) / ROW).clamp(1, 6) as usize
+            ((self.max_height - TOP - BOTTOM - STATUS_FOOTER) / ROW).clamp(1, 6) as usize
         }
     }
     /// Hit regions can briefly outlive the session list during a refresh.
@@ -174,11 +224,40 @@ impl Ui {
     pub fn audio_pages(&self) -> usize {
         self.channels().count().div_ceil(self.capacity()).max(1)
     }
+    pub fn mixer_wheel_channel(&self, x: i32, y: i32) -> Option<Id> {
+        if self.outputs.is_some() || !(18..W - 18).contains(&x) {
+            return None;
+        }
+        if (54..54 + ROW).contains(&y) {
+            return self.audio.output.as_ref().map(|c| c.id);
+        }
+        if y < TOP {
+            return None;
+        }
+        let row = ((y - TOP) / ROW) as usize;
+        let cap = self.capacity();
+        if row >= cap {
+            return None;
+        }
+        let page = self.audio_page.min(self.audio_pages() - 1);
+        self.channels().nth(page * cap + row).map(|c| c.id)
+    }
+    pub fn mixer_apps_header_hit(&self, x: i32, y: i32) -> bool {
+        self.outputs.is_none()
+            && self.audio_pages() > 1
+            && (18..W - 18).contains(&x)
+            && (158..TOP).contains(&y)
+    }
     pub(super) fn mixer_height(&self) -> i32 {
         if let Some(menu) = &self.outputs {
             return menu.height(self.max_height);
         }
-        TOP + FOOTER + ROW * self.channels().count().clamp(1, self.capacity()) as i32
+        let status = if self.status.is_empty() {
+            0
+        } else {
+            STATUS_FOOTER
+        };
+        TOP + BOTTOM + status + ROW * self.channels().count().clamp(1, self.capacity()) as i32
     }
     fn channel_row(&self, p: &mut Paint, entry: &Channel, y: i32, output: bool) {
         let t = p.t;
@@ -197,44 +276,83 @@ impl Ui {
             t.ink
         };
         let speaker = R(22, y + 9, 36, 36);
-        let focus = p.hover == Some(mute);
-        let action_color = if muted { t.warning } else { color };
-        let face = if muted {
+        let busy = output && self.speaker_busy();
+        let focus = !busy && p.hover == Some(mute);
+        let action_color = if busy {
+            t.dim
+        } else if muted {
+            t.warning
+        } else {
+            color
+        };
+        let face = if busy {
+            t.surface
+        } else if muted {
             blend(t.bg, t.warning, 0.10)
         } else {
             t.surface
         };
-        p.button(speaker, mute, face, 18);
-        if muted || focus || output {
-            let code = if muted {
-                Mark::Muted
-            } else if focus && !output {
-                Mark::Speaker
-            } else if matches!(
-                entry.name.split(' ').next(),
-                Some("Наушники" | "Гарнитура" | "Headphones" | "Headset")
-            ) {
-                Mark::Headphones
-            } else if entry.volume == 0 {
-                Mark::Silent
-            } else if entry.volume < 50 {
-                Mark::Quiet
-            } else {
-                Mark::Speaker
-            };
-            p.s.mark(speaker.inset(8), code, action_color);
-        } else if let Some(icon) = &entry.icon {
-            p.s.premultiplied(speaker.inset(6), icon.side, &icon.pixels);
-        } else if entry.label == crate::mixer::Label::SystemSounds {
-            p.s.mark(speaker.inset(8), Mark::Bell, action_color);
-        } else if let Some(player) =
-            crate::music::Player::from_label(entry.name.split(" (").next().unwrap_or(&entry.name))
-        {
-            p.s.player_brand(speaker.inset(6), player, self.cfg.light);
+        if busy {
+            p.s.fill(speaker, 18, face);
+            p.s.mark(speaker.inset(8), Mark::Clock, t.dim);
         } else {
-            p.s.mark(speaker.inset(8), placeholder(&entry.name), action_color);
+            p.button(speaker, mute, face, 18);
+            if output {
+                let family = if !self.cfg.private_view()
+                    && matches!(
+                        entry.name.split(' ').next(),
+                        Some("Наушники" | "Гарнитура" | "Headphones" | "Headset")
+                    ) {
+                    DeviceFamily::Headset
+                } else {
+                    DeviceFamily::Speaker
+                };
+                let mark = if !muted
+                    && family == DeviceFamily::Speaker
+                    && self.cfg.device_glyph(family) == DeviceGlyph::Classic
+                {
+                    match entry.volume {
+                        0 => Mark::Silent,
+                        1..=49 => Mark::Quiet,
+                        _ => family.mark(&self.cfg),
+                    }
+                } else {
+                    family.mark(&self.cfg)
+                };
+                if muted {
+                    p.s.muted_device(speaker.inset(8), mark, action_color, Some(face));
+                } else {
+                    p.s.mark(speaker.inset(8), mark, action_color);
+                }
+            } else if muted || focus || self.cfg.private_view() {
+                p.s.mark(
+                    speaker.inset(8),
+                    if muted { Mark::Muted } else { Mark::Speaker },
+                    action_color,
+                );
+            } else if let Some(icon) = &entry.icon {
+                p.s.premultiplied(speaker.inset(6), icon.side, &icon.pixels);
+            } else if entry.label == crate::mixer::Label::SystemSounds {
+                p.s.mark(speaker.inset(8), Mark::Bell, action_color);
+            } else if let Some(player) = crate::music::Player::from_label(
+                entry.name.split(" (").next().unwrap_or(&entry.name),
+            ) {
+                p.s.player_brand(speaker.inset(6), player, self.cfg.light);
+            } else {
+                p.s.mark(speaker.inset(8), placeholder(&entry.name), action_color);
+            }
         }
-        p.s.left(R(69, y + 3, 210, 23), &entry.display_name(), 14, 600, text);
+        let name = if !self.cfg.private_view() {
+            entry.display_name()
+        } else if output {
+            std::borrow::Cow::Borrowed(crate::tr!(audio_output))
+        } else {
+            let number = self.audio_page.min(self.audio_pages() - 1) * self.capacity()
+                + ((y - TOP) / ROW) as usize
+                + 1;
+            std::borrow::Cow::Owned(format!("{} {number}", crate::tr!(audio_app)))
+        };
+        p.s.left(R(69, y + 3, 210, 23), &name, 14, 600, text);
         p.s.right(
             R(281, y + 3, 48, 23),
             &format!("{}%", entry.volume),
@@ -263,14 +381,22 @@ impl Ui {
     }
     pub(super) fn mixer_card(&self, p: &mut Paint) {
         if let Some(menu) = &self.outputs {
-            menu.draw(p, self.max_height, &self.status);
+            menu.draw(p, self.max_height, &self.status, self.cfg.private_view());
             return;
         }
         let t = p.t;
         let h = self.mixer_height();
-        p.header(crate::tr!(audio_mixer));
+        p.header("");
+        let title = crate::tr!(audio_mixer);
+        p.s.left(
+            R(18, 9, 156, 32),
+            title,
+            indicators::caption_size(p.s, title, 156, 19, 700),
+            700,
+            t.ink,
+        );
         p.link(
-            R(182, 9, 94, 32),
+            R(180, 9, 94, 32),
             Action::Outputs(true),
             crate::tr!(audio_output),
             Mark::Right,
@@ -307,20 +433,22 @@ impl Ui {
             if !busy {
                 p.bare(r, Action::Mute(mic.id));
             }
-            p.s.mark(
-                R(30, 125, 20, 20),
-                if busy {
-                    Mark::Clock
-                } else if muted {
-                    Mark::MicOff
-                } else {
-                    Mark::Mic
-                },
-                col,
-            );
+            let icon = R(30, 125, 20, 20);
+            let mark = DeviceFamily::Microphone.mark(&self.cfg);
+            if busy {
+                p.s.mark(icon, Mark::Clock, col);
+            } else if muted {
+                p.s.muted_device(icon, mark, col, Some(t.bg));
+            } else {
+                p.s.mark(icon, mark, col);
+            }
             p.s.left(
                 R(69, 117, if busy { 159 } else { 190 }, 36),
-                &mic.display_name(),
+                &if self.cfg.private_view() {
+                    std::borrow::Cow::Borrowed(crate::tr!(audio_microphone))
+                } else {
+                    mic.display_name()
+                },
                 13,
                 500,
                 t.muted,
@@ -392,7 +520,6 @@ impl Ui {
         } else {
             p.s.right(R(264, 163, 66, 34), &n.to_string(), 13, 600, t.dim);
         }
-        p.rule(18, h - FOOTER + 2, W - 36);
         if n == 0 {
             p.s.center(
                 R(19, TOP, 318, ROW),
@@ -416,39 +543,17 @@ impl Ui {
         {
             self.channel_row(p, c, TOP + i as i32 * ROW, false);
         }
-        let note = match p.hover {
-            Some(Action::Outputs(true)) => crate::tr!(audio_change_output).to_string(),
-            Some(Action::Mute(id)) if self.audio.mic.as_ref().is_some_and(|m| m.id == id) => {
-                if self.audio.get(id).is_some_and(|m| m.muted) {
-                    crate::tr!(audio_unmute_mic)
-                } else {
-                    crate::tr!(audio_mute_mic)
-                }
-                .to_owned()
-            }
-            Some(Action::Mute(id)) => if self.audio.get(id).is_some_and(|c| c.muted) {
-                crate::tr!(audio_unmute)
-            } else {
-                crate::tr!(audio_mute)
-            }
-            .to_owned(),
-            _ => crate::tr!(audio_wheel, step = self.cfg.audio_step),
-        };
-        p.s.center(
-            R(12, h - FOOTER, 332, FOOTER - 2),
-            if self.status.is_empty() {
-                &note
-            } else {
-                &self.status
-            },
-            12,
-            500,
-            if self.status.is_empty() {
-                t.dim
-            } else {
-                t.warning
-            },
-        );
+        if !self.status.is_empty() {
+            let top = h - BOTTOM - STATUS_FOOTER + 4;
+            p.rule(18, top, W - 36);
+            p.s.center(
+                R(12, top + 2, 332, STATUS_FOOTER - 2),
+                &self.status,
+                12,
+                500,
+                t.warning,
+            );
+        }
     }
 }
 
@@ -512,8 +617,10 @@ mod tests {
     fn mini_audio_icons_stay_centered_and_clickable_to_the_edge() {
         let mut ui = Ui::demo(0);
         let mute = Action::Mute(ui.audio.mic.as_ref().unwrap().id);
+        let speaker_mute = Action::Mute(ui.audio.output.as_ref().unwrap().id);
         for (widget, action) in [
             (Widget::Mixer, Action::Open(Page::Mixer)),
+            (Widget::Speaker, speaker_mute),
             (Widget::Microphone, mute),
         ] {
             let page = Some(Page::Strip(widget));
@@ -589,5 +696,32 @@ mod tests {
             assert_eq!(gate.completed(false), Some(MicPending::Shortcut));
             assert_eq!(gate, MicPending::Idle);
         }
+    }
+
+    #[test]
+    fn mixer_wheel_channel_covers_full_channel_rows_and_skips_mic_header_footer() {
+        let mut ui = Ui::demo(0);
+        ui.cfg.active_only = false;
+        let out_id = ui.audio.output.as_ref().unwrap().id;
+        let first_app = ui.audio.sessions[0].id;
+        let second_app = ui.audio.sessions[1].id;
+        // Output row spans y = 54..108, including title/percentage above the slider track.
+        assert_eq!(ui.mixer_wheel_channel(120, 60), Some(out_id));
+        assert_eq!(ui.mixer_wheel_channel(40, 80), Some(out_id));
+        assert_eq!(ui.mixer_wheel_channel(300, 100), Some(out_id));
+        // Header, microphone row, apps subheader and footer must not resolve to any slider.
+        assert_eq!(ui.mixer_wheel_channel(120, 25), None);
+        assert_eq!(ui.mixer_wheel_channel(120, 130), None);
+        assert_eq!(ui.mixer_wheel_channel(120, 175), None);
+        assert_eq!(ui.mixer_wheel_channel(12, 220), None);
+        // App rows span TOP + i * ROW .. TOP + (i + 1) * ROW across title, icon and track.
+        assert_eq!(ui.mixer_wheel_channel(100, TOP + 6), Some(first_app));
+        assert_eq!(ui.mixer_wheel_channel(300, TOP + 40), Some(first_app));
+        assert_eq!(ui.mixer_wheel_channel(40, TOP + ROW + 12), Some(second_app));
+        assert_eq!(ui.mixer_wheel_channel(120, TOP + 4 * ROW + 10), None);
+        // Output picker never resolves wheel to volume channels.
+        ui.outputs = Some(OutputMenu::example());
+        assert_eq!(ui.mixer_wheel_channel(120, 70), None);
+        assert_eq!(ui.mixer_wheel_channel(120, TOP + 10), None);
     }
 }

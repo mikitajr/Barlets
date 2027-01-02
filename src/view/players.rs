@@ -12,6 +12,30 @@ fn older(current: Option<Timeline>, next: Option<Timeline>, now: i64) -> bool {
 }
 
 impl Ui {
+    pub fn set_player_seek_previews(&mut self, previews: Vec<(u64, u64, Timeline)>) {
+        self.player_motion.seek_previews = previews;
+    }
+
+    /// The card drag takes priority over an outstanding wheel target. Grouped
+    /// cells otherwise read only the preview belonging to their own revision.
+    pub(super) fn player_position(&self, track: &Track, line: Timeline) -> i64 {
+        if track.revision == self.track.revision
+            && let Some(at) = self.preview_time
+        {
+            return at;
+        }
+        self.player_motion
+            .seek_previews
+            .iter()
+            .find(|(session, revision, _)| {
+                *session == track.session_id && *revision == track.revision
+            })
+            .map_or_else(
+                || line.elapsed(self.clock_ms, track.playing),
+                |(_, _, target)| target.elapsed(self.clock_ms, track.playing),
+            )
+    }
+
     pub fn player_tracks(&self) -> impl Iterator<Item = &Track> {
         std::iter::once(&self.track)
             .filter(|t| self.players.is_empty() && t.source.is_some())
@@ -111,6 +135,32 @@ mod tests {
         (ui.track, ui.timeline)
     }
     #[test]
+    fn wheel_previews_follow_only_their_own_session_revision() {
+        let mut ui = Ui::default();
+        (ui.track, ui.timeline) = ui.bind_players(vec![song(2, 10), song(3, 11)]);
+        ui.clock_ms = 1_000_000;
+        let (track, line) = ui.player_by_id(3).unwrap();
+        let track = track.clone();
+        let line = line.unwrap();
+        let target = Timeline {
+            at_ms: 55_000,
+            updated_ms: ui.clock_ms,
+            ..line
+        };
+        ui.set_player_seek_previews(vec![(3, 11, target)]);
+        assert_eq!(ui.player_position(&track, line), 55_000);
+        assert_ne!(ui.player_position(&ui.track, ui.timeline.unwrap()), 55_000);
+        let mut changed = track.clone();
+        changed.revision += 1;
+        assert_eq!(
+            ui.player_position(&changed, line),
+            line.elapsed(ui.clock_ms, changed.playing)
+        );
+        assert!(ui.select_player(3));
+        ui.preview_time = Some(22_000);
+        assert_eq!(ui.player_position(&ui.track, line), 22_000);
+    }
+    #[test]
     fn selection_is_independent_of_order_and_seeks_are_scoped_to_revisions() {
         let mut ui = Ui::default();
         (ui.track, ui.timeline) = ui.bind_players(vec![song(2, 10), song(3, 11), song(4, 12)]);
@@ -185,6 +235,10 @@ mod tests {
                         "missing {id} of {count}"
                     );
                     assert!(hits.contains(Action::PlayerControl(id + 40, Transport::Toggle)));
+                    if count <= 4 {
+                        assert!(hits.contains(Action::PlayerControl(id + 40, Transport::Previous)));
+                        assert!(hits.contains(Action::PlayerControl(id + 40, Transport::Next)));
+                    }
                 }
                 assert!(!hits.contains(Action::Control(Transport::Toggle)));
                 for x in 0..w {

@@ -10,7 +10,7 @@ pub(crate) use app_icon::Icon;
 pub use master::{MasterVolume, WheelSteps};
 pub use player::{App, PlayerVolume};
 use std::borrow::Cow;
-pub use wasapi::Audio;
+pub use wasapi::{Audio, AudioScope};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Id(u64);
@@ -286,5 +286,37 @@ mod tests {
         assert_eq!(percentage(0.504), Some(50));
         assert_eq!(percentage(f32::NAN), None);
         assert_eq!(percentage(1.05), None);
+    }
+
+    #[test]
+    fn output_mute_roundtrip_preserves_master_and_every_session_volume_and_mute() {
+        let mut state = Snapshot::example();
+        let before_volume = state.output.as_ref().unwrap().volume;
+        let before_sessions = state.sessions.clone();
+        let out_id = state.output.as_ref().unwrap().id;
+        assert_eq!(before_volume, 46);
+        assert!(!state.output.as_ref().unwrap().muted);
+
+        assert_eq!(
+            state.change(out_id, Value::Mute(true)),
+            Some(Edit {
+                target: out_id,
+                value: Value::Mute(true),
+            })
+        );
+        assert!(state.output.as_ref().unwrap().muted);
+        assert_eq!(state.output.as_ref().unwrap().volume, before_volume);
+        assert_eq!(state.sessions, before_sessions);
+
+        assert_eq!(
+            state.change(out_id, Value::Mute(false)),
+            Some(Edit {
+                target: out_id,
+                value: Value::Mute(false),
+            })
+        );
+        assert!(!state.output.as_ref().unwrap().muted);
+        assert_eq!(state.output.as_ref().unwrap().volume, before_volume);
+        assert_eq!(state.sessions, before_sessions);
     }
 }

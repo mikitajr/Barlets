@@ -1,6 +1,6 @@
 //! Public page metadata only. Never run scripts or treat an embedded player,
 //! a poster or a single social preview as a downloadable movie.
-use super::{Page, net};
+use super::{Page, Quality, net};
 use serde_json::Value;
 
 const MAX_HTML: usize = 2 * 1024 * 1024;
@@ -242,9 +242,11 @@ fn push_unique(list: &mut Vec<String>, url: String) {
 
 #[derive(Default)]
 struct Found {
+    quality: Quality,
     title: (u8, String),
     poster: (u8, Option<String>),
     stream: (u8, Option<String>),
+    stream_height: Option<u32>,
     expects_stream: bool,
     restricted: bool,
     image_page: bool,
@@ -305,8 +307,30 @@ impl Found {
     }
 
     fn stream(&mut self, base: &str, raw: &str, mime: &str, priority: u8) {
+        self.stream_at_height(base, raw, mime, priority, None);
+    }
+
+    fn stream_at_height(
+        &mut self,
+        base: &str,
+        raw: &str,
+        mime: &str,
+        priority: u8,
+        height: Option<u32>,
+    ) {
         self.expects_stream = true;
-        if self.stream.0 >= priority || raw.len() > MAX_URL {
+        let Some(rank) = self.quality.rank(height, 0) else {
+            return;
+        };
+        if self.stream.0 > priority
+            || raw.len() > MAX_URL
+            || self.stream.0 == priority
+                && self.stream.1.is_some()
+                && self
+                    .quality
+                    .rank(self.stream_height, 0)
+                    .is_some_and(|old| old >= rank)
+        {
             return;
         }
         let mime = mime
@@ -334,6 +358,7 @@ impl Found {
             return;
         }
         self.stream = (priority, Some(url));
+        self.stream_height = height;
     }
 
     fn photo(&mut self, base: &str, raw: &str, explicit: bool) -> bool {
@@ -395,6 +420,8 @@ struct Meta<'a> {
     mime: &'a str,
     small: bool,
     twitter: bool,
+    video: bool,
+    height: Option<u32>,
 }
 
 impl<'a> Meta<'a> {
@@ -416,7 +443,13 @@ impl<'a> Meta<'a> {
             } else {
                 2
             };
-            found.stream(base, raw, item.mime, priority);
+            found.stream_at_height(
+                base,
+                raw,
+                item.mime,
+                priority,
+                item.video.then_some(item.height).flatten(),
+            );
         } else if let Some(url) = found.public_url(base, raw, Kind::Image)
             && compatible(&path(&url), Kind::Image, true)
         {
@@ -504,10 +537,12 @@ impl<'a> Meta<'a> {
         }
         self.kind = Some(kind);
         self.twitter = twitter;
+        self.video = root == "video" || root == "stream";
         match suffix {
             "" | "url" | "src" => self.url = value,
             "secure_url" => self.secure = value,
             "type" | "content_type" => self.mime = value,
+            "height" if kind == Kind::Av => self.height = value.parse().ok().filter(|h| *h > 0),
             _ => self.small |= value.parse::<u32>().is_ok_and(|n| n < 160),
         }
     }
@@ -675,14 +710,37 @@ struct Scope {
     figure: bool,
     linked: bool,
     media: bool,
+    video: bool,
     picture: bool,
 }
 
-pub(super) fn extract(base: &str, mut html: &str) -> Option<Page> {
+#[cfg(test)]
+pub(super) fn extract(base: &str, html: &str) -> Option<Page> {
+    extract_with_quality(base, html, Quality::default())
+}
+
+fn source_height(attrs: &str) -> Option<u32> {
+    ["height", "data-height", "res", "data-res", "label"]
+        .into_iter()
+        .filter_map(|key| attr(attrs, key))
+        .find_map(|value| {
+            value
+                .strip_suffix('p')
+                .unwrap_or(value)
+                .parse()
+                .ok()
+                .filter(|height| *height > 0)
+        })
+}
+
+pub(super) fn extract_with_quality(base: &str, mut html: &str, quality: Quality) -> Option<Page> {
     if html.len() > MAX_HTML || base.len() > MAX_URL {
         return None;
     }
-    let mut found = Found::default();
+    let mut found = Found {
+        quality,
+        ..Default::default()
+    };
     let mut meta = Meta::default();
     let mut stack = Vec::new();
     let mut scope = Scope::default();
@@ -723,6 +781,7 @@ pub(super) fn extract(base: &str, mut html: &str) -> Option<Page> {
                 scope.picture |= tag == "picture";
                 if matches!(tag, "video" | "audio") {
                     scope.media = true;
+                    scope.video = tag == "video";
                     found.restricted |= attr(attrs, "controlslist").is_some_and(|tokens| {
                         tokens
                             .split_ascii_whitespace()
@@ -731,7 +790,13 @@ pub(super) fn extract(base: &str, mut html: &str) -> Option<Page> {
                     let src = attr(attrs, "src")
                         .or_else(|| attr(attrs, "data-src"))
                         .unwrap_or("");
-                    found.stream(base, src, attr(attrs, "type").unwrap_or(""), 5);
+                    found.stream_at_height(
+                        base,
+                        src,
+                        attr(attrs, "type").unwrap_or(""),
+                        5,
+                        scope.video.then(|| source_height(attrs)).flatten(),
+                    );
                     if let Some(poster) = attr(attrs, "poster") {
                         found.poster(base, poster, 4);
                     }
@@ -767,7 +832,15 @@ pub(super) fn extract(base: &str, mut html: &str) -> Option<Page> {
                         || extension(&path(src)) == Some(Kind::Av)
                         || mime_kind(&mime.to_ascii_lowercase()) == Some(Kind::Av)
                     {
-                        found.stream(base, src, mime, 5);
+                        found.stream_at_height(
+                            base,
+                            src,
+                            mime,
+                            5,
+                            (scope.video || mime.starts_with("video/"))
+                                .then(|| source_height(attrs))
+                                .flatten(),
+                        );
                     }
                 }
             }
@@ -793,6 +866,55 @@ pub(super) fn extract(base: &str, mut html: &str) -> Option<Page> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn html_video_sources_choose_exact_then_lower_without_changing_audio() {
+        let html = "<video><source src='/uhd.mp4' type='video/mp4' height='2160'><source src='/low.mp4' type='video/mp4' height='240'><source src='/full.mp4' type='video/mp4' label='1080p'></video>";
+        for (quality, suffix) in [
+            (Quality::Hd, "low"),
+            (Quality::FullHd, "full"),
+            (Quality::Uhd, "uhd"),
+            (Quality::Best, "uhd"),
+        ] {
+            let page = extract_with_quality(BASE, html, quality).unwrap();
+            assert!(page.items[0].ends_with(&format!("/{suffix}.mp4")));
+        }
+        assert!(
+            extract_with_quality(
+                BASE,
+                "<video src='/only.mp4' height='2160'></video>",
+                Quality::Hd
+            )
+            .is_none()
+        );
+        let unknown =
+            extract_with_quality(BASE, "<video src='/only.mp4'></video>", Quality::Hd).unwrap();
+        assert!(unknown.items[0].ends_with("/only.mp4"));
+        let audio = "<audio src='/music.mp3' height='2160'></audio>";
+        for quality in Quality::ALL {
+            assert_eq!(
+                extract_with_quality(BASE, audio, quality),
+                extract(BASE, audio)
+            );
+        }
+    }
+
+    #[test]
+    fn open_graph_video_dimensions_do_not_hide_lower_versions() {
+        let html = "<meta property='og:video' content='/high.mp4'><meta property='og:video:height' content='2160'><meta property='og:video' content='/small.mp4'><meta property='og:video:height' content='360'>";
+        assert!(
+            extract_with_quality(BASE, html, Quality::FullHd)
+                .unwrap()
+                .items[0]
+                .ends_with("/small.mp4")
+        );
+        assert!(
+            extract_with_quality(BASE, html, Quality::Best)
+                .unwrap()
+                .items[0]
+                .ends_with("/high.mp4")
+        );
+    }
     const BASE: &str = "https://example.org/post/page";
 
     #[test]

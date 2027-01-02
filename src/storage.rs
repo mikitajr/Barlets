@@ -1,5 +1,13 @@
 mod buttons;
+mod hardware;
 mod hotkeys;
+mod icons;
+mod widget_style;
+pub use hardware::{DeviceFamily, DeviceGlyph, DeviceIcons};
+pub use icons::{DownloadIcon, MixerIcon, SpeedIcon, TaskbarIcons};
+pub use widget_style::{
+    BrightnessIcon, Gauge, PlayerIcon, Reading, SystemIcon, TimerIcon, WidgetChange, WidgetStyle,
+};
 mod layout_compat;
 mod player;
 mod scale;
@@ -23,6 +31,34 @@ pub struct Settings {
     #[serde(default, deserialize_with = "soft_setting")]
     pub screens: crate::screens::Screens,
     pub locked: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub visibility: crate::visibility::Visibility,
+    #[serde(
+        default,
+        deserialize_with = "soft_setting",
+        skip_serializing_if = "crate::workspaces::Profiles::is_empty"
+    )]
+    pub workspaces: crate::workspaces::Profiles,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub brightness: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub brightness_linked: bool,
+    #[serde(
+        default,
+        deserialize_with = "read_daylight",
+        skip_serializing_if = "crate::brightness::schedule::Schedule::is_default"
+    )]
+    pub daylight: crate::brightness::schedule::Schedule,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub timers: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub system: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub download_quality: crate::download::Quality,
+    #[serde(deserialize_with = "read_progress")]
+    pub quota_forecast: bool,
+    #[serde(deserialize_with = "read_progress")]
+    pub reset_alerts: bool,
     #[serde(deserialize_with = "read_density")]
     pub density: [Density; 3],
     // Keep density at three entries for readers that expect a fixed-length array.
@@ -40,6 +76,8 @@ pub struct Settings {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub player_artist_only: bool,
+    #[serde(deserialize_with = "read_progress")]
+    pub controls_left: bool,
     pub fit_title: bool,
     pub control_gap: u8,
     #[serde(default, deserialize_with = "read_hover_delay")]
@@ -93,6 +131,8 @@ pub struct Settings {
     pub notice_secs: u8,
     pub refresh_mins: u16,
     pub mixer: bool,
+    #[serde(default, deserialize_with = "soft_setting")]
+    pub speaker: bool,
     pub microphone: bool,
     #[serde(default, deserialize_with = "soft_setting")]
     pub mic_key: crate::shortcut::Hotkey,
@@ -137,6 +177,12 @@ pub struct Settings {
     pub media_progress: bool,
     #[serde(default, deserialize_with = "soft_setting")]
     pub thin_icons: bool,
+    #[serde(
+        default,
+        deserialize_with = "soft_setting",
+        skip_serializing_if = "TaskbarIcons::is_default"
+    )]
+    pub icons: TaskbarIcons,
     pub motion: bool,
     pub ai: bool,
     pub clock: bool,
@@ -175,9 +221,14 @@ impl Settings {
                 Left(0),
                 Left(0),
                 Left(0),
+                Left(0),
+                Before(Speaker),
+                After(Downloads),
+                After(Timers),
             ]),
             level_colors: true,
             bluetooth: false,
+            brightness: true,
             mixer: true,
             downloads: false,
             ..Self::default()
@@ -201,7 +252,14 @@ impl Settings {
             }
             Widget::Battery => self.set_battery_size(size),
             Widget::Limits => self.adjust_limit(None, Change::Size(size)),
-            Widget::Speed | Widget::Mixer | Widget::Microphone | Widget::Downloads => match size {
+            Widget::Speed
+            | Widget::Mixer
+            | Widget::Speaker
+            | Widget::Microphone
+            | Widget::Brightness
+            | Widget::Timers
+            | Widget::System
+            | Widget::Downloads => match size {
                 Density::Mini if !self.mini_widgets.contains(&widget) => {
                     self.mini_widgets.push(widget)
                 }
@@ -307,9 +365,20 @@ impl Default for Settings {
             language: crate::i18n::Language::System,
             screens: Default::default(),
             locked: false,
+            visibility: Default::default(),
+            workspaces: Default::default(),
+            brightness: Default::default(),
+            brightness_linked: Default::default(),
+            daylight: Default::default(),
+            timers: Default::default(),
+            system: Default::default(),
+            download_quality: Default::default(),
+            quota_forecast: true,
+            reset_alerts: true,
             density: [Density::Full; 3],
             mini_widgets: Vec::new(),
             player_artist_only: false,
+            controls_left: true,
             fit_title: true,
             control_gap: 0,
             hover_delay_ms: 0,
@@ -339,6 +408,7 @@ impl Default for Settings {
             notice_secs: 8,
             refresh_mins: 10,
             mixer: false,
+            speaker: false,
             microphone: false,
             mic_key: Default::default(),
             hotkeys: Default::default(),
@@ -359,6 +429,7 @@ impl Default for Settings {
             multiple_players: false,
             media_progress: true,
             thin_icons: false,
+            icons: TaskbarIcons::default(),
             motion: true,
             ai: true,
             clock: false,
@@ -397,7 +468,7 @@ pub fn folder() -> io::Result<PathBuf> {
 fn file(key: &str) -> io::Result<PathBuf> {
     if !matches!(
         key,
-        "settings" | "devices" | "speed" | "updates" | "alerts" | "downloads"
+        "settings" | "devices" | "speed" | "updates" | "alerts" | "downloads" | "tools"
     ) && !CLIENTS.iter().any(|c| c.0 == key)
     {
         return Err(io::Error::other("Invalid key"));
@@ -452,6 +523,9 @@ pub fn alerts(now: i64) -> crate::devices::LowCharge {
 pub fn updates() -> crate::updates::Record {
     read("updates").unwrap_or_default()
 }
+pub fn tool_updates() -> crate::download::install::ToolRecord {
+    read("tools").unwrap_or_default()
+}
 pub fn speed(now: i64) -> crate::speed::State {
     crate::speed::State::from_history(read("speed").unwrap_or_default(), now)
 }
@@ -487,6 +561,12 @@ fn read_hover_delay<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Er
 fn read_progress<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
     Ok(serde_json::Value::deserialize(d)?.as_bool().unwrap_or(true))
 }
+fn read_daylight<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<crate::brightness::schedule::Schedule, D::Error> {
+    let v: crate::brightness::schedule::Schedule = soft_setting(d)?;
+    Ok(if v.valid() { v } else { Default::default() })
+}
 fn soft_setting<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -498,8 +578,16 @@ fn read_mini_widgets<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Widge
     let raw = serde_json::Value::deserialize(d)?;
     let mut widgets = Vec::new();
     for item in raw.as_array().into_iter().flatten() {
-        if let Ok(w @ (Widget::Speed | Widget::Mixer | Widget::Microphone | Widget::Downloads)) =
-            Widget::deserialize(item)
+        if let Ok(
+            w @ (Widget::Speed
+            | Widget::Mixer
+            | Widget::Speaker
+            | Widget::Microphone
+            | Widget::Brightness
+            | Widget::Timers
+            | Widget::System
+            | Widget::Downloads),
+        ) = Widget::deserialize(item)
             && !widgets.contains(&w)
         {
             widgets.push(w);
@@ -517,7 +605,7 @@ fn read_density<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Density; 3], 
     }
     Ok(density)
 }
-fn decode_settings(mut value: serde_json::Value) -> Settings {
+pub(crate) fn decode_settings(mut value: serde_json::Value) -> Settings {
     layout_compat::restore(&mut value);
     if let Some(fields) = value.as_object_mut()
         && fields.contains_key("battery_style")
@@ -527,10 +615,35 @@ fn decode_settings(mut value: serde_json::Value) -> Settings {
     let legacy = value.get("enabled_devices").is_none() && value.get("battery_style").is_none();
     let legacy_limits = value.get("limit_design").is_none();
     let legacy_color = value.get("level_colors").is_none();
+    let legacy_size = value.get("brightness").is_none();
+    let legacy_speaker = value.get("speaker").is_none();
     // The old single switch applied to Full and Compact. Mini always had play only.
     let play_only = value.get("buttons").is_none()
         && value.get("simple_controls").and_then(|v| v.as_bool()) == Some(true);
     let mut cfg: Settings = serde_json::from_value(value).unwrap_or_default();
+    if legacy_speaker
+        && cfg.mini_widgets.len() == 4
+        && [
+            Widget::Speed,
+            Widget::Mixer,
+            Widget::Microphone,
+            Widget::Downloads,
+        ]
+        .into_iter()
+        .all(|w| cfg.mini_widgets.contains(&w))
+    {
+        cfg.mini_widgets.push(Widget::Speaker);
+    }
+    if legacy_size
+        && cfg.mini_widgets.len() == 5
+        && cfg
+            .mini_widgets
+            .iter()
+            .all(|w| (*w as usize) < Widget::Brightness as usize)
+    {
+        cfg.mini_widgets
+            .extend([Widget::Brightness, Widget::Timers, Widget::System]);
+    }
     // Older builds stored a fixed accent without a mode switch. Preserve
     // custom colors, and adopt the current default for the untouched palette.
     if legacy_color {
@@ -630,6 +743,14 @@ pub fn wide(s: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn helper_update_cache_has_its_own_profile_file() {
+        assert_eq!(file("tools").unwrap(), folder().unwrap().join("tools.json"));
+        for key in ["tools.json", "tools/yt-dlp", r"..\tools"] {
+            assert!(file(key).is_err());
+        }
+    }
+
     #[test]
     fn legacy_colors_keep_the_existing_palette_and_alert_settings() {
         assert!(Settings::first_run().level_colors);
@@ -811,7 +932,10 @@ mod tests {
             assert_eq!(cfg.hotkey(a), key);
         }
         let saved = serde_json::to_value(&cfg).unwrap();
-        assert_eq!(saved["hotkeys"].as_object().unwrap().len(), 7);
+        assert_eq!(
+            saved["hotkeys"].as_object().unwrap().len(),
+            crate::shortcut::HotkeyAction::ALL.len() - 1
+        );
         assert_eq!(decode_settings(saved), cfg);
     }
 
@@ -1009,7 +1133,7 @@ mod tests {
         );
         let primary = Preset::Edges.anchors();
         cfg.positions = primary;
-        let widths = [184, 102, 60, 54, 24, 0, 36];
+        let widths = [184, 102, 60, 54, 24, 0, 36, 0, 0, 0, 0];
         assert_eq!(cfg.screens.filter(Screen::Primary, true, widths), widths);
         assert_eq!(
             cfg.screens.filter(Screen::Secondary, true, widths),
@@ -1021,11 +1145,11 @@ mod tests {
         assert_eq!(cfg.positions_for(Screen::Secondary), primary);
         assert_eq!(
             cfg.screens.filter(Screen::Primary, true, widths),
-            [0, 102, 60, 54, 24, 0, 36]
+            [0, 102, 60, 54, 24, 0, 36, 0, 0, 0, 0]
         );
         assert_eq!(
             cfg.screens.filter(Screen::Secondary, true, widths),
-            [184, 0, 60, 0, 0, 0, 0]
+            [184, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0]
         );
         let second = Preset::Right.anchors();
         cfg.place(Screen::Secondary, second);
@@ -1044,7 +1168,7 @@ mod tests {
         assert_eq!(loaded.positions_for(Screen::Secondary), second);
         assert_eq!(
             loaded.screens.filter(Screen::Secondary, true, widths),
-            [184, 0, 60, 0, 0, 0, 0]
+            [184, 0, 60, 0, 0, 0, 0, 0, 0, 0, 0]
         );
         let mut bad = serde_json::to_value(&loaded).unwrap();
         bad["screens"]["routes"] = serde_json::json!(["some_future_destination"]);
@@ -1111,7 +1235,9 @@ mod tests {
     fn widget_sizes_roundtrip_independently_and_reject_unsupported_compact() {
         use crate::layout::{ALL, Widget::*};
         let mut cfg = decode_settings(serde_json::json!({"density":["compact", "full", "mini"]}));
-        for w in [Speed, Mixer, Microphone, Downloads] {
+        for w in [
+            Speed, Mixer, Speaker, Microphone, Downloads, Brightness, Timers, System,
+        ] {
             assert_eq!(cfg.widget_size(w), Density::Full);
             cfg.set_widget_size(w, Density::Mini);
         }
@@ -1497,7 +1623,7 @@ mod tests {
 
     #[test]
     fn legacy_wave_and_flow_effects_migrate_to_silk_and_prism() {
-        for old in ["line", "wave", "both", "light", "silk"] {
+        for old in ["line", "wave", "both", "light", "dots", "silk"] {
             let cfg = decode_settings(serde_json::json!({"effect": old}));
             assert_eq!(cfg.effect, Effect::Silk, "{old}");
         }
@@ -1508,10 +1634,6 @@ mod tests {
         assert_eq!(
             decode_settings(serde_json::json!({"effect": "dashes"})).effect,
             Effect::Rhythm
-        );
-        assert_eq!(
-            decode_settings(serde_json::json!({"effect": "dots"})).effect,
-            Effect::Dots
         );
     }
 }

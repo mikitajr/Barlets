@@ -138,13 +138,18 @@ impl Ui {
         let size = if area.3 <= 30 { 15 } else { 16 };
         let cx = area.0 + area.2 / 2;
         let cy = area.1 + area.3 / 2;
-        let x = if let Some(label) = text {
+        let x = if let Some(label) = text.filter(|_| area.2 >= 65) {
             let bg = if hover && !blocked {
                 blend(t.surface, t.ink, 0.09)
             } else {
                 t.surface
             };
-            p.s.fill(area, area.3 / 2, bg);
+            let inset = (area.3 - 28).max(0) / 2;
+            p.s.fill(
+                R(area.0, area.1 + inset, area.2, area.3 - 2 * inset),
+                12,
+                bg,
+            );
             let mut font = 13;
             let max = area.2 - size - 18;
             while font > 10 && p.s.text_width(label, font, 600) > max {
@@ -191,6 +196,10 @@ mod tests {
         assert_eq!(delay(&ui, Page::Settings), Some(40));
         ui.max_height = 320;
         ui.scroll = 72;
+        // The Devices refresh action is pinned until the screen is too
+        // short to keep a toolbar. Once off-screen, it needs no timer.
+        assert_eq!(delay(&ui, Page::Settings), Some(40));
+        ui.max_height = 270;
         assert_eq!(delay(&ui, Page::Settings), None);
         ui.scroll = 0;
         ui.detail = Detail::Bluetooth;
@@ -203,6 +212,21 @@ mod tests {
         assert_eq!(delay(&ui, Page::Battery), Some(40));
         ui.cfg.battery = false;
         assert_eq!(delay(&ui, Page::Battery), None);
+    }
+
+    #[test]
+    fn refresh_timer_stops_under_the_pinned_header() {
+        let mut ui = Ui::demo(0);
+        ui.section = Section::Limits;
+        ui.max_height = 288;
+        ui.clients = crate::quota::CLIENTS.iter().take(5).map(|c| c.1).collect();
+        assert!(ui.refreshes.start(Action::Rescan));
+        ui.scroll = 90;
+        assert_eq!(delay(&ui, Page::Settings), Some(40));
+        ui.scroll = ui.max_scroll();
+        assert_eq!(delay(&ui, Page::Settings), None);
+        ui.scroll = 240;
+        assert_eq!(delay(&ui, Page::Settings), Some(40));
     }
 
     #[test]

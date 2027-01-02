@@ -1,5 +1,7 @@
 //! All taskbars share the same data workers, popup and animation clock.
 use super::*;
+mod reflow;
+pub(crate) use reflow::{Reflow, T_REFLOW};
 
 impl Host {
     fn refresh_displays(&mut self) {
@@ -50,6 +52,10 @@ impl Host {
                         "Mixer",
                         "Microphone",
                         "Downloads",
+                        "Speaker",
+                        "Brightness",
+                        "Timers",
+                        "System",
                     ]
                     .map(|role| {
                         Window::slot(
@@ -92,6 +98,20 @@ impl Host {
             self.refresh_displays();
             self.ui.light_bar = native::light_taskbar();
         }
+        // The interactive settings sample shares a desktop with the installed
+        // app. It has a real monitor list but never docks a second set of strips.
+        if self.mode.settings_only() {
+            if self.page.is_some() {
+                self.place_card(false);
+            }
+            if self.ui.notice.is_some() {
+                self.place_notice();
+            }
+            self.schedule();
+            return;
+        }
+        self.ui.mic_recent = self.mic_recent();
+        self.tool_input.timer_slot = self.ui.should_show(Widget::Timers);
         let dips = if self.desktop.bars.iter().any(Option::is_some) {
             self.ui.strip_widths()
         } else {
@@ -99,6 +119,7 @@ impl Host {
         };
         // Allocate other taskbars first. Fall back only if no selected
         // destination could actually create and fit a copy of the widget.
+        let ease = self.begin_reflow(dips, inspect);
         let mut placement = barlets::screens::StripPlacement::default();
         for idx in (0..self.desktop.bars.len()).rev() {
             let Some(bar) = self.desktop.bars[idx].as_ref() else {
@@ -122,14 +143,26 @@ impl Host {
             if let Some(i) = smaller.iter().position(|&w| w == player_width) {
                 dips[Widget::Player as usize] = alternatives[i];
             }
+            let slots = if ease {
+                self.reflow.project(idx, bar, &self.slots[idx], slots, dips)
+            } else {
+                slots
+            };
+            let player_h = barlets::canvas::dip(bar.height, bar.dpi).max(40);
             for (i, width) in dips.into_iter().enumerate() {
                 let slot = &mut self.slots[idx][i];
-                slot.dock(bar, slots[i], (width, 40));
+                let h = if i == Widget::Player as usize {
+                    player_h
+                } else {
+                    40
+                };
+                slot.dock(bar, slots[i], (width, h));
                 if slots[i].is_some() {
                     placement.docked(idx, i, || slot.visible());
                 }
             }
         }
+        self.run_reflow();
         self.check_glance();
         self.ui.screen_fallback = placement.fallback;
         self.ui.screen_no_room = placement.no_room;
@@ -145,15 +178,22 @@ impl Host {
         }
         self.schedule();
     }
+}
+
+impl Host {
     pub(super) fn place_card(&mut self, activate: bool) {
         self.present_card(activate, false)
     }
     pub(super) fn present_card(&mut self, activate: bool, from_glance: bool) {
-        if self.fly.expanding() {
+        if self.page.is_none() {
             return;
         }
+        let retarget = self.fly.expanding() && !from_glance;
         let anchor = match self.page {
             Some(Page::Media) => Some(Widget::Player),
+            Some(Page::Brightness) => Some(Widget::Brightness),
+            Some(Page::Timers) => Some(Widget::Timers),
+            Some(Page::System) => Some(Widget::System),
             Some(Page::Battery) => Some(Widget::Battery),
             Some(Page::Speed) => Some(Widget::Speed),
             Some(Page::Downloads) => Some(Widget::Downloads),
@@ -166,7 +206,9 @@ impl Host {
         let pinned = self.fly.visible()
             && !from_glance
             && (self.card_dragged
+                || self.ui.pinned
                 || (!activate
+                    && !retarget
                     && matches!(
                         self.page,
                         Some(Page::Settings | Page::Battery | Page::Mixer | Page::Speed)
@@ -182,7 +224,26 @@ impl Host {
                 self.origin = s;
             }
             let mut r = match (display, anchor) {
-                (Some(s), Some(w)) => self.widget_at(s, w).rect(),
+                (Some(s), Some(w)) => {
+                    let slot = self.widget_at(s, w);
+                    let mut rect = slot.rect();
+                    // Center above the clicked player inside a grouped strip.
+                    if self.page == Some(Page::Media)
+                        && w == Widget::Player
+                        && self.ui.players.len() > 1
+                        && let Some((cell, _)) = slot
+                            .hits
+                            .0
+                            .iter()
+                            .find(|(_, a)| *a == Action::OpenPlayer(self.ui.track.session_id))
+                    {
+                        let left = rect.left + barlets::canvas::px(cell.0, slot.dpi);
+                        let right = left + barlets::canvas::px(cell.2, slot.dpi);
+                        rect.left = left;
+                        rect.right = right;
+                    }
+                    rect
+                }
                 _ if self.origin > 0 && self.origin < self.ui.displays.len() => {
                     // A shortcut may target a hidden widget or Settings. Keep the
                     // fallback above this monitor, even when it has no taskbar.
@@ -212,7 +273,19 @@ impl Host {
         native::placement::constrain(&mut self.ui, info.rcWork, scale);
         let size = self.ui.size(self.page);
         let (point, dpi) = native::placement::place(info.rcWork, scale, target, size, pinned);
+        if retarget {
+            if let Some(page) = self.page
+                && !self
+                    .fly
+                    .retarget_expanding(&self.ui, page, (point, dpi), now())
+            {
+                self.step_expansion(true);
+                self.present_card(activate, false);
+            }
+            return;
+        }
         if pinned
+            && !from_glance
             && point.x == target.left
             && point.y == target.top
             && dpi == self.fly.dpi
@@ -223,16 +296,18 @@ impl Host {
             return;
         }
         let focus = activate && !self.mode.smoke && self.mode.sample.is_none();
-        if from_glance && self.system_motion {
+        if from_glance
+            && self.system_motion
+            && let Some(page) = self.page
+        {
             let key = self.glance.active_key().cloned();
             if let Some(preview) = self.glance.window.as_mut() {
                 if preview.render_pending() || !preview.visible() {
                     preview.paint_glance(&self.ui, key.as_ref(), now());
                 }
-                if let Some(page) = self.page
-                    && self
-                        .fly
-                        .expand_from(preview, &self.ui, page, (point, dpi), focus)
+                if self
+                    .fly
+                    .expand_from(preview, &self.ui, page, (point, dpi), focus)
                 {
                     self.start_expansion();
                     return;

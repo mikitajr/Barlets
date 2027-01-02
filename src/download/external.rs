@@ -1,6 +1,7 @@
 //! Optional, one-shot public metadata helpers. The caller selects an extractor
 //! for an individual public post, then validates every returned media URL.
-use super::{Error, net, proxy::Proxy};
+use super::{Error, Quality, net, proxy::Proxy};
+use sha2::{Digest, Sha256};
 use std::{
     env,
     fs::{self, File, OpenOptions},
@@ -42,6 +43,15 @@ pub enum Tool {
 }
 
 impl Tool {
+    pub const ALL: [Self; 2] = [Self::Video, Self::Gallery];
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Video => 0,
+            Self::Gallery => 1,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Video => "yt-dlp",
@@ -123,6 +133,56 @@ fn executable(path: &Path) -> Option<File> {
     (header == *b"MZ").then_some(file)
 }
 
+pub fn managed_path(tool: Tool) -> Option<PathBuf> {
+    let app = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())?;
+    let dir = app
+        .join(crate::storage::PROFILE)
+        .join("tools")
+        .join(tool.name());
+    local(&dir).then(|| dir.join(format!("{}.exe", tool.name())))
+}
+
+pub fn sha256_file(path: &Path, cancel: &AtomicBool) -> Result<(u64, String), Error> {
+    if cancel.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+    let mut file = executable(path).ok_or(Error::EngineMissing)?;
+    // executable() already verified and consumed the leading "MZ" header bytes.
+    let mut hash = Sha256::new();
+    hash.update(b"MZ");
+    let mut total = 2u64;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        let n = file.read(&mut buffer).map_err(|_| Error::Disk)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+        total = total.saturating_add(n as u64);
+    }
+    Ok((total, format!("{:x}", hash.finalize())))
+}
+
+pub fn query_version(tool: Tool, path: &Path, cancel: &AtomicBool) -> Option<String> {
+    if cancel.load(Ordering::Acquire) {
+        return None;
+    }
+    let _image = executable(path)?;
+    let args = match tool {
+        Tool::Video => " \"--ignore-config\" \"--no-plugin-dirs\" \"--version\"",
+        Tool::Gallery => " \"--config-ignore\" \"--version\"",
+    };
+    let output = run_io(path, args, None, 256, cancel, Duration::from_secs(6)).ok()?;
+    let text = std::str::from_utf8(&output).ok()?;
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
 pub fn installed(tool: Tool) -> Option<PathBuf> {
     let name = tool.name();
     let filename = format!("{name}.exe");
@@ -164,9 +224,9 @@ pub fn installed(tool: Tool) -> Option<PathBuf> {
     })
 }
 
-// Prefer a combined recording. Some sites publish only a separate
-// AVC/AAC pair. The native muxer supports complete clear MP4 inputs, never a remote DASH manifest.
-const MEDIA_FORMAT: &str = "best[protocol=https][acodec!=?none]/bv[ext=mp4][vcodec^=avc1][height<=1080][protocol=https]+ba[ext=m4a][acodec^=mp4a][protocol=https]/best[protocol~='^m3u8(_native)?$'][acodec!=?none]/bestaudio[protocol=https]";
+// Replaced by a per-job selector in prepare_with_quality. Native track joining
+// accepts complete clear AVC/AAC MP4s, never a remote DASH manifest.
+const MEDIA_FORMAT: &str = "barlets-video-selection";
 const VIDEO: &[&str] = &[
     "--ignore-config",
     "--no-plugin-dirs",
@@ -221,11 +281,32 @@ const GALLERY: &[&str] = &[
     "-",
 ];
 
+#[cfg(test)]
 fn prepare(
     tool: Tool,
     link: &str,
     proxy: Option<&str>,
     cancel: &AtomicBool,
+) -> Result<String, Error> {
+    prepare_with_quality(tool, link, proxy, cancel, Quality::default())
+}
+
+fn media_format(quality: Quality) -> String {
+    let cap = quality
+        .cap()
+        .map(|height| format!("[height<=?{height}]"))
+        .unwrap_or_default();
+    format!(
+        "best{cap}[protocol=https][acodec!=?none]/bv[ext=mp4][vcodec^=avc1]{cap}[protocol=https]+ba[ext=m4a][acodec^=mp4a][protocol=https]/best{cap}[protocol~='^m3u8(_native)?$'][acodec!=?none]/bestaudio[protocol=https]"
+    )
+}
+
+fn prepare_with_quality(
+    tool: Tool,
+    link: &str,
+    proxy: Option<&str>,
+    cancel: &AtomicBool,
+    quality: Quality,
 ) -> Result<String, Error> {
     if cancel.load(Ordering::Acquire) {
         return Err(Error::Cancelled);
@@ -249,9 +330,14 @@ fn prepare(
     let mut args = String::new();
     let original_only = link.starts_with("https://soundcloud.com/")
         || link.starts_with("https://on.soundcloud.com/");
+    let format = media_format(quality);
     for &flag in flags {
-        let flag = if flag == MEDIA_FORMAT && original_only {
-            "download[protocol=https]"
+        let flag = if flag == MEDIA_FORMAT {
+            if original_only {
+                "download[protocol=https]"
+            } else {
+                &format
+            }
         } else {
             flag
         };
@@ -273,8 +359,9 @@ pub(super) fn query(
     link: &str,
     proxy: Option<&str>,
     cancel: &AtomicBool,
+    quality: Quality,
 ) -> Result<Vec<u8>, Error> {
-    let args = prepare(tool, link, proxy, cancel)?;
+    let args = prepare_with_quality(tool, link, proxy, cancel, quality)?;
     let path = installed(tool).ok_or(Error::EngineMissing)?;
     // Keep the executable open without write/delete sharing through creation.
     let _image = executable(&path).ok_or(Error::EngineMissing)?;
@@ -440,6 +527,17 @@ fn run(
     cancel: &AtomicBool,
     timeout: Duration,
 ) -> Result<Vec<u8>, Error> {
+    run_io(path, args, Some(link), MAX_OUTPUT, cancel, timeout)
+}
+
+fn run_io(
+    path: &Path,
+    args: &str,
+    stdin_line: Option<&str>,
+    max_output: usize,
+    cancel: &AtomicBool,
+    timeout: Duration,
+) -> Result<Vec<u8>, Error> {
     let start_time = Instant::now();
     let job = job()?;
     let (mut reader, writer) = pipe(true)?;
@@ -464,7 +562,9 @@ fn run(
     drop((input, writer, sink));
     // The full bounded input fits in the fresh pipe. A short nonblocking
     // write fails closed instead of blocking if the child never reads stdin.
-    writeln!(sender, "{link}").map_err(|_| Error::NoLink)?;
+    if let Some(link) = stdin_line {
+        writeln!(sender, "{link}").map_err(|_| Error::NoLink)?;
+    }
     drop(sender);
     let mut output = Vec::new();
     let mut buffer = [0u8; 32 * 1024];
@@ -479,7 +579,7 @@ fn run(
         match reader.read(&mut buffer) {
             Ok(0) => {}
             Ok(n) => {
-                if output.len() + n > MAX_OUTPUT {
+                if output.len() + n > max_output {
                     return Err(Error::TooLarge);
                 }
                 output.extend_from_slice(&buffer[..n]);
@@ -643,6 +743,35 @@ mod tests {
         .unwrap();
         assert!(args.contains("download[protocol=https]"));
         assert!(!args.contains("bestaudio"));
+    }
+
+    #[test]
+    fn video_caps_apply_to_every_video_branch_but_leave_audio_and_galleries_alone() {
+        let cancel = AtomicBool::new(false);
+        for quality in Quality::ALL {
+            let args = prepare_with_quality(
+                Tool::Video,
+                "https://www.youtube.com/watch?v=BaW_jenozKc",
+                None,
+                &cancel,
+                quality,
+            )
+            .unwrap();
+            if let Some(cap) = quality.cap() {
+                assert_eq!(args.matches(&format!("[height<=?{cap}]")).count(), 3);
+            } else {
+                assert!(!args.contains("height<="));
+            }
+            for (tool, link) in [
+                (Tool::Gallery, "https://imgur.com/a/TcBmP"),
+                (Tool::Video, "https://soundcloud.com/artist/title"),
+            ] {
+                assert_eq!(
+                    prepare_with_quality(tool, link, None, &cancel, quality).unwrap(),
+                    prepare(tool, link, None, &cancel).unwrap()
+                );
+            }
+        }
     }
 
     #[test]

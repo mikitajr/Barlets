@@ -65,13 +65,12 @@ impl Paint<'_> {
     }
     pub(super) fn header_at(&mut self, label: &str, x: i32) {
         self.s
-            .left(R(x, 9, W - 86 - x, 32), label, 19, 700, self.t.ink);
+            .left(R(x, 9, W - 84 - x, 32), label, 19, 700, self.t.ink);
         self.head_icon(
-            R(W - 72, 9, 32, 32),
+            R(W - 40, 9, 32, 32),
             Action::Open(Page::Settings),
             Mark::Settings,
             19,
         );
-        self.head_icon(R(W - 40, 9, 32, 32), Action::Close, Mark::Close, 17);
     }
 }

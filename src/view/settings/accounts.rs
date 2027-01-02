@@ -72,6 +72,9 @@ impl Ui {
     }
 
     fn account_name(&self, s: &Snapshot) -> String {
+        if self.cfg.private_view() {
+            return self.account_source(s);
+        }
         self.profile_label(s)
             .map_or_else(|| self.account_source(s), str::to_owned)
     }
@@ -133,10 +136,26 @@ impl Ui {
             let name = self.account_name(s);
             let name = name.as_str();
             let right = b.x + b.w;
-            p.s.fill(r, 16, t.surface);
+            if row > 0 {
+                p.s.fill(
+                    R(b.x + 43, y - 3, b.w - 49, 1),
+                    0,
+                    blend(t.bg, t.edge, 0.65),
+                );
+            }
+            if self.accounts.edit.as_ref().is_some_and(|e| e.matches(s))
+                || matches!(p.hover, Some(Action::Account(A::Edit(n) | A::Toggle(n))) if n == index)
+            {
+                p.s.fill(r, 13, t.surface);
+            }
             p.s.brand(R(b.x + 13, y + 18, 20, 20), &s.provider, self.cfg.light);
             let x = b.x + 45;
-            if let Some(edit) = self.accounts.edit.as_ref().filter(|e| e.matches(s)) {
+            if let Some(edit) = self
+                .accounts
+                .edit
+                .as_ref()
+                .filter(|e| e.matches(s) && !self.cfg.private_view())
+            {
                 let field = R(x - 3, y + 10, b.w - 124, 36);
                 p.s.fill(field, 12, t.edge);
                 p.s.fill(field.inset(1), 11, t.bg);
@@ -180,35 +199,67 @@ impl Ui {
             let ink = if visible { t.ink } else { t.dim };
             let current = s.fresh(p.now) && s.profile.as_ref().is_some_and(|p| p.active);
             let age = Self::reading_age(s, p.now);
-            let subtitle = if self.profile_label(s).is_some() {
-                let info = if current {
-                    crate::tr!(quota_active)
-                } else {
-                    &age
-                };
-                format!("{}    {info}", self.account_source(s))
-            } else if current {
-                format!("{}    {age}", crate::tr!(quota_active))
+            let status = if current {
+                crate::tr!(quota_active)
             } else {
-                age
+                &age
             };
-            let (name_area, info_area, size) =
-                if let Some(email) = s.profile.as_ref().and_then(|p| p.email()) {
-                    draw_email(p.s, R(x, y + 20, width, 18), email, ink);
-                    (R(x, y + 1, width, 19), R(x, y + 37, width, 17), 13)
+            let stamp_w = (p.s.text_width(status, 12, 550) + 3).min(width / 2);
+            let name_w = width - stamp_w - 8;
+            let name_pt = indicators::caption_size(p.s, name, name_w, 14, 640).max(12);
+            let top = R(x, y + 5, name_w, 24);
+            p.s.left(top, name, name_pt, 640, ink);
+            let source = self.account_source(s);
+            let email = s
+                .profile
+                .as_ref()
+                .and_then(|p| p.email())
+                .filter(|_| !self.cfg.private_view());
+            if let Some(email) = email {
+                let name_len = p.s.text_width(name, name_pt, 640) + 10;
+                if self.profile_label(s).is_some()
+                    && p.s.text_width(&source, 12, 520) + 2 < name_w - name_len
+                {
+                    p.s.left(
+                        R(x + name_len, y + 6, name_w - name_len, 23),
+                        &source,
+                        12,
+                        520,
+                        t.dim,
+                    );
+                }
+                draw_email(
+                    p.s,
+                    R(x, y + 29, width, 21),
+                    email,
+                    if visible { t.muted } else { t.dim },
+                );
+            } else {
+                let sub = if self.profile_label(s).is_some() && !self.cfg.private_view() {
+                    &source
+                } else if current {
+                    &age
                 } else {
-                    (R(x, y + 5, width, 24), R(x, y + 28, width, 21), 14)
+                    title(&s.provider)
                 };
-            let font = indicators::caption_size(p.s, name, width, size, 650);
-            p.s.left(name_area, name, font, 650, ink);
-            let font = indicators::caption_size(p.s, &subtitle, width, size - 2, 500);
-            p.s.left(info_area, &subtitle, font, 500, t.muted);
-            p.head_icon(
-                R(right - 91, y + 12, 32, 32),
-                Action::Account(A::Edit(index)),
-                Mark::Edit,
-                15,
+                p.s.left(R(x, y + 29, width, 21), sub, 12, 500, t.muted);
+            }
+            let font = indicators::caption_size(p.s, status, stamp_w, 12, 550);
+            p.s.right(
+                R(x + width - stamp_w, y + 5, stamp_w, 24),
+                status,
+                font,
+                550,
+                if current && visible { t.ink } else { t.dim },
             );
+            if !self.cfg.private_view() {
+                p.head_icon(
+                    R(right - 91, y + 12, 32, 32),
+                    Action::Account(A::Edit(index)),
+                    Mark::Edit,
+                    15,
+                );
+            }
             p.switch(
                 R(right - 53, y + 10, 40, 36),
                 Action::Account(A::Toggle(index)),

@@ -10,6 +10,7 @@ pub enum Glance {
     ExtraDevice(u64),
     Bluetooth(u64),
     Download,
+    System,
 }
 
 impl Glance {
@@ -20,6 +21,7 @@ impl Glance {
                 Action::Open(Page::Battery)
             }
             Self::Download => Action::Open(Page::Downloads),
+            Self::System => Action::Open(Page::System),
         }
     }
 }
@@ -31,11 +33,17 @@ impl Hits {
     pub fn glance_bounds(&self, item: &Glance) -> Option<R> {
         self.3.iter().find(|(_, id)| id == item).map(|p| p.0)
     }
+    pub fn first_glance_for(&self, page: Page) -> Option<&Glance> {
+        self.3
+            .iter()
+            .find_map(|(_, g)| (g.action() == Action::Open(page)).then_some(g))
+    }
 }
 enum Content<'a> {
     Limit(usize, &'a Snapshot),
     Device(equipment::ItemKind, DeviceState, &'a str),
     Download,
+    System,
 }
 const CARD: i32 = 288;
 const PAD: i32 = 14;
@@ -53,8 +61,23 @@ impl Ui {
         crate::canvas::Expansion::new(small, frame, large, end, theme.bg, theme.edge)
     }
 
+    pub fn collapse_glance(
+        &self,
+        large: Surface,
+        start: (i32, i32),
+        small: &Surface,
+        end: (i32, i32),
+    ) -> Option<crate::canvas::Expansion> {
+        let theme = window_theme(self.cfg.light);
+        crate::canvas::Expansion::collapse(large, start, small, end, theme.bg, theme.edge)
+    }
+
     fn glance_content<'a>(&'a self, key: &Glance) -> Option<Content<'a>> {
+        if self.cfg.private_view() {
+            return None;
+        }
         match key {
+            Glance::System if self.cfg.system =>Some(Content::System),
             Glance::Limit(idx, profile) if self.cfg.ai => self
                 .visible_snapshots()
                 .find(|(i, s)| i == idx && s.profile_id() == profile.as_deref())
@@ -69,7 +92,7 @@ impl Ui {
                 .map(|(item, state, title)| Content::Device(item, state, title)),
             Glance::Bluetooth(id) => self
                 .devices_visible()
-                .find(|(item, _, _)| matches!(item, equipment::ItemKind::Bluetooth(k) if *k == *id))
+                .find(|(item, _, _)| matches!(item, equipment::ItemKind::Bluetooth(k, _) if *k == *id))
                 .map(|(item, state, title)| Content::Device(item, state, title)),
             Glance::Download if self.cfg.downloads => Some(Content::Download),
             _ => None,
@@ -80,7 +103,10 @@ impl Ui {
         let h = match self.glance_content(key)? {
             Content::Limit(_, s) => 46 + 34 * s.rows.len().clamp(1, MAX_ROWS) as i32,
             Content::Device(_, _, _) => 78,
-            Content::Download if self.download.stage.active() => 100,
+            Content::System => self.system_glance_height(),
+            Content::Download if self.download.stage.active() => {
+                100 + 22 * i32::from(!self.download_panel.queue.pending().is_empty())
+            }
             Content::Download => 68,
         };
         Some((CARD, h))
@@ -121,13 +147,15 @@ impl Ui {
             hits: Hits::default(),
             slide: None,
             hover,
-            device: None,
+            cfg: &self.cfg,
+            weight_sample: DeviceFamily::Mouse,
             now,
         };
         match content {
             Content::Limit(id, data) => self.glance_limits(&mut p, id, data),
             Content::Device(dev, state, title) => self.glance_device(&mut p, dev, state, title),
             Content::Download => self.glance_download(&mut p),
+            Content::System => self.system_glance(&mut p),
         }
         p.target(bounds, key.action());
         p.s.finish();
@@ -227,13 +255,8 @@ impl Ui {
         let (value, pct, fresh) = equipment::level(state);
         let color = equipment::charge_color(t, state, self.item_threshold(item), self.cfg.light);
         let ink = if fresh { color } else { t.dim };
-        let look = self.cfg.look(item.scope());
         p.s.fill(R(PAD, 12, 36, 36), 12, blend(t.bg, ink, 0.1));
-        p.s.mark(
-            R(PAD + 6, 18, 24, 24),
-            equipment::kind_icon_mark(item.kind(), look.icon),
-            ink,
-        );
+        p.s.mark(R(PAD + 6, 18, 24, 24), item.family().mark(&self.cfg), ink);
         let val_w = (p.s.text_width(&value, 17, 670) + 4).max(40);
         let x = PAD + 47;
         let width = CARD - PAD - x;
@@ -332,6 +355,16 @@ impl Ui {
                 meter(p, R(PAD, 62, FULL, 4), f, ink);
             } else {
                 p.rule(PAD, 63, FULL);
+            }
+            let count = self.download_panel.queue.pending().len();
+            if count != 0 {
+                p.s.left(
+                    R(PAD, 92, FULL, 19),
+                    &crate::tr!(queue_count, count = count),
+                    12,
+                    580,
+                    t.muted,
+                );
             }
             let size = match pr.total {
                 Some(n) => format!("{} / {}", bytes(pr.bytes), bytes(n)),

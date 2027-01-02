@@ -1,4 +1,4 @@
-use super::{Error, net};
+use super::{Error, Quality, net};
 
 #[derive(Debug)]
 pub(super) enum Playlist {
@@ -14,7 +14,7 @@ const MAX_URLS: usize = 10_000;
 const MAX_URL_BYTES: usize = 4 * 1024 * 1024;
 const MAX_LINE: usize = 8192;
 
-pub(super) fn parse(base: &str, body: &str) -> Result<Playlist, Error> {
+pub(super) fn parse(base: &str, body: &str, quality: Quality) -> Result<Playlist, Error> {
     if body.len() > 2 * 1024 * 1024 || base.len() > MAX_LINE {
         return Err(Error::TooLarge);
     }
@@ -49,7 +49,7 @@ pub(super) fn parse(base: &str, body: &str) -> Result<Playlist, Error> {
             && *s != "#EXT-X-INDEPENDENT-SEGMENTS"
     });
     if master {
-        variant(base, lines)
+        variant(base, lines, quality)
     } else {
         segments(base, lines)
     }
@@ -131,7 +131,11 @@ fn check_link(link: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn variant<'a>(base: &str, mut lines: impl Iterator<Item = &'a str>) -> Result<Playlist, Error> {
+fn variant<'a>(
+    base: &str,
+    mut lines: impl Iterator<Item = &'a str>,
+    quality: Quality,
+) -> Result<Playlist, Error> {
     // A group can be declared after the URI that references it. A rendition
     // without URI signals that its samples are present in the variant itself.
     let mut in_band = Vec::new();
@@ -169,7 +173,15 @@ fn variant<'a>(base: &str, mut lines: impl Iterator<Item = &'a str>) -> Result<P
                 }
                 let link = lines.next().ok_or(Error::Invalid)?;
                 check_link(link)?;
-                choices.push((rate, link, f.quoted("AUDIO")?, f.quoted("VIDEO")?));
+                let height = f
+                    .get("RESOLUTION")
+                    .map(|resolution| {
+                        let (width, height) = resolution.split_once('x').ok_or(Error::Invalid)?;
+                        u32::try_from(positive(width)?).map_err(|_| Error::Invalid)?;
+                        u32::try_from(positive(height)?).map_err(|_| Error::Invalid)
+                    })
+                    .transpose()?;
+                choices.push((rate, link, f.quoted("AUDIO")?, f.quoted("VIDEO")?, height));
             }
             "#EXT-X-I-FRAME-STREAM-INF" => {
                 let f = Fields::parse(value)?;
@@ -186,11 +198,14 @@ fn variant<'a>(base: &str, mut lines: impl Iterator<Item = &'a str>) -> Result<P
             _ => return Err(Error::Unsupported),
         }
     }
-    let (_, link, _, _) = choices
+    let (_, link) = choices
         .into_iter()
-        .filter(|&(_, _, audio, video)| {
+        .filter(|&(_, _, audio, video, _)| {
             audio.is_none_or(|id| in_band.contains(&("AUDIO", id)))
                 && video.is_none_or(|id| in_band.contains(&("VIDEO", id)))
+        })
+        .filter_map(|(rate, link, _, _, height)| {
+            quality.rank(height, rate).map(|rank| (rank, link))
         })
         .max_by_key(|c| c.0)
         .ok_or(Error::Unsupported)?;
@@ -306,8 +321,51 @@ fn segments<'a>(base: &str, lines: impl Iterator<Item = &'a str>) -> Result<Play
 mod tests {
     use super::*;
 
+    fn parse(base: &str, body: &str) -> Result<Playlist, Error> {
+        super::parse(base, body, Quality::default())
+    }
+
     const BASE: &str = "https://example.com/v/index.m3u8";
     const MEDIA: &str = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n";
+
+    #[test]
+    fn resolution_precedes_bandwidth_and_lower_sources_remain_eligible() {
+        let body = concat!(
+            "#EXTM3U\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=999999,RESOLUTION=3840x2160\nuhd.m3u8\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=1920x1080\nfull.m3u8\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=9000,RESOLUTION=1280x720\nhd.m3u8\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION=426x240\nlow.m3u8\n",
+            "#EXT-X-STREAM-INF:BANDWIDTH=9999999\nunknown.m3u8\n"
+        );
+        for (quality, suffix) in [
+            (Quality::Hd, "hd"),
+            (Quality::FullHd, "full"),
+            (Quality::Qhd, "full"),
+            (Quality::Uhd, "uhd"),
+            (Quality::Best, "uhd"),
+        ] {
+            let Ok(Playlist::Variant(uri)) = super::parse(BASE, body, quality) else {
+                panic!()
+            };
+            assert!(uri.ends_with(&format!("/{suffix}.m3u8")));
+        }
+        let low = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION=426x240\nlow.m3u8";
+        assert!(matches!(
+            super::parse(BASE, low, Quality::Uhd),
+            Ok(Playlist::Variant(_))
+        ));
+        let high = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION=3840x2160\nuhd.m3u8";
+        assert!(matches!(
+            super::parse(BASE, high, Quality::Hd),
+            Err(Error::Unsupported)
+        ));
+        for resolution in ["0x720", "1280x0", "720", "1280xNaN", "1280x720x2"] {
+            let body =
+                format!("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION={resolution}\na.m3u8");
+            assert!(super::parse(BASE, &body, Quality::Best).is_err());
+        }
+    }
 
     #[test]
     fn selects_highest_self_contained_rendition_even_with_quoted_commas() {

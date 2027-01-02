@@ -3,6 +3,9 @@
 use super::*;
 use crate::shortcut::{Hotkey, HotkeyAction as Target, Modifiers};
 
+pub(super) const FEEDBACK_Y: i32 = 85 + Target::ALL.len() as i32 * 52;
+pub(super) const CONTENT_HEIGHT: i32 = FEEDBACK_Y + 35;
+
 impl Target {
     pub fn title(self) -> &'static str {
         match self {
@@ -14,6 +17,10 @@ impl Target {
             Self::Speed => crate::tr!(cfg_network),
             Self::Settings => crate::tr!(hotkey_settings),
             Self::Microphone => crate::tr!(hotkey_mic),
+            Self::Brightness => crate::tr!(brightness_title),
+            Self::Timers => crate::tr!(timers_title),
+            Self::System => crate::tr!(monitor_title),
+            Self::NextProfile => crate::tr!(hotkey_next_profile),
         }
     }
 
@@ -27,6 +34,10 @@ impl Target {
             Self::Speed => Page::Speed,
             Self::Settings => Page::Settings,
             Self::Microphone => return None,
+            Self::Brightness => Page::Brightness,
+            Self::Timers => Page::Timers,
+            Self::System => Page::System,
+            Self::NextProfile => return None,
         })
     }
 
@@ -40,15 +51,17 @@ impl Target {
             Self::Speed => Mark::Dial,
             Self::Settings => Mark::Settings,
             Self::Microphone => Mark::Mic,
+            Self::Brightness => Mark::Sun,
+            Self::Timers => Mark::Timer,
+            Self::System => Mark::Monitor,
+            Self::NextProfile => Mark::Profiles,
         }
     }
 }
 
 impl Ui {
-    pub(super) fn hotkey_options(&self, p: &mut Paint, b: Body) {
-        let t = p.t;
+    pub(super) fn hotkey_count(&self, p: &mut Paint, b: Body) {
         let right = b.x + b.w;
-        let narrow = b.w < 380;
         let total = Target::ALL.len();
         let count = Target::ALL
             .into_iter()
@@ -57,25 +70,19 @@ impl Ui {
             })
             .count();
         let counter = R(right - 83, b.y + 21, 46, 30);
-        p.s.center(counter, &format!("{count} / {total}"), 13, 600, t.muted);
-        if !narrow {
-            for i in 0..total {
-                p.s.fill(
-                    R(counter.0 - 66 + i as i32 * 8, counter.1 + 9, 5, 12),
-                    3,
-                    if i < count { t.ink } else { t.edge },
-                );
-            }
-        }
+        p.s.center(counter, &format!("{count} / {total}"), 13, 600, p.t.muted);
+    }
+
+    pub(super) fn hotkey_options(&self, p: &mut Paint, b: Body) {
         for (i, action) in Target::ALL.into_iter().enumerate() {
             let r = R(b.x, b.y + 80 + i as i32 * 52, b.w, 48);
             self.hotkey_row(p, r, action);
         }
         if self.status.is_empty() {
             if self.recording.is_some() {
-                p.small(b, 501, crate::tr!(cfg_record));
+                p.small(b, FEEDBACK_Y, crate::tr!(cfg_record));
             } else if self.key_unavailable.contains(&true) {
-                p.small(b, 501, crate::tr!(cfg_busy_shortcut));
+                p.small(b, FEEDBACK_Y, crate::tr!(cfg_busy_shortcut));
             }
         }
     }
@@ -115,7 +122,7 @@ impl Ui {
             p.s.fill(area.inset(1), 12, blend(t.surface, t.ink, 0.045));
         } else if hover {
             p.s.fill(area, 13, blend(t.surface, t.ink, 0.055));
-        } else if action != Target::Microphone {
+        } else if action != Target::NextProfile {
             p.s.fill(
                 R(
                     r.0 + if iconless { 4 } else { 44 },
@@ -129,11 +136,14 @@ impl Ui {
         }
 
         if !iconless {
-            let glyph = action.mark();
+            let glyph = match action {
+                Target::Speed => self.cfg.icons.speed.mark(),
+                Target::Mixer => self.cfg.icons.mixer.mark(),
+                Target::Downloads => self.cfg.icons.downloads.mark(),
+                _ => action.mark(),
+            };
             let icon = R(r.0 + 6, cy - 16, 32, 32);
-            if !hover && recording.is_none() {
-                p.s.fill(icon, 10, t.surface);
-            }
+
             p.s.mark(
                 icon.inset(6),
                 glyph,
@@ -312,7 +322,7 @@ fn keycaps(
             73..=101 => -1,
             _ => 0,
         });
-        let outer = R(left, cy + dy - 15, w, 30);
+        let outer = R(left, cy + dy - 13, w, 26);
         let rim = if primary {
             blend(t.accent, t.bg, 0.30)
         } else {
@@ -332,7 +342,7 @@ fn keycaps(
         } else {
             blend(t.surface, t.ink, 0.075)
         };
-        let top = R(left, cy + dy - 15, w, 28);
+        let top = R(left, cy + dy - 13, w, 24);
         p.s.fill(outer, 8, rim);
         p.s.fill(top, 8, blend(face, t.ink, 0.12));
         p.s.fill(top.inset(1), 7, face);
@@ -340,4 +350,29 @@ fn keycaps(
         right = left - gap;
     }
     left
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_shortcuts_open_cards_independently_of_strip_visibility() {
+        for (action, page) in [
+            (Target::Brightness, Page::Brightness),
+            (Target::Timers, Page::Timers),
+            (Target::System, Page::System),
+        ] {
+            assert_eq!(action.page(), Some(page));
+        }
+        assert_eq!(Target::NextProfile.page(), None);
+        assert_eq!(Target::Microphone.page(), None);
+    }
+
+    #[test]
+    fn feedback_follows_the_last_shortcut_row_with_the_legacy_padding() {
+        let last_bottom = 80 + (Target::ALL.len() as i32 - 1) * 52 + 48;
+        assert_eq!(FEEDBACK_Y - last_bottom, 9);
+        assert_eq!(CONTENT_HEIGHT - FEEDBACK_Y, 35);
+    }
 }

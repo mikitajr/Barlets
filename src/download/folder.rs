@@ -120,7 +120,7 @@ fn access_error(err: io::Error, accessible_root: bool) -> Presence {
     }
 }
 
-fn checked_file(path: &Path, size: u64, read: bool) -> Result<Vec<File>, Presence> {
+pub(super) fn checked_file(path: &Path, size: u64, read: bool) -> Result<Vec<File>, Presence> {
     let (guards, info) = local_entry(path, read)?;
     if !info.is_file() || info.len() != size {
         return Err(Presence::Changed);

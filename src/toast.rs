@@ -130,8 +130,11 @@ impl Host {
             return;
         };
         let total = match self.ui.notice.as_ref() {
-            Some(Notice::Microphone { muted: Some(_) }) => 1800,
-            Some(Notice::Microphone { muted: None }) => 3500,
+            Some(Notice::Profile { .. }) => 2200,
+            Some(Notice::Microphone { muted: Some(_) } | Notice::Speaker { muted: Some(_) }) => {
+                1800
+            }
+            Some(Notice::Microphone { muted: None } | Notice::Speaker { muted: None }) => 3500,
             _ => u32::from(self.ui.cfg.notice_secs.clamp(5, 15)) * 1000,
         };
         let end = start + Duration::from_millis(u64::from(total));
@@ -156,7 +159,6 @@ impl Host {
             _ if self.toast.slide.as_ref().is_some_and(Slide::closing) => return None,
             WM_LBUTTONDOWN => {
                 self.toast.down = win.hit(l);
-                watch_leave(win.raw);
             }
             WM_LBUTTONUP => {
                 if let Some(action) = self.toast.down.take()
@@ -166,6 +168,11 @@ impl Host {
                 }
             }
             WM_MOUSEMOVE => {
+                // A release outside this non-activating window may never reach it.
+                const MK_LBUTTON: WPARAM = 1;
+                if w & MK_LBUTTON == 0 {
+                    self.toast.down = None;
+                }
                 let hit = win.hit(l);
                 if hit != win.focus {
                     win.focus = hit;
@@ -176,7 +183,14 @@ impl Host {
                     SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                 }
             }
-            MOUSE_LEAVE | WM_CAPTURECHANGED | WM_CANCELMODE => {
+            MOUSE_LEAVE => {
+                // This is a queued hover notification, not cancellation of a
+                // press. The release still has to hit the original action.
+                if win.focus.take().is_some() {
+                    win.repaint();
+                }
+            }
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
                 self.toast.down = None;
                 win.focus = None;
                 win.repaint();

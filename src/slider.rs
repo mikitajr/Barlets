@@ -1,22 +1,24 @@
 //! Mouse capture, keyboard steps and cancellation for the settings sliders.
 //! Only a completed gesture changes a preference.
 use super::*;
-use barlets::{
-    canvas::{R, dip},
-    model::Density,
-};
+use barlets::brightness::schedule::Edit;
+use barlets::canvas::{R, dip};
+#[cfg(test)]
+use barlets::model::Density;
 
 use barlets::storage::{HOVER_STEP_MS, HOVER_STEPS};
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Spacing,
     Hover,
+    Daylight(usize),
 }
 impl Kind {
     fn from_action(action: Action) -> Option<Self> {
         match action {
             Action::ControlGap(_) => Some(Self::Spacing),
             Action::HoverDelay(_) => Some(Self::Hover),
+            Action::Daylight(Edit::Level(i, _)) if i < 3 => Some(Self::Daylight(i)),
             _ => None,
         }
     }
@@ -24,32 +26,39 @@ impl Kind {
         match self {
             Self::Spacing => 32,
             Self::Hover => HOVER_STEPS,
+            Self::Daylight(_) => 100,
         }
     }
     fn value(self, ui: &Ui) -> u8 {
         match self {
             Self::Spacing => ui.cfg.control_gap,
+            Self::Daylight(i) => ui
+                .daylight
+                .as_ref()
+                .map_or(0, |ed| ed.draft.points[i].level),
             Self::Hover => (ui.cfg.hover_delay_ms / HOVER_STEP_MS) as u8,
         }
     }
     fn action(self, step: u8) -> Action {
         match self {
             Self::Spacing => Action::ControlGap(step),
+            Self::Daylight(i) => Action::Daylight(Edit::Level(i, step)),
             Self::Hover => Action::HoverDelay(u16::from(step) * HOVER_STEP_MS),
         }
     }
     fn enabled(self, page: Option<Page>, ui: &Ui) -> bool {
         page == Some(Page::Settings)
-            && ui.detail == Detail::Main
             && !ui.language_menu
             && match self {
                 Self::Spacing => {
                     ui.section == Section::Player
-                        && ui.cfg.media
-                        && ui.cfg.fit_title
-                        && ui.cfg.density[Widget::Player as usize] != Density::Mini
+                        && ui.detail == Detail::PlayerLook
+                        && ui.has_control_gap()
                 }
-                Self::Hover => ui.section == Section::General,
+                Self::Hover => ui.section == Section::General && ui.detail == Detail::Main,
+                Self::Daylight(i) => {
+                    i < 3 && ui.detail == Detail::Daylight && ui.daylight.is_some()
+                }
             }
     }
     fn adjusted(self, current: u8, key: u16) -> Option<u8> {
@@ -107,6 +116,9 @@ impl Host {
         }
         self.ui.gap_preview = None;
         self.ui.hover_preview = None;
+        if let Some(editor) = self.ui.daylight.as_mut() {
+            editor.preview = None;
+        }
         // Release only our capture. Clear the gesture first because releasing
         // it can synchronously deliver WM_CAPTURECHANGED to this same window.
         unsafe {
@@ -146,7 +158,8 @@ impl Host {
         if !self.ui.slider_focused && self.fly.focus.and_then(Kind::from_action).is_none() {
             return false;
         }
-        let Some((kind, _, action)) = self.slider_row() else {
+        let Some((kind, _, action)) = self.slider_row(self.fly.focus.and_then(Kind::from_action))
+        else {
             return false;
         };
         if self.ui.slider_focused && matches!(key, VK_TAB | VK_PRIOR | VK_NEXT) {
@@ -164,11 +177,13 @@ impl Host {
         true
     }
 
-    fn slider_row(&self) -> Option<(Kind, R, Action)> {
+    fn slider_row(&self, desired: Option<Kind>) -> Option<(Kind, R, Action)> {
         self.fly.hits.0.iter().find_map(|&(r, action)| {
             let kind = Kind::from_action(action)?;
-            kind.enabled(self.page, &self.ui)
-                .then_some((kind, r, action))
+            (kind.enabled(self.page, &self.ui)
+                && desired.is_none_or(|v| v == kind)
+                && (desired.is_some() || !matches!(kind, Kind::Daylight(_))))
+            .then_some((kind, r, action))
         })
     }
 
@@ -183,11 +198,11 @@ impl Host {
             self.fly.repaint();
         }
         if msg == WM_LBUTTONDOWN && self.slider.is_none() {
-            if self.fly.hit(l).and_then(Kind::from_action).is_none() {
+            let Some(desired) = self.fly.hit(l).and_then(Kind::from_action) else {
                 return false;
-            }
+            };
             self.down = None;
-            let Some((kind, bar, action)) = self.slider_row() else {
+            let Some((kind, bar, action)) = self.slider_row(Some(desired)) else {
                 return true;
             };
             self.slider = Some(Slider {
@@ -216,7 +231,7 @@ impl Host {
         }
         let valid = self.fly.dpi == slider.dpi
             && self
-                .slider_row()
+                .slider_row(Some(slider.kind))
                 .is_some_and(|(kind, r, _)| kind == slider.kind && r == slider.bar)
             && unsafe { GetCapture() } == self.fly.raw;
         match slider.step(msg, l, valid) {
@@ -225,6 +240,16 @@ impl Host {
                 let at = match slider.kind {
                     Kind::Spacing => &mut self.ui.gap_preview,
                     Kind::Hover => &mut self.ui.hover_preview,
+                    Kind::Daylight(i) => {
+                        if let Some(editor) = self.ui.daylight.as_mut()
+                            && editor.preview != Some((i, value))
+                        {
+                            editor.finish_clock(true);
+                            editor.preview = Some((i, value));
+                            self.fly.repaint();
+                        }
+                        return true;
+                    }
                 };
                 if *at != Some(value) {
                     *at = Some(value);
@@ -334,6 +359,7 @@ mod tests {
     fn only_a_visible_auto_width_player_accepts_spacing_changes() {
         let mut ui = Ui {
             section: Section::Player,
+            detail: Detail::PlayerLook,
             ..Default::default()
         };
         let page = Some(Page::Settings);
@@ -350,6 +376,8 @@ mod tests {
         ui.detail = Detail::Music;
         assert!(!Kind::Spacing.enabled(page, &ui));
         ui.detail = Detail::Main;
+        assert!(!Kind::Spacing.enabled(page, &ui));
+        ui.detail = Detail::PlayerLook;
         ui.section = Section::Sound;
         assert!(!Kind::Spacing.enabled(page, &ui));
     }

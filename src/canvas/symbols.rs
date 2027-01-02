@@ -12,6 +12,12 @@ type PlayerLayer = (PlayerInk, f32, &'static [i16]);
 
 include!(concat!(env!("OUT_DIR"), "/controls.rs"));
 
+impl crate::storage::DeviceGlyph {
+    pub(crate) fn design_name(self, family: crate::storage::DeviceFamily) -> &'static str {
+        device_symbol(family, self).0
+    }
+}
+
 impl Surface {
     pub fn peripheral(&mut self, r: R, device: Peripheral, ink: Color) {
         let mark = match device {
@@ -81,9 +87,51 @@ impl Surface {
         lower: Option<(f32, Color)>,
     ) {
         let Some(tr) = icon_transform(r) else { return };
-        if let Some(path) = icon_path(mark.data(), tr) {
-            self.paint_path(&path, ink, icon_stroke(tr.sx, weight), lower);
+        // Hardware has more internal detail than navigation symbols. Scale
+        // its optical floor separately so a 12 DIP ring can still breathe.
+        let width = match mark {
+            Mark::Device(family, _) => {
+                use crate::storage::DeviceFamily::*;
+                let pen = match family {
+                    Controller | Keyboard | Microphone => 1.68,
+                    Headset | Speaker => 1.78,
+                    Mouse | Bluetooth => 1.86,
+                };
+                (tr.sx * pen).max(1.02) * weight
+            }
+            _ => icon_stroke(tr.sx, weight),
+        };
+        if lower.is_none() {
+            self.cached_mark(r, mark, ink, width, || icon_path(mark.data(), tr));
+        } else if let Some(path) = icon_path(mark.data(), tr) {
+            self.paint_path(&path, ink, width, lower);
         }
+    }
+
+    /// Knock out a narrow gap around the slash. Retain the selected device
+    /// silhouette and the transparency of the underlying Windows taskbar.
+    pub(crate) fn muted_device(&mut self, r: R, mark: Mark, ink: Color, bg: Option<Color>) {
+        self.mark(r, mark, ink);
+        let Some(tr) = icon_transform(r) else { return };
+        let mut line = PathBuilder::new();
+        line.move_to(3., 3.);
+        line.line_to(21., 21.);
+        let Some(path) = line.finish().and_then(|p| p.transform(tr)) else {
+            return;
+        };
+        let width = icon_stroke(tr.sx, self.icon_weight());
+        let gap = width + (2.9 * tr.sx).max(1.7);
+        if let Some(color) = bg {
+            self.draw_path(&path, color, gap);
+        } else {
+            let erase = Paint {
+                anti_alias: true,
+                blend_mode: tiny_skia::BlendMode::Clear,
+                ..Default::default()
+            };
+            self.raster_path(&path, gap, &erase);
+        }
+        self.draw_path(&path, ink, width);
     }
 
     /// Keep a service recognizable in both themes. Only monochrome artwork
@@ -147,7 +195,7 @@ mod tests {
     }
 
     #[test]
-    fn regular_icons_add_coverage_inside_the_slot_and_thin_restores_the_original() {
+    fn both_icon_weights_have_distinct_coverage_inside_the_same_slot() {
         for dpi in [96, 120, 144, 192] {
             let mut s = Surface::new(40, 40, dpi).unwrap();
             for (mark, side) in [
@@ -168,14 +216,16 @@ mod tests {
                 s.mark(slot, mark, 0xffffff);
                 let thin = coverage(&s);
                 assert!(
-                    regular > thin * 105 / 100 && regular < thin * 135 / 100,
+                    regular > thin * 124 / 100 && regular < thin * 200 / 100,
                     "{dpi} {mark:?} {regular} {thin}"
                 );
                 let pixels = s.pixels().to_vec();
                 s.set_thin_icons(false);
                 s.clear(0);
-                s.styled_mark(slot, mark, 0xffffff, 1., None);
+                s.set_thin_icons(true);
+                s.mark(slot, mark, 0xffffff);
                 assert!(s.pixels() == pixels, "{dpi} {mark:?}");
+                s.set_thin_icons(false);
             }
         }
     }

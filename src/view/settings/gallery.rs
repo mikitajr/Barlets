@@ -6,7 +6,7 @@ use super::super::{
 };
 use super::*;
 use crate::{
-    charge::{Change, Icon, Look, Scope, Space, Weight},
+    charge::{Change, Look, Scope, Space, Weight},
     devices::DeviceState,
 };
 
@@ -28,32 +28,22 @@ struct Example {
     gauge: Gauge,
 }
 
-fn scopes() -> [(Scope, &'static str, Option<Mark>); 5] {
+fn scopes() -> [(Scope, &'static str); 5] {
     [
-        (Scope::Common, crate::tr!(charge_common), None),
-        (
-            Scope::Device(Peripheral::Mouse),
-            crate::tr!(charge_mouse),
-            Some(Mark::Mouse),
-        ),
+        (Scope::Common, crate::tr!(charge_common)),
+        (Scope::Device(Peripheral::Mouse), crate::tr!(charge_mouse)),
         (
             Scope::Device(Peripheral::Keyboard),
             crate::tr!(charge_keyboard),
-            Some(Mark::Keyboard),
         ),
         (
             Scope::Device(Peripheral::Headset),
             crate::tr!(charge_headset),
-            Some(Mark::Headphones),
         ),
-        (
-            Scope::Bluetooth,
-            crate::tr!(charge_bluetooth),
-            Some(Mark::Bluetooth),
-        ),
+        (Scope::Bluetooth, crate::tr!(charge_bluetooth)),
     ]
 }
-fn example(percent: u8) -> DeviceState {
+pub(super) fn example(percent: u8) -> DeviceState {
     let mut sample = Sample::status(Connection::Wireless);
     sample.battery = Some(Battery {
         percent,
@@ -120,14 +110,16 @@ fn preview_theme(p: &mut Paint, accent: Accent, light: bool, bg: Color) {
 impl Hits {
     /// Move to the closest card in the same column, including on narrow screens.
     pub fn adjacent_style(&self, index: usize, down: bool) -> Option<usize> {
-        let &(from, Action::Tune(Change::Style(_))) = self.0.get(index)? else {
+        let &(from, Action::Tune(Change::Style(_)) | Action::DeviceGlyph(..)) =
+            self.0.get(index)?
+        else {
             return None;
         };
         self.0
             .iter()
             .enumerate()
             .filter(|(_, (r, a))| {
-                matches!(a, Action::Tune(Change::Style(_)))
+                matches!(a, Action::Tune(Change::Style(_)) | Action::DeviceGlyph(..))
                     && r.0 == from.0
                     && if down { r.1 > from.1 } else { r.1 < from.1 }
             })
@@ -137,11 +129,17 @@ impl Hits {
 }
 
 impl Detail {
-    /// Entry point in Taskbar and its vertical extent, for keyboard return.
+    /// Keyboard return targets on the appearance page.
     pub fn indicator_link(self) -> Option<(Self, std::ops::Range<i32>)> {
+        use super::appearance::{BATTERY_TOP, LIMITS_TOP, STYLE_ROW};
         match self {
-            Self::LimitStyle(_) => Some((Self::LimitStyle(None), 121..161)),
-            Self::Battery(_) => Some((Self::Battery(Scope::Common), 166..206)),
+            Self::LimitStyle(_) => {
+                Some((Self::LimitStyle(None), LIMITS_TOP..LIMITS_TOP + STYLE_ROW))
+            }
+            Self::Battery(_) => Some((
+                Self::Battery(Scope::Common),
+                BATTERY_TOP..BATTERY_TOP + STYLE_ROW,
+            )),
             _ => None,
         }
     }
@@ -188,12 +186,13 @@ impl Ui {
             Some(Action::PanelScale(size)) => Some(size),
             _ => None,
         };
-        let bg = if p.hover
-            == Some(Action::Detail(if widget == Widget::Limits {
-                Detail::LimitStyle(None)
-            } else {
-                Detail::Battery(Scope::Common)
-            })) {
+        let bg = if p.hover == Some(Action::WidgetSettings(widget))
+            || p.hover
+                == Some(Action::Detail(if widget == Widget::Limits {
+                    Detail::LimitStyle(None)
+                } else {
+                    Detail::Battery(Scope::Common)
+                })) {
             blend(saved.bg, saved.ink, 0.06)
         } else {
             saved.bg
@@ -221,7 +220,7 @@ impl Ui {
                 edge += w;
             }
         } else {
-            let mut items = self.devices_visible();
+            let mut items = self.devices_enabled();
             let mut set = [None; 3];
             for item in &mut set {
                 let Some((device, state, _)) = items.next() else {
@@ -245,7 +244,13 @@ impl Ui {
                     self.item_threshold(device),
                     self.cfg.light,
                 );
-                p.device_tile_kind(R(edge, top, w, 40), device.kind(), state, look, color);
+                p.device_tile_mark(
+                    R(edge, top, w, 40),
+                    device.family().mark(&self.cfg),
+                    state,
+                    look,
+                    color,
+                );
                 edge += w;
             }
         }
@@ -256,7 +261,7 @@ impl Ui {
         let t = p.t;
         let row = b.row(62);
         p.s.fill(row, 18, t.surface);
-        for (i, (target, caption, mark)) in scopes().into_iter().enumerate() {
+        for (i, (target, caption)) in scopes().into_iter().enumerate() {
             let l = 3 + (b.w - 6) * i as i32 / 5;
             let right = 3 + (b.w - 6) * (i as i32 + 1) / 5;
             let r = R(b.x + l, row.1 + 3, right - l, 30);
@@ -268,7 +273,8 @@ impl Ui {
             }
             let ink = if selected { t.contrast } else { t.muted };
             let short = b.w < 415;
-            if let Some(mark) = mark.filter(|_| short) {
+            if short && target != Scope::Common {
+                let mark = DeviceFamily::from_scope(target).mark(&self.cfg);
                 p.s.mark(R(r.0 + r.2 / 2 - 9, r.1 + 6, 18, 18), mark, ink);
             } else {
                 p.s.center(r, caption, 12, if selected { 650 } else { 500 }, ink);
@@ -438,15 +444,7 @@ impl Ui {
             Gallery::Limits(Some(_)) => (361, 422, 483),
         };
         if let Gallery::Battery(scope) = gallery {
-            p.device = example_device(scope, 0);
-            row(
-                345,
-                crate::tr!(charge_icon),
-                &[Icon::Classic, Icon::Second, Icon::Third, Icon::Fourth]
-                    .map(|v| ("", Change::Icon(v))),
-                Change::Icon(look.icon),
-                p,
-            );
+            self.device_gallery_link(p, b, 345, Some(scope));
         }
         row(
             weight_y,
@@ -594,17 +592,17 @@ impl Ui {
         let (cols, y, height, styles): (i32, i32, i32, &[_]) = if numeric {
             (2, 178, 98, &[BatteryStyle::Number, BatteryStyle::Stack])
         } else {
-            (4, 155, 58, &STYLES)
+            (4, 155, 56, &STYLES)
         };
         for (i, &style) in styles.iter().enumerate() {
             let title = style_title(style);
             let col = i as i32 % cols;
             let row = i as i32 / cols;
-            let left = col * (b.w + 6) / cols;
-            let right = (col + 1) * (b.w + 6) / cols - 6;
+            let left = col * (b.w + 8) / cols;
+            let right = (col + 1) * (b.w + 8) / cols - 8;
             let rect = R(
                 b.x + left,
-                b.y + y + row * (height + 4),
+                b.y + y + row * (height + 7),
                 right - left,
                 height,
             );
@@ -614,20 +612,19 @@ impl Ui {
             let selected = look.style == style;
             let hover = p.hover == Some(action);
             let fill = if selected {
-                t.accent
+                blend(t.bg, t.ink, 0.12)
             } else if hover {
                 t.raised
             } else {
                 t.surface
             };
-            p.s.fill(rect, 13, fill);
-            let ink = if selected {
-                t.contrast
-            } else if hover {
-                t.ink
+            if selected {
+                p.s.fill(rect, 13, blend(t.bg, t.ink, 0.63));
+                p.s.fill(rect.inset(1), 12, fill);
             } else {
-                t.muted
-            };
+                p.s.fill(rect, 13, fill);
+            }
+            let ink = if selected || hover { t.ink } else { t.muted };
             let weight = if selected { 700 } else { 500 };
             let font = if rect.2 < 84 && title.len() >= 9 {
                 indicators::caption_size(p.s, title, rect.2 - 5, 12, weight)
@@ -646,9 +643,8 @@ impl Ui {
                 weight,
                 ink,
             );
-            // Keep the same density, weight and glyph as the live strip. The
-            // selected card inverts its surface, so it needs the opposite palette.
-            let light = self.cfg.light != selected;
+            // The stroke marks selection without changing the icon's actual palette.
+            let light = self.cfg.light;
             preview_theme(p, self.cfg.accent, light, fill);
             let mut sample = subject.sample(Look { style, ..look });
             if sample.width() > rect.2 - 4 {
@@ -676,10 +672,10 @@ impl Ui {
 }
 
 #[test]
-fn taskbar_links_use_current_levels_and_never_substitute_a_gallery_example() {
+fn appearance_links_use_current_levels_and_never_substitute_a_gallery_example() {
     const NOW: i64 = 1798538400;
     let mut ui = Ui::demo(NOW);
-    ui.section = Section::Panel;
+    ui.section = Section::Appearance;
     ui.cfg.level_colors = true;
     ui.cfg.light = false;
     ui.cfg
@@ -745,7 +741,8 @@ fn selected_accent_reaches_the_preview_and_all_gallery_cards() {
                 hits: Hits::default(),
                 slide: None,
                 hover: None,
-                device: None,
+                cfg: &ui.cfg,
+                weight_sample: DeviceFamily::Mouse,
                 now: 0,
             };
             ui.charge_options(

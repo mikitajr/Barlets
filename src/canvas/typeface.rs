@@ -1,6 +1,6 @@
 //! DirectWrite provides native shaping, natural spacing, ellipsis and fallback for music metadata.
 //! The software-only DC is a reusable glyph mask. It has no swap chain or GPU render loop.
-use super::{DT_CENTER, DT_RIGHT, Label, Surface};
+use super::{DT_CENTER, DT_RIGHT, Label, R, Surface};
 use crate::i18n::{Language, language};
 use std::cell::{OnceCell, RefCell};
 use windows::{
@@ -79,6 +79,7 @@ impl Embedded {
         }
     }
 }
+#[derive(Clone)]
 struct Renderer {
     dc: ID2D1DCRenderTarget,
     white: ID2D1SolidColorBrush,
@@ -141,6 +142,20 @@ fn text_locale(lang: Language) -> PCWSTR {
         Language::Ja => w!("ja-JP"),
         Language::Ko => w!("ko-KR"),
     }
+}
+
+/// DirectWrite accepts counted strings, including embedded NULs.
+/// Most labels fit on the stack. Preserve the full text for longer titles.
+fn text_units<'a>(s: &str, buffer: &'a mut [u16; 128]) -> std::borrow::Cow<'a, [u16]> {
+    if s.len() > buffer.len() {
+        return std::borrow::Cow::Owned(s.encode_utf16().collect());
+    }
+    let mut n = 0;
+    for unit in s.encode_utf16() {
+        buffer[n] = unit;
+        n += 1;
+    }
+    std::borrow::Cow::Borrowed(&buffer[..n])
 }
 
 struct Engine {
@@ -233,7 +248,8 @@ impl Engine {
     }
     fn width(&mut self, text: &str, dpi: u32, size: i32, weight: i32) -> Result<i32> {
         let font = self.format(dpi, size, weight, false)?;
-        let units: Vec<_> = text.encode_utf16().collect();
+        let mut buf = [0; 128];
+        let units = text_units(text, &mut buf);
         let mut metrics = DWRITE_TEXT_METRICS::default();
         // DirectWrite borrows the UTF-16 slice only for layout construction.
         unsafe {
@@ -245,24 +261,19 @@ impl Engine {
         }
         Ok((metrics.width * 96. / dpi as f32).ceil() as i32)
     }
-    fn draw(&mut self, mask: &mut Surface, l: &Label, dpi: u32) -> Result<()> {
-        // The entire scratch DIB is owned by mask. The bound rectangle never exceeds it.
+    fn draw<'a>(
+        &mut self,
+        mask: &mut Surface,
+        dpi: u32,
+        labels: impl IntoIterator<Item = (&'a Label, R)>,
+    ) -> Result<()> {
+        // Keep the COM handles alive independently while retrieving formats.
+        // Every slot is a clipped, non-overlapping rectangle inside the DIB.
+        let renderer = self
+            .renderer()
+            .ok_or(windows::Win32::Foundation::E_FAIL)?
+            .clone();
         unsafe {
-            let font = self.format(dpi, l.size, l.weight, l.icon)?;
-            font.SetTextAlignment(match l.align {
-                DT_CENTER => DWRITE_TEXT_ALIGNMENT_CENTER,
-                DT_RIGHT => DWRITE_TEXT_ALIGNMENT_TRAILING,
-                _ => DWRITE_TEXT_ALIGNMENT_LEADING,
-            })?;
-            let r = l.rect.scaled(dpi);
-            let draw = D2D_RECT_F {
-                left: 0.,
-                top: 0.,
-                right: (r.right - r.left) as f32,
-                bottom: (r.bottom - r.top) as f32,
-            };
-            let renderer = self.renderer().ok_or(windows::Win32::Foundation::E_FAIL)?;
-            let text: Vec<u16> = l.text.encode_utf16().collect();
             renderer.dc.BindDC(
                 HDC(mask.dc),
                 &RECT {
@@ -279,18 +290,38 @@ impl Engine {
                 b: 0.,
                 a: 1.,
             }));
-            renderer.dc.DrawText(
-                &text,
-                &font,
-                &draw,
-                &renderer.white,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+            // EndDraw must also run if DirectWrite rejects one of the formats.
+            let result = labels
+                .into_iter()
+                .try_for_each(|(l, R(x, y, w, h))| -> Result<()> {
+                    let font = self.format(dpi, l.size, l.weight, l.icon)?;
+                    font.SetTextAlignment(match l.align {
+                        DT_CENTER => DWRITE_TEXT_ALIGNMENT_CENTER,
+                        DT_RIGHT => DWRITE_TEXT_ALIGNMENT_TRAILING,
+                        _ => DWRITE_TEXT_ALIGNMENT_LEADING,
+                    })?;
+                    let draw = D2D_RECT_F {
+                        left: x as f32,
+                        top: y as f32,
+                        right: (x + w) as f32,
+                        bottom: (y + h) as f32,
+                    };
+                    let mut buf = [0; 128];
+                    let text = text_units(&l.text, &mut buf);
+                    renderer.dc.DrawText(
+                        &text,
+                        &font,
+                        &draw,
+                        &renderer.white,
+                        D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                        DWRITE_MEASURING_MODE_NATURAL,
+                    );
+                    Ok(())
+                });
             renderer.dc.EndDraw(None, None)?;
             let _ = GdiFlush();
+            result
         }
-        Ok(())
     }
 }
 
@@ -316,9 +347,18 @@ impl Fonts {
             .is_some_and(|e| e.borrow().renderer().is_some())
     }
     pub(super) fn mask(&self, m: &mut Surface, l: &Label, dpi: u32) -> bool {
+        let r = l.rect.scaled(dpi);
+        self.masks(m, dpi, [(l, R(0, 0, r.right - r.left, r.bottom - r.top))])
+    }
+    pub(super) fn masks<'a>(
+        &self,
+        m: &mut Surface,
+        dpi: u32,
+        runs: impl IntoIterator<Item = (&'a Label, R)>,
+    ) -> bool {
         self.0
             .as_ref()
-            .is_some_and(|e| e.borrow_mut().draw(m, l, dpi).is_ok())
+            .is_some_and(|e| e.borrow_mut().draw(m, dpi, runs).is_ok())
     }
     pub(super) fn width(&self, text: &str, dpi: u32, size: i32, weight: i32) -> Option<i32> {
         self.0
@@ -414,6 +454,26 @@ fn onest_stream_uses_the_embedded_bytes() -> Result<()> {
         assert!(borrowed, "DirectWrite copied the embedded font");
     }
     Ok(())
+}
+
+#[test]
+fn small_and_long_captions_keep_exact_utf16_units() {
+    for s in [
+        "".into(),
+        "Crème\0 brûlée".into(),
+        "Музыка 👨‍👧‍👦".into(),
+        "中文".repeat(90),
+        "a".repeat(128),
+        "a".repeat(129),
+    ] {
+        let mut buf = [0; 128];
+        let units = text_units(&s, &mut buf);
+        assert!(units.iter().copied().eq(s.encode_utf16()));
+        assert_eq!(
+            matches!(units, std::borrow::Cow::Borrowed(_)),
+            s.len() <= buf.len()
+        );
+    }
 }
 
 // Confirm the actual selected family rather than assuming a successful layout

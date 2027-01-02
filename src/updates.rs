@@ -169,13 +169,19 @@ pub enum Trigger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Scheduler {
     last: Option<i64>,
+    interval: i64,
     running: bool,
 }
 
 impl Scheduler {
     pub fn new(last: Option<i64>) -> Self {
+        Self::with_interval(last, INTERVAL)
+    }
+
+    pub fn with_interval(last: Option<i64>, interval: i64) -> Self {
         Self {
             last: last.filter(|&t| t > 0),
+            interval: interval.max(MANUAL_COOLDOWN),
             running: false,
         }
     }
@@ -188,7 +194,7 @@ impl Scheduler {
             return Some(now);
         };
         // Returning None on overflow avoids a saturated i64::MAX immediate-fire loop.
-        let due = last.checked_add(INTERVAL)?;
+        let due = last.checked_add(self.interval)?;
         Some(due.max(now))
     }
 
@@ -197,7 +203,7 @@ impl Scheduler {
             return false;
         }
         let min_gap = match trigger {
-            Trigger::Automatic => INTERVAL,
+            Trigger::Automatic => self.interval,
             Trigger::Manual => MANUAL_COOLDOWN,
         };
         let allowed = self
@@ -424,6 +430,21 @@ mod tests {
         let mut s = Scheduler::new(Some(i64::MAX - INTERVAL));
         assert_eq!(s.deadline(true, i64::MAX), Some(i64::MAX));
         assert!(s.begin(Trigger::Automatic, true, i64::MAX));
+    }
+
+    #[test]
+    fn daily_interval_scheduler_checks_once_every_24_hours() {
+        const DAY: i64 = 86_400;
+        let mut s = Scheduler::with_interval(Some(10_000), DAY);
+        assert_eq!(s.deadline(true, 10_000), Some(10_000 + DAY));
+        assert!(!s.begin(Trigger::Automatic, true, 10_000 + DAY - 1));
+        assert!(!s.begin(Trigger::Manual, true, 10_029));
+        assert!(s.begin(Trigger::Manual, true, 10_030));
+        s.finish();
+        assert_eq!(s.deadline(true, 10_030), Some(10_030 + DAY));
+        assert!(s.begin(Trigger::Automatic, true, 10_030 + DAY));
+        s.finish();
+        assert_eq!(s.last(), Some(10_030 + DAY));
     }
 }
 #[cfg(test)]

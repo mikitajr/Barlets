@@ -4,8 +4,10 @@ use std::cmp::Ordering;
 pub(super) fn period_rank(row: &Quota) -> u8 {
     match row.label.as_str() {
         "5 часов" | "gemini-5h" => 0,
-        "Неделя" | "gemini-weekly" => 1,
-        _ => 2,
+        "3p-5h" => 1,
+        "Неделя" | "gemini-weekly" => 2,
+        "3p-weekly" => 3,
+        _ => 4,
     }
 }
 
@@ -43,8 +45,10 @@ mod tests {
         let mut rows: Vec<_> = rows.iter().collect();
         rows.sort_by_key(|row| match row.label.as_str() {
             "5 часов" | "gemini-5h" => 0,
-            "Неделя" | "gemini-weekly" => 1,
-            _ => 2,
+            "3p-5h" => 1,
+            "Неделя" | "gemini-weekly" => 2,
+            "3p-weekly" => 3,
+            _ => 4,
         });
         let mut available = rows.into_iter().filter(|q| q.reset.is_none_or(|t| t > now));
         let first = available.clone().next();
@@ -75,6 +79,7 @@ mod tests {
         let samples = [
             ("5 часов", Some(42.), None),
             ("gemini-5h", None, None),
+            ("3p-5h", Some(50.), None),
             ("Неделя", Some(42.), Some(NOW + 1)),
             ("gemini-weekly", Some(0.), Some(NOW)),
             ("3p-weekly", Some(0.), None),

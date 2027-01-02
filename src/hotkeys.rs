@@ -178,10 +178,10 @@ impl Host {
     }
 
     fn open_hotkey(&mut self, action: Target) {
-        let Some(page) = action.page() else { return };
         // Do not discard an edit, interfere with a modal picker, or move a
         // window under a pointer gesture. An active transfer is not modal.
-        if self.ui.download.folder_busy
+        if self.profile_dialog_open()
+            || self.ui.download.folder_busy
             || self.drag.is_some()
             || self.card_drag.is_some()
             || self.down.is_some()
@@ -193,6 +193,11 @@ impl Host {
         {
             return;
         }
+        if action == Target::NextProfile {
+            self.next_profile();
+            return;
+        }
+        let Some(page) = action.page() else { return };
         if page != Page::Downloads && self.page == Some(page) {
             self.close();
             return;

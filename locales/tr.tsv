@@ -50,7 +50,6 @@ audio_unmute_mic	Mikrofonu aç
 audio_mute_mic	Mikrofonu kapat
 audio_unmute	Sesi aç
 audio_mute	Sessize al
-audio_wheel	Tekerlekle sesi %{step} artırın veya azaltın
 audio_output_title	Ses çıkışı
 audio_windows_output	Varsayılan Windows çıkışı
 audio_no_outputs	Kullanılabilir çıkış yok
@@ -238,6 +237,8 @@ cfg_indicator	Gösterge
 cfg_icon	Simge
 cfg_hover_delay	Üzerine gelme gecikmesi
 cfg_icon_weight	Simge kalınlığı
+cfg_device_icons	Cihaz simgeleri
+cfg_all_icons	Tüm simgeler
 icons_regular	Normal
 icons_thin	İnce
 cfg_traffic	Trafik
@@ -420,6 +421,7 @@ quota_plan	Plan
 quota_gemini_five	Gemini  5 sa
 quota_gemini_week	Gemini  Haftalık
 quota_gemini_seven	Gemini  7 gün
+quota_other_five	Claude/GPT  5 sa
 quota_other_week	Claude/GPT  Haftalık
 quota_other_seven	Claude/GPT  7 gün
 quota_model_input	{model} (girdi)
@@ -644,6 +646,7 @@ dl_proxy_error	Giriş bilgisi olmadan adres ve port girin
 dl_proxy_apply	Uygula
 dl_direct	Doğrudan
 dl_engines	İndirme araçları
+dl_update_all	Tümünü güncelle
 dl_not_installed	Yüklü değil
 dl_engine_hint	Yüklü indirme araçlarını kullan
 dl_engine_missing	Uyumlu indirme aracı bulunamadı
@@ -666,3 +669,152 @@ panel_theme	Tema
 panel_check	Otomatik denetim
 panel_scale	Ölçek
 panel_mixed	Farklı boyutlar
+screen_speaker	Hoparlör
+cfg_speaker	Hoparlör
+cfg_finding_speaker	Çıkış aranıyor…
+cfg_missing_speaker	Varsayılan çıkış kullanılamıyor
+audio_speaker_failed	Ses durumu değiştirilemedi
+device_speaker_off	Ses kapalı
+device_speaker_on	Ses açık
+device_speaker_unknown	Ses durumu bilinmiyor
+nav_appearance	Görünüm
+cfg_taskbar_icons	Görev çubuğu simgeleri
+player_controls	Denetimler
+player_design	Düzen ve efektler
+cfg_style	Stil
+player_width_group	Oynatıcı genişliği
+panel_widgets	Widget’lar
+brightness_title	Parlaklık
+brightness_displays	Ekranlar
+brightness_reading	Ekranlar okunuyor…
+brightness_refresh	Yenile
+brightness_wheel	Bu ekranın parlaklığını değiştirmek için simge üzerinde kaydırın
+brightness_link	Tüm ekranların parlaklığını birlikte ayarla
+brightness_read_failed	Ekran denetimleri okunamadı
+brightness_no_displays	Ekran bulunamadı
+brightness_read_only	Yalnızca önizleme
+brightness_ddc_help	Harici monitörlerde DDC/CI’yi açmanız gerekebilir.
+brightness_link_waiting	Bağlamak için iki uyumlu ekran gerekir.
+brightness_link_help	Kaydırıcı tüm bağlı ekranların parlaklığını değiştirir
+brightness_display	Ekran
+brightness_stale	Geçerli parlaklığı okumak için yenileyin
+brightness_applying	Uygulanıyor…
+brightness_internal	Dahili ekran
+brightness_unsupported	Parlaklık denetimi yok
+brightness_ambiguous	Yinelenen veya belirsiz ekran
+brightness_unavailable	Son değer. Tekrar denemek için yenileyin
+brightness_unconfirmed	Ekran parlaklığı doğrulamadı
+brightness_write_failed	Parlaklık değiştirilemedi. Yenileyin
+queue_single	Tek dosya
+queue_collection	Koleksiyon
+queue_add	Sıraya ekle
+queue_waiting	Sırada
+queue_private	Kayıt sırasında gizli
+queue_full	Sıra dolu (24)
+hotkey_next_profile	Sonraki profil
+insight_forecast_setting	Kota tüketim tahmini
+insight_alert_setting	Doğrulanan sıfırlamalarda bildir
+insight_reset_confirmed	{service} kotası sıfırlandı
+insight_pace	Tüketim ≈%{rate}/sa
+insight_exhaustion	≈{duration} sonra tükenir
+insight_at_reset	Sıfırlamada ≈%{remaining}
+insight_observed	{duration} içinde −%{spent}
+insight_notify_once	Sıfırlamada bildir
+insight_armed	Sıfırlama bekleniyor
+insight_private_window	Kota penceresi
+quality_best	Maks.
+monitor_title	Sistem izleyicisi
+monitor_cpu	CPU
+monitor_ram	RAM
+monitor_gpu	GPU
+monitor_history	Son 60 saniye
+monitor_waiting	Veriler toplanıyor…
+monitor_memory_detail	{used} / {total} GiB
+monitor_gpu_temperature	GPU sıcaklığı
+monitor_apps	Uygulamalar
+monitor_private	Uygulama ayrıntıları profil tarafından gizlendi
+monitor_process	Uygulama
+monitor_apps_unavailable	Uygulama sayaçları kullanılamıyor
+monitor_mib	{value} MiB
+timers_title	Zamanlayıcılar
+timers_timer	Zamanlayıcı
+timers_stopwatch	Kronometre
+timers_alarm	Alarm
+timers_done	Süre doldu
+timers_alarm_due	Alarm çalıyor
+timers_missed_timer	Siz yokken zamanlayıcının süresi doldu
+timers_missed_alarm	Siz yokken alarm çaldı
+timers_minutes	{value} dk
+timers_minus_minute	−1 dk
+timers_plus_minute	+1 dk
+timers_minus_second	−1 sn
+timers_plus_second	+1 sn
+timers_minus_hour	−1 sa
+timers_plus_hour	+1 sa
+timers_start	Başlat
+timers_pause	Duraklat
+timers_resume	Sürdür
+timers_reset	Sıfırla
+timers_lap	Tur
+timers_lap_number	Tur {value}
+timers_next_alarm	{value} çalar
+timers_repeat_daily	Her gün tekrarla
+timers_turn_off	Alarmı kapat
+timers_set_alarm	Alarm kur
+timers_save_failed	Zaman araçları bu bilgisayara kaydedilemedi
+player_side	Tuş konumu
+player_side_left	Sol
+player_side_right	Sağ
+tools_heading	Araçlar
+smart_title	Görünürlük
+smart_music	Yalnızca oynatma sırasında
+smart_mic	Kullanım sırasında ve sonraki 5 dakika boyunca
+smart_timers	Zamanlayıcı, kronometre veya alarm etkinken
+smart_charge	Yalnızca pil düzeyi seçilen değeri aşmayan cihazlar
+smart_threshold	Pil düzeyi
+smart_always	Her zaman
+smart_auto	Otomatik
+space_everyday	Günlük
+space_work	İş
+space_gaming	Oyun
+space_recording	Kayıt
+space_title	Görev çubuğu profilleri
+space_personal	Kayıtlı düzeniniz
+space_work_hint	Müzik, AI kotaları, cihazlar ve indirmeler
+space_gaming_hint	Ses, cihazlar ve sistem yükü
+space_recording_hint	Kişisel ayrıntıları ve önizlemeleri gizler
+space_confirm	“{profile}” profili {keys} etkin kısayolla uygulansın mı?
+space_file	Ayarları aktar
+space_apply	Uygula
+space_undo	Geri al
+space_undo_hint	Barlets yeniden başlatılana kadar geri alabilirsiniz
+space_export	Dışa aktar
+space_import	İçe aktar
+space_privacy	Hesaplar, cihaz kimlikleri ve yerel yollar dahil edilmez
+space_imported	Ayarlar içe aktarıldı
+space_restored	Önceki ayarlar geri yüklendi
+space_exported	Ayarlar dosyaya kaydedildi
+space_failed	Dosyayı kontrol edip tekrar deneyin
+space_notification	Görev çubuğu profili değiştirildi
+queue_count	Sırada {count}
+space_hidden	Gizli
+widget_percent	Yüzdeyi göster
+widget_timer_time	Süreyi göster
+widget_timer_bar	Zamanlayıcı ilerlemesini göster
+widget_network_icon	Hızın yanında simge göster
+widget_cover	Kapak
+widget_source	Uygulama logosu
+brightness_schedule	Parlaklık programı
+daylight_short	Zamanlama
+daylight_day	Gündüz
+daylight_evening	Akşam
+daylight_night	Gece
+daylight_order	Üç ayrı saati sırayla girin
+daylight_choose	Ekran seçin
+daylight_none	Parlaklık ayarı olan ekran yok
+release_title_018	Parlaklık ve widget’lar
+release_018_brightness	Ekran parlaklığını zamanlayın ve widget simgelerini seçin.
+release_018_tools	Sayaç ve sistem izleyicisi ekleyin. Düzenleri profillere kaydedin.
+release_018_player	Düğmeleri kapağın soluna alın. Shift ve tekerlekle parçada gezinin.
+release_018_queue	Bağlantıları sıraya ekleyin ve video kalitesini seçin.
+release_018_limits	Tahmin için imleci üzerine getirin. Limit sıfırlanınca bildirim alın.

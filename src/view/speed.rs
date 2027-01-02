@@ -231,8 +231,19 @@ impl Ui {
             result,
         }
     }
+    fn speed_prefix(&self, layout: &SpeedLayout) -> i32 {
+        if self.cfg.icons.widgets.network_icon
+            && self.speed.running.is_none()
+            && (self.cfg.live_traffic || layout.result.is_some())
+        {
+            self.icon_strip_width(Widget::Speed) - 4
+        } else {
+            0
+        }
+    }
     pub(super) fn speed_width(&self) -> i32 {
-        self.speed_layout().width
+        let layout = self.speed_layout();
+        layout.width + self.speed_prefix(&layout)
     }
     /// Use the already observed sample. The settings page never starts a test
     /// or turns on the traffic sampler by itself.
@@ -275,10 +286,25 @@ impl Ui {
         let SpeedLayout {
             width, font, inset, ..
         } = layout;
-        p.bare(R(0, 0, width, 40), Action::Open(Page::Speed));
+        let icon_only =
+            self.speed.running.is_none() && !self.cfg.live_traffic && layout.result.is_none();
+        let prefix = self.speed_prefix(&layout);
+        let area = R(0, 0, width + prefix, 40);
+        if prefix > 0 {
+            p.speed_mark(
+                Self::icon_rect(R(0, 0, prefix, 40), self.cfg.widget_size(Widget::Speed), 22),
+                self.cfg.icons.speed,
+                t.ink,
+            );
+        }
+        if icon_only {
+            p.bare(area, Action::Open(Page::Speed));
+        } else {
+            p.target(area, Action::Open(Page::Speed));
+        }
         if let Some((_, pct)) = self.speed.running {
             let x = 26 + inset * 2;
-            meter(p, R(4 + inset, 9, 22, 22), t.accent);
+            p.speed_mark(R(4 + inset, 9, 22, 22), self.cfg.icons.speed, t.accent);
             p.s.center(
                 R(x, 8, width - x, 24),
                 &format!("{pct}%"),
@@ -290,7 +316,7 @@ impl Ui {
             let traffic = self.traffic.map(|r| [r.down, r.up]);
             let cell = width / 2;
             for i in 0..2 {
-                let x = cell * i as i32;
+                let x = prefix + cell * i as i32;
                 arrow(p, x + inset, 20, i == 1, tones(self.light_bar)[i]);
                 if let Some(values) = traffic {
                     let (text, unit) = per_second(values[i]);
@@ -302,16 +328,16 @@ impl Ui {
                 }
             }
         } else if let Some(pair) = layout.result {
-            let mut x = inset;
+            let mut x = prefix + inset;
             for (i, (value, w)) in pair.into_iter().enumerate() {
                 arrow(p, x, 20, i == 1, tones(self.light_bar)[i]);
                 p.s.left(R(x + 15, 8, w, 24), &value, font, 600, t.ink);
                 x += 15 + w + 2 * inset;
             }
         } else {
-            meter(
-                p,
+            p.speed_mark(
                 Self::icon_rect(R(0, 0, width, 40), self.cfg.widget_size(Widget::Speed), 22),
+                self.cfg.icons.speed,
                 t.ink,
             )
         }
@@ -513,7 +539,7 @@ impl Ui {
         p.header(crate::tr!(speed_title));
         if s.error.is_some() && (s.live.latency.is_some() || rates.iter().any(Option::is_some)) {
             p.s.right(
-                R(186, 9, 87, 32),
+                R(218, 9, 87, 32),
                 crate::tr!(speed_partial),
                 12,
                 600,

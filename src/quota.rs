@@ -171,6 +171,7 @@ pub fn caption(label: &str) -> &str {
         "plan" => crate::tr!(quota_plan),
         "gemini-5h" => crate::tr!(quota_gemini_five),
         "gemini-weekly" => crate::tr!(quota_gemini_week),
+        "3p-5h" => crate::tr!(quota_other_five),
         "3p-weekly" => crate::tr!(quota_other_week),
         _ => label,
     }
@@ -356,12 +357,47 @@ pub fn countdown(seconds: i64) -> String {
         )
     }
 }
+/// Only multi-day (weekly/monthly) windows should warn in their final 24 hours.
+/// Rolling 5-hour or daily windows are always within 24 hours of reset.
+fn has_final_day_reminder(label: &str) -> bool {
+    let window = label.rsplit_once("  ").map_or(label, |(_, w)| w);
+    if matches!(
+        window,
+        "Неделя"
+            | "weekly"
+            | "seven_day"
+            | "limit7d"
+            | "Неделя (расходы)"
+            | "Месяц"
+            | "monthly"
+            | "monthTotal"
+            | "Месяц (расходы)"
+            | "Код за месяц"
+            | "monthCode"
+            | "gemini-weekly"
+            | "3p-weekly"
+            | "codex/secondary"
+    ) || window.ends_with("-weekly")
+    {
+        return true;
+    }
+    if let Some(hours) = window
+        .strip_suffix(" ч")
+        .and_then(|h| h.parse::<u64>().ok())
+    {
+        return hours >= 48;
+    }
+    false
+}
+
 impl Quota {
     /// Start at the first whole second strictly inside the final 24 hours.
-    /// No warning is inferred for an amount, an unknown denominator or a stale report.
+    /// No warning is inferred for short/5-hour windows, amounts, unknown denominators or stale reports.
     pub fn reminder_at(&self) -> Option<i64> {
-        (self.amount.is_none() && self.percent.is_some_and(|p| p > 50. && p <= 100.))
-            .then_some(())?;
+        (has_final_day_reminder(&self.label)
+            && self.amount.is_none()
+            && self.percent.is_some_and(|p| p > 50. && p <= 100.))
+        .then_some(())?;
         Some(self.reset?.saturating_sub(86_399))
     }
 
@@ -432,6 +468,39 @@ mod tests {
         q.amount = None;
         q.reset = None;
         assert!(!q.reset_soon(now));
+
+        // Short 5-hour and daily windows never trigger the final-day clock marker.
+        q.reset = Some(now + 3600);
+        for short in [
+            "5 часов",
+            "gemini-5h",
+            "3p-5h",
+            "codex/primary",
+            "Сутки",
+            "12 ч",
+            "15 мин",
+        ] {
+            q.label = short.into();
+            assert_eq!(q.reminder_at(), None, "unexpected reminder for {short}");
+            assert!(!q.reset_soon(now), "unexpected reset_soon for {short}");
+        }
+        for long in [
+            "Неделя",
+            "gemini-weekly",
+            "3p-weekly",
+            "Месяц",
+            "codex_other  Неделя",
+        ] {
+            q.label = long.into();
+            assert!(q.reset_soon(now), "expected reset_soon for {long}");
+        }
+
+        let prev = crate::i18n::language();
+        crate::i18n::set_language(crate::i18n::Language::En);
+        assert_eq!(caption("3p-5h"), "Claude/GPT  5 h");
+        crate::i18n::set_language(crate::i18n::Language::Ru);
+        assert_eq!(caption("3p-5h"), "Claude/GPT  5 ч");
+        crate::i18n::set_language(prev);
     }
     #[test]
     fn legacy_snapshots_stay_unnamed_and_active_is_never_imported_or_persisted() {

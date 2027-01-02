@@ -25,6 +25,7 @@ struct Visible {
 
 #[derive(Default)]
 pub(super) struct PlayerAudio {
+    pub(super) seeks: scrub::WheelSeeks,
     lanes: Vec<Lane>,
     active: Option<u64>,
     visible: Option<Visible>,
@@ -105,14 +106,19 @@ impl Host {
             y: (l >> 16) as i16 as i32,
         };
         let delta = (w >> 16) as i16;
+        let seek = w & 0x0004 != 0; // MK_SHIFT belongs to this wheel message.
         // A wheel may reach a focused window on a different screen. Resolve
         // all coordinates in signed desktop pixels, then use the painted DIPs.
         if self.fly.contains(pt) {
-            if self.page != Some(Page::Media) || self.fly.expanding() || self.ui.max_scroll() > 0 {
+            if self.page != Some(Page::Media) || self.fly.expanding() {
                 return false;
             }
             if let Some(session) = self.fly.hits.wheel_player(0) {
-                self.turn_player(self.origin, session, delta);
+                if seek {
+                    self.wheel_seek_player(session, delta);
+                } else {
+                    self.turn_player(self.origin, session, delta);
+                }
                 return true;
             }
             return false;
@@ -121,7 +127,11 @@ impl Host {
             let win = &row[Widget::Player as usize];
             if win.contains(pt) {
                 if let Some(session) = win.hits.wheel_player(dip(pt.x - win.rect().left, win.dpi)) {
-                    self.turn_player(screen, session, delta);
+                    if seek {
+                        self.wheel_seek_player(session, delta);
+                    } else {
+                        self.turn_player(screen, session, delta);
+                    }
                 }
                 return true;
             }

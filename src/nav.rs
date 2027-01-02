@@ -38,9 +38,41 @@ impl NavHistory {
         !self.back.is_empty()
     }
 
+    // A deep link into the icon list is a deliberate new visit even if the user
+    // has just left Appearance. Back must take them to the widget they came from.
+    pub(super) fn visit(&mut self, current: NavEntry) {
+        push_bounded(&mut self.back, current);
+        self.forward.clear();
+    }
+
     pub(super) fn record(&mut self, current: NavEntry, dest: NavTarget) -> Option<i32> {
         if current.target == dest {
             return None;
+        }
+        // Changing a tab or picking a device is not a new page. Keep the
+        // parent as the next Back destination, including its scroll offset.
+        if let (
+            NavTarget::Settings {
+                section,
+                detail: from,
+            },
+            NavTarget::Settings {
+                section: next,
+                detail: to,
+            },
+        ) = (current.target, dest)
+            && section == next
+            && matches!(
+                (from, to),
+                (Detail::Battery(_), Detail::Battery(_))
+                    | (Detail::LimitStyle(_), Detail::LimitStyle(_))
+                    | (Detail::DeviceIcons(..), Detail::DeviceIcons(..))
+                    | (Detail::Widget(_), Detail::Widget(_))
+                    | (Detail::Main, Detail::PlayerLook)
+                    | (Detail::PlayerLook, Detail::Main)
+            )
+        {
+            return Some(current.scroll);
         }
         // Returning directly to the previous screen (e.g. via Detail::parent,
         // GoTo(General) or Outputs(false)) pops back instead of creating a loop.
@@ -78,8 +110,7 @@ impl NavHistory {
             push_bounded(&mut self.forward, current);
             return Some(scroll);
         }
-        push_bounded(&mut self.back, current);
-        self.forward.clear();
+        self.visit(current);
         None
     }
 
@@ -129,6 +160,16 @@ impl Host {
         })
     }
 
+    pub(super) fn outputs_from_settings(&self) -> bool {
+        matches!(
+            self.nav.back.last().map(|e| e.target),
+            Some(NavTarget::Settings {
+                section: Section::Sound,
+                detail: Detail::Main
+            })
+        )
+    }
+
     pub(super) fn record_nav(&mut self, dest: NavTarget) -> Option<i32> {
         let cur = self.current_nav()?;
         let scroll = self.nav.record(cur, dest);
@@ -166,8 +207,7 @@ impl Host {
         self.cancel_slider();
         self.ui.language_menu = false;
         self.labels.clear();
-        self.leave_download_options();
-        self.ui.accounts.edit = None;
+        self.leave_editors();
         self.ui.device_draft = None;
         self.ui.recording = None;
         self.ui.key_conflict = None;
@@ -179,6 +219,9 @@ impl Host {
                     self.open_card(Page::Settings, false);
                     if detail != Detail::Main {
                         self.ui.detail = detail;
+                        if detail == Detail::Daylight {
+                            self.sync_brightness();
+                        }
                         if detail == Detail::History {
                             self.history_request(0, false);
                         } else if detail == Detail::Accounts {
@@ -211,12 +254,16 @@ impl Host {
                     }
                     if section == Section::Player
                         && !self.mode.isolated()
-                        && matches!(detail, Detail::Main | Detail::Music)
+                        && matches!(detail, Detail::Main | Detail::PlayerLook | Detail::Music)
                     {
                         self.discover_music();
                     }
                     self.ui.scroll = dest.scroll.clamp(0, self.ui.max_scroll());
-                    self.fly.focus = None;
+                    self.fly.focus = if let Detail::Widget(_) = detail {
+                        Some(Action::Detail(detail))
+                    } else {
+                        None
+                    };
                     self.sync_audio();
                     self.schedule();
                     self.fly.repaint();
@@ -328,6 +375,63 @@ mod tests {
         assert_eq!(nav.record(r1, app.target), Some(60));
         assert!(!nav.can_back());
         assert_eq!(nav.step(app, false), Some(r1));
+    }
+
+    #[test]
+    fn changing_a_player_tab_or_a_gallery_filter_is_not_navigation() {
+        let mut nav = NavHistory::default();
+        let player = settings(Section::Player, Detail::Main, 0);
+        let style = settings(Section::Player, Detail::PlayerLook, 0);
+        assert_eq!(nav.record(player, style.target), Some(player.scroll));
+        assert!(!nav.can_back());
+        let appearance = settings(Section::Appearance, Detail::Main, 83);
+        let common = settings(Section::Appearance, Detail::LimitStyle(None), 0);
+        let one = settings(Section::Appearance, Detail::LimitStyle(Some(0)), 0);
+        nav.record(style, appearance.target);
+        nav.record(appearance, common.target);
+        nav.record(common, one.target);
+        assert_eq!(nav.step(one, true), Some(appearance));
+        assert_eq!(nav.step(appearance, true), Some(style));
+        assert!(!nav.can_back());
+    }
+
+    #[test]
+    fn device_tabs_remember_the_origin_and_return_to_the_same_scope() {
+        use barlets::{charge::Scope, devices::Peripheral, storage::DeviceFamily};
+        let scope = Scope::Device(Peripheral::Keyboard);
+        let mut nav = NavHistory::default();
+        let gallery = settings(Section::Devices, Detail::Battery(scope), 169);
+        let keyboard = settings(
+            Section::Devices,
+            Detail::DeviceIcons(DeviceFamily::Keyboard, Some(scope)),
+            76,
+        );
+        let mic = settings(
+            Section::Devices,
+            Detail::DeviceIcons(DeviceFamily::Microphone, Some(scope)),
+            76,
+        );
+        assert_eq!(nav.record(gallery, keyboard.target), None);
+        assert_eq!(nav.record(keyboard, mic.target), Some(76));
+        assert_eq!(nav.step(mic, true), Some(gallery));
+        assert_eq!(nav.step(gallery, false), Some(mic));
+        assert_eq!(nav.record(mic, gallery.target), Some(169));
+        assert!(!nav.can_back());
+    }
+
+    #[test]
+    fn opening_the_icon_link_from_downloads_always_returns_there() {
+        let mut nav = NavHistory::default();
+        let all = settings(Section::Appearance, Detail::Main, 0);
+        let downloads = settings(Section::Downloads, Detail::Main, 66);
+        let icons = settings(Section::Appearance, Detail::Widget(Widget::Downloads), 123);
+        nav.record(all, downloads.target);
+        nav.visit(downloads);
+        assert_eq!(nav.step(icons, true), Some(downloads));
+        assert_eq!(nav.step(downloads, false), Some(icons));
+        assert_eq!(nav.step(icons, true), Some(downloads));
+        assert_eq!(nav.step(downloads, true), Some(all));
+        assert!(!nav.can_back());
     }
 
     #[test]

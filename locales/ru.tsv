@@ -50,7 +50,6 @@ audio_unmute_mic	Включить микрофон
 audio_mute_mic	Выключить микрофон
 audio_unmute	Вернуть звук
 audio_mute	Отключить звук
-audio_wheel	Громкость меняется колесом на {step}%
 audio_output_title	Вывод звука
 audio_windows_output	Основной выход Windows
 audio_no_outputs	Нет доступных выходов
@@ -238,6 +237,8 @@ cfg_indicator	Индикатор
 cfg_icon	Значок
 cfg_hover_delay	Задержка при наведении
 cfg_icon_weight	Толщина иконок
+cfg_device_icons	Иконки устройств
+cfg_all_icons	Все иконки
 icons_regular	Обычные
 icons_thin	Тонкие
 cfg_traffic	Трафик
@@ -420,6 +421,7 @@ quota_plan	Тариф
 quota_gemini_five	Gemini  5 ч
 quota_gemini_week	Gemini  Неделя
 quota_gemini_seven	Gemini  7 д
+quota_other_five	Claude/GPT  5 ч
 quota_other_week	Claude/GPT  Неделя
 quota_other_seven	Claude/GPT  7 д
 quota_model_input	{model} (вход)
@@ -644,6 +646,7 @@ dl_proxy_error	Укажите адрес и порт без логина и па
 dl_proxy_apply	Применить
 dl_direct	Напрямую
 dl_engines	Инструменты загрузки
+dl_update_all	Обновить всё
 dl_not_installed	Не установлен
 dl_engine_hint	Использовать установленные загрузчики
 dl_engine_missing	Совместимый загрузчик не найден
@@ -666,3 +669,152 @@ panel_theme	Тема
 panel_check	Автопроверка
 panel_scale	Масштаб
 panel_mixed	Разные размеры
+screen_speaker	Динамик
+cfg_speaker	Динамик
+cfg_finding_speaker	Ищем устройство вывода…
+cfg_missing_speaker	Устройство вывода недоступно
+audio_speaker_failed	Не удалось переключить звук
+device_speaker_off	Звук выключен
+device_speaker_on	Звук включён
+device_speaker_unknown	Не удалось проверить звук
+nav_appearance	Оформление
+cfg_taskbar_icons	Значки на панели
+player_controls	Управление
+player_design	Вид и эффекты
+cfg_style	Стиль
+player_width_group	Ширина плеера
+panel_widgets	Виджеты
+brightness_title	Яркость
+brightness_displays	Подключено экранов
+brightness_reading	Чтение экранов…
+brightness_refresh	Обновить
+brightness_wheel	Колесо над значком меняет яркость экрана
+brightness_link	Менять яркость на всех экранах
+brightness_read_failed	Не удалось прочитать яркость
+brightness_no_displays	Экраны не найдены
+brightness_read_only	Только просмотр
+brightness_ddc_help	Для внешних экранов включите DDC/CI в меню.
+brightness_link_waiting	Для связи нужны два доступных экрана.
+brightness_link_help	Ползунок меняет яркость всех связанных экранов
+brightness_display	Экран
+brightness_stale	Обновите, чтобы прочитать яркость
+brightness_applying	Применение…
+brightness_internal	Встроенный экран
+brightness_unsupported	Яркость недоступна
+brightness_ambiguous	Зеркальный или неоднозначный экран
+brightness_unavailable	Последнее значение. Обновите
+brightness_unconfirmed	Монитор не подтвердил яркость
+brightness_write_failed	Яркость не изменена. Обновите
+queue_single	Один файл
+queue_collection	Коллекция
+queue_add	Добавить в очередь
+queue_waiting	В очереди
+queue_private	Скрыто при записи
+queue_full	Очередь заполнена (24)
+hotkey_next_profile	Следующий профиль
+insight_forecast_setting	Прогноз расхода лимитов
+insight_alert_setting	Уведомлять о сбросе лимита
+insight_reset_confirmed	Лимит {service} обновился
+insight_pace	Расход ≈{rate}%/ч
+insight_exhaustion	До нуля ≈{duration}
+insight_at_reset	К сбросу ≈{remaining}%
+insight_observed	−{spent}% за {duration}
+insight_notify_once	Оповестить о сбросе
+insight_armed	Ожидаем сброса
+insight_private_window	Окно лимита
+quality_best	Макс.
+monitor_title	Монитор системы
+monitor_cpu	ЦП
+monitor_ram	ОЗУ
+monitor_gpu	ГП
+monitor_history	За последнюю минуту
+monitor_waiting	Собираем данные…
+monitor_memory_detail	{used} / {total} ГиБ
+monitor_gpu_temperature	Температура ГП
+monitor_apps	Приложения
+monitor_private	Данные приложений скрыты профилем
+monitor_process	Приложение
+monitor_apps_unavailable	Счётчики приложений недоступны
+monitor_mib	{value} МиБ
+timers_title	Таймеры
+timers_timer	Таймер
+timers_stopwatch	Секундомер
+timers_alarm	Будильник
+timers_done	Время вышло
+timers_alarm_due	Будильник сработал
+timers_missed_timer	Таймер истёк в ваше отсутствие
+timers_missed_alarm	Будильник пропущен
+timers_minutes	{value} мин
+timers_minus_minute	−1 мин
+timers_plus_minute	+1 мин
+timers_minus_second	−1 с
+timers_plus_second	+1 с
+timers_minus_hour	−1 ч
+timers_plus_hour	+1 ч
+timers_start	Запустить
+timers_pause	Пауза
+timers_resume	Продолжить
+timers_reset	Сбросить
+timers_lap	Круг
+timers_lap_number	Круг {value}
+timers_next_alarm	Сработает {value}
+timers_repeat_daily	Повторять каждый день
+timers_turn_off	Выключить будильник
+timers_set_alarm	Включить будильник
+timers_save_failed	Не удалось сохранить время локально
+player_side	Положение кнопок
+player_side_left	Слева
+player_side_right	Справа
+tools_heading	Инструменты
+smart_title	Видимость
+smart_music	Только во время воспроизведения
+smart_mic	Пока микрофон используется и ещё 5 минут
+smart_timers	Пока работает таймер, секундомер или будильник
+smart_charge	Только устройства с зарядом до выбранного уровня
+smart_threshold	Заряд до
+smart_always	Всегда
+smart_auto	Авто
+space_everyday	Обычный
+space_work	Работа
+space_gaming	Игры
+space_recording	Запись
+space_title	Профили панели
+space_personal	Своя раскладка
+space_work_hint	Музыка, лимиты AI, заряд и загрузки
+space_gaming_hint	Звук, заряд и нагрузка системы
+space_recording_hint	Скрывает личные данные и превью
+space_confirm	Применить «{profile}»? Активных сочетаний — {keys}
+space_file	Перенос настроек
+space_apply	Применить
+space_undo	Отменить
+space_undo_hint	Можно отменить до перезапуска Barlets
+space_export	Экспорт
+space_import	Импорт
+space_privacy	Без аккаунтов, ID устройств и путей к файлам
+space_imported	Настройки загружены
+space_restored	Настройки восстановлены
+space_exported	Настройки сохранены в файл
+space_failed	Проверьте файл и повторите
+space_notification	Профиль панели изменён
+queue_count	В очереди — {count}
+space_hidden	Скрыто
+widget_percent	Показывать проценты
+widget_timer_time	Показывать время
+widget_timer_bar	Полоса прогресса таймера
+widget_network_icon	Значок рядом со скоростью
+widget_cover	Обложка
+widget_source	Логотип приложения
+brightness_schedule	Яркость по расписанию
+daylight_short	Расписание
+daylight_day	День
+daylight_evening	Вечер
+daylight_night	Ночь
+daylight_order	Задайте три разных времени по порядку
+daylight_choose	Выберите экран
+daylight_none	Нет экранов с управлением яркостью
+release_title_018	Яркость и виджеты
+release_018_brightness	Настройте яркость экранов по расписанию и выберите значки виджетов.
+release_018_tools	Добавьте таймеры и монитор системы. Сохраняйте раскладки в профилях.
+release_018_player	Кнопки можно поставить слева от обложки. Shift и колесо перематывают трек.
+release_018_queue	Добавляйте ссылки в очередь и выбирайте качество видео.
+release_018_limits	Наведите на лимит, чтобы увидеть прогноз. Включите уведомления о сбросе.

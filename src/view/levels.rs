@@ -7,15 +7,16 @@ pub(super) struct Palette {
     light: bool,
 }
 
-// Every ten percentage points, from empty to full. The danger reds are
-// brighter on a dark background so small captions keep their contrast.
+// Every ten percentage points, from empty to full. Full (100%) starts crisp white
+// on dark surfaces (and neutral ink on light surfaces) before shifting through sky
+// and amber down into brighter danger reds so small captions keep their contrast.
 const DARK: [Color; 11] = [
-    0xff3950, 0xff4c49, 0xff685b, 0xff903f, 0xffb354, 0xe2c5bd, 0x88cafd, 0x67cff9, 0x52d6e0,
-    0x4bddc6, 0x59e8a4,
+    0xff3950, 0xff4c49, 0xff685b, 0xff903f, 0xffb354, 0xe2c5bd, 0x88cafd, 0x78d5fc, 0xa5e2fd,
+    0xd3effe, 0xfcfdff,
 ];
 const LIGHT: [Color; 11] = [
-    0x7a001b, 0xa00b1c, 0xcd2323, 0xbd3c00, 0xa44f00, 0x6a5e60, 0x1363a6, 0x00699e, 0x006f82,
-    0x007363, 0x007742,
+    0x7a001b, 0xa00b1c, 0xcd2323, 0xbd3c00, 0xa44f00, 0x6a5e60, 0x1363a6, 0x165c96, 0x1b4e7c,
+    0x1e3954, 0x1e2229,
 ];
 
 pub(super) const TICKS: [(u8, &str); 6] = [
@@ -140,7 +141,7 @@ mod tests {
         for light in [true, false] {
             ui.light_bar = light;
             ui.cfg.light = !light;
-            for n in [19, 20, 39, 40, 69, 70] {
+            for n in [19, 20, 39, 40, 69, 70, 100] {
                 ui.devices.0[0].sample.battery = Some(Battery {
                     percent: n,
                     charging: true,
@@ -246,6 +247,13 @@ mod tests {
 
     #[test]
     fn level_colors_use_the_same_ramp_for_charge_and_remaining_quota() {
+        let full_dark = Palette::new(false).ink(100);
+        assert!(
+            ((full_dark >> 16) & 255) >= 250
+                && ((full_dark >> 8) & 255) >= 250
+                && (full_dark & 255) >= 250,
+            "100% on dark surfaces must start crisp white, got {full_dark:#08x}"
+        );
         for light in [false, true] {
             let mut t = theme(light);
             let scale = Palette::new(light);

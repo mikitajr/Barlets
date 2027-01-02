@@ -15,8 +15,12 @@ pub enum Widget {
     Mixer,
     Microphone,
     Downloads,
+    Speaker,
+    Brightness,
+    Timers,
+    System,
 }
-pub const N: usize = 7;
+pub const N: usize = 11;
 pub const GAP: u8 = 4;
 pub const ALL: [Widget; N] = [
     Widget::Player,
@@ -26,6 +30,10 @@ pub const ALL: [Widget; N] = [
     Widget::Mixer,
     Widget::Microphone,
     Widget::Downloads,
+    Widget::Speaker,
+    Widget::Brightness,
+    Widget::Timers,
+    Widget::System,
 ];
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,7 +70,7 @@ impl Anchors {
 fn read_anchors<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Anchor; N], D::Error> {
     let entries = Vec::<Anchor>::deserialize(d)?;
     let count = entries.len();
-    if !matches!(count, 3 | 5 | 6 | N) {
+    if !matches!(count, 3 | 5 | 6 | 7 | 8 | N) {
         return Err(serde::de::Error::custom("unexpected number of anchors"));
     }
     // Keep an unmodified preset intact. Custom layouts retain every saved
@@ -80,6 +88,7 @@ fn read_anchors<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Anchor; N], D
     }
     let mut result = Preset::MusicAndAi.anchors().0;
     result[Widget::Downloads as usize] = Anchor::After(Widget::Speed);
+    result[Widget::Speaker as usize] = Anchor::Before(Widget::Microphone);
     result[..count].copy_from_slice(&entries);
     Ok(result)
 }
@@ -103,6 +112,10 @@ impl Preset {
                 Before(Speed),
                 Before(Mixer),
                 After(Limits),
+                Before(Microphone),
+                Before(Speaker),
+                After(Downloads),
+                After(Timers),
             ],
             Self::Edges => [
                 Left(0),
@@ -112,6 +125,10 @@ impl Preset {
                 Before(Limits),
                 Before(Mixer),
                 After(Speed),
+                Before(Microphone),
+                Before(Speaker),
+                After(Downloads),
+                After(Timers),
             ],
             Self::Left => [
                 Left(0),
@@ -121,6 +138,10 @@ impl Preset {
                 After(Speed),
                 After(Mixer),
                 After(Microphone),
+                After(Downloads),
+                Before(Speaker),
+                After(Downloads),
+                After(Timers),
             ],
             Self::Right => [
                 Before(Limits),
@@ -130,6 +151,10 @@ impl Preset {
                 Before(Speed),
                 Before(Mixer),
                 Before(Microphone),
+                Before(Downloads),
+                Before(Speaker),
+                After(Downloads),
+                After(Timers),
             ],
         })
     }
@@ -148,11 +173,12 @@ pub struct Rail {
     dpi: u32,
 }
 fn advance(values: &mut [usize]) -> bool {
-    // Keep the exhaustive search for up to six widgets. With seven, try
-    // every choice for the first four, then place the rest in stable order.
-    // The suffix starts sorted, so reversing it skips its other permutations.
+    // Preserve the established search and tie break through eight widgets.
+    // Larger groups use a three-item prefix: at most 11*10*9 = 990 orders.
+    // The sorted suffix keeps every widget eligible for the first position.
     if values.len() > 6 {
-        values[4..].reverse();
+        let prefix = if values.len() > 8 { 3 } else { 4 };
+        values[prefix..].reverse();
     }
     let Some(i) = values.windows(2).rposition(|pair| pair[0] < pair[1]) else {
         return false;
@@ -232,7 +258,7 @@ impl Rail {
             self.zones.last().map_or(0, |s| s.1),
         )
     }
-    fn preferred(&self, i: usize, anchors: Anchors, width: Widths, slots: Slots, seen: u8) -> i32 {
+    fn preferred(&self, i: usize, anchors: Anchors, width: Widths, slots: Slots, seen: u16) -> i32 {
         let (left, right) = self.edges();
         if seen & (1 << i) != 0 {
             return left;
@@ -322,7 +348,7 @@ impl Rail {
                     candidate[i] = Some(hit.x);
                     reserve(&mut zones, hit.x - self.gap, hit.x + w + self.gap);
                 } else {
-                    penalty += [14, 13, 12, 10, 11, 12, 9][i];
+                    penalty += [14, 13, 12, 10, 11, 12, 9, 11, 10, 12, 10][i];
                 }
             }
             let distance = order[..len]
@@ -372,6 +398,14 @@ impl Rail {
             }
         }
         chosen
+    }
+    /// A translated strip must stay inside one free taskbar span at every frame.
+    pub fn allows_slide(&self, from: i32, to: i32, width: i32) -> bool {
+        width > 0
+            && self
+                .zones
+                .iter()
+                .any(|zone| zone.0 <= from.min(to) && from.max(to).saturating_add(width) <= zone.1)
     }
     pub fn lane(&self, widget: Widget, widths: Widths, slots: Slots) -> Option<Lane> {
         let index = widget as usize;
@@ -486,7 +520,7 @@ mod tests {
             Preset::Right,
         ] {
             let anchors = preset.anchors();
-            for count in [3, 5, 6, 7] {
+            for count in [3, 5, 6, 7, 8] {
                 let old = serde_json::to_string(&anchors.0[..count]).unwrap();
                 assert_eq!(serde_json::from_str::<Anchors>(&old).unwrap(), anchors);
             }
@@ -504,11 +538,11 @@ mod tests {
                 Before(Limits)
             ]
         );
-        assert_eq!(parsed.0.len(), 7);
+        assert_eq!(parsed.0.len(), N);
         let old = r#"[{"left":49},{"before":"battery"},{"right":14}]"#;
         let anchors: Anchors = serde_json::from_str(old).unwrap();
         assert_eq!(&anchors.0[..3], &[Left(49), Before(Battery), Right(14)]);
-        assert_eq!(anchors.0.len(), 7);
+        assert_eq!(anchors.0.len(), N);
         let custom = [
             Left(49),
             Before(Battery),
@@ -520,19 +554,32 @@ mod tests {
         let restored: Anchors = serde_json::from_value(serde_json::json!(custom)).unwrap();
         assert_eq!(&restored.0[..6], &custom);
         assert_eq!(restored.0[6], After(Speed));
+        assert_eq!(restored.0[7], Before(Microphone));
+        let custom7 = [
+            Left(49),
+            Before(Battery),
+            Right(14),
+            Left(201),
+            Before(Limits),
+            Right(66),
+            Left(120),
+        ];
+        let restored7: Anchors = serde_json::from_value(serde_json::json!(custom7)).unwrap();
+        assert_eq!(&restored7.0[..7], &custom7);
+        assert_eq!(restored7.0[7], Before(Microphone));
         assert!(serde_json::from_str::<Anchors>("[]").is_err());
     }
     #[test]
     fn enabling_any_group_never_overlaps_the_shell_or_other_modules() {
         let rail = desktop();
-        let base = [308, 140, 126, 60, 78, 34, 36];
+        let base = [308, 140, 126, 60, 78, 34, 36, 34, 0, 0, 0];
         for preset in [
             Preset::Edges,
             Preset::Left,
             Preset::Right,
             Preset::MusicAndAi,
         ] {
-            for mask in 0..(1 << N) {
+            for mask in 0..(1 << 8) {
                 let widths =
                     std::array::from_fn(|i| if mask & (1 << i) != 0 { base[i] } else { 0 });
                 let slots = rail.arrange(widths, preset.anchors());
@@ -557,7 +604,7 @@ mod tests {
     fn downloads_follow_speed_or_player_without_moving_the_old_widgets() {
         let rail = desktop();
         for speed in [0, 60] {
-            let mut widths = [280, 100, 70, speed, 0, 0, 0];
+            let mut widths = [280, 100, 70, speed, 0, 0, 0, 0, 0, 0, 0];
             let old = rail.arrange(widths, Anchors::default());
             widths[6] = 36;
             let slots = rail.arrange(widths, Anchors::default());
@@ -568,12 +615,12 @@ mod tests {
     #[test]
     fn downloads_follow_the_visible_end_of_a_chain_even_when_controls_are_off() {
         let rail = desktop();
-        let widths = [180, 90, 50, 0, 0, 0, 36];
+        let widths = [180, 90, 50, 0, 0, 0, 36, 0, 0, 0, 0];
         for preset in [Preset::Left, Preset::Right] {
             let anchors = preset.anchors();
             let i = Downloads as usize;
             let slots = rail.arrange(widths, anchors);
-            let old = rail.arrange([180, 90, 50, 0, 0, 0, 0], anchors);
+            let old = rail.arrange([180, 90, 50, 0, 0, 0, 0, 0, 0, 0, 0], anchors);
             assert_eq!(slots[..i], old[..i]);
             assert_eq!(slots[i], Some(rail.preferred(i, anchors, widths, slots, 0)));
         }
@@ -586,7 +633,7 @@ mod tests {
         let rail = desktop();
         let layout = Preset::MusicAndAi.anchors();
         for player in [0, 70, 199, 279, 307] {
-            let slots = rail.arrange([player, 140, 70, 0, 0, 0, 0], layout);
+            let slots = rail.arrange([player, 140, 70, 0, 0, 0, 0, 0, 0, 0, 0], layout);
             assert_eq!(
                 slots,
                 [
@@ -596,20 +643,39 @@ mod tests {
                     None,
                     None,
                     None,
+                    None,
+                    None,
+                    None,
+                    None,
                     None
                 ]
             );
         }
-        let edge = rail.arrange([279, 140, 70, 0, 0, 0, 0], Preset::Edges.anchors());
+        let edge = rail.arrange(
+            [279, 140, 70, 0, 0, 0, 0, 0, 0, 0, 0],
+            Preset::Edges.anchors(),
+        );
         assert_eq!(
             edge,
-            [Some(4), Some(1366), Some(1510), None, None, None, None]
+            [
+                Some(4),
+                Some(1366),
+                Some(1510),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            ]
         );
     }
     #[test]
     fn drag_ai_left_snaps_to_player_persists_and_follows_resizes() {
         let rail = desktop();
-        let sizes = [279, 140, 70, 0, 0, 0, 0];
+        let sizes = [279, 140, 70, 0, 0, 0, 0, 0, 0, 0, 0];
         let saved = Preset::Edges.anchors();
         let positions = rail.arrange(sizes, saved);
         let lane = rail.lane(Limits, sizes, positions).unwrap();
@@ -621,8 +687,20 @@ mod tests {
         assert_eq!(moved.0[1], After(Player));
         let copy: Anchors = serde_json::from_slice(&serde_json::to_vec(&moved).unwrap()).unwrap();
         assert_eq!(
-            rail.arrange([198, 110, 70, 0, 0, 0, 0], copy),
-            [Some(4), Some(206), Some(1510), None, None, None, None]
+            rail.arrange([198, 110, 70, 0, 0, 0, 0, 0, 0, 0, 0], copy),
+            [
+                Some(4),
+                Some(206),
+                Some(1510),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None
+            ]
         );
     }
     #[test]
@@ -638,9 +716,9 @@ mod tests {
                 Span(1535, 1582),
             ],
         );
-        let sz = [160, 120, 56, 48, 50, 34, 36];
+        let sz = [160, 120, 56, 48, 50, 34, 36, 34, 0, 0, 0];
         let start = rail.arrange(sz, Anchors::default());
-        for item in ALL {
+        for item in ALL[..8].iter().copied() {
             let lane = rail.lane(item, sz, start).unwrap();
             for x in (-60..2070).step_by(5) {
                 let dx = lane.project(x, true);
@@ -665,7 +743,7 @@ mod tests {
     #[test]
     fn positions_round_trip_between_displays_and_ignore_cycles() {
         let rail = desktop();
-        let widths = [279, 140, 70, 0, 0, 0, 0];
+        let widths = [279, 140, 70, 0, 0, 0, 0, 0, 0, 0, 0];
         let layout = Anchors::default();
         let lane = rail
             .lane(Limits, widths, rail.arrange(widths, layout))
@@ -673,7 +751,7 @@ mod tests {
         let saved = lane.finish(layout, lane.project(404, true));
         let scaled = Rail::new(2880, 144, 4, vec![Span(1020, 1785), Span(2376, 2880)]);
         assert_eq!(
-            scaled.arrange([419, 210, 105, 0, 0, 0, 0], saved)[1],
+            scaled.arrange([419, 210, 105, 0, 0, 0, 0, 0, 0, 0, 0], saved)[1],
             Some(606)
         );
         let cycle = Anchors([
@@ -684,6 +762,10 @@ mod tests {
             Right(0),
             Left(10),
             After(Speed),
+            Before(Microphone),
+            Before(Speaker),
+            After(Downloads),
+            After(Timers),
         ]);
         let result = rail.arrange(widths, cycle);
         assert!(result[..3].iter().all(Option::is_some));
@@ -700,23 +782,84 @@ mod tests {
         loop {
             first[order[0]] = true;
             tries += 1;
-            assert!(tries <= 840);
+            assert!(tries <= 990);
             if !advance(&mut order) {
                 break;
             }
         }
         assert_eq!(first, [true; N]);
+        assert_eq!(tries, 990);
     }
     #[test]
     fn no_space_never_covers_native_buttons_and_small_widgets_survive() {
         let rail = Rail::new(800, 96, 4, vec![Span(0, 400), Span(650, 800)]);
-        let result = rail.arrange([255, 140, 70, 0, 0, 0, 0], Anchors::default());
+        let result = rail.arrange([255, 140, 70, 0, 0, 0, 0, 0, 0, 0, 0], Anchors::default());
         assert!(result[0].is_none() && result[1].is_some() && result[2].is_some());
         assert_eq!(rail.arrange([0; N], Anchors::default()), [None; N]);
         assert_eq!(rail.arrange([250; N], Anchors::default()), [None; N]);
         let six = Rail::new(244, 96, 4, vec![]);
-        let crowded = six.arrange([36; N], Anchors::default());
+        let crowded = six.arrange([36, 36, 36, 36, 36, 36, 36, 0, 0, 0, 0], Anchors::default());
         assert!(crowded[..6].iter().all(Option::is_some));
         assert_eq!(crowded[6], None);
+        let crowded_all = six.arrange(
+            [36, 36, 36, 36, 36, 36, 36, 36, 0, 0, 0],
+            Anchors::default(),
+        );
+        assert_eq!(crowded_all.iter().filter(|s| s.is_some()).count(), 6);
+        assert_eq!(crowded_all[3], None);
+        assert_eq!(crowded_all[6], None);
+    }
+    #[test]
+    fn slot_indices_and_new_defaults_are_append_only() {
+        assert_eq!(N, 11);
+        for (i, widget) in ALL.into_iter().enumerate() {
+            assert_eq!(widget as usize, i);
+        }
+        assert_eq!(
+            &ALL[..8],
+            &[
+                Player, Limits, Battery, Speed, Mixer, Microphone, Downloads, Speaker
+            ]
+        );
+        for preset in [
+            Preset::Edges,
+            Preset::MusicAndAi,
+            Preset::Left,
+            Preset::Right,
+        ] {
+            assert_eq!(
+                &preset.anchors().0[8..],
+                &[Before(Speaker), After(Downloads), After(Timers)]
+            );
+            let old = serde_json::to_value(&preset.anchors().0[..8]).unwrap();
+            assert_eq!(
+                serde_json::from_value::<Anchors>(old).unwrap(),
+                preset.anchors()
+            );
+        }
+    }
+
+    #[test]
+    fn permutation_work_is_bounded_and_preserves_every_legacy_order() {
+        for (len, expected) in [
+            (1, 1),
+            (2, 2),
+            (3, 6),
+            (4, 24),
+            (5, 120),
+            (6, 720),
+            (7, 840),
+            (8, 1680),
+            (9, 504),
+            (10, 720),
+            (11, 990),
+        ] {
+            let mut order: Vec<_> = (0..len).collect();
+            let mut count = 1;
+            while advance(&mut order) {
+                count += 1;
+            }
+            assert_eq!(count, expected, "{len} widgets");
+        }
     }
 }

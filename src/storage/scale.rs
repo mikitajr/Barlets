@@ -2,11 +2,15 @@
 //! The original player slot now encodes label visibility and is never a size.
 use super::{Density, Settings, Widget};
 
-const ICONS: [Widget; 4] = [
+const ICONS: [Widget; 8] = [
     Widget::Speed,
     Widget::Mixer,
+    Widget::Speaker,
     Widget::Microphone,
     Widget::Downloads,
+    Widget::Brightness,
+    Widget::Timers,
+    Widget::System,
 ];
 
 impl Settings {

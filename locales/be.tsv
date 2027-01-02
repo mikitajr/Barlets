@@ -50,7 +50,6 @@ audio_unmute_mic	Уключыць мікрафон
 audio_mute_mic	Выключыць мікрафон
 audio_unmute	Уключыць гук
 audio_mute	Выключыць гук
-audio_wheel	Колца мышы змяняе гучнасць на {step}%
 audio_output_title	Вывад гуку
 audio_windows_output	Асноўны выхад Windows
 audio_no_outputs	Няма даступных выхадаў
@@ -238,6 +237,8 @@ cfg_indicator	Індыкатар
 cfg_icon	Значок
 cfg_hover_delay	Затрымка пры навядзенні
 cfg_icon_weight	Таўшчыня іконак
+cfg_device_icons	Значкі прылад
+cfg_all_icons	Усе значкі
 icons_regular	Звычайныя
 icons_thin	Тонкія
 cfg_traffic	Трафік
@@ -420,6 +421,7 @@ quota_plan	Тарыф
 quota_gemini_five	Gemini  5 г
 quota_gemini_week	Gemini  Тыдзень
 quota_gemini_seven	Gemini  7 д
+quota_other_five	Claude/GPT  5 г
 quota_other_week	Claude/GPT  Тыдзень
 quota_other_seven	Claude/GPT  7 д
 quota_model_input	{model} (увод)
@@ -644,6 +646,7 @@ dl_proxy_error	Укажыце адрас і порт без лагіна і па
 dl_proxy_apply	Ужыць
 dl_direct	Наўпрост
 dl_engines	Сродкі спампоўкі
+dl_update_all	Абнавіць усё
 dl_not_installed	Не ўсталяваны
 dl_engine_hint	Выкарыстоўваць усталяваныя сродкі
 dl_engine_missing	Няма сумяшчальных сродкаў спампоўкі
@@ -666,3 +669,152 @@ panel_theme	Тэма
 panel_check	Аўтаправерка
 panel_scale	Маштаб
 panel_mixed	Розныя памеры
+screen_speaker	Дынамік
+cfg_speaker	Дынамік
+cfg_finding_speaker	Пошук прылады вываду…
+cfg_missing_speaker	Асноўны выхад недаступны
+audio_speaker_failed	Не ўдалося пераключыць гук
+device_speaker_off	Гук выключаны
+device_speaker_on	Гук уключаны
+device_speaker_unknown	Стан гуку невядомы
+nav_appearance	Афармленне
+cfg_taskbar_icons	Значкі на панэлі
+player_controls	Кіраванне
+player_design	Выгляд і эфекты
+cfg_style	Стыль
+player_width_group	Шырыня плэера
+panel_widgets	Віджэты
+brightness_title	Яркасць
+brightness_displays	Экраны
+brightness_reading	Чытанне экранаў…
+brightness_refresh	Абнавіць
+brightness_wheel	Кола над значком змяняе яркасць гэтага экрана
+brightness_link	Змяняць яркасць усіх экранаў
+brightness_read_failed	Не ўдалося прачытаць налады экрана
+brightness_no_displays	Экраны не знойдзены
+brightness_read_only	Толькі прагляд
+brightness_ddc_help	Для знешніх манітораў можа спатрэбіцца ўключыць DDC/CI.
+brightness_link_waiting	Для звязвання патрэбныя два сумяшчальныя экраны.
+brightness_link_help	Паўзунок змяняе яркасць усіх звязаных экранаў
+brightness_display	Экран
+brightness_stale	Абнавіце, каб прачытаць бягучую яркасць
+brightness_applying	Ужыванне…
+brightness_internal	Убудаваны экран
+brightness_unsupported	Кіраванне яркасцю недаступнае
+brightness_ambiguous	Дубляваны або нявызначаны экран
+brightness_unavailable	Апошняе значэнне. Абнавіце, каб паўтарыць
+brightness_unconfirmed	Манітор не пацвердзіў яркасць
+brightness_write_failed	Не ўдалося змяніць яркасць. Абнавіце
+queue_single	Адзін файл
+queue_collection	Калекцыя
+queue_add	Дадаць у чаргу
+queue_waiting	У чарзе
+queue_private	Схавана падчас запісу
+queue_full	Чарга запоўнена (24)
+hotkey_next_profile	Наступны профіль
+insight_forecast_setting	Прагноз расходу лімітаў
+insight_alert_setting	Паведамляць пра скід ліміту
+insight_reset_confirmed	Ліміт {service} аднавіўся
+insight_pace	Расход ≈{rate}%/г
+insight_exhaustion	Да вычарпання ≈{duration}
+insight_at_reset	≈{remaining}% пры аднаўленні
+insight_observed	−{spent}% за {duration}
+insight_notify_once	Паведаміць пра аднаўленне
+insight_armed	Чакаем аднаўлення
+insight_private_window	Акно ліміту
+quality_best	Макс.
+monitor_title	Сістэмны манітор
+monitor_cpu	ЦП
+monitor_ram	АЗП
+monitor_gpu	ГП
+monitor_history	Апошнія 60 секунд
+monitor_waiting	Збор даных…
+monitor_memory_detail	{used} / {total} ГіБ
+monitor_gpu_temperature	Тэмпература ГП
+monitor_apps	Праграмы
+monitor_private	Даныя праграм схаваныя профілем
+monitor_process	Праграма
+monitor_apps_unavailable	Лічыльнікі праграм недаступныя
+monitor_mib	{value} МіБ
+timers_title	Таймеры
+timers_timer	Таймер
+timers_stopwatch	Секундамер
+timers_alarm	Будзільнік
+timers_done	Час выйшаў
+timers_alarm_due	Будзільнік спрацаваў
+timers_missed_timer	Таймер скончыўся ў вашу адсутнасць
+timers_missed_alarm	Будзільнік спрацаваў у вашу адсутнасць
+timers_minutes	{value} хв
+timers_minus_minute	−1 хв
+timers_plus_minute	+1 хв
+timers_minus_second	−1 с
+timers_plus_second	+1 с
+timers_minus_hour	−1 г
+timers_plus_hour	+1 г
+timers_start	Запусціць
+timers_pause	Паўза
+timers_resume	Працягнуць
+timers_reset	Скінуць
+timers_lap	Круг
+timers_lap_number	Круг {value}
+timers_next_alarm	Спрацуе {value}
+timers_repeat_daily	Паўтараць штодня
+timers_turn_off	Выключыць будзільнік
+timers_set_alarm	Уключыць будзільнік
+timers_save_failed	Не ўдалося лакальна захаваць таймеры, секундамер і будзільнік
+player_side	Становішча кнопак
+player_side_left	Злева
+player_side_right	Справа
+tools_heading	Інструменты
+smart_title	Бачнасць
+smart_music	Толькі падчас прайгравання
+smart_mic	Падчас выкарыстання і яшчэ 5 хвілін пасля
+smart_timers	Калі працуе таймер, секундамер або будзільнік
+smart_charge	Толькі прылады з зарадам не вышэй за выбраны ўзровень
+smart_threshold	Узровень зараду
+smart_always	Заўсёды
+smart_auto	Аўта
+space_everyday	Штодзённы
+space_work	Праца
+space_gaming	Гульні
+space_recording	Запіс
+space_title	Профілі панэлі
+space_personal	Ваш захаваны выгляд
+space_work_hint	Музыка, ліміты ШІ, прылады і спампоўкі
+space_gaming_hint	Гук, прылады і нагрузка сістэмы
+space_recording_hint	Хавае асабістыя даныя і перадпрагляд
+space_confirm	Ужыць «{profile}»? Актыўных спалучэнняў — {keys}
+space_file	Перанос налад
+space_apply	Ужыць
+space_undo	Адмяніць
+space_undo_hint	Можна адмяніць да перазапуску Barlets
+space_export	Экспарт
+space_import	Імпарт
+space_privacy	Без уліковых запісаў, ID прылад і лакальных шляхоў
+space_imported	Налады імпартаваныя
+space_restored	Папярэднія налады адноўленыя
+space_exported	Налады захаваныя ў файл
+space_failed	Праверце файл і паўтарыце спробу
+space_notification	Профіль панэлі зменены
+queue_count	У чарзе — {count}
+space_hidden	Схавана
+widget_percent	Паказваць працэнты
+widget_timer_time	Паказваць час
+widget_timer_bar	Паласа прагрэсу таймера
+widget_network_icon	Значок побач з хуткасцю
+widget_cover	Вокладка
+widget_source	Лагатып праграмы
+brightness_schedule	Яркасць паводле раскладу
+daylight_short	Расклад
+daylight_day	Дзень
+daylight_evening	Вечар
+daylight_night	Ноч
+daylight_order	Задайце розны час па парадку
+daylight_choose	Выберыце экран
+daylight_none	Няма экранаў з кіраваннем яркасцю
+release_title_018	Яркасць і віджэты
+release_018_brightness	Задайце яркасць экранаў паводле раскладу і выберыце значкі віджэтаў.
+release_018_tools	Дадайце таймеры і сістэмны манітор. Захоўвайце раскладкі ў профілях.
+release_018_player	Кнопкі могуць быць злева ад вокладкі. Shift і кола перамотваюць трэк.
+release_018_queue	Дадавайце спасылкі ў чаргу і выбірайце якасць відэа.
+release_018_limits	Навядзіце курсор, каб убачыць прагноз. Уключыце апавяшчэнні пра скід.

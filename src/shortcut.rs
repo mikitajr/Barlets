@@ -16,9 +16,13 @@ pub enum HotkeyAction {
     Speed,
     Settings,
     Microphone,
+    Brightness,
+    Timers,
+    System,
+    NextProfile,
 }
 impl HotkeyAction {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 12] = [
         Self::Downloads,
         Self::Limits,
         Self::Battery,
@@ -27,6 +31,10 @@ impl HotkeyAction {
         Self::Speed,
         Self::Settings,
         Self::Microphone,
+        Self::Brightness,
+        Self::Timers,
+        Self::System,
+        Self::NextProfile,
     ];
 }
 
@@ -312,7 +320,34 @@ fn parse_key(token: &str) -> Option<u16> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Chord, Hotkey};
+    use super::{Chord, Hotkey, HotkeyAction};
+
+    #[test]
+    fn new_actions_append_to_stable_legacy_indices_and_persist_names() {
+        let names = [
+            "downloads",
+            "limits",
+            "battery",
+            "media",
+            "mixer",
+            "speed",
+            "settings",
+            "microphone",
+            "brightness",
+            "timers",
+            "system",
+            "next_profile",
+        ];
+        assert_eq!(HotkeyAction::ALL.len(), names.len());
+        for (index, (action, name)) in HotkeyAction::ALL.into_iter().zip(names).enumerate() {
+            assert_eq!(action as usize, index);
+            assert_eq!(serde_json::to_value(action).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<HotkeyAction>(name.into()).unwrap(),
+                action
+            );
+        }
+    }
 
     #[test]
     fn only_a_plain_erase_key_clears_the_microphone_binding() {

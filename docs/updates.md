@@ -23,14 +23,14 @@ Open **General → Updates**. Periodic checks are enabled by default and run eve
 A white star marks the running version. Dates refer to publication on GitHub. These notes work offline and describe changes across releases. They cannot start an update. A published version has a direct link to its GitHub release.
 
 <p align="center">
-  <img src="images/update-notes.png" alt="Barlets 0.1.7 highlights, a link to the full changelog and a button to read the 0.1.6 notes" width="706">
+  <img src="images/update-notes.png" alt="Barlets 0.1.8 highlights, a link to the full changelog and a button to read the 0.1.7 notes" width="706">
 </p>
 
 ### Postponing an update
 
 You can defer installation while an update is downloading. The transfer may finish, but Barlets stays open. A manual offer remains available. Automatic installation waits for a new check.
 
-An active or paused file transfer, a download tool installation or an unfinished proxy edit also postpones the restart. The proxy in **Downloads** leaves the update connection unchanged.
+Barlets also waits for active, paused or queued downloads, download tool installation and unfinished proxy edits. A pinned card, open brightness schedule, brightness adjustment or settings import can postpone the restart. The proxy in **Downloads** leaves the update connection unchanged.
 
 When your copy is ahead of the signed stable release, Barlets shows that status and offers no downgrade. The highest accepted version still applies to future update checks.
 

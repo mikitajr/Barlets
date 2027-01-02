@@ -79,8 +79,17 @@ impl Registrations {
     }
 
     pub(super) fn set(&mut self, hwnd: HWND, action: Target, choice: Hotkey) -> bool {
-        let reg = &mut self.0[action as usize];
         let key = Key::from_choice(choice);
+        // Enforce one owner even for isolated dispatch, without relying on
+        // Win32 to reject a duplicate chord after settings are restored.
+        if key.is_some()
+            && Target::ALL.into_iter().any(|other| {
+                other != action && self.0[other as usize].as_ref().map(|r| r.key) == key
+            })
+        {
+            return false;
+        }
+        let reg = &mut self.0[action as usize];
         if reg.as_ref().map(|r| r.key) == key {
             return true;
         }
@@ -103,7 +112,7 @@ mod tests {
     fn registration_ids_route_exactly_one_action_and_expire_on_rebind() {
         let mut keys = Registrations::default();
         for (i, action) in Target::ALL.into_iter().enumerate() {
-            let code = VK_F1 + i as u16;
+            let code = VK_F1 + i as u16 + u16::from(i >= 11);
             let key = Hotkey::from_parts(false, false, false, code).unwrap();
             assert!(keys.set(null_mut(), action, key));
             let id = keys.0[action as usize].as_ref().unwrap().id as usize;
@@ -159,5 +168,42 @@ mod tests {
             "off cannot register"
         )));
         assert!(current.is_none());
+    }
+
+    #[test]
+    fn all_commands_start_unregistered() {
+        let keys = Registrations::default();
+        assert_eq!(keys.0.len(), Target::ALL.len());
+        assert!(keys.0.iter().all(Option::is_none));
+        assert_eq!(keys.lookup(0x1000, 0), None);
+    }
+
+    #[test]
+    fn duplicate_chords_are_rejected_without_displacing_a_registration() {
+        let mut keys = Registrations::default();
+        for target in [
+            Target::Brightness,
+            Target::Timers,
+            Target::System,
+            Target::NextProfile,
+        ] {
+            let own = Hotkey::from_parts(false, false, false, VK_F13).unwrap();
+            assert!(keys.set(null_mut(), Target::Microphone, Hotkey::CtrlAltM));
+            assert!(keys.set(null_mut(), target, own));
+            let original = keys.0[target as usize].as_ref().unwrap().id;
+            assert!(!keys.set(null_mut(), target, Hotkey::CtrlAltM));
+            assert_eq!(keys.0[target as usize].as_ref().unwrap().id, original);
+            assert_eq!(
+                keys.lookup(original as usize, (VK_F13 as isize) << 16),
+                Some(target)
+            );
+            assert!(keys.set(null_mut(), Target::Microphone, Hotkey::Off));
+            assert!(keys.set(null_mut(), target, Hotkey::CtrlAltM));
+            assert_eq!(
+                keys.lookup(original as usize, (VK_F13 as isize) << 16),
+                None
+            );
+            assert!(keys.set(null_mut(), target, Hotkey::Off));
+        }
     }
 }

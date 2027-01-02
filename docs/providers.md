@@ -8,11 +8,11 @@ A detected app alone never creates a percentage. A stale report keeps its age, a
 
 ## Choose a taskbar style
 
-Open **Taskbar → AI limits**. Hover over a preset for a preview. Choose a service for an individual style or select **All** to apply a change to every service. Selecting **Regular** under **All** clears every weight override, even if Regular is already highlighted. Individual choices for spacing or style stay in place. Choose **Inherit** to restore all shared choices for one service.
+Open **Appearance → AI limit style**. Hover over a preset for a preview. Choose a service for an individual style or select **All** to apply a change to every service. Selecting **Regular** under **All** clears every weight override, even if Regular is already highlighted. Individual choices for spacing or style stay in place. Choose **Inherit** to restore all shared choices for one service.
 
 Adjust the stroke weight, spacing and shimmer in the gallery. A percentage can appear in any of the twelve styles. For a balance or request count, choose **Number** beside the logo or **Stacked** underneath. Both show the actual value without assuming a maximum.
 
-Use **Taskbar → Scale** to resize AI indicators together with the other widgets. Pick a layout for the details card at the bottom of **Taskbar → AI limits → All**. The **AI limits** section controls the usage window, refresh interval and visible sources. **Refresh** spins during a scan and shows the result for three seconds.
+Use **Taskbar → Scale** to resize AI indicators together with the other widgets. Pick a layout for the details card at the bottom of **Appearance → AI limit style → All**. The **AI limits** section controls the usage window, refresh interval and visible sources. **Refresh** spins during a scan and shows the result for three seconds.
 
 ## Profiles on this computer
 
@@ -38,9 +38,19 @@ The client decides which accounts it can report. When it only exposes the curren
 
 Barlets does not depend on a session manager, switch accounts, read chats or copy login files. A first-party client may contact its own service to refresh a reading.
 
+## Usage forecast
+
+Enable **Quota consumption forecast** in **AI limits**. Hover over a quota row to see the estimate and the observed change in the account header. All reported windows keep their normal row height.
+
+<p align="center"><img src="images/tools-limits.png" alt="Recent pace for one five-hour quota in the account header" width="390"></p>
+
+Each estimate needs at least three readings from the same window spanning 30 minutes, with two distinct drops and at least two percentage points spent. A change in pace can make the estimate inaccurate. The samples stay in memory and use the normal refresh cycle.
+
 ## Reset reminders
 
 A clock appears when **more than 50% remains** and **less than 24 hours** are left before reset. The taskbar uses the selected window. The card checks each window separately. The logo catches a brief highlight when shimmer and system animations are enabled. The clock stays visible with motion disabled.
+
+Use the bell for a single window or enable **Notify when a limit resets** for ongoing alerts. A fresh allowance and a later reset time confirm the reset. A countdown reaching zero on its own cannot trigger a notification.
 
 ## Automatic sources
 

@@ -1,5 +1,5 @@
 //! Public, anonymous media pages. No network I/O or client state here.
-use super::{Page, net};
+use super::{Page, Quality, net};
 use serde_json::Value;
 use std::fmt::Write;
 
@@ -77,7 +77,16 @@ pub(super) fn endpoint(url: &str) -> Option<String> {
     net::resolve(url, &path).ok()
 }
 
+pub(super) fn quality_available(url: &str) -> bool {
+    matches!(service(url), Some(Service::PeerTube(_)))
+}
+
+#[cfg(test)]
 pub(super) fn extract(base: &str, html: &str) -> Option<Page> {
+    extract_with_quality(base, html, Quality::default())
+}
+
+pub(super) fn extract_with_quality(base: &str, html: &str, quality: Quality) -> Option<Page> {
     if html.len() > 2 * 1024 * 1024 {
         return None;
     }
@@ -92,7 +101,7 @@ pub(super) fn extract(base: &str, html: &str) -> Option<Page> {
     match site {
         Service::Archive(id) => archive(base, id, &data),
         Service::Nasa(id) => nasa(base, id, &data),
-        Service::PeerTube(id) => peertube(base, id, &data),
+        Service::PeerTube(id) => peertube(base, id, &data, quality),
         Service::Commons => None,
     }
 }
@@ -272,7 +281,7 @@ fn archive(base: &str, id: &str, data: &Value) -> Option<Page> {
     })
 }
 
-fn peertube(base: &str, id: &str, data: &Value) -> Option<Page> {
+fn peertube(base: &str, id: &str, data: &Value, quality: Quality) -> Option<Page> {
     if (data["shortUUID"] != id && data["uuid"] != id)
         || data["privacy"]["id"] != 1
         || data["downloadEnabled"] != true
@@ -298,9 +307,12 @@ fn peertube(base: &str, id: &str, data: &Value) -> Option<Page> {
         .filter_map(|f| {
             let url = link(&f["fileDownloadUrl"], Kind::Video)?;
             let height = f["resolution"]["id"].as_u64()?;
-            (height > 0).then_some((height, url))
+            let height = u32::try_from(height).ok().filter(|h| *h > 0)?;
+            quality
+                .rank(Some(height), f["size"].as_u64().unwrap_or(0))
+                .map(|rank| (rank, url))
         })
-        .max_by_key(|(height, _)| *height)?
+        .max_by_key(|(rank, _)| *rank)?
         .1;
     Some(Page {
         title: title(&data["name"], id),
@@ -530,6 +542,23 @@ mod tests {
         ]}]});
         let page = extract(PEER, &data.to_string()).unwrap();
         assert_eq!(page.items, ["https://framatube.org/download/1080.mp4"]);
+        assert_eq!(
+            extract_with_quality(PEER, &data.to_string(), Quality::Hd)
+                .unwrap()
+                .items,
+            ["https://framatube.org/download/360.mp4"]
+        );
+        data["streamingPlaylists"][0]["files"][1]["hasAudio"] = json!(true);
+        assert_eq!(
+            extract_with_quality(PEER, &data.to_string(), Quality::Best)
+                .unwrap()
+                .items,
+            ["https://framatube.org/download/2160.mp4"]
+        );
+        assert_eq!(
+            extract(PEER, &data.to_string()).unwrap().items,
+            ["https://framatube.org/download/1080.mp4"]
+        );
         assert_eq!(
             page.poster.as_deref(),
             Some("https://framatube.org/cover.jpg")

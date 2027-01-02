@@ -11,6 +11,112 @@ use barlets::{
 };
 use std::{env, fs, process::Command};
 
+/// Runs in the same isolated child as the first-run test. Exercise both the
+/// portable JSON on disk and the regular settings reader after restarting.
+fn transfer_panels_between_pcs(root: &std::path::Path, mut source: storage::Settings) {
+    use barlets::{
+        download::Quality,
+        screens::{Display, Route},
+        workspaces::{Backup, FileState, Profile, RestorePoint},
+    };
+    let display = |id| Display {
+        id,
+        width: 1920,
+        height: 1080,
+        dpi: 96,
+        taskbar: true,
+        ..Default::default()
+    };
+    let original = [display(7018071), display(7029072)];
+    source.bind_displays(&original);
+    source.route_on(Downloads, Route::Secondary, &original);
+    source.controls_left = false;
+    source.timers = true;
+    source.brightness = true;
+    source.brightness_linked = true;
+    source.download_folder = Some(root.join("PRIVATE-DOWNLOADS"));
+    source.download_proxy = "PRIVATE-PROXY".into();
+    source.hidden_bluetooth.push(887744332);
+    source.download_quality = Quality::Qhd;
+    source.set_hotkey(HotkeyAction::NextProfile, Hotkey::CtrlAltM);
+    source.switch_profile(Profile::Work);
+    source.set_smart(Player, true);
+    source.control_gap = 11;
+    source.controls_left = true;
+    source.switch_profile(Profile::Gaming);
+    source.positions.0[System as usize] = Before(Battery);
+    let backup = Backup::from_settings(&source);
+    let path = root.join("portable.json");
+    backup.write(&path).unwrap();
+    // An existing export is replaceable, other file types are not.
+    backup.write(&path).unwrap();
+    assert!(backup.write(&root.join("other.txt")).is_err());
+    let json = fs::read_to_string(&path).unwrap();
+    for excluded in [
+        "Local mouse",
+        "PRIVATE",
+        "7018071",
+        "7029072",
+        "887744332",
+        "download_proxy",
+        "download_folder",
+        "accounts",
+        "auto_install",
+        "check_updates",
+        "brightness_linked",
+        "analytics",
+    ] {
+        assert!(!json.contains(excluded), "export leaked {excluded}");
+    }
+    let file = Backup::read(&path).unwrap();
+    assert_eq!(file, backup);
+    assert_eq!(file.summary(), FileState::Confirm(Profile::Gaming, 1));
+    let mut local = storage::Settings::first_run();
+    let next = [display(11331), display(11441)];
+    local.bind_displays(&next);
+    let before = local.clone();
+    let undo = RestorePoint::capture(&local);
+    file.apply(&mut local);
+    assert_eq!(Backup::from_settings(&local), backup);
+    assert!(!local.brightness_linked && local.download_folder.is_none());
+    assert!(local.hidden_bluetooth.is_empty() && local.download_proxy.is_empty());
+    assert_eq!(local.auto_install, before.auto_install);
+    assert_eq!(local.profiles, before.profiles);
+    local.bind_displays(&next);
+    storage::save("settings", &local).unwrap();
+    let mut rebooted = storage::settings();
+    assert_eq!(rebooted, local);
+    assert_eq!(rebooted.download_quality, Quality::Qhd);
+    assert_eq!(
+        rebooted.active_hotkey(HotkeyAction::NextProfile),
+        Hotkey::CtrlAltM
+    );
+    assert!(rebooted.system && rebooted.microphone);
+    rebooted.switch_profile(Profile::Work);
+    assert!(rebooted.smart(Player) && rebooted.controls_left);
+    assert_eq!(rebooted.control_gap, 11);
+    rebooted.switch_profile(Profile::Everyday);
+    rebooted.bind_displays(&next);
+    assert!(rebooted.brightness && rebooted.timers && !rebooted.controls_left);
+    assert!(rebooted.screens.selected(Downloads, 1, &next));
+    assert!(!rebooted.screens.selected(Downloads, 0, &next));
+    let local_folder = root.join("new-folder");
+    local.download_folder = Some(local_folder.clone());
+    undo.restore(&mut local);
+    let mut restored = before;
+    restored.download_folder = Some(local_folder);
+    assert_eq!(local, restored);
+    for invalid in [
+        br#"{"version":22}"#.to_vec(),
+        vec![b' '; storage::LIMIT as usize + 1],
+        b"bad json".to_vec(),
+    ] {
+        fs::write(&path, invalid).unwrap();
+        assert!(Backup::read(&path).is_err());
+    }
+    assert!(storage::settings().system);
+}
+
 #[test]
 fn first_run_and_upgrade() {
     const CHILD: &str = "BARLETS_TEST_FIRST_RUN";
@@ -70,11 +176,15 @@ fn first_run_and_upgrade() {
             Before(Battery),
             Left(0),
             Left(0),
-            Left(0)
+            Left(0),
+            Left(0),
+            Before(Speaker),
+            After(Downloads),
+            After(Timers),
         ]
     );
     assert!(!cfg.locked && cfg.media && cfg.ai && cfg.battery && cfg.mixer);
-    assert!(!cfg.microphone && !cfg.speed && !cfg.downloads && !cfg.clock);
+    assert!(!cfg.speaker && !cfg.microphone && !cfg.speed && !cfg.downloads && !cfg.clock);
     assert_eq!(cfg.panel_scale(), Some(Density::Full));
     assert_eq!(cfg.appearance(), Appearance::Dark);
     assert_eq!(cfg.accent, Accent::White);
@@ -85,6 +195,9 @@ fn first_run_and_upgrade() {
         (144, 0, Effect::Silk)
     );
     assert!(cfg.fit_title && cfg.artwork_colors && cfg.motion && cfg.media_progress);
+    assert!(cfg.controls_left && cfg.quota_forecast && cfg.reset_alerts);
+    assert!(cfg.brightness && !cfg.brightness_linked && !cfg.timers && !cfg.system);
+    assert_eq!(cfg.download_quality, barlets::download::Quality::FullHd);
     assert!(cfg.player_artist() && cfg.player_title() && !cfg.multiple_players);
     assert_eq!(cfg.filter, Filter::All);
     assert!(cfg.music_selection.is_none());
@@ -152,6 +265,10 @@ fn first_run_and_upgrade() {
             Left(0),
             Right(0),
             After(Player),
+            Before(Microphone),
+            Before(Speaker),
+            After(Downloads),
+            After(Timers),
         ]),
         follow_windows: true,
         microphone: true,
@@ -175,7 +292,9 @@ fn first_run_and_upgrade() {
     };
     let mut expanded = cfg.clone();
     expanded.positions.0[Limits as usize] = After(Downloads);
+    expanded.positions.0[Battery as usize] = After(Speaker);
     expanded.route(Downloads, barlets::screens::Route::Both);
+    expanded.route(Speaker, barlets::screens::Route::Both);
     expanded.route(Player, barlets::screens::Route::Secondary);
     expanded.place(
         barlets::screens::Screen::Secondary,
@@ -186,8 +305,23 @@ fn first_run_and_upgrade() {
     for anchors in [&wire["positions"], &wire["screens"]["secondary"]] {
         assert_eq!(anchors.as_array().unwrap().len(), 6);
         assert!(!anchors.to_string().contains("downloads"));
+        assert!(!anchors.to_string().contains("speaker"));
+    }
+    for anchors in [&wire["positions_v2"], &wire["screens"]["secondary_v2"]] {
+        assert_eq!(anchors.as_array().unwrap().len(), 7);
+        assert!(!anchors.to_string().contains("speaker"));
     }
     assert_eq!(wire["screens"]["routes"].as_array().unwrap().len(), 6);
+    assert_eq!(wire["screens"]["routes_v2"].as_array().unwrap().len(), 7);
+    assert_eq!(wire["screens"]["routes_v3"].as_array().unwrap().len(), 8);
+    assert_eq!(wire["screens"]["routes_v4"].as_array().unwrap().len(), 11);
+    assert_eq!(wire["positions_v4"].as_array().unwrap().len(), 11);
+    for legacy in [&wire["positions_v3"], &wire["screens"]["secondary_v3"]] {
+        assert_eq!(legacy.as_array().unwrap().len(), 8);
+        for id in ["brightness", "timers", "system"] {
+            assert!(!legacy.to_string().contains(id));
+        }
+    }
     assert_eq!(wire["screens"]["routes"][0], "secondary");
     assert_eq!(storage::settings(), expanded);
 
@@ -213,6 +347,8 @@ fn first_run_and_upgrade() {
         ]
     );
     assert_eq!(upgraded.appearance(), Appearance::Light);
+    assert!(upgraded.controls_left);
+    assert!(!upgraded.brightness && !upgraded.system && !upgraded.timers);
     assert_eq!(
         (
             upgraded.title_limit,
@@ -231,5 +367,6 @@ fn first_run_and_upgrade() {
     assert!(storage::devices(101).0.iter().all(|d| !d.present()));
     storage::save("settings", &upgraded).unwrap();
     assert_eq!(storage::settings(), upgraded);
+    transfer_panels_between_pcs(&root, upgraded);
     assert_eq!(fs::read(sibling.join("settings.json")).unwrap(), sentinel);
 }

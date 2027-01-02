@@ -1,5 +1,6 @@
 //! All styles share the same input model, freshness checks, pagination and commands.
 use super::*;
+use crate::insights::{Command, State, Token, Trend};
 use QuotaStyle::*;
 use std::borrow::Cow;
 
@@ -22,6 +23,68 @@ struct Row<'a> {
     color: Color,
     active: bool,
     soon: bool,
+    bell: bool,
+    previous: Option<f64>,
+}
+
+// The interaction area follows the actual row in all five layouts. A profile
+// can acquire its first forecast while the pointer is over the open card.
+impl QuotaStyle {
+    fn row_area(self, y: i32, index: usize, total: usize) -> R {
+        let w = self.width();
+        let j = index as i32;
+        match self {
+            Pairs => {
+                let half = (w - 36) / 2;
+                let full = index % 2 == 0 && index + 1 == total;
+                R(
+                    14 + j % 2 * (half + 8),
+                    y + 42 + (j / 2) * 77,
+                    if full { w - 28 } else { half },
+                    70,
+                )
+            }
+            Slate => R(11, y + 40 + j * 41, w - 22, 36),
+            Grid => R(11, y + 36 + j * 25, w - 22, 24),
+            Paper => R(11, y + 43 + j * 28, w - 22, 26),
+            Ink => R(11, y + 43 + j * 27, w - 22, 26),
+        }
+    }
+}
+
+enum RowHint {
+    Projection(Trend, Color),
+    Reminder(&'static str),
+}
+
+impl RowHint {
+    // Reuse the provider's age slot. The title, percentage and reset deadline
+    // stay visible while the user moves the pointer through the rows.
+    fn draw(self, p: &mut Paint, right: i32, cy: i32, room: i32) -> i32 {
+        let (label, evidence, ink) = match self {
+            Self::Projection(trend, color) => (
+                Cow::Owned(trend.forecast.text()),
+                Some(trend.evidence()),
+                color,
+            ),
+            Self::Reminder(label) => (Cow::Borrowed(label), None, p.t.muted),
+        };
+        let width =
+            (p.s.text_width(&label, 12, 620)
+                .max(evidence.as_ref().map_or(0, |v| p.s.text_width(v, 11, 500)))
+                + 3)
+            .min(room);
+        let x = right - width;
+        let size = indicators::caption_size(p.s, &label, width, 12, 620);
+        if let Some(text) = evidence {
+            p.s.right(R(x, cy - 16, width, 16), &label, size, 620, ink);
+            let font = indicators::caption_size(p.s, &text, width, 11, 500);
+            p.s.right(R(x, cy, width, 15), &text, font, 500, p.t.dim);
+        } else {
+            p.s.right(R(x, cy - 12, width, 24), &label, size, 620, ink);
+        }
+        x
+    }
 }
 pub(in crate::view) fn short_label(label: &str) -> Cow<'_, str> {
     if label.starts_with("gemini-") {
@@ -85,6 +148,7 @@ fn labels_fit_the_narrowest_quota_columns_at_standard_and_high_dpi() {
                 (crate::tr!(quota_title), 118, 19, 700),
                 (crate::tr!(quota_week_spend), 113, 13, 550),
                 (crate::tr!(quota_month_spend), 113, 13, 550),
+                (crate::tr!(quota_other_five), 113, 13, 550),
                 (crate::tr!(quota_other_seven), 113, 13, 550),
             ] {
                 let font = fitted_size(&surface, text, width, size, weight);
@@ -109,11 +173,13 @@ fn localized_windows_preserve_the_model_name_and_unknown_labels() {
         ("12 ч", "12 h"),
         ("gemini-2.5-pro (вход)", "gemini-2.5-pro (input)"),
         ("gemini-weekly", "Gemini  7 d"),
+        ("3p-5h", "Claude/GPT  5 h"),
         ("custom  app.1", "custom  app.1"),
     ] {
         assert_eq!(short_label(saved), expected);
     }
     set_language(Language::Ru);
+    assert_eq!(short_label("3p-5h"), "Claude/GPT  5 ч");
     assert_eq!(short_label("codex_other  15 мин"), "codex_other  15 мин");
 }
 impl Ui {
@@ -145,7 +211,10 @@ impl Ui {
             x += badge.2 + 7;
             width -= badge.2 + 7;
         }
-        if let Some(label) = snapshot.and_then(|s| self.profile_label(s)) {
+        if let Some(label) = snapshot
+            .and_then(|s| self.profile_label(s))
+            .filter(|_| !self.cfg.private_view())
+        {
             p.s.left(R(x, center - 17, width, 17), name, 13, 650, p.t.ink);
             p.s.left(R(x, center, width, 16), label, 12, 500, p.t.muted);
         } else {
@@ -168,7 +237,7 @@ impl Ui {
         let inks = inks(t, style, self.cfg.light);
         let cy = head / 2;
         let title = crate::tr!(quota_title);
-        let title_width = (w - 240).min(143);
+        let title_width = (w - 242).min(175);
         let title_size = fitted_size(
             p.s,
             title,
@@ -185,7 +254,7 @@ impl Ui {
         );
         let master = Action::Refresh(usize::MAX);
         let expanded = self.refreshes.showing(master);
-        let clock = R(w - 218, cy - 15, if expanded { 30 } else { 108 }, 30);
+        let clock = R(w - 220, cy - 15, if expanded { 30 } else { 108 }, 30);
         p.target(clock, Action::Clock);
         let subtle = blend(t.bg, t.ink, 0.76);
         if p.hover == Some(Action::Clock) {
@@ -216,28 +285,19 @@ impl Ui {
         let width = if expanded { 110 } else { 32 };
         self.refresh_button(
             p,
-            R(w - 74 - width, cy - 16, width, 32),
+            R(w - 76 - width, cy - 16, width, 32),
             master,
             expanded.then_some(crate::tr!(cfg_refresh)),
             self.refreshing,
         );
         header_button(
             p,
-            R(w - 72, cy - 16, 32, 32),
+            R(w - 40, cy - 16, 32, 32),
             Action::Open(Page::Settings),
             Mark::Settings,
             t.ink,
             t.bg,
             19,
-        );
-        header_button(
-            p,
-            R(w - 40, cy - 16, 32, 32),
-            Action::Close,
-            Mark::Close,
-            t.ink,
-            t.bg,
-            17,
         );
         if groups.is_empty() {
             p.s.left(
@@ -262,15 +322,8 @@ impl Ui {
             let (id, name) = CLIENTS[provider];
             let snapshot = g.snapshot;
             let fresh = snapshot.is_some_and(|s| s.fresh(p.now));
-            let age = snapshot.map(|s| p.now.saturating_sub(s.captured).max(0) / 60);
             let can = g.can_refresh;
-            let note = match snapshot {
-                Some(s) if !fresh && s.profile.is_none() => crate::tr!(quota_stale).into(),
-                Some(s) => Self::reading_age(s, p.now),
-                None if can => crate::tr!(quota_request).into(),
-                None if id == "claude" => crate::tr!(quota_waiting).into(),
-                None => crate::tr!(quota_no_data).into(),
-            };
+            let mut hint = None;
             let brand = inks[provider % 3];
             if (y != head && style != Pairs) || style == Grid {
                 let x = if style == Grid { 1 } else { 17 };
@@ -281,26 +334,6 @@ impl Ui {
             p.s.brand(R(18, center - icon / 2, icon, icon), id, self.cfg.light);
             let refresh = Action::Refresh(provider);
             let expanded = can && self.refreshes.showing(refresh);
-            let right = if expanded {
-                w - 13 - 112
-            } else {
-                let note_end = w - if can { 49 } else { 19 };
-                let width = (p.s.text_width(&note, 12, 500) + 2).min(if can { 130 } else { 160 });
-                p.s.right(
-                    R(note_end - width, center - 12, width, 24),
-                    &note,
-                    12,
-                    500,
-                    if age.is_some() && !fresh {
-                        t.warning
-                    } else {
-                        t.dim
-                    },
-                );
-                note_end - width
-            };
-            let x = 18 + icon + 9;
-            self.profile_heading(p, R(x, center - 13, right - x - 8, 26), name, snapshot);
             if can {
                 let width = if expanded { 112 } else { 30 };
                 self.refresh_button(
@@ -325,8 +358,46 @@ impl Ui {
                 } else {
                     t.quota_ink(q.percent, brand)
                 };
-                let label = short_label(&q.label);
+                let label = if self.cfg.private_view() {
+                    std::borrow::Cow::Borrowed(crate::tr!(insight_private_window))
+                } else {
+                    short_label(&q.label)
+                };
+                let area = style.row_area(y, j, g.count);
+                let mut hit = area;
+                let bell = !self.cfg.reset_alerts;
+                let button = if style == Pairs {
+                    R(area.0 + area.2 - 32, area.1 + 3, 24, 24)
+                } else {
+                    R(w - 37, area.1, 24, 24)
+                };
+                if bell {
+                    hit.2 = button.0 - hit.0;
+                }
+                let trend = snapshot
+                    .filter(|_| active && self.cfg.quota_forecast)
+                    .and_then(|s| self.insights.trend(s, q, p.now));
+                let mut focused = false;
+                if let Some(trend) = trend {
+                    let action = Action::Insight(Command::Evidence(trend.token));
+                    p.target(hit, action);
+                    focused = p.hover == Some(action);
+                    if focused {
+                        hint = Some(RowHint::Projection(trend, color));
+                    }
+                }
+                let base = if style == Pairs { t.surface } else { t.bg };
+                if focused || style == Pairs {
+                    let background = if focused {
+                        blend(base, color, if self.cfg.light { 0.075 } else { 0.10 })
+                    } else {
+                        base
+                    };
+                    p.s.fill(area, if style == Pairs { 10 } else { 7 }, background);
+                }
                 let item = Row {
+                    bell,
+                    previous: trend.map(|v| v.previous),
                     label: &label,
                     end,
                     value: if active {
@@ -339,19 +410,60 @@ impl Ui {
                     active,
                     soon: active && q.reset_soon(p.now),
                 };
+                let row_w = w - if bell { 25 } else { 0 };
                 match style {
-                    Slate => item.long(p, w, y + 40 + j as i32 * 41),
-                    Pairs => item.tile(p, w, y + 42 + (j as i32 / 2) * 77, j, g.count),
-                    Grid => item.inline(p, w, y + 36 + j as i32 * 25, style),
-                    _ => item.inline(
-                        p,
-                        w,
-                        y + 43 + j as i32 * if style == Paper { 28 } else { 27 },
-                        style,
-                    ),
+                    Pairs => item.tile(p, area),
+                    Slate => item.long(p, row_w, area.1),
+                    _ => item.inline(p, row_w, area.1, style),
+                }
+                if bell
+                    && let Some(s) = snapshot
+                    && let Some(token) =
+                        trend.map(|v| v.token).or_else(|| State::token(s, q, p.now))
+                {
+                    let armed = self.insights.armed(s, q);
+                    if Self::reset_bell(p, token, armed, button) {
+                        hint = Some(RowHint::Reminder(if armed {
+                            crate::tr!(insight_armed)
+                        } else {
+                            crate::tr!(insight_notify_once)
+                        }));
+                    }
                 }
             }
-            y += style.height(g.count);
+
+            let x = 18 + icon + 9;
+            let right = if expanded {
+                // Leave the short-lived refresh result and its click area intact.
+                w - 13 - 112
+            } else if let Some(hint) = hint {
+                let end = w - if can { 49 } else { 19 };
+                hint.draw(p, end, center, end - x - 105)
+            } else {
+                let note = match snapshot {
+                    Some(s) if !fresh && s.profile.is_none() => crate::tr!(quota_stale).into(),
+                    Some(s) => Self::reading_age(s, p.now),
+                    None if can => crate::tr!(quota_request).into(),
+                    None if id == "claude" => crate::tr!(quota_waiting).into(),
+                    None => crate::tr!(quota_no_data).into(),
+                };
+                let note_end = w - if can { 49 } else { 19 };
+                let width = (p.s.text_width(&note, 12, 500) + 2).min(if can { 130 } else { 160 });
+                p.s.right(
+                    R(note_end - width, center - 12, width, 24),
+                    &note,
+                    12,
+                    500,
+                    if snapshot.is_some() && !fresh {
+                        t.warning
+                    } else {
+                        t.dim
+                    },
+                );
+                note_end - width
+            };
+            self.profile_heading(p, R(x, center - 13, right - x - 8, 26), name, snapshot);
+            y += g.height(style);
         }
         if self.demo || !self.status.is_empty() {
             let status = if self.status.is_empty() {
@@ -372,6 +484,20 @@ impl Ui {
             p.button(r, Action::More, t.surface, 7);
             p.s.center(r, &format!("{} / {}  ›", index + 1, pages), 12, 600, t.ink);
         }
+    }
+
+    fn reset_bell(p: &mut Paint, token: Token, armed: bool, button: R) -> bool {
+        let action = Action::Insight(Command::Bell(token));
+        p.target(button, action);
+        if armed || p.hover == Some(action) {
+            p.s.fill(button.inset(1), 7, if armed { p.t.ink } else { p.t.raised });
+        }
+        p.s.mark(
+            button.inset(5),
+            Mark::Bell,
+            if armed { p.t.bg } else { p.t.dim },
+        );
+        p.hover == Some(action)
     }
 }
 impl Row<'_> {
@@ -418,16 +544,33 @@ impl Row<'_> {
         } else {
             (pct * width as f64 / 100.).round().clamp(2., width as f64) as i32
         };
+        // Keep the solid fill at the actual balance. A thinner, muted trace
+        // marks the part spent since the first sample, never a future value.
+        let previous = self
+            .previous
+            .map_or(fill, |v| (v * width as f64 / 100.).round() as i32)
+            .clamp(fill, width);
         let count = if segments { 20 } else { 1 };
         let rad = if segments { 1 } else { height };
         let empty = p.t.track_ink(p.t.raised, self.color);
+        let gap = if width >= count * 4 { 2 } else { 1 };
+        let trace = blend(empty, self.color, 0.57);
         for i in 0..count {
-            let l = i * (width + 2) / count;
-            let w = (i + 1) * (width + 2) / count - 2 - l;
+            let l = i * (width + gap) / count;
+            let w = (i + 1) * (width + gap) / count - gap - l;
             p.s.fill(R(x + l, y, w, height), rad, empty);
             if fill > l {
                 p.s.fill(R(x + l, y, (fill - l).min(w), height), rad, self.color);
             }
+            let start = l.max(fill);
+            let end = previous.min(l + w);
+            if start < end {
+                let h = (height / 2).max(2);
+                p.s.fill(R(x + start, y + (height - h) / 2, end - start, h), 1, trace);
+            }
+        }
+        if previous > fill {
+            p.s.fill(R(x + previous - 1, y, 1, height), 0, self.color);
         }
     }
     fn inline(&self, p: &mut Paint, w: i32, y: i32, style: QuotaStyle) {
@@ -438,7 +581,11 @@ impl Row<'_> {
         let size = fitted_size(p.s, self.label, 113, if grid { 12 } else { 13 }, 550);
         p.s.left(R(18, y, 113, h), self.label, size, 550, t.muted);
         let x = if style == Paper { 196 } else { 135 };
-        let width = if style == Paper { 78 } else { w - x - 165 };
+        let width = if style == Paper {
+            w - x - 116
+        } else {
+            w - x - 165
+        };
         if self.pct.is_some() {
             let thick = if grid { 10 } else { 8 };
             self.meter(p, R(x, y + (h - thick) / 2, width, thick), grid);
@@ -476,16 +623,17 @@ impl Row<'_> {
         );
         self.meter(p, R(margin, y + 26, w - margin * 2, 5), false);
     }
-    fn tile(&self, p: &mut Paint, w: i32, y: i32, i: usize, total: usize) {
+    fn tile(&self, p: &mut Paint, R(left, y, span, _): R) {
         let t = p.t;
-        let full = i % 2 == 0 && i + 1 == total;
-        let unit = (w - 2 * 14 - 8) / 2;
-        let left = 14 + (i as i32 % 2) * (unit + 8);
-        let span = if full { w - 28 } else { unit };
         let x = left + 12;
-        p.s.fill(R(left, y, span, 70), 10, t.surface);
         let ink = self.value_ink(t);
-        p.s.left(R(x, y + 5, span - 24, 20), self.label, 12, 550, t.muted);
+        p.s.left(
+            R(x, y + 5, span - if self.bell { 48 } else { 24 }, 20),
+            self.label,
+            12,
+            550,
+            t.muted,
+        );
         p.s.left(
             R(
                 x,

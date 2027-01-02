@@ -1,5 +1,6 @@
 //! Windows may invoke these on arbitrary MTA threads. Only signal the owner.
 //! Unregistration and releasing interfaces always happen outside a callback.
+use super::wasapi::AudioScope;
 use std::sync::Arc;
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Media::Audio::Endpoints::{
@@ -9,8 +10,8 @@ use windows::Win32::Media::Audio::{
     AUDIO_VOLUME_NOTIFICATION_DATA, AudioSessionDisconnectReason, AudioSessionState,
     AudioSessionStateExpired, DEVICE_STATE, EDataFlow, ERole, IAudioSessionControl,
     IAudioSessionEvents, IAudioSessionEvents_Impl, IAudioSessionNotification,
-    IAudioSessionNotification_Impl, IMMNotificationClient, IMMNotificationClient_Impl, eMultimedia,
-    eRender,
+    IAudioSessionNotification_Impl, IMMNotificationClient, IMMNotificationClient_Impl, eCapture,
+    eMultimedia, eRender,
 };
 
 type Wake = Arc<dyn Fn(bool) + Send + Sync>;
@@ -28,11 +29,12 @@ pub(super) struct Sinks {
 }
 
 impl Sinks {
-    pub(super) fn new(capture_only: bool, wake: Wake) -> Self {
+    pub(super) fn new(scope: AudioScope, wake: Wake) -> Self {
         Self {
             device: DeviceSink {
                 wake: Arc::clone(&wake),
-                capture_only,
+                render: scope.render,
+                capture: scope.capture,
             }
             .into(),
             volume: VolumeSink {
@@ -51,7 +53,8 @@ impl Sinks {
 #[windows::core::implement(IMMNotificationClient)]
 struct DeviceSink {
     wake: Wake,
-    capture_only: bool,
+    render: bool,
+    capture: bool,
 }
 
 impl IMMNotificationClient_Impl for DeviceSink_Impl {
@@ -80,9 +83,11 @@ impl IMMNotificationClient_Impl for DeviceSink_Impl {
         role: ERole,
         _pwstrdefaultdeviceid: &windows_core::PCWSTR,
     ) -> windows_core::Result<()> {
-        // Audio::default_device binds only the multimedia role. A pinned
-        // mic has no render binding until the full mixer is opened.
-        if role == eMultimedia && !(self.capture_only && flow == eRender) {
+        // Audio::default_device binds only the multimedia role. Ignore flows
+        // not observed by the active endpoint scope.
+        if role == eMultimedia
+            && ((flow == eRender && self.render) || (flow == eCapture && self.capture))
+        {
             (self.wake)(true);
         }
         Ok(())
@@ -201,9 +206,9 @@ mod tests {
     use windows::Win32::Media::Audio::{eCapture, eCommunications, eConsole, eMultimedia, eRender};
     use windows_core::PCWSTR;
 
-    fn default_change(capture_only: bool, flow: EDataFlow, role: ERole) -> Option<bool> {
+    fn default_change(scope: AudioScope, flow: EDataFlow, role: ERole) -> Option<bool> {
         let (tx, rx) = mpsc::channel();
-        let sinks = Sinks::new(capture_only, Arc::new(move |b| tx.send(b).unwrap()));
+        let sinks = Sinks::new(scope, Arc::new(move |b| tx.send(b).unwrap()));
         // Local callback implementation, never registered with an audio device.
         // A null ID represents removal of the last endpoint for this role.
         unsafe {
@@ -217,15 +222,36 @@ mod tests {
 
     #[test]
     fn only_observed_default_roles_invalidate_bindings() {
-        assert_eq!(default_change(false, eCapture, eConsole), None);
-        assert_eq!(default_change(false, eRender, eCommunications), None);
-        assert_eq!(default_change(false, eRender, eMultimedia), Some(true));
-        assert_eq!(default_change(false, eCapture, eMultimedia), Some(true));
+        let full = AudioScope {
+            render: true,
+            capture: true,
+            sessions: true,
+        };
+        assert_eq!(default_change(full, eCapture, eConsole), None);
+        assert_eq!(default_change(full, eRender, eCommunications), None);
+        assert_eq!(default_change(full, eRender, eMultimedia), Some(true));
+        assert_eq!(default_change(full, eCapture, eMultimedia), Some(true));
     }
 
     #[test]
-    fn pinned_mic_ignores_playback_default_but_observes_capture_removal() {
-        assert_eq!(default_change(true, eRender, eMultimedia), None);
-        assert_eq!(default_change(true, eCapture, eMultimedia), Some(true));
+    fn pinned_endpoints_observe_only_their_configured_flows() {
+        let mic_only = AudioScope {
+            render: false,
+            capture: true,
+            sessions: false,
+        };
+        assert_eq!(default_change(mic_only, eRender, eMultimedia), None);
+        assert_eq!(default_change(mic_only, eCapture, eMultimedia), Some(true));
+
+        let speaker_only = AudioScope {
+            render: true,
+            capture: false,
+            sessions: false,
+        };
+        assert_eq!(
+            default_change(speaker_only, eRender, eMultimedia),
+            Some(true)
+        );
+        assert_eq!(default_change(speaker_only, eCapture, eMultimedia), None);
     }
 }

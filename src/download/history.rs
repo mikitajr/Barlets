@@ -1,5 +1,5 @@
-//! Local results, with no URLs, proxy details or thumbnails. Disk access
-//! happens only in a worker on demand.
+//! The journal contains no URLs, proxy details or image data. Video frames
+//! live only on the current page and are decoded on demand off the UI thread.
 use super::{
     Error, Event, basename, file,
     folder::{self, Presence},
@@ -35,6 +35,8 @@ pub struct Record {
     pub result: Outcome,
     #[serde(skip)]
     pub presence: Option<Presence>,
+    #[serde(skip)]
+    pub preview: Option<Vec<u8>>,
 }
 impl Record {
     fn valid(&self) -> bool {
@@ -61,6 +63,26 @@ impl Record {
             .then_some(self.path.as_deref())
             .flatten()
     }
+
+    pub fn video_path(&self) -> Option<&Path> {
+        let path = self.available()?;
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        (self.result == Outcome::Saved
+            && crate::media::video_extension(&ext)
+            && folder::can_open(path))
+        .then_some(path)
+    }
+
+    /// Recheck the file immediately before the decoder opens it. Hold the
+    /// local path and contents stable during extraction, including ancestors.
+    pub fn video_frame(&self) -> Result<Option<Vec<u8>>, Presence> {
+        let Some(path) = self.video_path() else {
+            return Ok(None);
+        };
+        let _guards = folder::checked_file(path, self.bytes, true)?;
+        Ok(crate::media::file_thumbnail(path).ok().flatten())
+    }
+
     pub fn label(&self) -> &'static str {
         match (self.result, self.presence) {
             (Outcome::Failed, _) => crate::tr!(dl_failed),
@@ -102,6 +124,7 @@ impl Listing {
             .skip(page * ROWS)
             .take(ROWS)
             .map(|mut item| {
+                item.preview = None;
                 item.presence = item.path.as_deref().map(|p| check(p, item.bytes));
                 item
             })
@@ -139,6 +162,7 @@ impl Listing {
                 path: Some(Path::new(r"C:\Downloads").join(name)),
                 result: Outcome::Saved,
                 presence: Some(status),
+                preview: None,
             });
         }
         Self {
@@ -186,6 +210,7 @@ impl Journal {
             bytes,
             result,
             presence: None,
+            preview: None,
         });
     }
     fn merge(self, entries: &mut Vec<Record>) {
@@ -221,6 +246,51 @@ impl Journal {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn previews_are_transient_and_only_for_existing_local_videos() {
+        let mut item = Listing::sample(1_798_538_400).records.remove(0);
+        assert!(item.video_path().is_some());
+        let before = serde_json::to_string(&item).unwrap();
+        item.preview = Some(vec![27; 80 * 80 * 4]);
+        assert_eq!(serde_json::to_string(&item).unwrap(), before);
+        let restored: Record = serde_json::from_str(&before).unwrap();
+        assert!(restored.preview.is_none() && restored.available().is_none());
+        for state in [Presence::Changed, Presence::Missing, Presence::Unavailable] {
+            item.presence = Some(state);
+            assert!(item.video_frame().unwrap().is_none());
+        }
+        item.presence = Some(Presence::Present);
+        for path in [
+            r"C:\Downloads\song.mp3",
+            r"C:\Downloads\cover.jpg",
+            r"C:\Downloads\clip.mp4.exe",
+            r"\\remote\files\clip.mp4",
+            r"C:\Downloads\file.mp4:part.mp4",
+        ] {
+            item.path = Some(path.into());
+            assert!(item.video_path().is_none());
+        }
+        item.path = Some(r"C:\Downloads\CLIP.MP4".into());
+        assert!(item.video_path().is_some());
+    }
+
+    #[test]
+    fn a_video_removed_or_replaced_after_the_initial_listing_is_not_decoded() {
+        let path = std::env::temp_dir().join(format!("barlets-frame-{}.mp4", std::process::id()));
+        let f = std::fs::File::create_new(&path).unwrap();
+        f.set_len(11).unwrap();
+        drop(f);
+        let mut item = Listing::sample(1_798_538_400).records.remove(0);
+        item.path = Some(path.clone());
+        item.name = basename(&path);
+        item.bytes = 10;
+        let result = item.video_frame();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(result, Err(Presence::Changed));
+        assert_eq!(item.video_frame(), Err(Presence::Missing));
+    }
+
     #[test]
     fn history_tracks_files_not_urls_or_previews() {
         let mut batch = Journal::default();

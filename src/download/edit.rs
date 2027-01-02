@@ -12,6 +12,7 @@ pub struct Line {
     anchor: usize,
     caret: usize,
     high: Option<u16>,
+    quality: std::cell::OnceCell<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,12 @@ fn separator(ch: char) -> bool {
 impl Line {
     pub fn value(&self) -> &str {
         &self.text
+    }
+    // A transfer can repaint the editor many times without changing its text.
+    pub(crate) fn has_quality(&self) -> bool {
+        *self
+            .quality
+            .get_or_init(|| super::Quality::available(&self.text))
     }
     pub fn caret(&self) -> usize {
         self.caret
@@ -80,6 +87,7 @@ impl Line {
             return false;
         }
         let end = range.start + input.len();
+        self.quality.take();
         self.text.replace_range(range, input);
         self.point(end, false);
         true

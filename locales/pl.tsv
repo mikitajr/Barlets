@@ -50,7 +50,6 @@ audio_unmute_mic	Włącz mikrofon
 audio_mute_mic	Wycisz mikrofon
 audio_unmute	Włącz dźwięk
 audio_mute	Wycisz
-audio_wheel	Obróć kółko, aby zmienić głośność o {step}%
 audio_output_title	Wyjście audio
 audio_windows_output	Domyślne wyjście systemu Windows
 audio_no_outputs	Brak dostępnych wyjść
@@ -238,6 +237,8 @@ cfg_indicator	Wskaźnik
 cfg_icon	Ikona
 cfg_hover_delay	Opóźnienie po najechaniu
 cfg_icon_weight	Grubość ikon
+cfg_device_icons	Ikony urządzeń
+cfg_all_icons	Wszystkie ikony
 icons_regular	Zwykłe
 icons_thin	Cienkie
 cfg_traffic	Transfer
@@ -420,6 +421,7 @@ quota_plan	Plan
 quota_gemini_five	Gemini  5 h
 quota_gemini_week	Gemini  Tydzień
 quota_gemini_seven	Gemini  7 dni
+quota_other_five	Claude/GPT  5 h
 quota_other_week	Claude/GPT  Tydzień
 quota_other_seven	Claude/GPT  7 dni
 quota_model_input	{model} (wejście)
@@ -644,6 +646,7 @@ dl_proxy_error	Podaj adres i port bez loginu i hasła
 dl_proxy_apply	Zastosuj
 dl_direct	Bez proxy
 dl_engines	Narzędzia do pobierania
+dl_update_all	Aktualizuj wszystko
 dl_not_installed	Nie zainstalowano
 dl_engine_hint	Używaj zainstalowanych narzędzi do pobierania
 dl_engine_missing	Brak zgodnych narzędzi do pobierania
@@ -666,3 +669,152 @@ panel_theme	Motyw
 panel_check	Sprawdza w tle
 panel_scale	Skala
 panel_mixed	Różne rozmiary
+screen_speaker	Głośnik
+cfg_speaker	Głośnik
+cfg_finding_speaker	Wyszukiwanie wyjścia…
+cfg_missing_speaker	Domyślne wyjście jest niedostępne
+audio_speaker_failed	Nie udało się zmienić stanu dźwięku
+device_speaker_off	Dźwięk wyciszony
+device_speaker_on	Dźwięk włączony
+device_speaker_unknown	Stan dźwięku niedostępny
+nav_appearance	Wygląd
+cfg_taskbar_icons	Ikony paska zadań
+player_controls	Sterowanie
+player_design	Układ i efekty
+cfg_style	Styl
+player_width_group	Szerokość odtwarzacza
+panel_widgets	Widżety
+brightness_title	Jasność
+brightness_displays	Ekrany
+brightness_reading	Odczytywanie ekranów…
+brightness_refresh	Odśwież
+brightness_wheel	Przewiń nad ikoną, aby zmienić jasność ekranu
+brightness_link	Zmieniaj jasność wszystkich ekranów
+brightness_read_failed	Nie udało się odczytać ustawień ekranu
+brightness_no_displays	Nie znaleziono ekranów
+brightness_read_only	Tylko podgląd
+brightness_ddc_help	Monitory zewnętrzne mogą wymagać włączenia DDC/CI.
+brightness_link_waiting	Połączenie wymaga dwóch zgodnych ekranów.
+brightness_link_help	Suwak zmienia jasność wszystkich połączonych ekranów
+brightness_display	Ekran
+brightness_stale	Odśwież, aby odczytać bieżącą jasność
+brightness_applying	Stosowanie…
+brightness_internal	Wbudowany ekran
+brightness_unsupported	Brak regulacji jasności
+brightness_ambiguous	Ekran powielony lub niejednoznaczny
+brightness_unavailable	Ostatnia wartość. Odśwież, aby ponowić
+brightness_unconfirmed	Monitor nie potwierdził jasności
+brightness_write_failed	Nie udało się zmienić jasności. Odśwież
+queue_single	Jeden plik
+queue_collection	Kolekcja
+queue_add	Dodaj do kolejki
+queue_waiting	W kolejce
+queue_private	Ukryte podczas nagrywania
+queue_full	Kolejka jest pełna (24)
+hotkey_next_profile	Następny profil
+insight_forecast_setting	Prognoza zużycia limitów
+insight_alert_setting	Powiadamiaj po potwierdzonym resecie
+insight_reset_confirmed	Limit {service} zresetowany
+insight_pace	Zużycie ≈{rate}%/h
+insight_exhaustion	Wyczerpanie za ≈{duration}
+insight_at_reset	≈{remaining}% przy resecie
+insight_observed	−{spent}% w {duration}
+insight_notify_once	Powiadom o resecie
+insight_armed	Oczekiwanie na reset
+insight_private_window	Okno limitu
+quality_best	Maks.
+monitor_title	Monitor systemu
+monitor_cpu	CPU
+monitor_ram	RAM
+monitor_gpu	GPU
+monitor_history	Ostatnie 60 sekund
+monitor_waiting	Zbieranie danych…
+monitor_memory_detail	{used} / {total} GiB
+monitor_gpu_temperature	Temperatura GPU
+monitor_apps	Aplikacje
+monitor_private	Profil ukrywa dane aplikacji
+monitor_process	Aplikacja
+monitor_apps_unavailable	Liczniki aplikacji są niedostępne
+monitor_mib	{value} MiB
+timers_title	Minutniki
+timers_timer	Minutnik
+timers_stopwatch	Stoper
+timers_alarm	Budzik
+timers_done	Czas minął
+timers_alarm_due	Budzik dzwoni
+timers_missed_timer	Minutnik zakończył odliczanie podczas nieobecności
+timers_missed_alarm	Budzik zadzwonił podczas nieobecności
+timers_minutes	{value} min
+timers_minus_minute	−1 min
+timers_plus_minute	+1 min
+timers_minus_second	−1 s
+timers_plus_second	+1 s
+timers_minus_hour	−1 h
+timers_plus_hour	+1 h
+timers_start	Uruchom
+timers_pause	Wstrzymaj
+timers_resume	Wznów
+timers_reset	Resetuj
+timers_lap	Okrążenie
+timers_lap_number	Okrążenie {value}
+timers_next_alarm	Zadzwoni {value}
+timers_repeat_daily	Powtarzaj codziennie
+timers_turn_off	Wyłącz budzik
+timers_set_alarm	Ustaw budzik
+timers_save_failed	Nie udało się zapisać ustawień zegara na tym komputerze
+player_side	Położenie przycisków
+player_side_left	Z lewej
+player_side_right	Z prawej
+tools_heading	Narzędzia
+smart_title	Widoczność
+smart_music	Tylko podczas odtwarzania
+smart_mic	Podczas użycia i przez 5 minut po nim
+smart_timers	Gdy minutnik, stoper lub budzik jest aktywny
+smart_charge	Tylko urządzenia z poziomem baterii do wybranej wartości
+smart_threshold	Poziom baterii
+smart_always	Zawsze
+smart_auto	Auto
+space_everyday	Codzienny
+space_work	Praca
+space_gaming	Gry
+space_recording	Nagrywanie
+space_title	Profile paska
+space_personal	Twój zapisany układ
+space_work_hint	Muzyka, limity AI, urządzenia i pobieranie
+space_gaming_hint	Dźwięk, urządzenia i obciążenie systemu
+space_recording_hint	Ukrywa dane osobiste i podglądy
+space_confirm	Zastosować „{profile}”? Aktywne skróty — {keys}
+space_file	Przenoszenie ustawień
+space_apply	Zastosuj
+space_undo	Cofnij
+space_undo_hint	Możesz cofnąć zmianę do ponownego uruchomienia Barlets
+space_export	Eksportuj
+space_import	Importuj
+space_privacy	Bez kont, identyfikatorów urządzeń i ścieżek lokalnych
+space_imported	Ustawienia zaimportowane
+space_restored	Poprzednie ustawienia przywrócone
+space_exported	Ustawienia zapisane w pliku
+space_failed	Sprawdź plik i spróbuj ponownie
+space_notification	Profil paska zmieniony
+queue_count	W kolejce — {count}
+space_hidden	Ukryte
+widget_percent	Pokaż procenty
+widget_timer_time	Pokaż czas
+widget_timer_bar	Pokaż postęp minutnika
+widget_network_icon	Ikona obok prędkości
+widget_cover	Okładka
+widget_source	Logo aplikacji
+brightness_schedule	Harmonogram jasności
+daylight_short	Harmonogram
+daylight_day	Dzień
+daylight_evening	Wieczór
+daylight_night	Noc
+daylight_order	Ustaw trzy różne godziny po kolei
+daylight_choose	Wybierz ekran
+daylight_none	Brak ekranów z regulacją jasności
+release_title_018	Jasność i widżety
+release_018_brightness	Ustaw harmonogram jasności ekranów i wybierz ikony widżetów.
+release_018_tools	Dodaj minutniki i monitor systemu. Zapisuj układy w profilach.
+release_018_player	Umieść przyciski przed okładką. Przewijaj kółkiem z klawiszem Shift.
+release_018_queue	Dodawaj linki do kolejki i wybieraj jakość obrazu.
+release_018_limits	Najedź na limit, by sprawdzić prognozę. Włącz powiadomienia o odnowieniu.

@@ -10,6 +10,8 @@ Barlets keeps verified [profile addresses](providers.md#profiles-on-this-compute
 
 Player effects and audio controls read only scalar [peak levels](music.md#peak-meters) and session state on the computer without recording audio.
 
+[Taskbar profile exports](tools.md#keep-a-layout-for-each-activity) exclude accounts, device identifiers, folder paths, download history and the local brightness schedule. Automatic microphone visibility reads capture-session activity. It never opens a microphone stream.
+
 GitHub counts downloads of public release files separately, including repeat downloads and updates.
 
 [Back to Barlets](../README.md)

@@ -127,7 +127,7 @@ fn level_colors_hide_only_the_unused_controls() {
     for width in [404, 624, 706] {
         ui.max_width = width;
         for enabled in [false, true, false] {
-            ui.section = Section::Panel;
+            ui.section = Section::Appearance;
             ui.cfg.level_colors = enabled;
             let hits = disjoint_controls(&ui, 144);
             for mode in [false, true] {
@@ -177,6 +177,7 @@ fn settings_have_one_editor_per_preference() {
             (Section::Panel, Detail::Screens),
             (Section::Devices, Detail::Bluetooth),
             (Section::Player, Detail::Music),
+            (Section::Player, Detail::PlayerLook),
             (Section::Limits, Detail::Accounts),
             (Section::Downloads, Detail::History),
         ])
@@ -191,6 +192,7 @@ fn settings_have_one_editor_per_preference() {
                     | Action::Detail(_)
                     | Action::Open(_)
                     | Action::GoTo(_)
+                    | Action::StyleFor(_)
                     | Action::WidgetSettings(_)
                     | Action::Back
                     | Action::Close
@@ -223,13 +225,18 @@ fn settings_have_one_editor_per_preference() {
             Section::Hotkeys,
             Detail::Main,
         ),
+        (Action::Speaker, Section::Panel, Detail::Main),
         (Action::Microphone, Section::Panel, Detail::Main),
         (Action::LowNotice, Section::Devices, Detail::Main),
         (Action::ReleaseNotice, Section::Alerts, Detail::Main),
         (Action::UpdateChecks, Section::App, Detail::Main),
         (Action::LanguageMenu, Section::General, Detail::Main),
-        (Action::ThinIcons(false), Section::General, Detail::Main),
-        (Action::ThinIcons(true), Section::General, Detail::Main),
+        (Action::ThinIcons(false), Section::Appearance, Detail::Main),
+        (Action::ThinIcons(true), Section::Appearance, Detail::Main),
+        (Action::LevelColors(true), Section::Appearance, Detail::Main),
+        (Action::FitTitle, Section::Player, Detail::PlayerLook),
+        (Action::Artwork, Section::Player, Detail::PlayerLook),
+        (Action::TitleLimit(96), Section::Player, Detail::PlayerLook),
         (Action::HoverDelay(0), Section::General, Detail::Main),
     ] {
         assert!(
@@ -266,6 +273,16 @@ fn label_toggles_only_live_in_player_and_remove_unavailable_size_actions() {
                     actions.iter().any(|a| matches!(a, Action::PanelScale(_))),
                     section == Section::Panel
                 );
+                assert!(!actions.contains(&Action::FitTitle));
+                assert!(!actions.contains(&Action::TitleLimit(144)));
+                if section == Section::Player {
+                    assert!(actions.contains(&Action::Detail(Detail::PlayerLook)));
+                    ui.detail = Detail::PlayerLook;
+                }
+                let actions = options(&ui);
+                ui.detail = Detail::Main;
+                assert!(!actions.contains(&Action::PlayerArtist));
+                assert!(!actions.contains(&Action::PlayerTitle));
                 let sizing = section == Section::Player && (artist || title);
                 assert_eq!(actions.contains(&Action::FitTitle), sizing);
                 assert_eq!(actions.contains(&Action::TitleLimit(144)), sizing);
@@ -297,7 +314,12 @@ fn player_switches_are_independent_and_leave_room_for_the_gap_slider() {
             ui.cfg.multiple_players = multiple;
             ui.cfg.media_progress = progress;
             let hits = disjoint_controls(&ui, dpi);
-            assert!(hits.contains(Action::ControlGap(ui.cfg.control_gap)));
+            assert!(hits.contains(Action::Detail(Detail::PlayerLook)));
+            ui.detail = Detail::PlayerLook;
+            let controls = disjoint_controls(&ui, dpi);
+            assert!(controls.contains(Action::ControlGap(ui.cfg.control_gap)));
+            assert!(!controls.contains(Action::MultiplePlayers));
+            ui.detail = Detail::Main;
             for (action, enabled) in [
                 (Action::MultiplePlayers, multiple),
                 (Action::MediaProgress, progress),
@@ -331,11 +353,12 @@ fn player_preview_is_passive_and_does_not_move_the_button_switches() {
             let mut s = Surface::new(w, h, 96).unwrap();
             let hits = ui.draw(&mut s, Some(Page::Settings), NOW, None);
             let rect = |action| hits.0.iter().find(|e| e.1 == action).unwrap().0;
-            let row = rect(Action::Artwork);
+            let row = rect(Action::MediaButton(crate::storage::MediaButton::Play));
             assert_eq!(row, *fixed.get_or_insert(row));
             let source = rect(Action::Detail(Detail::Music));
-            let top = source.1 + source.3;
-            let bottom = rect(Action::MultiplePlayers).1;
+            let top = 69;
+            let bottom = rect(Action::Detail(Detail::PlayerLook)).1;
+            assert!(source.1 > bottom);
             assert!(bottom - top >= 40);
             for &(r, action) in &hits.0 {
                 assert!(
@@ -345,6 +368,11 @@ fn player_preview_is_passive_and_does_not_move_the_button_switches() {
             }
             let preview = s.pixels()[(w * top) as usize..(w * bottom) as usize].to_vec();
             assert!(states.iter().all(|other| other != &preview));
+            ui.detail = Detail::PlayerLook;
+            let design = ui.draw(&mut s, Some(Page::Settings), NOW, None);
+            assert!(!design.contains(Action::MediaButton(crate::storage::MediaButton::Play)));
+            assert!(s.pixels()[(w * top) as usize..(w * bottom) as usize] == preview);
+            ui.detail = Detail::Main;
             states.push(preview);
         }
     }
@@ -409,6 +437,7 @@ fn hiding_all_widgets_keeps_the_shared_scale_and_visibility_controls() {
             Action::Battery,
             Action::Speed,
             Action::Mixer,
+            Action::Speaker,
             Action::Microphone,
             Action::Downloads,
             Action::Lock,
@@ -501,6 +530,7 @@ fn disabling_bluetooth_hides_only_connected_device_controls() {
 fn active_player_keeps_its_static_cover_setting_and_dynamic_dependencies() {
     let mut ui = Ui::demo(NOW);
     ui.section = Section::Player;
+    ui.detail = Detail::PlayerLook;
     ui.cfg.motion = false;
     for fit in [true, false] {
         ui.cfg.fit_title = fit;
@@ -516,6 +546,7 @@ fn active_player_keeps_its_static_cover_setting_and_dynamic_dependencies() {
 #[test]
 fn gap_needs_at_least_one_available_button() {
     let mut ui = Ui::demo(NOW);
+    ui.detail = Detail::PlayerLook;
     ui.section = Section::Player;
     ui.cfg.fit_title = true;
     ui.cfg.density[0] = Density::Full;
@@ -551,40 +582,49 @@ fn turning_checks_back_on_never_rearms_installation_but_remembers_notices() {
 }
 
 #[test]
-fn nine_sidebar_entries_keep_visibility_gallery_and_colors_on_one_page() {
+fn appearance_separates_style_from_visibility_without_renumbering_existing_tabs() {
     let mut ui = Ui::demo(NOW);
-    assert_eq!(Section::ALL.len(), 9);
-    ui.section = Section::ALL[0];
-    assert_eq!(Section::ALL[7], Section::Hotkeys);
+    assert_eq!(Section::ALL.len(), 10);
+    assert_eq!(Section::ALL[1], Section::Appearance);
+    assert_eq!(Section::numbered(0), Some(Section::Panel));
+    assert_eq!(Section::numbered(1), Some(Section::Player));
+    assert_eq!(Section::numbered(7), Some(Section::Hotkeys));
+    assert_eq!(Section::numbered(8), Some(Section::General));
+    assert_eq!(Section::numbered(9), None);
     for width in [404, 532, 624, 706] {
         ui.max_width = width;
-        let hits = disjoint_controls(&ui, 144);
+        ui.section = Section::Panel;
+        let panel = disjoint_controls(&ui, 144);
+        ui.section = Section::Appearance;
+        let style = disjoint_controls(&ui, 144);
         for action in [
             Action::Media,
             Action::Battery,
             Action::Speed,
             Action::Ai,
             Action::Mixer,
+            Action::Speaker,
             Action::Microphone,
             Action::Downloads,
             Action::Detail(Detail::Screens),
             Action::Lock,
+        ] {
+            assert!(panel.contains(action), "{width} {action:?}");
+            assert!(!style.contains(action));
+        }
+        for action in [
             Action::LevelColors(true),
             Action::LevelColors(false),
             Action::Detail(Detail::LimitStyle(None)),
             Action::Detail(Detail::Battery(crate::charge::Scope::Common)),
         ] {
-            assert!(hits.contains(action), "{width} {action:?}");
+            assert!(style.contains(action), "{width} {action:?}");
+            assert!(!panel.contains(action));
         }
-        assert!(!hits.contains(Action::LanguageMenu));
-        assert!(
-            !hits
-                .0
-                .iter()
-                .any(|e| matches!(e.1, Action::PanelScale(Density::Compact)))
-        );
+        assert!(!panel.contains(Action::LanguageMenu));
+        assert!(!panel.contains(Action::PanelScale(Density::Compact)));
     }
-    ui.section = Section::ALL[8];
+    ui.section = Section::General;
     let hits = disjoint_controls(&ui, 120);
     for a in [
         Action::LanguageMenu,
@@ -596,7 +636,7 @@ fn nine_sidebar_entries_keep_visibility_gallery_and_colors_on_one_page() {
 }
 
 #[test]
-fn taskbar_has_one_size_picker_for_all_seven_widgets() {
+fn taskbar_has_one_size_picker_for_all_widgets() {
     let mut ui = Ui::demo(NOW);
     ui.section = Section::Panel;
     ui.cfg.media = true;
@@ -604,8 +644,12 @@ fn taskbar_has_one_size_picker_for_all_seven_widgets() {
     ui.cfg.battery = true;
     ui.cfg.speed = true;
     ui.cfg.mixer = true;
+    ui.cfg.speaker = true;
     ui.cfg.microphone = true;
     ui.cfg.downloads = true;
+    ui.cfg.timers = true;
+    ui.cfg.system = true;
+    ui.cfg.brightness = true;
     for width in [404, 532, 624, 706] {
         ui.max_width = width;
         let hits = disjoint_controls(&ui, 120);
@@ -628,6 +672,7 @@ fn scale_hover_previews_all_changes_without_editing_preferences_or_hit_targets()
     ui.cfg = crate::storage::Settings::first_run();
     ui.cfg.speed = true;
     ui.cfg.downloads = true;
+    ui.cfg.speaker = true;
     ui.cfg.microphone = true;
     let page = Some(Page::Settings);
     for width in [404, 706] {
@@ -636,37 +681,45 @@ fn scale_hover_previews_all_changes_without_editing_preferences_or_hit_targets()
             (Density::Full, Density::Mini),
             (Density::Mini, Density::Full),
         ] {
-            ui.cfg.set_panel_scale(start);
-            let before = ui.cfg.clone();
+            ui.cfg.timers = true;
+            ui.cfg.brightness = true;
+            ui.cfg.system = true;
             let (w, h) = ui.size(page);
             let mut s = Surface::new(w, h, 96).unwrap();
-            let original = ui.draw(&mut s, page, NOW, None);
-            let body = w as usize * 114..w as usize * 394;
-            let old = s.pixels()[body.clone()].to_vec();
-            let preview = ui.draw(&mut s, page, NOW, Some(Action::PanelScale(end)));
-            let sample = s.pixels()[body.clone()].to_vec();
-            assert_eq!(before, ui.cfg);
-            assert_eq!(original.0, preview.0);
-            for row in 0..7 {
-                let r = row * 40 * w as usize..(row + 1) * 40 * w as usize;
-                assert!(old[r.clone()] != sample[r], "unchanged row {row}");
+            let mut verified = [false; crate::layout::N];
+            for scroll in [0, ui.max_scroll()] {
+                ui.scroll = scroll;
+                ui.cfg.set_panel_scale(start);
+                let before = ui.cfg.clone();
+                let original = ui.draw(&mut s, page, NOW, None);
+                let old = s.pixels().to_vec();
+                let preview = ui.draw(&mut s, page, NOW, Some(Action::PanelScale(end)));
+                let sample = s.pixels().to_vec();
+                assert_eq!(before, ui.cfg);
+                assert_eq!(original.0, preview.0);
+                ui.cfg.set_panel_scale(end);
+                let actual = ui.draw(&mut s, page, NOW, None);
+                assert_eq!(actual.0, preview.0);
+                for (i, &(r, action)) in actual.0.iter().enumerate() {
+                    let Action::WidgetSettings(widget) = action else {
+                        continue;
+                    };
+                    if r.1 < actual.first_visible_y(i) || r.1 + r.3 > h {
+                        continue;
+                    }
+                    let area = (w * r.1) as usize..(w * (r.1 + r.3)) as usize;
+                    assert!(
+                        old[area.clone()] != sample[area.clone()],
+                        "unchanged row {widget:?}"
+                    );
+                    assert!(
+                        sample[area.clone()] == s.pixels()[area],
+                        "scale preview disagrees with {end:?} for {widget:?} at width {width}"
+                    );
+                    verified[widget as usize] = true;
+                }
             }
-            ui.cfg.set_panel_scale(end);
-            let actual = ui.draw(&mut s, page, NOW, None);
-            assert_eq!(actual.0, preview.0);
-            for (row, (actual, preview)) in s.pixels()[body]
-                .chunks_exact(40 * w as usize)
-                .zip(sample.chunks_exact(40 * w as usize))
-                .enumerate()
-            {
-                let changed = actual.iter().zip(preview).filter(|(a, b)| a != b).count();
-                assert_eq!(
-                    changed,
-                    0,
-                    "scale preview differs from applied {end:?} for {:?} at width {width}",
-                    crate::layout::ALL[row]
-                );
-            }
+            assert!(verified.iter().all(|v| *v));
         }
     }
 }
@@ -674,7 +727,7 @@ fn scale_hover_previews_all_changes_without_editing_preferences_or_hit_targets()
 #[test]
 fn dynamic_color_is_first_and_active_on_a_fresh_taskbar() {
     let mut ui = Ui::demo(NOW);
-    ui.section = Section::Panel;
+    ui.section = Section::Appearance;
     ui.cfg = crate::storage::Settings::first_run();
     for width in [404, 624, 706] {
         ui.max_width = width;

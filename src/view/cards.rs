@@ -12,17 +12,20 @@ impl Ui {
         Self::brand_for(&self.track)
     }
     pub(super) fn player_caption(&self) -> &'static str {
-        if self.track.source == Some(Kind::Browser)
-            && !self.track.name.is_empty()
-            && !self.track.name.eq_ignore_ascii_case("Browser")
+        Self::caption_for(&self.track)
+    }
+    pub(super) fn caption_for(track: &Track) -> &'static str {
+        if track.source == Some(Kind::Browser)
+            && !track.name.is_empty()
+            && !track.name.eq_ignore_ascii_case("Browser")
         {
-            return self.track.name;
+            return track.name;
         }
-        self.track_brand()
-            .map_or(self.track.name, crate::music::Player::caption)
+        Self::brand_for(track).map_or(track.name, crate::music::Player::caption)
     }
     fn can_copy_track(&self) -> bool {
-        self.track.source.is_some()
+        !self.cfg.private_view()
+            && self.track.source.is_some()
             && self
                 .track
                 .title
@@ -59,10 +62,16 @@ impl Ui {
         } else {
             self.player_caption()
         };
-        if track.cover.is_some()
+        if self.track_art(track).is_some()
             && let Some(player) = self.track_brand()
         {
-            p.s.player_brand(R(18, 14, 22, 22), player, self.cfg.light);
+            self.paint_player_brand(
+                p.s,
+                R(18, 14, 22, 22),
+                player,
+                Some(track.name),
+                self.cfg.light,
+            );
             p.header_at(label, 48);
         } else {
             p.header(label);
@@ -77,39 +86,46 @@ impl Ui {
         } else {
             crate::tr!(music_play)
         };
-        let title = if track.source.is_none() {
-            empty
-        } else if track.title.is_empty() {
-            crate::tr!(music_untitled)
-        } else {
-            &track.title
-        };
-        let artist = if track.source.is_none() {
-            crate::tr!(music_source_help)
-        } else if track.artist.is_empty() {
-            if track.playing {
-                crate::tr!(music_is_playing)
-            } else {
-                crate::tr!(music_is_paused)
-            }
-        } else {
-            &track.artist
-        };
         let art = R(19, 53, 72, 72);
         if self.cfg.artwork_colors
-            && let Some(data) = track.cover.as_ref()
+            && let Some(data) = self.track_art(track)
         {
             p.s.glow(art, data, t.accent, self.cfg.light);
         }
-        self.art(p, art, self.cfg.light);
+        self.paint_track_content(
+            p,
+            track,
+            [art, R(106, 63, 231, 50)],
+            self.cfg.light,
+            |p, track| {
+                let title = if track.source.is_none() {
+                    empty
+                } else if self.cfg.private_view() {
+                    crate::tr!(space_hidden)
+                } else if track.title.is_empty() {
+                    crate::tr!(music_untitled)
+                } else {
+                    &track.title
+                };
+                let artist = if track.source.is_none() {
+                    crate::tr!(music_source_help)
+                } else if self.cfg.private_view() || track.artist.is_empty() {
+                    if track.playing {
+                        crate::tr!(music_is_playing)
+                    } else {
+                        crate::tr!(music_is_paused)
+                    }
+                } else {
+                    &track.artist
+                };
+                p.s.left(R(106, 63, 231, 27), title, 17, 650, t.ink);
+                let artist_size = if track.source.is_none() { 13 } else { 14 };
+                p.s.left(R(106, 91, 231, 22), artist, artist_size, 500, t.dim);
+            },
+        );
         self.paint_player_level(p, track, art);
-        p.s.left(R(106, 63, 231, 27), title, 17, 650, t.ink);
-        let artist_size = if track.source.is_none() { 13 } else { 14 };
-        p.s.left(R(106, 91, 231, 22), artist, artist_size, 500, t.dim);
         let dy = if let Some(line) = self.timeline {
-            let at = self
-                .preview_time
-                .unwrap_or_else(|| line.elapsed(self.clock_ms, track.playing));
+            let at = self.player_position(track, line);
             let x = (316.0 * at as f64 / line.total_ms.max(1) as f64)
                 .round()
                 .clamp(0., 316.) as i32;
@@ -141,7 +157,7 @@ impl Ui {
             (178, Transport::Toggle),
             (240, Transport::Next),
         ] {
-            p.transport(track, R(x - 20, 131 + dy, 40, 40), a);
+            p.transport(self, track, R(x - 20, 131 + dy, 40, 40), a);
         }
         let copy = Action::CopyTrack(track.revision);
         if self.can_copy_track() {

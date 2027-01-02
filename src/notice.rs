@@ -65,9 +65,13 @@ impl Charge {
 }
 #[derive(Clone, Debug)]
 pub enum Notice {
+    Time { alerts: Vec<crate::timers::Notice> },
+    Limits { text: String },
+    Profile { profile: crate::workspaces::Profile },
     Battery { items: Vec<Charge>, preview: bool },
     Update { version: String },
     Microphone { muted: Option<bool> },
+    Speaker { muted: Option<bool> },
 }
 impl Notice {
     pub fn sample() -> Self {
@@ -86,7 +90,9 @@ impl Notice {
         match self {
             Self::Battery { items, .. } => (326, 55 + items.len().clamp(1, 4) as i32 * 48),
             Self::Update { .. } => (326, 103),
-            Self::Microphone { .. } => (292, 46),
+            Self::Time { alerts } => (326, 54 + 23 * alerts.len().clamp(1, 2) as i32),
+            Self::Limits { .. } | Self::Profile { .. } => (326, 77),
+            Self::Microphone { .. } | Self::Speaker { .. } => (292, 46),
         }
     }
 }

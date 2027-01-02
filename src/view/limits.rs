@@ -36,6 +36,11 @@ struct Group<'a> {
     start: usize,
     count: usize,
 }
+impl Group<'_> {
+    fn height(self, style: QuotaStyle) -> i32 {
+        style.height(self.count)
+    }
+}
 impl QuotaStyle {
     fn header(self) -> i32 {
         match self {
@@ -82,6 +87,8 @@ impl Ui {
                 let can_refresh = !refresh_assigned && self.profile_can_refresh(provider, snapshot);
                 refresh_assigned |= can_refresh;
                 let n = snapshot.map_or(0, |s| s.rows.len());
+                // Trends are drawn inside each existing meter. The page layout
+                // is independent of evidence, refreshes and pointer position.
                 let mut start = 0;
                 loop {
                     let mut count = n - start;
@@ -118,7 +125,7 @@ impl Ui {
             + FOOT
             + pages[self.group % pages.len()]
                 .iter()
-                .map(|g| self.cfg.quota_style.height(g.count))
+                .map(|g| g.height(self.cfg.quota_style))
                 .sum::<i32>()
             + if pages.len() > 1 || !self.status.is_empty() || self.demo {
                 32

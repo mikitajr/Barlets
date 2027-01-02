@@ -2,6 +2,9 @@
 use super::*;
 use crate::screens::{NoticeScreen, Route};
 
+const EXTRA_ROWS: i32 = (crate::layout::N as i32 - 8) * 34;
+pub(super) const CONTENT_HEIGHT: i32 = HEIGHT + EXTRA_ROWS;
+
 fn label_size(s: &Surface, label: &str, width: i32, size: i32, weight: i32) -> i32 {
     (12..=size)
         .rev()
@@ -49,6 +52,22 @@ impl Ui {
     pub fn screen_pages(&self) -> usize {
         self.displays.len().div_ceil(self.screens_per_page()).max(1)
     }
+    fn identify_button(p: &mut Paint, b: Body, y: i32, width: i32) {
+        let t = p.t;
+        let identify = crate::tr!(screen_identify);
+        let button_width = (p.s.text_width(identify, 13, 600) + 38)
+            .clamp(108, 150)
+            .min(width);
+        let button = R(b.x, y, button_width, 36);
+        p.tool(button, Action::IdentifyScreens);
+        p.s.center(
+            button,
+            identify,
+            label_size(p.s, identify, button_width - 8, 13, 600),
+            600,
+            t.ink,
+        );
+    }
     pub(super) fn screen_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
         let c = &self.cfg;
@@ -65,6 +84,29 @@ impl Ui {
             2
         };
         let columns = if pages > 1 { capacity } else { count };
+        // The labels, selection marks and hover feedback share exact column centres.
+        // On wide monitors spare width goes to the display names instead of repeating
+        // eight sets of monitor numbers inside the controls.
+        let body = b;
+        let pin_columns = self.settings_size().1 >= 340 && self.max_scroll() > 0;
+        let b = if pin_columns {
+            Body { y: 0, ..body }
+        } else {
+            body
+        };
+        let grid = (b.w - 138).min(if multiple { 304 } else { 266 });
+        let column = |index: usize| {
+            let at = |i: usize| b.x + b.w - grid + grid * i as i32 / columns as i32;
+            let col = index - start;
+            (at(col), at(col + 1) - at(col))
+        };
+        if multiple {
+            if first.connected() {
+                Self::identify_button(p, b, b.y + 80, b.w - grid - 6);
+            }
+            p.group(b, 119, crate::tr!(panel_widgets));
+            p.rule(b.x, b.y + 147, b.w);
+        }
         for i in start..start + count {
             let info = self.displays.get(i).copied().unwrap_or_default();
             let connected = info.connected();
@@ -75,61 +117,57 @@ impl Ui {
             } else {
                 info.side(first)
             };
-            let col = (i - start) as i32;
-            let unit = |v: i32| (b.w + 8) * v / columns as i32;
-            let width = unit(col + 1) - unit(col) - 8;
-            let r = R(b.x + unit(col), b.y + 80, width, 62);
-            p.s.fill(r, 16, t.surface);
             let ink = if connected { t.ink } else { t.dim };
             if multiple {
-                let number = (i + 1).to_string();
-                let label = crate::tr!(screen_resolution, width = info.width, height = info.height);
-                // Four columns just above the sidebar breakpoint leave as little
-                // as 88 DIPs per display. Stack the label instead of clipping it.
-                let stacked = width < 104;
-                let top = if stacked {
-                    R(r.0 + (width - 22) / 2, r.1 + 4, 22, 18)
-                } else {
-                    R(r.0 + 9, r.1 + 9, 23, 22)
-                };
-                p.s.fill(top, 7, t.raised);
-                p.s.center(
-                    top,
-                    &number,
-                    label_size(p.s, &number, 22, 13, 700),
-                    700,
-                    ink,
-                );
-                if stacked {
-                    p.s.center(
-                        R(r.0 + 3, r.1 + 22, width - 6, 19),
-                        title,
-                        label_size(p.s, title, width - 6, 12, 600),
-                        600,
-                        ink,
-                    );
-                } else {
-                    p.s.left(
-                        R(r.0 + 38, r.1 + 8, width - 41, 24),
-                        title,
-                        label_size(p.s, title, width - 41, 13, 600),
-                        600,
-                        ink,
+                let (x, width) = column(i);
+                let focused = matches!(p.hover, Some(Action::ToggleScreen(_, idx) | Action::NoticeDisplay(idx)) if idx == i);
+                if focused {
+                    p.s.fill(
+                        R(x + 2, b.y + 76, width - 4, 346 + EXTRA_ROWS),
+                        12,
+                        blend(t.bg, t.ink, 0.045),
                     );
                 }
+                let number = (i + 1).to_string();
+                let mid = x + width / 2;
+                let screen = R(mid - 15, b.y + 81, 30, 20);
+                let rim = if focused { t.ink } else { t.muted };
+                p.s.fill(screen, 6, rim);
+                p.s.fill(screen.inset(2), 4, if focused { t.ink } else { t.bg });
+                p.s.fill(R(mid - 5, b.y + 103, 10, 2), 1, rim);
                 p.s.center(
-                    if stacked {
-                        R(r.0 + 3, r.1 + 40, width - 6, 18)
-                    } else {
-                        R(r.0 + 3, r.1 + 31, width - 6, 23)
-                    },
+                    screen,
+                    &number,
+                    label_size(p.s, &number, 25, 12, 700),
+                    700,
+                    if focused { t.contrast } else { ink },
+                );
+                let area = R(x + 1, b.y + 108, width - 2, 18);
+                p.s.center(
+                    area,
+                    title,
+                    label_size(p.s, title, area.2, 12, 600),
+                    600,
+                    ink,
+                );
+                let mut label = format!("{}×{}", info.width, info.height);
+                if p.s.text_width(&label, 11, 500) + 2 > area.2 {
+                    label = format!("{}p", info.height);
+                }
+                p.s.center(
+                    R(x + 1, b.y + 124, width - 2, 18),
                     &label,
-                    label_size(p.s, &label, width - 6, 12, 500),
+                    label_size(p.s, &label, width - 2, 12, 500),
                     500,
                     if info.taskbar { t.muted } else { t.warning },
                 );
                 continue;
             }
+            let col = (i - start) as i32;
+            let unit = |v: i32| (b.w + 8) * v / columns as i32;
+            let width = unit(col + 1) - unit(col) - 8;
+            let r = R(b.x + unit(col), b.y + 80, width, 62);
+            p.s.fill(r, 16, t.surface);
             let x = r.0 + if narrow { 9 } else { 14 };
             let y = r.1 + 16;
             let display = R(x, y, if narrow { 30 } else { 34 }, 24);
@@ -173,23 +211,34 @@ impl Ui {
                 },
             );
         }
+        // Keep monitor numbers in view even with four columns and many rows.
+        // Include Identify in the pinned hit map so no obscured action fires.
+        if pin_columns {
+            p.hits.5 = Some((p.hits.0.len(), 150));
+            p.slide = p.slide.filter(|s| s.frame.1 >= 150);
+        }
+        let columns = (pin_columns && body.y < 0).then(|| {
+            let area = R(b.x - 6, 69, b.w + 12, 81);
+            (area, p.s.save_region(area))
+        });
+        let b = body;
         let rows = self.widget_rows();
         let mut fallback = false;
         let mut no_room = false;
-        let label_width = b.w - b.width() - 32;
+        let label_width = b.w - grid - 32;
         for (i, (widget, label, mark, enabled)) in rows.into_iter().enumerate() {
-            let y = 155 + 37 * i as i32;
+            let y = 150 + 34 * i as i32;
             let a = |v| Action::Route(widget, v);
             let link = Action::WidgetSettings(widget);
             let ink = if enabled { t.ink } else { t.dim };
-            let r = R(b.x, b.y + y, b.w - b.width() - 4, 34);
+            let r = R(b.x, b.y + y, b.w - grid - 4, 32);
             p.target(r, link);
             let over = p.hover == Some(link);
             if over {
                 p.s.fill(r, 12, t.surface)
             }
             p.s.mark(
-                R(b.x + 3, b.y + y + 8, 18, 18),
+                R(b.x + 3, b.y + y + 7, 18, 18),
                 mark,
                 if enabled { t.muted } else { t.dim },
             );
@@ -206,53 +255,44 @@ impl Ui {
                     None
                 };
                 if let Some((symbol, tone)) = issue {
-                    let badge = R(b.x + 13, b.y + y + 18, 13, 13);
+                    let badge = R(b.x + 13, b.y + y + 17, 13, 13);
                     p.s.fill(badge, 7, tone);
                     p.s.center(badge, symbol, 10, 700, t.contrast);
                 }
             }
             let font = label_size(p.s, label, label_width, b.text(), 500);
-            p.s.left(R(b.x + 28, b.y + y, label_width, 34), label, font, 500, ink);
+            p.s.left(R(b.x + 28, b.y + y, label_width, 32), label, font, 500, ink);
             let off = crate::tr!(screen_off);
             if !narrow
                 && !enabled
                 && p.s.text_width(label, font, 500) + p.s.text_width(off, 12, 500) + 18
                     <= label_width
             {
-                p.s.right(
-                    R(b.x, b.y + y, b.w - b.width() - 12, 34),
-                    off,
-                    12,
-                    500,
-                    t.dim,
-                )
+                p.s.right(R(b.x, b.y + y, b.w - grid - 12, 32), off, 12, 500, t.dim)
             }
             let route = &c.screens;
             if multiple {
-                let col_w = |v: i32| (b.width() + 6) * v / columns as i32;
                 for index in start..start + count {
-                    let col = (index - start) as i32;
-                    let r = R(
-                        b.x + b.w - b.width() + col_w(col),
-                        b.y + y + 2,
-                        col_w(col + 1) - col_w(col) - 6,
-                        30,
-                    );
+                    let (x, width) = column(index);
                     let on = route.selected(widget, index, &self.displays);
-                    let number = (index + 1).to_string();
-                    let ink = if on { t.contrast } else { t.muted };
-                    p.button(
-                        r,
-                        Action::ToggleScreen(widget, index),
-                        if on { t.accent } else { t.surface },
-                        15,
-                    );
-                    if on && r.2 >= 47 && number.len() <= 2 {
-                        let mid = r.0 + r.2 / 2;
-                        p.s.mark(R(mid - 15, r.1 + 8, 14, 14), Mark::Check, ink);
-                        p.s.center(R(mid, r.1, 18, r.3), &number, 13, 650, ink);
+                    let action = Action::ToggleScreen(widget, index);
+                    p.target(R(x, b.y + y, width, 32), action);
+                    let hover = p.hover == Some(action);
+                    let mid = x + width / 2;
+                    let mark = R(mid - 16, b.y + y + 5, 32, 22);
+                    if on {
+                        p.s.fill(
+                            mark,
+                            8,
+                            blend(t.bg, t.ink, if hover { 0.25 } else { 0.155 }),
+                        );
+                        p.s.mark(R(mid - 8, mark.1 + 3, 16, 16), Mark::Check, t.ink);
+                    } else if hover {
+                        p.s.fill(mark, 8, blend(t.bg, t.ink, 0.12));
+                        p.s.fill(R(mid - 5, mark.1 + 10, 10, 2), 1, t.ink);
+                        p.s.fill(R(mid - 1, mark.1 + 6, 2, 10), 1, t.ink);
                     } else {
-                        p.s.center(r, &number, 13, 600, ink);
+                        p.s.fill(R(mid - 5, mark.1 + 10, 10, 2), 1, blend(t.bg, t.ink, 0.18));
                     }
                 }
             } else {
@@ -266,7 +306,7 @@ impl Ui {
                     (false, false) => None,
                 };
                 p.choices(
-                    R(b.x + b.w - b.width(), b.y + y, b.width(), 34),
+                    R(b.x + b.w - grid, b.y + y, grid, 32),
                     &[
                         ("1", a(Route::Primary)),
                         ("2", a(Route::Secondary)),
@@ -276,8 +316,10 @@ impl Ui {
                 );
             }
         }
+        let b = b.shifted(EXTRA_ROWS);
+        let label_width = b.w - b.width() - 32;
         let n = Action::NoticeScreen;
-        p.s.mark(R(b.x + 3, b.y + 425, 18, 18), Mark::Bell, t.muted);
+        p.s.mark(R(b.x + 3, b.y + 434, 18, 18), Mark::Bell, t.muted);
         let label = crate::tr!(screen_notifications);
         let label = if narrow || p.s.text_width(label, b.text(), 500) + 2 > label_width {
             crate::tr!(screen_alerts)
@@ -286,7 +328,7 @@ impl Ui {
         };
         let font = label_size(p.s, label, label_width, b.text(), 500);
         p.s.left(
-            R(b.x + 28, b.y + 416, label_width, 36),
+            R(b.x + 28, b.y + 426, label_width, 36),
             label,
             font,
             500,
@@ -301,7 +343,7 @@ impl Ui {
                 options[i] = (&labels[i], Action::NoticeDisplay(start + i));
             }
             p.choices(
-                b.end(416, b.width()),
+                b.end(426, b.width()),
                 &options[..=count],
                 Some(destination.map_or(n(NoticeScreen::Cursor), Action::NoticeDisplay)),
             );
@@ -316,7 +358,7 @@ impl Ui {
                 c.screens.notice
             };
             p.choices(
-                b.end(416, b.width()),
+                b.end(426, b.width()),
                 &[
                     ("1", n(NoticeScreen::Primary)),
                     ("2", n(NoticeScreen::Secondary)),
@@ -325,7 +367,7 @@ impl Ui {
                 Some(n(which)),
             );
         }
-        let y = b.y + 467;
+        let y = b.y + 468;
         let width = if pages > 1 { b.w - 146 } else { b.w };
         if pages > 1 {
             let x = b.x + b.w - 136;
@@ -358,20 +400,8 @@ impl Ui {
                 .get(idx)
                 .is_some_and(|d| d.connected() && !d.taskbar)
         });
-        if first.connected() {
-            let identify = crate::tr!(screen_identify);
-            let button_width = (p.s.text_width(identify, 13, 600) + 38)
-                .clamp(108, 150)
-                .min(width);
-            let button = R(b.x, y, button_width, 36);
-            p.button(button, Action::IdentifyScreens, t.surface, 18);
-            p.s.center(
-                button,
-                identify,
-                label_size(p.s, identify, button_width - 8, 13, 600),
-                600,
-                t.ink,
-            );
+        if first.connected() && !multiple {
+            Self::identify_button(p, b, y, width);
         }
         if self.status.is_empty() {
             let missing = missing.map(|idx| crate::tr!(screen_no_taskbar, display = idx + 1));
@@ -387,13 +417,16 @@ impl Ui {
             };
             for (i, (note, tone)) in notes.into_iter().flatten().take(2).enumerate() {
                 p.s.left(
-                    R(b.x, b.y + 504 + i as i32 * h, b.w, h),
+                    R(b.x, b.y + 506 + i as i32 * h, b.w, h),
                     note,
                     label_size(p.s, note, b.w, 12, 500),
                     500,
                     tone,
                 );
             }
+        }
+        if let Some((area, pixels)) = columns {
+            p.s.restore_region(area, &pixels);
         }
     }
 }
@@ -426,25 +459,30 @@ mod tests {
             ui.max_width = width;
             ui.cfg.light = light;
             let (w, h) = ui.size(Some(Page::Settings));
-            let draw = |ui: &Ui| {
+            let draw = |ui: &mut Ui| {
                 let mut s = Surface::new(w, h, 96).unwrap();
+                ui.scroll = 0;
                 let hits = ui.draw(&mut s, Some(Page::Settings), now, None);
-                (s.pixels().to_vec(), hits.0)
+                let mut pixels = s.pixels().to_vec();
+                ui.scroll = ui.max_scroll();
+                ui.draw(&mut s, Some(Page::Settings), now, None);
+                pixels.extend_from_slice(&s.pixels()[(h - 30) as usize * w as usize..]);
+                (pixels, hits.0)
             };
-            let (normal, targets) = draw(&ui);
+            let (normal, targets) = draw(&mut ui);
             let rows = |y: usize, h: usize| y * w as usize..(y + h) * w as usize;
-            let player = rows(155, 34);
-            let mixer = rows(155 + 37 * 4, 34);
-            let note = rows(504, 24);
+            let player = rows(150, 32);
+            let mixer = rows(150 + 34 * 4, 32);
+            let note = rows(h as usize, 24);
             ui.screen_fallback[Widget::Player as usize] = true;
-            let (fallback, links) = draw(&ui);
+            let (fallback, links) = draw(&mut ui);
             assert_eq!(targets, links);
             assert!(normal[player.clone()] != fallback[player.clone()]);
             assert!(normal[mixer.clone()] == fallback[mixer.clone()]);
             assert!(normal[note.clone()] != fallback[note.clone()]);
             ui.screen_fallback.fill(false);
             ui.screen_no_room[Widget::Player as usize] = true;
-            let (full, links) = draw(&ui);
+            let (full, links) = draw(&mut ui);
             assert_eq!(targets, links);
             assert!(normal[player.clone()] != full[player.clone()]);
             assert!(fallback[player.clone()] != full[player]);
@@ -452,12 +490,12 @@ mod tests {
             assert!(normal[note.clone()] != full[note.clone()]);
             assert!(fallback[note.clone()] != full[note]);
             ui.screen_no_room.fill(false);
-            assert!(normal == draw(&ui).0);
+            assert!(normal == draw(&mut ui).0);
         }
     }
 
     #[test]
-    fn identify_is_the_only_footer_control_when_all_screens_fit() {
+    fn identify_and_display_grid_leave_the_rest_of_the_footer_clear() {
         use crate::{canvas::px, screens::Display};
         let now = 1_798_538_400;
         let mut ui = Ui::demo(now);
@@ -477,6 +515,7 @@ mod tests {
                 .collect();
             let (w, h) = ui.size(Some(Page::Settings));
             let mut s = Surface::new(w, h, scale).unwrap();
+            ui.scroll = if total > 2 { 0 } else { ui.max_scroll() };
             let hits = ui.draw(&mut s, Some(Page::Settings), now, None);
             let &(r, _) = hits
                 .0
@@ -487,10 +526,26 @@ mod tests {
                 hits.hit(r.0 + r.2 / 2, r.1 + r.3 / 2),
                 Some(Action::IdentifyScreens)
             );
-            let x = px(r.0 + r.2 + 8, scale) as usize;
+            // With several columns Identify is in the top-left corner of
+            // the matrix. The entire footer is then free of extra controls.
+            if total > 2 {
+                assert!(r.1 + r.3 <= 119);
+                let first = hits
+                    .0
+                    .iter()
+                    .find(|e| e.1 == Action::ToggleScreen(Widget::Player, 0))
+                    .unwrap()
+                    .0;
+                assert!(r.0 + r.2 < first.0);
+            } else {
+                assert_eq!(r.1, 468);
+            }
+            ui.scroll = ui.max_scroll();
+            ui.draw(&mut s, Some(Page::Settings), now, None);
+            let x = px(if total > 2 { r.0 } else { r.0 + r.2 + 8 }, scale) as usize;
             let right = px(w - 26, scale) as usize;
-            let top = px(r.1, scale) as usize;
-            let bottom = px(r.1 + r.3, scale) as usize;
+            let top = px(468, scale) as usize;
+            let bottom = px(504, scale) as usize;
             let stride = s.size().0;
             let background = s.pixels()[top * stride + x];
             assert!(x < right);
@@ -535,7 +590,10 @@ mod tests {
             let mut notices = vec![false; total];
             for index in 0..ui.screen_pages() {
                 ui.screen_page = index;
+                ui.scroll = 0;
                 let hits = ui.draw(&mut s, Some(Page::Settings), 1_798_538_400, None);
+                ui.scroll = ui.max_scroll();
+                let bottom = ui.draw(&mut s, Some(Page::Settings), 1_798_538_400, None);
                 let mut forward = false;
                 let mut back = false;
                 for &(r, action) in &hits.0 {
@@ -544,7 +602,15 @@ mod tests {
                         Some(action),
                         "{total} at {index}: {action:?}"
                     );
-                    assert!(r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= w && r.1 + r.3 <= h);
+                    assert!(r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= w);
+                    if r.1 + r.3 > h {
+                        let after = bottom.0.iter().find(|e| e.1 == action).unwrap().0;
+                        assert!(after.1 >= 69 && after.1 + after.3 <= h);
+                        assert_eq!(
+                            bottom.hit(after.0 + after.2 / 2, after.1 + after.3 / 2),
+                            Some(action)
+                        );
+                    }
                     match action {
                         Action::ToggleScreen(widget, i) => {
                             let slot = &mut seen[i][widget as usize];
@@ -577,28 +643,37 @@ mod tests {
             ui.max_width = width;
             let (w, h) = ui.size(Some(Page::Settings));
             let mut s = Surface::new(w, h, 144).unwrap();
+            ui.scroll = 0;
             let hits = ui.draw(&mut s, Some(Page::Settings), 1_798_538_400, None);
             let left = ui.settings_pane().0;
             assert!(
                 hits.0
                     .iter()
-                    .all(|(r, _)| r.0 < left || r.1 < 80 || (155..452).contains(&r.1))
+                    .all(|(r, _)| r.0 < left || r.1 < 80 || (150..462 + EXTRA_ROWS).contains(&r.1))
             );
             if width == 706 {
                 assert_eq!(
-                    hits.hit(550, 174),
+                    hits.hit(550, 166),
                     Some(Action::Route(Widget::Player, Route::Secondary))
                 );
                 assert_eq!(
-                    hits.hit(640, 248),
+                    hits.hit(640, 234),
                     Some(Action::Route(Widget::Battery, Route::Both))
                 );
                 assert_eq!(
-                    hits.hit(550, 397),
+                    hits.hit(550, 336),
+                    Some(Action::Route(Widget::Speaker, Route::Secondary))
+                );
+                assert_eq!(
+                    hits.hit(550, 404),
                     Some(Action::Route(Widget::Downloads, Route::Secondary))
                 );
                 assert_eq!(
-                    hits.hit(550, 434),
+                    {
+                        ui.scroll = ui.max_scroll();
+                        ui.draw(&mut s, Some(Page::Settings), 1_798_538_400, None)
+                            .hit(550, 444)
+                    },
                     Some(Action::NoticeScreen(NoticeScreen::Secondary))
                 );
             }

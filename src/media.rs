@@ -19,6 +19,8 @@ pub struct Track {
     pub next: bool,
     /// Stable for this session, independent of title, artwork and playback state.
     pub session_id: u64,
+    /// Stable through play/pause, renewed when full source metadata changes.
+    pub item_id: u64,
     pub revision: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,12 +190,14 @@ impl Published {
         let old = std::mem::take(&mut self.entries);
         self.entries = next?;
         for entry in &mut self.entries {
-            entry.track.revision = old
-                .iter()
-                .find(|other| {
-                    other.metadata == entry.metadata && entry.track.same_transport(&other.track)
-                })
+            let same_item = old.iter().find(|other| {
+                other.track.session_id == entry.track.session_id && other.metadata == entry.metadata
+            });
+            entry.track.revision = same_item
+                .filter(|other| entry.track.same_transport(&other.track))
                 .map_or_else(native_id, |other| other.track.revision);
+            entry.track.item_id =
+                same_item.map_or(entry.track.revision, |other| other.track.item_id);
         }
         Ok(())
     }
@@ -1119,10 +1123,15 @@ mod tests {
         entry.track.title = clean(&first);
         entry.metadata = metadata_key(&first.encode_utf16().collect::<Vec<_>>(), &[]);
         current.publish(Ok(vec![entry.clone()])).unwrap();
+        let item = current.first().unwrap().item_id;
+        entry.track.playing = !entry.track.playing;
+        current.publish(Ok(vec![entry.clone()])).unwrap();
+        assert_eq!(current.first().unwrap().item_id, item);
         let revision = current.first().unwrap().revision;
         entry.metadata = metadata_key(&second.encode_utf16().collect::<Vec<_>>(), &[]);
         current.publish(Ok(vec![entry])).unwrap();
         assert!(current.get(revision).is_none());
+        assert_ne!(current.first().unwrap().item_id, item);
     }
     #[test]
     fn metadata_is_bounded_and_cannot_break_layout() {
@@ -1182,6 +1191,26 @@ pub(crate) fn remote_thumbnail(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
     )
 }
 
+pub(crate) fn video_extension(ext: &str) -> bool {
+    matches!(
+        ext,
+        "mp4"
+            | "m4v"
+            | "avi"
+            | "mov"
+            | "mkv"
+            | "webm"
+            | "ts"
+            | "wmv"
+            | "m2ts"
+            | "mpg"
+            | "mpeg"
+            | "flv"
+            | "3gp"
+            | "ogv"
+    )
+}
+
 pub(crate) fn file_thumbnail(path: &std::path::Path) -> Result<Option<Vec<u8>>> {
     use windows::Storage::{
         FileProperties::{ThumbnailMode, ThumbnailType},
@@ -1197,7 +1226,7 @@ pub(crate) fn file_thumbnail(path: &std::path::Path) -> Result<Option<Vec<u8>>> 
         "jpg" | "jpeg" | "bmp" | "png" | "webp" | "gif" | "avif" | "heic" | "heif" | "tiff" => {
             ThumbnailMode::PicturesView
         }
-        "mp4" | "m4v" | "avi" | "mov" | "mkv" | "webm" | "ts" | "wmv" => ThumbnailMode::VideosView,
+        ext if video_extension(ext) => ThumbnailMode::VideosView,
         "mp3" | "flac" | "m4a" | "aac" | "ogg" | "opus" | "wav" => ThumbnailMode::MusicView,
         _ => return Ok(None),
     };

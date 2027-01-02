@@ -186,7 +186,7 @@ impl Ui {
         if width == 0 {
             return 0;
         }
-        p.bare(R(0, 0, width, 40), Action::Open(Page::Limits));
+        p.target(R(0, 0, width, 40), Action::Open(Page::Limits));
         let animate = strip && !self.reduced && self.moving.is_none();
         let mut x = 0;
         for slot in slots.into_iter().flatten() {
@@ -375,6 +375,7 @@ mod tests {
         let mut ui = Ui::demo(NOW);
         ui.data.truncate(1);
         ui.data[0].rows.truncate(1);
+        ui.data[0].rows[0].label = "Неделя".into();
         ui.data[0].rows[0].percent = Some(66.);
         for style in indicators::STYLES {
             ui.cfg

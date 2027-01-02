@@ -16,7 +16,7 @@ Point at an AI profile, device or download to see its card. The card opens immed
 <summary>Watch notifications and hover cards in motion</summary>
 
 <p align="center">
-  <img src="images/preview-motion.gif" alt="A low battery alert slides up. The pointer moves between two AI profiles and a mouse, and the card follows." width="520">
+  <img src="images/preview-motion.gif" alt="A low battery alert slides up. The preview follows the pointer across two profiles, a mouse and a download." width="520">
 </p>
 
 Cards rise from the taskbar and slide back down when dismissed. Move the pointer back during dismissal to keep a card open. Clicking a preview expands it into the full panel over 268 ms. Barlets follows the Windows animation setting.
@@ -25,7 +25,7 @@ Cards rise from the taskbar and slide back down when dismissed. Move the pointer
 
 ## Give each screen a job
 
-On a fresh profile the mixer sits next to the player on the left, and AI limits sit beside batteries on the right. The microphone, network speed and Downloads start hidden. Barlets starts in dark mode and uses your Windows display language. Updates keep your existing layout.
+On a fresh profile the mixer sits next to the player on the left, and AI limits sit beside batteries on the right. Brightness starts on. Timers, system monitor, microphone, network speed and downloads start hidden. Barlets starts in dark mode and uses your Windows display language. Updates keep your existing layout.
 
 Open **Taskbar** and hover over **Regular** or **Mini** to preview every widget at once. Click once to apply the scale across all monitors. Widgets that you turn on later use the same scale. The microphone can stay on the taskbar even when the mixer is hidden.
 
@@ -35,10 +35,12 @@ If you see **Mixed sizes** after upgrading, Barlets kept your old layout. Select
   <a href="images/display.png">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="images/display.png">
-      <img src="images/taskbar-scale.gif" alt="Switching between Dynamic and Single color, then resizing every widget together" width="706">
+      <img src="images/taskbar-scale.gif" alt="Regular and Mini applied to the entire taskbar" width="706">
     </picture>
   </a>
 </p>
+
+The **Tools** button takes you to [brightness, timers and system monitor](tools.md). **Visibility** can show an indicator only when it is useful. Select the current profile to switch layouts or transfer your setup to another PC.
 
 Keep the player on one taskbar and let AI limits follow you across several. In **Taskbar → Monitors**, each row is a control and each column is a screen. Pick any combination, then drag the copies independently. On a two-screen desk there is a shortcut for both.
 
@@ -64,10 +66,10 @@ With more screens, use the arrows or scroll to the next group. If none of the se
 Click the player preview on **Taskbar** to open **Player**. Choose **Artist** and **Title** independently. One line sits in the middle. Turn off both to keep the artwork and your chosen buttons.
 
 <p align="center">
-  <img src="images/player-buttons.png" alt="Player preview with the artist and title enabled, three transport buttons and a dynamic width limit" width="706">
+  <img src="images/player-buttons.png" alt="Player preview, artist and title switches, transport buttons and button position" width="706">
 </p>
 
-Click a player on the taskbar to open its controls, or scroll over the player or its open card to adjust that app's volume. Enable **Show multiple players** to group active sources together with independent controls and wheel volume for each track.
+Choose **Button position → Left** to put the controls before the cover or **Right** to put them after the text. Scroll to adjust that app's volume or hold **Shift** and scroll to seek. Enable **Show multiple players** to group active sources together with independent controls and wheel volume for each track.
 
 <p align="center">
   <img src="images/player-group.png" alt="Player settings with three independently controlled tracks grouped on one taskbar" width="706">
@@ -82,22 +84,22 @@ Select one player, several or all of them. Desktop apps and your browser appear 
 
 ## A link, a preview and a place to find it later
 
-The download ring stays visible after the card closes. Select the destination folder, install a tool for a specific site or open recent files from [Download history](downloads.md).
+Queue links during a transfer. The progress ring or line stays visible after the card closes. Select the destination folder, install a tool for a specific site or open recent files from [Download history](downloads.md).
 
 <p align="center">
-  <img src="images/download.png" alt="File preview with progress and time remaining" width="35%">
+  <img src="images/download.png" alt="Video preview with the completed percentage and transfer speed" width="35%">
   <img src="images/download-history.png" alt="Saved and deleted files in Download history" width="60%">
 </p>
 
 ## Taskbar indicators
 
-New profiles start with **Taskbar → Indicator color → Dynamic**. Batteries and AI quotas change color as their remaining percentage falls. Choose **Single color** to restore your saved accent.
+New profiles start with **Appearance → Indicator color → Dynamic**. Batteries and AI quotas change color as their remaining percentage falls. Choose **Single color** to restore your saved accent.
 
-Open the **AI limits** or **Battery** preview to choose an indicator style. Try an outline for Codex and a segmented bar for Antigravity. Use a device or service tab to adjust its style, stroke or spacing. **Inherit** restores the shared look for that item. Resetting a gallery leaves the taskbar scale alone.
+Pick [any widget](tools.md#choose-a-look-for-each-widget) in **Appearance**, or open **AI limit style** or **Battery style** for more options. Try an outline for Codex and a segmented bar for Antigravity. Use a device or service tab to adjust its style, stroke or spacing. **Inherit** restores the shared look for that item. Resetting a gallery leaves the taskbar scale alone.
 
 <p align="center">
-  <img src="images/indicators.png" alt="Taskbar settings with a color scale and live battery and AI previews" width="48%">
-  <img src="images/ai-indicators.png" alt="Twelve AI indicator styles and a segmented bar for Antigravity" width="48%">
+  <img src="images/indicators.png" alt="Appearance settings with a color scale and live battery and AI previews" width="48%">
+  <img src="images/ai-indicators.png" alt="Twelve AI indicator styles and a choice of layouts for the details card" width="48%">
 </p>
 
 ## Usage and speed
@@ -105,7 +107,7 @@ Open the **AI limits** or **Battery** preview to choose an indicator style. Try 
 [Name each profile](providers.md#profiles-on-this-computer) and decide which ones to keep on the taskbar. A clock marks any quota window with more than half remaining in its last day. Run a speed test when you need one and compare earlier results in the same card.
 
 <p align="center">
-  <img src="images/limits.png" alt="Two Codex accounts and Antigravity with remaining limits and reset times" width="48%">
+  <img src="images/limits.png" alt="Remaining limits and reset times for three services" width="48%">
   <img src="images/speed.png" alt="Network test with two graphs and a scrollable history of runs" width="44%">
 </p>
 
@@ -132,10 +134,10 @@ Turn down a game while keeping chat audible. Scroll over the mixer icon to chang
 
 ## Shortcuts
 
-Open **Shortcuts** to assign a key to Downloads, AI limits, batteries, the player, mixer, speed, settings or microphone mute. All eight start off. The examples below show an active setup with F8 paused.
+Open **Shortcuts** to assign keys to a card, settings, microphone mute or the next taskbar profile. All twelve start off. The examples below show an active setup with F8 paused.
 
 <p align="center">
-  <img src="images/hotkeys.png" alt="Five active actions, a paused F8 shortcut and two unassigned actions" width="706">
+  <img src="images/hotkeys.png" alt="Shortcuts with active, paused and unassigned actions" width="706">
 </p>
 
 Select a row and press a combination such as Ctrl + Shift + D. Escape cancels. Switch the row off to release the keys and keep the assignment. Select × to clear it. If the combination is busy, Barlets keeps the previous working shortcut.
@@ -155,7 +157,7 @@ Choose a line, dots, a number or one of nine other indicators. Give each device 
 
 Barlets follows your Windows display language by default. Choose English, Russian, Ukrainian, Belarusian, Polish, Spanish, German, French, Brazilian Portuguese, Italian, Turkish, Simplified Chinese, Japanese or Korean in **General → Language**. The language changes as soon as you select it.
 
-**General → Icon weight** offers **Regular** and **Thin**. Thin keeps the original stroke width. Both use the same click targets.
+**Appearance → Icon weight** offers **Regular** and **Thin**. Thin keeps the original stroke width. Both use the same click targets.
 
 <p align="center">
   <img src="images/general.png" alt="General settings with the language, theme, notification options and updates" width="48%">
@@ -168,5 +170,5 @@ Open **General → Updates** in an installed or portable copy. Read [update hist
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
-  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.7 and 0.1.6" width="55%">
+  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.8 and 0.1.7" width="55%">
 </p>

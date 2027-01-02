@@ -35,8 +35,7 @@ impl Prefill {
 
 impl Host {
     pub(crate) fn prefill_download(&mut self) {
-        if self.mode.isolated() || self.transfer.active.is_some() || !self.ui.download.can_prefill()
-        {
+        if self.mode.isolated() || self.ui.download.folder_busy {
             return;
         }
         let sequence = clipboard::sequence();
@@ -71,21 +70,23 @@ impl Host {
             self.start_paste();
             return;
         }
-        if self.page != Some(Page::Downloads)
-            || self.popup_epoch != epoch
-            || self.transfer.active.is_some()
-        {
+        if self.page != Some(Page::Downloads) || self.popup_epoch != epoch {
             return;
         }
         let Some(text) = text else { return };
         let before = self.ui.size(self.page).1;
-        if self.ui.download.prefill_link(&text) {
-            // Retire late cover or completion messages from the previous URL.
-            self.transfer.next();
-            self.edited_link();
-            self.fly.focus = None;
-            self.repaint_widget(Widget::Downloads);
-            self.show_download_change(before);
+        let text = text.trim();
+        if text.len() <= edit::LIMIT
+            && !text.chars().any(char::is_whitespace)
+            && download::validate(text).is_ok()
+        {
+            let mut line = edit::Line::default();
+            if line.replace(text) {
+                self.ui.download_panel.composer = line;
+                self.edited_link();
+                self.fly.focus = Some(Action::Download(D::Field));
+                self.show_download_change(before);
+            }
         }
     }
 }

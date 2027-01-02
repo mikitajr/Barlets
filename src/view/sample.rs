@@ -1,4 +1,4 @@
-//! Synthetic artwork used only by the explicit preview modes and renderer tests.
+//! Synthetic data used only by the explicit preview modes and renderer tests.
 use super::blend;
 use std::sync::{Arc, OnceLock};
 pub fn cover(index: usize) -> Arc<Vec<u8>> {
@@ -36,6 +36,32 @@ fn draw(index: usize) -> Arc<Vec<u8>> {
         }
     }
     Arc::new(tile)
+}
+
+pub fn download_history(now: i64) -> crate::download::history::Listing {
+    let mut list = crate::download::history::Listing::sample(now);
+    list.records[0].preview = Some(cover(1).as_ref().clone());
+    list
+}
+
+/// Two locally simulated version updates, never passed to an installer.
+pub fn download_offers(ui: &mut super::Ui) {
+    use crate::download::install::{ReleaseSpec, ToolOffer};
+    if !ui.demo {
+        return;
+    }
+    ui.download_panel.tools = Some([true; 2]);
+    ui.download_panel.offers =
+        [("2026.10.26", "2026.12.12"), ("1.32.14", "1.32.23")].map(|(from, to)| {
+            Some(ToolOffer {
+                current: Some(from.into()),
+                latest: ReleaseSpec {
+                    version: to.into(),
+                    download_url: String::new(),
+                    sha256: String::new(),
+                },
+            })
+        });
 }
 
 /// Exercise the same grouped renderer without requiring real players on a QA desktop.

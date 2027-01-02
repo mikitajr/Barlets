@@ -50,7 +50,6 @@ audio_unmute_mic	Riattiva microfono
 audio_mute_mic	Disattiva microfono
 audio_unmute	Riattiva audio
 audio_mute	Disattiva audio
-audio_wheel	Usa la rotellina per variare il volume del {step}%
 audio_output_title	Uscita audio
 audio_windows_output	Uscita Windows predefinita
 audio_no_outputs	Nessuna uscita disponibile
@@ -238,6 +237,8 @@ cfg_indicator	Indicatore
 cfg_icon	Icona
 cfg_hover_delay	Ritardo al passaggio
 cfg_icon_weight	Spessore icone
+cfg_device_icons	Icone dei dispositivi
+cfg_all_icons	Tutte le icone
 icons_regular	Normali
 icons_thin	Sottili
 cfg_traffic	Traffico
@@ -420,6 +421,7 @@ quota_plan	Piano
 quota_gemini_five	Gemini  5 h
 quota_gemini_week	Gemini  Settimana
 quota_gemini_seven	Gemini  7 g
+quota_other_five	Claude/GPT  5 h
 quota_other_week	Claude/GPT  Settimana
 quota_other_seven	Claude/GPT  7 g
 quota_model_input	{model} (input)
@@ -644,6 +646,7 @@ dl_proxy_error	Indica host e porta senza credenziali
 dl_proxy_apply	Applica
 dl_direct	Diretta
 dl_engines	Strumenti di download
+dl_update_all	Aggiorna tutto
 dl_not_installed	Non installato
 dl_engine_hint	Usa i gestori di download installati
 dl_engine_missing	Nessun gestore di download compatibile
@@ -666,3 +669,152 @@ panel_theme	Tema
 panel_check	Verifica automatica
 panel_scale	Scala
 panel_mixed	Dimensioni diverse
+screen_speaker	Altoparlante
+cfg_speaker	Altoparlante
+cfg_finding_speaker	Ricerca uscita…
+cfg_missing_speaker	Uscita predefinita non disponibile
+audio_speaker_failed	Comando audio non riuscito
+device_speaker_off	Audio disattivato
+device_speaker_on	Audio attivo
+device_speaker_unknown	Stato audio non disponibile
+nav_appearance	Aspetto
+cfg_taskbar_icons	Icone della barra
+player_controls	Controlli
+player_design	Layout ed effetti
+cfg_style	Stile
+player_width_group	Larghezza del lettore
+panel_widgets	Widget
+brightness_title	Luminosità
+brightness_displays	Schermi
+brightness_reading	Lettura degli schermi…
+brightness_refresh	Aggiorna
+brightness_wheel	Usa la rotella sull’icona per regolare questo schermo
+brightness_link	Regola tutti gli schermi insieme
+brightness_read_failed	Impossibile leggere i controlli degli schermi
+brightness_no_displays	Nessuno schermo trovato
+brightness_read_only	Solo anteprima
+brightness_ddc_help	I monitor esterni possono richiedere DDC/CI attivo.
+brightness_link_waiting	Servono due schermi compatibili per collegarli.
+brightness_link_help	Sposta un cursore per regolare tutti gli schermi collegati
+brightness_display	Schermo
+brightness_stale	Aggiorna per leggere la luminosità attuale
+brightness_applying	Applicazione…
+brightness_internal	Schermo integrato
+brightness_unsupported	Controllo luminosità non disponibile
+brightness_ambiguous	Schermo duplicato o ambiguo
+brightness_unavailable	Ultimo valore. Aggiorna per riprovare
+brightness_unconfirmed	Luminosità non confermata dal monitor
+brightness_write_failed	Impossibile cambiare la luminosità. Aggiorna
+queue_single	Un elemento
+queue_collection	Raccolta
+queue_add	Aggiungi alla coda
+queue_waiting	In attesa
+queue_private	Nascosto durante la registrazione
+queue_full	Coda piena (24)
+hotkey_next_profile	Profilo successivo
+insight_forecast_setting	Previsione del consumo della quota
+insight_alert_setting	Notifica dopo la conferma del rinnovo
+insight_reset_confirmed	Quota di {service} rinnovata
+insight_pace	Consumo ≈{rate}%/h
+insight_exhaustion	Esaurimento tra ≈{duration}
+insight_at_reset	≈{remaining}% al rinnovo
+insight_observed	−{spent}% in {duration}
+insight_notify_once	Notifica al rinnovo
+insight_armed	In attesa del rinnovo
+insight_private_window	Periodo della quota
+quality_best	Max
+monitor_title	Monitor di sistema
+monitor_cpu	CPU
+monitor_ram	RAM
+monitor_gpu	GPU
+monitor_history	Ultimi 60 secondi
+monitor_waiting	Raccolta dati…
+monitor_memory_detail	{used} / {total} GiB
+monitor_gpu_temperature	Temperatura GPU
+monitor_apps	Applicazioni
+monitor_private	Dettagli delle applicazioni nascosti dal profilo
+monitor_process	Applicazione
+monitor_apps_unavailable	Contatori delle applicazioni non disponibili
+monitor_mib	{value} MiB
+timers_title	Timer
+timers_timer	Timer
+timers_stopwatch	Cronometro
+timers_alarm	Sveglia
+timers_done	Timer terminato
+timers_alarm_due	La sveglia sta suonando
+timers_missed_timer	Timer terminato durante la tua assenza
+timers_missed_alarm	Sveglia suonata durante la tua assenza
+timers_minutes	{value} min
+timers_minus_minute	−1 min
+timers_plus_minute	+1 min
+timers_minus_second	−1 s
+timers_plus_second	+1 s
+timers_minus_hour	−1 h
+timers_plus_hour	+1 h
+timers_start	Avvia
+timers_pause	Pausa
+timers_resume	Riprendi
+timers_reset	Azzera
+timers_lap	Giro
+timers_lap_number	Giro {value}
+timers_next_alarm	Suona il {value}
+timers_repeat_daily	Ripeti ogni giorno
+timers_turn_off	Disattiva sveglia
+timers_set_alarm	Attiva sveglia
+timers_save_failed	Impossibile salvare i dati in locale
+player_side	Posizione pulsanti
+player_side_left	Sinistra
+player_side_right	Destra
+tools_heading	Strumenti
+smart_title	Visibilità
+smart_music	Solo durante la riproduzione
+smart_mic	Durante l’uso e per i 5 minuti successivi
+smart_timers	Quando un timer, cronometro o sveglia è attivo
+smart_charge	Solo dispositivi con carica pari o inferiore al livello scelto
+smart_threshold	Livello batteria
+smart_always	Sempre
+smart_auto	Auto
+space_everyday	Quotidiano
+space_work	Lavoro
+space_gaming	Giochi
+space_recording	Registrazione
+space_title	Profili della barra
+space_personal	La tua disposizione salvata
+space_work_hint	Musica, limiti IA, dispositivi e download
+space_gaming_hint	Audio, dispositivi e carico del sistema
+space_recording_hint	Nasconde dati personali e anteprime
+space_confirm	Applicare «{profile}» con {keys} scorciatoie attive?
+space_file	Trasferisci impostazioni
+space_apply	Applica
+space_undo	Annulla
+space_undo_hint	Puoi annullare fino al riavvio di Barlets
+space_export	Esporta
+space_import	Importa
+space_privacy	Senza account, ID dei dispositivi o percorsi locali
+space_imported	Impostazioni importate
+space_restored	Impostazioni precedenti ripristinate
+space_exported	Impostazioni salvate su file
+space_failed	Controlla il file e riprova
+space_notification	Profilo della barra cambiato
+queue_count	{count} in attesa
+space_hidden	Nascosto
+widget_percent	Mostra percentuale
+widget_timer_time	Mostra tempo
+widget_timer_bar	Mostra avanzamento del timer
+widget_network_icon	Icona accanto alla velocità
+widget_cover	Copertina
+widget_source	Logo dell’app
+brightness_schedule	Orari luminosità
+daylight_short	Orari
+daylight_day	Giorno
+daylight_evening	Sera
+daylight_night	Notte
+daylight_order	Imposta tre orari diversi in ordine
+daylight_choose	Scegli uno schermo
+daylight_none	Nessuno schermo con luminosità regolabile
+release_title_018	Luminosità e widget
+release_018_brightness	Programma la luminosità degli schermi e scegli le icone dei widget.
+release_018_tools	Aggiungi timer e monitor di sistema. Salva i layout nei profili.
+release_018_player	Sposta i tasti prima della copertina. Usa Maiusc e rotella per scorrere.
+release_018_queue	Metti in coda i link e scegli la qualità video.
+release_018_limits	Passa il mouse per la stima dei consumi. Ricevi avvisi al rinnovo.

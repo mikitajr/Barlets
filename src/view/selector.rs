@@ -6,7 +6,12 @@ const DURATION: u32 = 178;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Rail {
     Segment(R, R),
+    Tab(R, R),
     Toggle(R, bool),
+}
+fn underline(r: R) -> R {
+    let edge = (r.2 * 21 + 50) / 100;
+    R(r.0 + edge, r.1, r.2 - 2 * edge, 2)
 }
 fn knob(r: R, value: bool) -> R {
     let x = r.0 + r.2 - 36;
@@ -19,7 +24,7 @@ fn knob(r: R, value: bool) -> R {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Slide {
-    frame: R,
+    pub(super) frame: R,
     from: (f32, f32),
     to: (f32, f32),
     action: Action,
@@ -52,6 +57,9 @@ impl Hits {
     pub fn slide(&self, action: Action, previous: Option<Slide>) -> Option<Slide> {
         let target = self.0.iter().find(|(_, a)| *a == action)?.0;
         let (frame, current, target) = self.1.iter().find_map(|&rail| match rail {
+            Rail::Tab(r, cell) if r.hit(target.0, target.1) => {
+                Some((r, underline(cell), underline(target)))
+            }
             Rail::Segment(r, cell) if r.hit(target.0, target.1) => Some((r, cell, target)),
             Rail::Toggle(r, on) if r == target => Some((r, knob(r, on), knob(r, !on))),
             _ => None,
@@ -72,13 +80,14 @@ impl Hits {
 
 // Most rows use equal widths. On compact rows take space only from labels
 // with room left, e.g. «Все» can give a few pixels to «Приложения».
-fn segments(s: &Surface, r: R, choices: &[(&str, Action)]) -> ([R; 8], i32) {
+const MAX_CHOICES: usize = 9;
+fn segments(s: &Surface, r: R, choices: &[(&str, Action)]) -> ([R; MAX_CHOICES], i32) {
     let n = choices.len();
-    let mut slots = [R::default(); 8];
+    let mut slots = [R::default(); MAX_CHOICES];
     let span = r.2 - 6;
     let base = span / n as i32;
     let mut font = if base < 74 { 12 } else { 13 };
-    let mut widths = [0; 8];
+    let mut widths = [0; MAX_CHOICES];
     if base < 104 {
         loop {
             for (i, (caption, _)) in choices.iter().enumerate() {
@@ -157,6 +166,44 @@ impl Paint<'_> {
     fn choice_glyph(&mut self, slot: R, (text, action): (&str, Action), font: i32, ink: Color) {
         match action {
             Action::Theme(choice) => self.s.theme_glyph(slot, choice, ink),
+            Action::Detail(Detail::Widget(w)) => {
+                let area = R(slot.0 + slot.2 / 2 - 9, slot.1 + slot.3 / 2 - 9, 18, 18);
+                if w == Widget::Speed {
+                    self.speed_mark(area, self.cfg.icons.speed, ink);
+                } else {
+                    self.s.mark(area, self.cfg.icons.symbol(w, self.cfg), ink);
+                }
+            }
+            Action::Detail(Detail::DeviceIcons(family, _)) => {
+                let area = R(slot.0 + slot.2 / 2 - 11, slot.1 + slot.3 / 2 - 11, 22, 22);
+                // Stable tabs stay distinguishable if e.g. a user picks an
+                // earbud for generic Bluetooth devices and for headphones.
+                self.s
+                    .mark(area, Mark::Device(family, DeviceGlyph::default()), ink);
+            }
+            Action::ThinIcons(thin) if self.s.text_width(text, font, 600) + 32 <= slot.2 => {
+                let width = self.s.text_width(text, font, 600);
+                let x = slot.0 + (slot.2 - width - 23) / 2;
+                let glyph = R(x, slot.1 + slot.3 / 2 - 9, 18, 18);
+                self.s.styled_mark(
+                    glyph,
+                    self.weight_sample.mark(self.cfg),
+                    ink,
+                    Surface::weight_for(thin),
+                    None,
+                );
+                self.s
+                    .center(R(x + 21, slot.1, width + 4, slot.3), text, font, 600, ink);
+            }
+            Action::DownloadIcon(_) | Action::MixerIcon(_) | Action::SpeedIcon(_) => {
+                let area = R(slot.0 + slot.2 / 2 - 9, slot.1 + slot.3 / 2 - 9, 18, 18);
+                match action {
+                    Action::DownloadIcon(v) => self.s.mark(area, v.mark(), ink),
+                    Action::MixerIcon(v) => self.s.mark(area, v.mark(), ink),
+                    Action::SpeedIcon(v) => self.speed_mark(area, v, ink),
+                    _ => unreachable!(),
+                }
+            }
             Action::QuotaLayout(style) => {
                 use crate::model::QuotaStyle::*;
                 let (x, y) = (slot.0 + slot.2 / 2 - 10, slot.1 + slot.3 / 2 - 8);
@@ -192,35 +239,109 @@ impl Paint<'_> {
                     Paper => self.s.center(slot, "12", 13, 700, ink),
                 }
             }
-            Action::Tune(crate::charge::Change::Icon(icon)) => {
-                let area = R(slot.0 + slot.2 / 2 - 10, slot.1 + slot.3 / 2 - 10, 20, 20);
-                self.s
-                    .mark(area, equipment::icon_mark(self.device, icon), ink);
-            }
             _ => self.s.center(slot, text, font, 600, ink),
         }
     }
+    /// Pages use an underline instead of the filled thumb of an input.
+    /// Both reuse the same interruptible, timer-driven motion.
+    pub(super) fn tabs(&mut self, r: R, choices: &[(&str, Action)], active: Action) {
+        let (cells, font) = segments(self.s, r, choices);
+        let Some(index) = choices.iter().position(|&(_, a)| a == active) else {
+            return;
+        };
+        self.hits.1.push(Rail::Tab(r, cells[index]));
+        self.rule(r.0, r.1 + r.3 - 1, r.2);
+        for (i, &(label, action)) in choices.iter().enumerate() {
+            let slot = cells[i];
+            let hit = R(slot.0, r.1, slot.2, r.3);
+            self.target(hit, action);
+            let hover = self.hover == Some(action);
+            if hover && i != index {
+                self.s.fill(slot.inset(1), 10, self.t.surface);
+            }
+            let ink = if i == index || hover {
+                self.t.ink
+            } else {
+                self.t.dim
+            };
+            let size = indicators::caption_size(self.s, label, slot.2 - 10, font + 1, 640);
+            self.s
+                .center(slot, label, size, if i == index { 640 } else { 520 }, ink);
+        }
+        let line = R(r.0, r.1 + r.3 - 2, r.2, 2);
+        if let Some(s) = self
+            .slide
+            .filter(|v| v.frame == r && v.action == active && self.s.selector_fits(line))
+        {
+            let pixels = line.scaled(self.s.dpi);
+            let len = (pixels.right - pixels.left) * (pixels.bottom - pixels.top);
+            self.s
+                .cache_selector(line, vec![self.t.ink | 0xff000000; len as usize]);
+            self.s.step_selector(s.thumb());
+        } else {
+            let mark = underline(cells[index]);
+            self.s.fill(R(mark.0, line.1, mark.2, 2), 1, self.t.ink);
+        }
+    }
+
     pub(super) fn choices(&mut self, r: R, choices: &[(&str, Action)], active: Option<Action>) {
-        assert!((1..=8).contains(&choices.len()));
+        assert!((1..=MAX_CHOICES).contains(&choices.len()));
         let t = self.t;
+        // A slim visual track inside a full-height interactive row. The slider
+        // tracks this outer frame, so clicks above the thumb animate as well.
+        let hit = r;
+        let routing = matches!(
+            choices.first().map(|(_, a)| a),
+            Some(Action::Route(..) | Action::NoticeScreen(_) | Action::NoticeDisplay(_))
+        );
+        let h = r.3.min(
+            if matches!(
+                active,
+                Some(Action::Detail(Detail::DeviceIcons(..) | Detail::Widget(_)))
+            ) {
+                42
+            } else if routing {
+                28
+            } else {
+                30
+            },
+        );
+        let r = R(r.0, r.1 + (r.3 - h) / 2, r.2, h);
         let (cells, font) = segments(self.s, r, choices);
         let selected = choices.iter().position(|&(_, a)| Some(a) == active);
         if let Some(i) = selected {
-            self.hits.1.push(Rail::Segment(r, cells[i]));
+            self.hits.1.push(Rail::Segment(hit, cells[i]));
         }
+        let quiet = routing
+            || matches!(
+                active,
+                Some(
+                    Action::Detail(Detail::Widget(_))
+                        | Action::DownloadIcon(_)
+                        | Action::SpeedIcon(_)
+                        | Action::MixerIcon(_)
+                        | Action::Tune(_)
+                        | Action::QuotaLayout(_)
+                )
+            );
+        let (thumb, selected_ink) = if quiet {
+            (blend(t.bg, t.ink, 0.18), t.ink)
+        } else {
+            (t.accent, t.contrast)
+        };
         let layer = r.inset(3);
         let slide = self.slide.filter(|glide| {
-            glide.frame == r && Some(glide.action) == active && self.s.selector_fits(layer)
+            glide.frame == hit && Some(glide.action) == active && self.s.selector_fits(layer)
         });
         // Prepare the selected glyphs once. All subsequent frames are byte copies
         // inside this control, with fractional edge coverage on the capsule ends.
         let on = slide.map(|_| {
             self.s.finish();
-            self.s.clear_region(layer, t.accent | 0xff000000);
+            self.s.clear_region(layer, thumb | 0xff000000);
             for (i, &choice) in choices.iter().enumerate() {
-                self.choice_glyph(cells[i], choice, font, t.contrast);
+                self.choice_glyph(cells[i], choice, font, selected_ink);
             }
-            let pixels = self.s.selector_pixels(layer);
+            let pixels = self.s.save_region(layer);
             let background = if matches!(active, Some(Action::Theme(_))) {
                 blend(t.bg, t.surface, 0.64)
             } else {
@@ -229,20 +350,21 @@ impl Paint<'_> {
             self.s.clear_region(layer, background | 0xff000000);
             pixels
         });
-        let rail = blend(t.bg, t.ink, 0.055);
-        self.s.fill(r, r.3 / 2, blend(rail, t.ink, 0.072));
-        self.s.fill(r.inset(1), r.3 / 2, rail);
+        let rail = blend(t.bg, t.ink, 0.061);
+        self.s.fill(r, r.3 / 2, rail);
         for (i, &(caption, a)) in choices.iter().enumerate() {
             let slot = cells[i];
-            self.target(slot, a);
+            self.target(R(slot.0, hit.1, slot.2, hit.3), a);
             let chosen = selected == Some(i) && slide.is_none();
             let hovered = self.hover == Some(a);
             let ink = if chosen {
-                self.s.fill(slot, slot.3 / 2, t.accent);
-                t.contrast
+                self.s.fill(slot, slot.3 / 2, thumb);
+                selected_ink
             } else if hovered && selected != Some(i) {
                 self.s.fill(slot, slot.3 / 2, blend(rail, t.ink, 0.084));
                 t.ink
+            } else if quiet {
+                t.dim
             } else {
                 t.muted
             };

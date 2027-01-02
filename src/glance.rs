@@ -36,11 +36,23 @@ impl Target {
         (!wait.is_zero()).then(|| wait.as_micros().div_ceil(1000).max(1) as u32)
     }
 }
+pub(super) struct CollapseHandoff {
+    screen: usize,
+    widget: Widget,
+    key: Glance,
+    area: RECT,
+    point: POINT,
+    size: (i32, i32),
+    dpi: u32,
+}
 #[derive(Default)]
 pub(super) struct Preview {
     pub window: Option<Window>,
     target: Option<Target>,
     down: Option<Action>,
+    pub(super) last_expanded: Option<(usize, Widget, Glance)>,
+    hovered_slot: Option<(usize, Widget)>,
+    pub(super) collapsing: Option<CollapseHandoff>,
 }
 impl Preview {
     fn source(&self, screen: usize, widget: Widget) -> bool {
@@ -57,11 +69,25 @@ impl Preview {
     pub(super) fn can_expand(&self, screen: usize, widget: Option<Widget>, page: Page) -> bool {
         widget.and_then(|w| self.open_action(screen, w)) == Some(Action::Open(page))
     }
+    pub(super) fn system_readings(&self) -> bool {
+        self.active_key() == Some(&Glance::System)
+            || self
+                .collapsing
+                .as_ref()
+                .is_some_and(|dest| dest.widget == Widget::System)
+    }
     pub(super) fn active_key(&self) -> Option<&Glance> {
         self.target
             .as_ref()
             .filter(|t| t.opened.is_some())
             .map(|t| &t.key)
+    }
+    pub(super) fn remember_expanded(&mut self) {
+        if let Some(t) = &self.target
+            && t.opened.is_some()
+        {
+            self.last_expanded = Some((t.screen, t.widget, t.key.clone()));
+        }
     }
 }
 impl Host {
@@ -78,19 +104,187 @@ impl Host {
             self.step_expansion(true);
         }
     }
+    pub(super) fn finish_collapse(&mut self) {
+        if self.glance.collapsing.is_some() {
+            self.step_expansion(true);
+        }
+    }
     pub(super) fn step_expansion(&mut self, finish: bool) {
         let active = self.fly.expanding();
         if !active || !self.fly.step_expansion(finish) {
             unsafe {
                 KillTimer(self.control.raw, T_EXPAND);
             }
-            // Reconcile any changes in quota rows, device state or download
-            // progress that arrived during the short animation.
-            if active && self.page.is_some() {
+            if let Some(dest) = self.glance.collapsing.take() {
+                let over = if self.mode.smoke {
+                    self.glance.hovered_slot == Some((dest.screen, dest.widget))
+                } else {
+                    let at = native::cursor();
+                    at.x >= dest.area.left
+                        && at.x < dest.area.right
+                        && at.y >= dest.area.top
+                        && at.y < dest.area.bottom
+                        && !native::mouse_down()
+                        && self.slots.get(dest.screen).is_some_and(|r| unsafe {
+                            WindowFromPoint(at) == r[dest.widget as usize].raw
+                        })
+                };
+                if over && let Some((small, hits)) = self.fly.take_canvas() {
+                    if self.glance.window.is_none() {
+                        self.glance.window = Window::notification(
+                            &format!("{}.Glance", self.mode.class),
+                            Some(procedure),
+                        );
+                    }
+                    let bottom = dest.point.y + px(dest.size.1, dest.dpi);
+                    let home = Landing {
+                        x: dest.point.x,
+                        y: dest.point.y,
+                        gap: if bottom <= dest.area.top {
+                            dest.area.top - bottom
+                        } else {
+                            px(8, dest.dpi)
+                        },
+                        travel: px(22, dest.dpi),
+                    };
+                    let now = Instant::now();
+                    let slide = Slide::new(home, now, false);
+                    let frame = barlets::notice::motion::Frame {
+                        x: dest.point.x,
+                        y: dest.point.y,
+                        alpha: 255,
+                        trim: 0,
+                    };
+                    if let Some(win) = &mut self.glance.window
+                        && win.adopt_landed_popup(small, hits, frame, dest.dpi)
+                    {
+                        self.glance.target = Some(Target {
+                            screen: dest.screen,
+                            widget: dest.widget,
+                            key: dest.key,
+                            started: now,
+                            dwell: Duration::ZERO,
+                            opened: Some(slide),
+                            leave: None,
+                        });
+                        if !self.mode.smoke
+                            && let Some(slot) = self
+                                .slots
+                                .get(dest.screen)
+                                .and_then(|r| r.get(dest.widget as usize))
+                        {
+                            watch_leave(slot.raw);
+                        }
+                    }
+                }
+                self.fly.hide();
+                if dest.widget == Widget::System
+                    && !self.ui.cfg.icons.widgets.metrics.contains(&true)
+                {
+                    self.sync_system();
+                }
+            } else if active && self.page.is_some() {
+                // Reconcile any changes in quota rows, device state or download
+                // progress that arrived during the short animation.
                 self.place_card(false);
                 self.refresh_clock();
             }
         }
+    }
+    pub(super) fn collapse_to_glance(&mut self, screen: usize, widget: Widget, l: LPARAM) -> bool {
+        if !self.system_motion || !self.fly.visible() {
+            return false;
+        }
+        let Some(page) = self.page else {
+            return false;
+        };
+        let Some(slot) = self.slots.get(screen).and_then(|r| r.get(widget as usize)) else {
+            return false;
+        };
+        if !slot.visible() {
+            return false;
+        }
+        let key = slot
+            .hits
+            .glance(
+                dip(l as i16 as i32, slot.dpi),
+                dip((l >> 16) as i16 as i32, slot.dpi),
+            )
+            .map(|(_, g)| g)
+            .filter(|g| g.action() == Action::Open(page))
+            .or_else(|| {
+                self.glance
+                    .last_expanded
+                    .as_ref()
+                    .filter(|(s, w, g)| {
+                        *s == screen && *w == widget && g.action() == Action::Open(page)
+                    })
+                    .map(|(_, _, g)| g)
+            })
+            .or_else(|| slot.hits.first_glance_for(page))
+            .cloned();
+        let Some(key) = key else {
+            return false;
+        };
+        let Some(local) = slot.hits.glance_bounds(&key) else {
+            return false;
+        };
+        let mut area = local.scaled(slot.dpi);
+        let bounds = slot.rect();
+        area.left += bounds.left;
+        area.right += bounds.left;
+        area.top += bounds.top;
+        area.bottom += bounds.top;
+        let Some(small_size) = self.ui.glance_size(&key) else {
+            return false;
+        };
+        let (point, dpi) = native::flyout_position(area, small_size);
+        if dpi != self.fly.dpi {
+            return false;
+        }
+        let Some(mut small) = barlets::canvas::Surface::new(small_size.0, small_size.1, dpi) else {
+            return false;
+        };
+        let small_hits = self.ui.draw_glance(&mut small, &key, now(), None);
+        if !self
+            .fly
+            .collapse_to_glance(small, small_hits, &self.ui, (point, dpi))
+        {
+            return false;
+        }
+        self.abort_card_drag();
+        self.cancel_slider();
+        self.ui.language_menu = false;
+        self.labels.clear();
+        self.leave_editors();
+        self.end_slide();
+        self.dismiss_notice();
+        self.ui.device_draft = None;
+        self.ui.detail = Detail::Main;
+        self.ui.recording = None;
+        self.cancel_scrub();
+        unsafe {
+            KillTimer(self.control.raw, T_OUTSIDE);
+        }
+        self.page = None;
+        self.clear_nav();
+        self.refresh_clock();
+        self.sync_audio();
+        self.down = None;
+        self.ui.status.clear();
+        self.glance.last_expanded = None;
+        self.glance.collapsing = Some(CollapseHandoff {
+            screen,
+            widget,
+            key,
+            area,
+            point,
+            size: small_size,
+            dpi,
+        });
+        self.start_expansion();
+        self.schedule();
+        true
     }
     fn glance_timer(&mut self, ms: u32) {
         // Host::timer disarms the previous timer; a queued tick rechecks
@@ -111,6 +305,12 @@ impl Host {
             && let Some(win) = &mut self.glance.window
         {
             win.hide();
+        }
+        if old.widget == Widget::System
+            && old.opened.is_some()
+            && !self.ui.cfg.icons.widgets.metrics.contains(&true)
+        {
+            self.sync_system();
         }
     }
     fn advance_glance(&mut self, now: Instant) {
@@ -184,9 +384,18 @@ impl Host {
             })
     }
     pub(super) fn hover_item(&mut self, screen: usize, widget: Widget, msg: u32, l: LPARAM) {
+        if msg == WM_MOUSEMOVE {
+            self.glance.hovered_slot = Some((screen, widget));
+            if !self.mode.smoke {
+                watch_leave(self.widget_at(screen, widget).raw);
+            }
+        } else if msg == MOUSE_LEAVE && self.glance.hovered_slot == Some((screen, widget)) {
+            self.glance.hovered_slot = None;
+        }
         match msg {
             WM_MOUSEMOVE
                 if self.page.is_none()
+                    && self.glance.collapsing.is_none()
                     && self.drag.is_none()
                     && self.down.is_none()
                     && self.ui.notice.is_none() =>
@@ -227,6 +436,8 @@ impl Host {
                     && target.screen == screen
                     && target.opened.is_some()
                 {
+                    let system_change = target.widget != widget
+                        && [target.widget, widget].contains(&Widget::System);
                     target.widget = widget;
                     target.key = key;
                     self.glance.down = None;
@@ -239,6 +450,9 @@ impl Host {
                         watch_leave(raw);
                     }
                     self.refresh_glance(screen, widget);
+                    if system_change && !self.ui.cfg.icons.widgets.metrics.contains(&true) {
+                        self.sync_system();
+                    }
                     return;
                 }
                 self.hide_glance();
@@ -385,6 +599,9 @@ impl Host {
                 Window::notification(&format!("{}.Glance", self.mode.class), Some(procedure));
         }
         self.position_glance(area, size);
+        if self.glance.system_readings() && !self.ui.cfg.icons.widgets.metrics.contains(&true) {
+            self.sync_system();
+        }
     }
     pub(super) fn refresh_glance(&mut self, screen: usize, widget: Widget) {
         if !self.glance.source(screen, widget) {
@@ -480,6 +697,34 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_a_visible_system_glance_requests_icon_only_samples() {
+        let start = Instant::now();
+        let mut preview = Preview {
+            target: Some(Target {
+                screen: 0,
+                widget: Widget::System,
+                key: Glance::System,
+                started: start,
+                dwell: Duration::ZERO,
+                opened: None,
+                leave: None,
+            }),
+            ..Default::default()
+        };
+        assert!(!preview.system_readings());
+        let home = Landing {
+            x: 0,
+            y: 0,
+            gap: 10,
+            travel: 10,
+        };
+        preview.target.as_mut().unwrap().opened = Some(Slide::new(home, start, false));
+        assert!(preview.system_readings());
+        preview.target.as_mut().unwrap().key = Glance::Limit(0, None);
+        assert!(!preview.system_readings());
+    }
+
     #[test]
     fn dwell_scopes_profiles_displays_and_short_crossings() {
         let start = Instant::now();

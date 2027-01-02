@@ -14,10 +14,13 @@ mod page;
 mod pictures;
 mod platforms;
 pub mod proxy;
+mod quality;
+pub mod queue;
 mod sites;
 mod social;
 mod telegram;
 mod transfer;
+pub use quality::Quality;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -78,12 +81,18 @@ struct Page {
 #[derive(Default)]
 pub struct Control {
     proxy: Option<proxy::Proxy>,
+    quality: Quality,
     cancel: AtomicBool,
     paused: AtomicBool,
     lock: Mutex<()>,
     resume: Condvar,
 }
 impl Control {
+    /// Captured once when a job is created; later composer edits cannot change it.
+    pub fn with_quality(mut self, quality: Quality) -> Self {
+        self.quality = quality;
+        self
+    }
     pub fn for_proxy(text: &str) -> Result<Self, Error> {
         let proxy = if text.is_empty() {
             None

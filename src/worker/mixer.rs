@@ -1,6 +1,6 @@
-//! Watch only the capture endpoint for microphone controls. Bind render sessions only for an open mixer.
+//! Watch only the requested endpoints at idle. Bind render sessions only for an open mixer.
 use super::{Relay, Update};
-use barlets::mixer::{Audio, Edit, Id, OutputRequest, SwitchResult, Value};
+use barlets::mixer::{Audio, AudioScope, Edit, Id, OutputRequest, SwitchResult, Value};
 use std::{
     sync::{
         Arc, Mutex, Weak,
@@ -17,7 +17,10 @@ enum Request {
     Changed,
     Apply(Arc<Pending>),
     Microphone(Id, Option<bool>),
+    Speaker(Id, Option<bool>),
     Readback(u64),
+    ReadbackRender(u64),
+    Reconcile(u64),
     Browse(Option<u64>),
     Select(u64, OutputRequest),
     Close,
@@ -29,7 +32,7 @@ pub struct Mixer {
     pending: Weak<Pending>,
 }
 impl Mixer {
-    pub fn start(out: Relay, epoch: usize, capture_only: bool) -> Self {
+    pub fn start(out: Relay, epoch: usize, scope: AudioScope) -> Self {
         let (tx, rx) = mpsc::channel();
         let wake = tx.clone();
         thread::spawn(move || {
@@ -37,7 +40,7 @@ impl Mixer {
             let flags = Arc::new(AtomicU8::new(0));
             let queue = flags.clone();
             let Ok(mut audio) = Audio::open_scoped(
-                capture_only,
+                scope,
                 Arc::new(move |topology| {
                     let level = if topology { 2 } else { 1 };
                     if queue.fetch_max(level, Ordering::AcqRel) == 0 {
@@ -58,6 +61,9 @@ impl Mixer {
                 let mut rebind = false;
                 let mut refresh = false;
                 let mut readback = false;
+                let mut readback_capture = false;
+                let mut readback_render = false;
+                let mut reconcile = false;
                 let mut selection = None;
                 let mut close = false;
                 let mut edits = Vec::new();
@@ -81,9 +87,25 @@ impl Mixer {
                                 return;
                             }
                         }
+                        Request::Speaker(target, requested) => {
+                            let muted = audio.speaker(target, requested);
+                            if !out.post(Update::SpeakerResult(muted)) {
+                                return;
+                            }
+                        }
                         Request::Readback(i) => {
                             serial = i;
                             readback = true;
+                            readback_capture = true;
+                        }
+                        Request::ReadbackRender(i) => {
+                            serial = i;
+                            readback = true;
+                            readback_render = true;
+                        }
+                        Request::Reconcile(i) => {
+                            serial = i;
+                            reconcile = true;
                         }
                         Request::Apply(pending) => {
                             let sample = pending.lock().unwrap().take();
@@ -103,8 +125,13 @@ impl Mixer {
                 }
                 if rebind {
                     audio.rebind();
-                } else if readback {
-                    audio.refresh_capture();
+                } else {
+                    if readback_capture {
+                        audio.refresh_capture();
+                    }
+                    if readback_render {
+                        audio.refresh_render();
+                    }
                 }
                 let mut ok = true;
                 for change in &edits {
@@ -120,8 +147,16 @@ impl Mixer {
                     audio.rebind();
                     refresh = true;
                 }
-                let snapshot = audio.snapshot();
-                if reply_required(readback, result.is_some() || !edits.is_empty())
+                let mut snapshot = audio.snapshot();
+                // AudioSes.dll updates its cached session volume asynchronously via RPC
+                // callbacks. Keep the just-applied edit targets in the immediate reply;
+                // a quiet Reconcile request later reads back the settled OS state.
+                if ok && !edits.is_empty() {
+                    for change in &edits {
+                        let _ = snapshot.change(change.target, change.value);
+                    }
+                }
+                if reply_required(readback || reconcile, result.is_some() || !edits.is_empty())
                     || snapshot != last
                 {
                     last = snapshot.clone();
@@ -164,10 +199,32 @@ impl Mixer {
         self.pending = Weak::new();
         self.tx.send(Request::Microphone(target, requested)).is_ok()
     }
+    pub fn speaker(&mut self, target: Id, requested: Option<bool>) -> bool {
+        self.pending = Weak::new();
+        self.tx.send(Request::Speaker(target, requested)).is_ok()
+    }
     pub fn refresh_capture(&mut self) -> bool {
         let next = self.serial.wrapping_add(1);
         self.pending = Weak::new();
         if self.tx.send(Request::Readback(next)).is_err() {
+            return false;
+        }
+        self.serial = next;
+        true
+    }
+    pub fn refresh_render(&mut self) -> bool {
+        let next = self.serial.wrapping_add(1);
+        self.pending = Weak::new();
+        if self.tx.send(Request::ReadbackRender(next)).is_err() {
+            return false;
+        }
+        self.serial = next;
+        true
+    }
+    pub fn reconcile(&mut self) -> bool {
+        let next = self.serial.wrapping_add(1);
+        self.pending = Weak::new();
+        if self.tx.send(Request::Reconcile(next)).is_err() {
             return false;
         }
         self.serial = next;
@@ -251,6 +308,20 @@ mod tests {
         assert!(mixer.microphone(target, Some(true)));
         drop(mixer);
         assert!(matches!(rx.try_recv(), Ok(Request::Microphone(id, Some(true))) if id == target));
+        assert!(matches!(rx.try_recv(), Ok(Request::Close)));
+    }
+
+    #[test]
+    fn speaker_request_and_render_readback_preserve_target_and_serial() {
+        let target = barlets::mixer::Snapshot::example().output.unwrap().id;
+        let (tx, rx) = mpsc::channel();
+        let mut mixer = Mixer::new(tx);
+        assert!(mixer.speaker(target, Some(true)));
+        assert!(mixer.refresh_render());
+        assert!(mixer.accepts(1));
+        drop(mixer);
+        assert!(matches!(rx.try_recv(), Ok(Request::Speaker(id, Some(true))) if id == target));
+        assert!(matches!(rx.try_recv(), Ok(Request::ReadbackRender(1))));
         assert!(matches!(rx.try_recv(), Ok(Request::Close)));
     }
 
@@ -380,5 +451,27 @@ mod tests {
         assert_eq!(v[1].value, Value::Mute(true));
         assert_eq!(v[2].target, b);
         assert_eq!(v[3].value, Value::Level(44));
+    }
+
+    #[test]
+    fn reconcile_advances_serial_clears_pending_and_forces_reply() {
+        let target = barlets::mixer::Snapshot::example().sessions[0].id;
+        let (tx, rx) = mpsc::channel();
+        let mut mixer = Mixer::new(tx);
+        assert!(mixer.change(Edit {
+            target,
+            value: Value::Level(65),
+        }));
+        assert!(mixer.reconcile());
+        assert!(!mixer.accepts(1));
+        assert!(mixer.accepts(2));
+        assert!(matches!(rx.try_recv(), Ok(Request::Apply(_))));
+        assert!(matches!(rx.try_recv(), Ok(Request::Reconcile(2))));
+        // Next change must not coalesce into the pre-reconcile pending slot.
+        assert!(mixer.change(Edit {
+            target,
+            value: Value::Level(70),
+        }));
+        assert!(matches!(rx.try_recv(), Ok(Request::Apply(_))));
     }
 }

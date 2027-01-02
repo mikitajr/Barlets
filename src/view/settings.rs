@@ -4,35 +4,53 @@ use super::*;
 use crate::model::{Accent, QuotaStyle};
 
 mod accounts;
+mod appearance;
 pub use accounts::{ACCOUNT_ROWS, AccountAction, AccountEdit, AccountPanel};
+mod daylight;
 mod display;
 mod downloads;
 mod flags;
 mod gallery;
+mod hardware;
+mod header;
 mod hotkeys;
 mod music;
+mod player;
 mod releases;
 mod screens;
+pub(super) mod widget;
+mod workspaces;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Detail {
     #[default]
     Main,
     Screens,
+    Profiles,
+    Visibility,
+    Widget(Widget),
+    Daylight,
     Battery(crate::charge::Scope),
+    DeviceIcons(DeviceFamily, Option<crate::charge::Scope>),
     LimitStyle(Option<usize>),
     Accounts,
     Bluetooth,
     History,
     Release(crate::updates::Release),
     Music,
+    PlayerLook,
 }
 impl Detail {
     pub fn parent(self) -> Self {
-        Self::Main
+        match self {
+            Self::DeviceIcons(_, Some(scope)) => Self::Battery(scope),
+            Self::Daylight => Self::Widget(Widget::Brightness),
+            _ => Self::Main,
+        }
     }
     pub fn depth(self) -> u8 {
         match self {
-            Self::Main => 0,
+            Self::Main | Self::PlayerLook => 0,
+            Self::DeviceIcons(_, Some(_)) | Self::Daylight => 2,
             _ => 1,
         }
     }
@@ -42,12 +60,16 @@ const FULL: i32 = 706;
 const HEIGHT: i32 = 536;
 const SIDE: i32 = 194;
 const NARROW: i32 = 62;
+pub(super) fn sidebar_width(w: i32) -> i32 {
+    if w < 624 { NARROW } else { SIDE }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Section {
     #[default]
     Panel,
+    Appearance,
     Player,
     Devices,
     Limits,
@@ -61,8 +83,9 @@ pub enum Section {
 }
 impl Section {
     /// The last two destinations open from General and share its navigation item.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Panel,
+        Self::Appearance,
         Self::Player,
         Self::Devices,
         Self::Limits,
@@ -72,6 +95,13 @@ impl Section {
         Self::Hotkeys,
         Self::General,
     ];
+    /// Keep Ctrl+1…9 stable for users of the old rail. Ctrl+0 opens updates.
+    pub fn numbered(index: usize) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|s| *s != Self::Appearance)
+            .nth(index)
+    }
     pub fn parent(self) -> Option<Self> {
         matches!(self, Self::App | Self::Alerts).then_some(Self::General)
     }
@@ -85,7 +115,7 @@ impl Section {
             Page::Speed => Self::Network,
             Page::Downloads => Self::Downloads,
             Page::Battery => Self::Devices,
-            Page::Settings => Self::Panel,
+            Page::Settings | Page::Brightness | Page::Timers | Page::System => Self::Panel,
             Page::Notice => Self::Alerts,
         }
     }
@@ -94,14 +124,16 @@ impl Section {
             Widget::Player => Self::Player,
             Widget::Battery => Self::Devices,
             Widget::Limits => Self::Limits,
-            Widget::Mixer | Widget::Microphone => Self::Sound,
+            Widget::Mixer | Widget::Speaker | Widget::Microphone => Self::Sound,
             Widget::Speed => Self::Network,
             Widget::Downloads => Self::Downloads,
+            Widget::Brightness | Widget::Timers | Widget::System => Self::Panel,
         }
     }
     fn info(self) -> (&'static str, Mark, Option<Page>) {
         match self {
             Self::Panel => (crate::tr!(nav_panel), Mark::Layout, None),
+            Self::Appearance => (crate::tr!(nav_appearance), Mark::Appearance, None),
             Self::General => (crate::tr!(nav_general), Mark::Settings, None),
             Self::Player => (crate::tr!(cfg_player), Mark::Music, Some(Page::Media)),
             Self::Devices => (crate::tr!(cfg_devices), Mark::Power, Some(Page::Battery)),
@@ -197,6 +229,10 @@ impl Paint<'_> {
         );
         self.switch(row, a, on)
     }
+    fn group(&mut self, b: Body, y: i32, label: &str) {
+        self.s
+            .left(R(b.x, b.y + y, b.w, 24), label, 13, 630, self.t.muted);
+    }
     fn label(&mut self, b: Body, y: i32, label: &str) {
         self.s.left(
             R(b.x, b.y + y, b.w - b.width() - 6, 36),
@@ -214,14 +250,28 @@ impl Paint<'_> {
         self.label(b, y, label);
         self.choices(b.end(y, b.width()), entries, Some(active))
     }
+    /// Draw a light secondary button without taking away any of its hit area.
+    fn tool(&mut self, r: R, a: Action) {
+        self.target(r, a);
+        let inset = (r.3 - 28).max(0) / 2;
+        let bg = blend(
+            self.t.bg,
+            self.t.ink,
+            if self.hover == Some(a) { 0.13 } else { 0.062 },
+        );
+        self.s
+            .fill(R(r.0, r.1 + inset, r.2, r.3 - 2 * inset), 12, bg);
+    }
     fn text_button(&mut self, r: R, a: Action, label: &str) {
-        self.button(r, a, self.t.surface, r.3 / 2);
-        self.s.center(r, label, 13, 550, self.t.ink);
+        self.tool(r, a);
+        let font = indicators::caption_size(self.s, label, r.2 - 12, 13, 570);
+        self.s.center(r, label, font, 570, self.t.ink);
     }
     pub(super) fn link(&mut self, r: R, a: Action, label: &str, icon: Mark) {
-        self.button(r, a, self.t.surface, r.3 / 2);
+        self.tool(r, a);
+        let font = indicators::caption_size(self.s, label, r.2 - 30, 13, 550).max(11);
         self.s
-            .center(R(r.0 + 3, r.1, r.2 - 24, r.3), label, 13, 550, self.t.ink);
+            .center(R(r.0 + 3, r.1, r.2 - 24, r.3), label, font, 550, self.t.ink);
         self.s.mark(
             R(r.0 + r.2 - 26, r.1 + (r.3 - 16) / 2, 16, 16),
             icon,
@@ -246,53 +296,100 @@ impl Ui {
     }
     pub fn settings_pane(&self) -> R {
         let (w, h) = self.settings_size();
-        let side = if w < 624 { NARROW } else { SIDE };
+        let side = sidebar_width(w);
         R(side + 8, 9, w - side - 17, h - 18)
     }
     pub fn max_scroll(&self) -> i32 {
-        HEIGHT - self.settings_size().1
+        self.content_height() - self.settings_size().1
     }
-    pub(super) fn options(&self, p: &mut Paint) {
-        let (w, h) = self.settings_size();
-        let side = if w < 624 { NARROW } else { SIDE };
-        let pad = if w < 624 { 16 } else { 26 };
-        let offset = -self.scroll.clamp(0, self.max_scroll());
-        let b = Body {
-            x: side + pad,
-            y: offset,
-            w: w - side - 2 * pad,
+    fn content_height(&self) -> i32 {
+        match (self.section, self.detail) {
+            (Section::Hotkeys, Detail::Main) => hotkeys::CONTENT_HEIGHT,
+            (Section::Panel, Detail::Main) => display::PANEL_HEIGHT,
+            (_, Detail::Screens) => screens::CONTENT_HEIGHT,
+            (Section::Limits, Detail::Main) if self.cfg.ai => {
+                HEIGHT + (self.providers().len().min(PROVIDERS_PER_PAGE) as i32 * 47 - 141).max(0)
+            }
+            _ => HEIGHT,
+        }
+    }
+
+    /// Sidebar navigation starts at the top. A contextual link lands on
+    /// the setting the user just asked for, without changing its value.
+    pub fn link_target(&self, destination: Section) -> Option<Action> {
+        match (self.section, destination) {
+            (Section::Sound, Section::Hotkeys) => Some(Action::RecordHotkey(
+                crate::shortcut::HotkeyAction::Microphone,
+            )),
+            (Section::Alerts, Section::Devices) if self.cfg.battery => Some(Action::LowNotice),
+            (Section::Player, Section::Panel) => Some(Action::Media),
+            (Section::Devices, Section::Panel) => Some(Action::Battery),
+            _ => None,
+        }
+    }
+
+    pub fn link_scroll(&self, target: Action) -> i32 {
+        let h = self.settings_size().1;
+        if h == self.content_height() {
+            return 0;
+        }
+        let bottom = match target {
+            Action::Media => display::WIDGET_Y + 36,
+            Action::Battery => display::WIDGET_Y + 2 * display::ROW_STEP + 36,
+            Action::RecordHotkey(hotkey) => 85 + (hotkey as i32 + 1) * 52,
+            Action::LowNotice => self.device_preferences_top(self.detected_slots().len()) + 81,
+            // Tool shortcuts land on the last group of the panel.
+            _ => return self.max_scroll(),
         };
+        (bottom + 14 - h).clamp(0, self.max_scroll())
+    }
+    fn sidebar(&self, p: &mut Paint, side: i32, h: i32, offset: i32) {
         let t = p.t;
         let bg = blend(t.bg, t.surface, 0.64);
-        p.s.fill(R(1, 1, side - 1, h - 2), 15, bg);
-        p.s.fill(R(side - 18, 1, 18, h - 2), 0, bg);
-        p.s.fill(R(side, 1, 1, h - 2), 0, blend(t.bg, t.edge, 0.63));
+        // Keep the rail accessible when the content scrolls. A very short
+        // work area falls back to the original scrollable rail, preserving
+        // comfortable pointer targets and keyboard access.
+        const PIN_AT: i32 = 384;
+        let (height, top) = if h >= PIN_AT {
+            (h, 0)
+        } else {
+            (HEIGHT, offset.max(h - HEIGHT))
+        };
+        let space =
+            |short: i32, tall: i32| short + (tall - short) * (height - PIN_AT) / (HEIGHT - PIN_AT);
+        let brand = space(48, 66);
+        let gap = space(8, 18);
+        let rows = height - brand - 2 * gap - space(10, 24);
+        let row = |index: i32| rows * index / Section::ALL.len() as i32;
+        let y0 = top + brand;
         let compact = side == NARROW;
+        let logo = top + (brand - 66) / 2
+            - if compact && crate::storage::PREVIEW {
+                8
+            } else {
+                0
+            };
         let mark_x = if compact { 19 } else { 25 };
-        p.s.fill(R(mark_x, offset + 27, 24, 7), 4, t.ink);
-        p.s.fill(R(mark_x, offset + 38, 16, 7), 4, t.dim);
+        p.s.fill(R(mark_x, logo + 27, 24, 7), 4, t.ink);
+        p.s.fill(R(mark_x, logo + 38, 16, 7), 4, t.dim);
         if !compact {
-            p.s.left(R(59, offset + 16, 126, 40), "Barlets", 22, 750, t.ink);
+            p.s.left(R(59, logo + 16, 126, 40), "Barlets", 22, 750, t.ink);
         }
         if crate::storage::PREVIEW {
             let tag = if compact {
-                R(5, offset + 44, side - 10, 17)
+                R(5, y0 - 20, side - 10, 17)
             } else {
-                R(138, offset + 22, 50, 30)
+                R(138, logo + 22, 50, 30)
             };
             p.s.center(tag, "Preview", 11, 600, t.dim);
         }
         let edge = if compact { 10 } else { 13 };
         for (index, section) in Section::ALL.into_iter().enumerate() {
             let (title, icon, _) = section.info();
-            let y = offset
-                + if index < 7 {
-                    70 + index as i32 * 44
-                } else {
-                    415 + (index as i32 - 7) * 46
-                };
-            let step = 42;
-            let rect = R(edge, y, side - edge * 2, step - 2);
+            let i = index as i32;
+            let group = i32::from(i >= 2) + i32::from(i >= 8);
+            let y = y0 + row(i) + gap * group;
+            let rect = R(edge, y, side - edge * 2, row(i + 1) - row(i) - 3);
             let action = Action::Tab(section);
             let chosen = self.section.parent().unwrap_or(self.section) == section;
             let hover = p.hover == Some(action);
@@ -301,7 +398,7 @@ impl Ui {
             if chosen || hover {
                 p.s.fill(
                     rect,
-                    20,
+                    13,
                     blend(
                         bg,
                         t.ink,
@@ -330,238 +427,66 @@ impl Ui {
                 );
             }
         }
-        p.s.fill(
-            R(edge + 6, offset + 394, side - 2 * edge - 12, 1),
-            0,
-            blend(bg, t.ink, 0.095),
-        );
-        let close = R(w - pad - 24, offset + 20, 32, 32);
-        if self.detail != Detail::Main {
-            p.head_icon(
-                R(b.x - 5, offset + 20, 32, 32),
-                Action::Detail(self.detail.parent()),
-                Mark::Back,
-                20,
+        for y in [row(2), row(8) + gap] {
+            p.s.fill(
+                R(edge + 6, y0 + y + gap / 2 - 2, side - 2 * edge - 12, 1),
+                0,
+                blend(bg, t.ink, 0.095),
             );
-            let name = match self.detail {
-                Detail::Battery(_) => crate::tr!(charge_gallery),
-                Detail::LimitStyle(_) => crate::tr!(limit_gallery),
-                Detail::Accounts => crate::tr!(cfg_profiles),
-                Detail::Bluetooth => "Bluetooth",
-                Detail::Screens => crate::tr!(cfg_displays),
-                Detail::Music => crate::tr!(cfg_sources),
-                Detail::History => crate::tr!(dl_history),
-                Detail::Release(_) => crate::tr!(release_notes),
-                Detail::Main => unreachable!(),
-            };
-            let refresh = match self.detail {
-                Detail::Accounts if self.commands.iter().any(|v| *v) => {
-                    Some((Action::Refresh(usize::MAX), self.refreshing))
-                }
-                Detail::Music => Some((Action::RefreshMusic, false)),
-                Detail::Bluetooth if self.cfg.battery && self.cfg.bluetooth => {
-                    Some((Action::ReadDevices, self.probing))
-                }
-                Detail::History if !self.download_panel.confirming => Some((
-                    Action::Download(DownloadAction::RefreshHistory),
-                    self.download_panel.loading,
-                )),
-                _ => None,
-            };
-            if let Some((action, blocked)) = refresh {
-                self.refresh_button(
-                    p,
-                    R(close.0 - 128, offset + 20, 118, 32),
-                    action,
-                    Some(crate::tr!(cfg_rescan_list)),
-                    blocked,
-                );
-            }
-            let title_w = b.w
-                - if refresh.is_some() {
-                    200
-                } else if matches!(
-                    self.detail,
-                    Detail::Battery(_) | Detail::LimitStyle(_) | Detail::Screens
-                ) {
-                    180
-                } else {
-                    72
-                };
-            let name = if self.detail == Detail::History && p.s.text_width(name, 16, 700) > title_w
-            {
-                crate::tr!(history_title)
-            } else {
-                name
-            };
-            let font =
-                indicators::caption_size(p.s, name, title_w, if b.w < 360 { 18 } else { 22 }, 700);
-            p.s.left(
-                R(b.x + 34, offset + 16, title_w, 40),
-                name,
-                font,
-                700,
-                t.ink,
-            );
-            if self.detail == Detail::Screens {
-                p.text_button(
-                    R(close.0 - 112, offset + 20, 104, 32),
-                    Action::AllPrimary,
-                    crate::tr!(cfg_primary),
-                );
-            }
-            if matches!(self.detail, Detail::Battery(_) | Detail::LimitStyle(_)) {
-                let button = if matches!(
-                    self.detail,
-                    Detail::Battery(crate::charge::Scope::Common) | Detail::LimitStyle(None)
-                ) {
-                    crate::tr!(cfg_reset)
-                } else {
-                    crate::tr!(cfg_inherit)
-                };
-                p.text_button(
-                    R(close.0 - 112, offset + 20, 104, 32),
-                    Action::Tune(crate::charge::Change::Reset),
-                    button,
-                );
-            }
+        }
+    }
+
+    pub(super) fn options(&self, p: &mut Paint) {
+        let (w, h) = self.settings_size();
+        let side = sidebar_width(w);
+        let pad = if w < 624 { 16 } else { 26 };
+        let offset = -self.scroll.clamp(0, self.max_scroll());
+        let b = Body {
+            x: side + pad,
+            y: offset,
+            w: w - side - 2 * pad,
+        };
+        let t = p.t;
+        self.sidebar(p, side, h, offset);
+        // Keep close, back and page actions available on high-DPI displays.
+        // At tiny heights use the whole viewport for content instead.
+        let pinned = h >= 288 && self.max_scroll() > 0;
+        let toolbar = if pinned { Body { y: 0, ..b } } else { b };
+        self.settings_header(p, toolbar, w - pad - 24);
+        let top = if self.detail.indicator_link().is_some() {
+            60
         } else {
-            let (title, _, page) = self.section.info();
-            let profiles = self.section == Section::Limits && self.offers_accounts();
-            let reserved = if self.section == Section::Hotkeys {
-                if b.w < 380 { 94 } else { 151 }
-            } else if self.section == Section::Devices || profiles {
-                if b.w < 405 { 188 } else { 264 }
-            } else {
-                144
-            };
-            let compact_displays = self.section == Section::Panel && self.can_back && b.w < 360;
-            let inset = if self.section.parent().is_some() {
-                p.head_icon(
-                    R(b.x - 5, offset + 20, 32, 32),
-                    Action::GoTo(Section::General),
-                    Mark::Back,
-                    20,
-                );
-                36
-            } else if self.can_back {
-                p.head_icon(
-                    R(b.x - 5, offset + 20, 32, 32),
-                    Action::Back,
-                    Mark::Back,
-                    20,
-                );
-                36
-            } else {
-                0
-            };
-            let reserved = if self.section == Section::Panel {
-                if compact_displays { 128 } else { 207 }
-            } else {
-                reserved
-            };
-            let area = R(b.x + inset, offset + 16, b.w - reserved - inset, 40);
-            let font =
-                indicators::caption_size(p.s, title, area.2, if w < 500 { 19 } else { 22 }, 700);
-            p.s.left(area, title, font, 700, t.ink);
-            if self.section == Section::Panel {
-                let width = if compact_displays { 32 } else { 111 };
-                let x = close.0 - width - 10;
-                let toggle = R(x - 73, offset + 18, 62, 36);
-                p.s.mark(
-                    R(toggle.0, toggle.1 + 9, 18, 18),
-                    if self.cfg.locked {
-                        Mark::Lock
-                    } else {
-                        Mark::Unlock
-                    },
-                    if self.cfg.locked { t.ink } else { t.dim },
-                );
-                p.switch(toggle, Action::Lock, self.cfg.locked);
-                if compact_displays {
-                    p.head_icon(
-                        R(x, offset + 20, 32, 32),
-                        Action::Detail(Detail::Screens),
-                        Mark::Layout,
-                        18,
-                    );
-                } else {
-                    p.link(
-                        R(x, offset + 20, 111, 32),
-                        Action::Detail(Detail::Screens),
-                        crate::tr!(cfg_displays),
-                        Mark::Right,
-                    );
-                }
-            }
-            if let Some(page) = page {
-                let (caption, ww) = match page {
-                    Page::Mixer => (crate::tr!(cfg_mixer), 99),
-                    Page::Speed => (crate::tr!(cfg_test), 87),
-                    _ => (crate::tr!(cfg_open), 103),
-                };
-                let compact_open = (page == Page::Battery || profiles) && b.w < 405;
-                let width = if compact_open { 32 } else { ww };
-                if profiles {
-                    p.link(
-                        R(close.0 - width - 132, offset + 20, 111, 32),
-                        Action::Detail(Detail::Accounts),
-                        crate::tr!(cfg_profiles),
-                        Mark::Right,
-                    );
-                }
-                if page == Page::Battery && self.cfg.battery {
-                    self.refresh_button(
-                        p,
-                        R(close.0 - width - 137, offset + 20, 118, 32),
-                        Action::ReadDevices,
-                        Some(crate::tr!(cfg_rescan_list)),
-                        self.probing,
-                    );
-                }
-                let r = R(close.0 - width - 12, offset + 20, width, 32);
-                if compact_open {
-                    p.head_icon(r, Action::Open(page), Mark::Open, 17);
-                } else {
-                    p.link(r, Action::Open(page), caption, Mark::Open);
-                }
-            }
-            if self.section == Section::App && self.program.configurable() {
-                self.refresh_button(
-                    p,
-                    R(close.0 - 130, offset + 20, 118, 32),
-                    Action::CheckNow,
-                    Some(crate::tr!(cfg_check)),
-                    self.program.activity != crate::updates::Activity::Idle,
-                );
-            }
-            if self.section == Section::Alerts {
-                p.link(
-                    R(close.0 - 114, offset + 20, 102, 32),
-                    Action::TestNotice,
-                    crate::tr!(cfg_preview),
-                    Mark::Bell,
-                );
-            }
+            69
+        };
+        if pinned {
+            p.hits.5 = Some((p.hits.0.len(), top));
+            // A cached slider must also stay below the header as it moves.
+            p.slide = p.slide.filter(|s| s.frame.1 >= top);
         }
-        p.head_icon(close, Action::Close, Mark::Close, 19);
-        if !matches!(self.detail, Detail::Battery(_) | Detail::LimitStyle(_)) {
-            p.rule(b.x, offset + 68, b.w);
-        }
+        let header = (pinned && offset < 0).then(|| {
+            let area = R(side + 1, 0, w - side - 1, top);
+            (area, p.s.save_region(area))
+        });
         match self.detail {
             Detail::Battery(scope) => self.charge_options(p, b, scope),
+            Detail::DeviceIcons(family, origin) => self.device_icons(p, b, family, origin),
             Detail::LimitStyle(provider) => self.limit_options(p, b, provider),
             Detail::Screens => self.screen_options(p, b),
+            Detail::Profiles => self.profile_options(p, b),
+            Detail::Visibility => self.visibility_options(p, b),
+            Detail::Widget(w) => self.widget_options(p, b, w),
+            Detail::Daylight => self.daylight_options(p, b),
             Detail::Music => self.music_options(p, b),
             Detail::Bluetooth => self.bluetooth_options(p, b),
             Detail::Accounts => self.account_options(p, b),
             Detail::History => self.download_history(p, b),
             Detail::Release(release) => self.release_details(p, b, release),
-            Detail::Main => match self.section {
+            Detail::Main | Detail::PlayerLook => match self.section {
                 Section::General => self.general_options(p, b),
                 Section::Player => self.media_options(p, b),
                 Section::Limits => self.ai_options(p, b),
                 Section::Panel => self.display_options(p, b),
+                Section::Appearance => self.appearance_options(p, b),
                 Section::Devices => self.device_options(p, b),
                 Section::Sound => self.mixer_options(p, b),
                 Section::Hotkeys => self.hotkey_options(p, b),
@@ -573,19 +498,33 @@ impl Ui {
         }
         if !self.status.is_empty() && self.detail.indicator_link().is_none() {
             p.s.left(
-                R(b.x, offset + 501, b.w, 25),
+                R(b.x, offset + self.content_height() - 35, b.w, 25),
                 &self.status,
                 12,
                 500,
                 t.muted,
             );
         }
+        if let Some((area, saved)) = header {
+            p.s.restore_region(area, &saved);
+        }
         if self.section == Section::General && self.detail == Detail::Main && self.language_menu {
             self.languages(p, b, w, h);
         }
         if self.max_scroll() > 0 && !self.language_menu {
-            let thumb = ((h - 30) * h / HEIGHT).max(24);
-            let y = 15 + (h - 30 - thumb) * -offset / self.max_scroll();
+            let edge = p.hits.5.map_or(top, |(_, height)| height);
+            // Bound the masks to the content column to keep the sidebar,
+            // window rim and fixed controls pixel-identical while scrolling.
+            if pinned && offset < 0 {
+                p.s.fade_list_edge(R(b.x - 6, edge, b.w + 12, 9), t.bg, true);
+            }
+            if pinned && -offset < self.max_scroll() {
+                p.s.fade_list_edge(R(b.x - 6, h - 16, b.w + 12, 16), t.bg, false);
+            }
+            let start = if pinned { edge + 8 } else { 15 };
+            let span = h - start - 15;
+            let thumb = (span * span / (span + self.max_scroll())).max(24);
+            let y = start + (span - thumb) * -offset / self.max_scroll();
             p.s.fill(R(w - 8, y, 3, thumb), 2, blend(t.bg, t.ink, 0.35));
         }
     }
@@ -747,10 +686,9 @@ impl Ui {
         use crate::notice::Corner;
         let c = &self.cfg;
         let t = p.t;
-        let b = b.shifted(-85);
         p.row(
             b,
-            175,
+            86,
             crate::tr!(cfg_show_time),
             &[
                 (crate::tr!(cfg_seconds_5), Action::NoticeDuration(5)),
@@ -759,184 +697,123 @@ impl Ui {
             ],
             Action::NoticeDuration(c.notice_secs),
         );
-        p.rule(b.x, b.y + 230, b.w);
-        p.s.left(b.row(244), crate::tr!(cfg_corner), 17, 650, t.ink);
-        // A live miniature monitor and four text buttons. All have keyboard targets.
-        let small = b.w < 386;
-        let width = if small { 0 } else { (b.w * 39 / 100).min(188) };
-        let top = b.y + 287;
-        if !small {
-            let frame = R(b.x, top, width, 110);
-            p.s.fill(frame, 13, blend(t.edge, t.dim, 0.2));
-            p.s.fill(frame.inset(2), 11, t.surface);
-            p.s.fill(R(b.x + width / 2 - 24, top + 116, 48, 4), 2, t.edge);
-            p.s.fill(R(b.x + width / 2 - 7, top + 108, 14, 9), 0, t.edge);
-            let x = if c.corner.right() {
-                b.x + width - 73
-            } else {
-                b.x + 9
-            };
-            let y = if c.corner.bottom() { top + 66 } else { top + 9 };
-            p.s.fill(R(x, y, 64, 35), 8, t.accent);
-            p.s.mark(R(x + 6, y + 5, 15, 15), Mark::Low, t.contrast);
-            p.s.fill(R(x + 25, y + 10, 29, 4), 2, t.contrast);
-            p.s.fill(
-                R(x + 7, y + 24, 50, 4),
-                2,
-                blend(t.accent, t.contrast, 0.22),
-            );
-            p.s.fill(R(x + 7, y + 24, 13, 4), 2, t.warning);
-        }
-        let x = if small { b.x } else { b.x + width + 18 };
-        let step = (b.x + b.w - x + 6) / 2;
-        for (i, (corner, label)) in Corner::ALL
-            .into_iter()
-            .zip([
-                crate::tr!(cfg_top_left),
-                crate::tr!(cfg_top_right),
-                crate::tr!(cfg_bottom_left),
-                crate::tr!(cfg_bottom_right),
-            ])
-            .enumerate()
-        {
-            let r = R(
-                x + (i as i32 % 2) * step,
-                top + 6 + (i as i32 / 2) * 54,
-                step - 6,
-                43,
-            );
-            let on = c.corner == corner;
-            let act = Action::NoticeCorner(corner);
-            p.button(
-                r,
-                act,
-                if on {
-                    if p.hover == Some(act) {
-                        blend(t.accent, t.bg, 0.2)
-                    } else {
-                        t.accent
-                    }
-                } else {
-                    t.surface
-                },
-                22,
-            );
-            p.s.center(
-                r,
-                label,
-                if step < 128 { 12 } else { 13 },
-                if on { 640 } else { 500 },
-                if on { t.contrast } else { t.muted },
-            );
-        }
-        let b = b.shifted(52);
-        p.rule(b.x, b.y + 392, b.w);
-        p.link(
-            R(b.x, b.y + 406, b.w, 37),
-            Action::GoTo(Section::Devices),
-            crate::tr!(cfg_low_devices),
-            Mark::Right,
+        p.rule(b.x, b.y + 138, b.w);
+        let desc = |corner| match corner {
+            Corner::TopLeft => crate::tr!(cfg_top_left),
+            Corner::TopRight => crate::tr!(cfg_top_right),
+            Corner::BottomLeft => crate::tr!(cfg_bottom_left),
+            Corner::BottomRight => crate::tr!(cfg_bottom_right),
+        };
+        let chosen = match p.hover {
+            Some(Action::NoticeCorner(corner)) => corner,
+            _ => c.corner,
+        };
+        let row = b.row(149);
+        p.s.left(
+            R(row.0, row.1, row.2 / 2, 36),
+            crate::tr!(cfg_corner),
+            b.text(),
+            550,
+            t.ink,
         );
+        p.s.right(
+            R(row.0 + row.2 / 2, row.1, row.2 / 2, 36),
+            desc(chosen),
+            13,
+            550,
+            t.muted,
+        );
+
+        // These are the four actual click targets. Even the compact layout
+        // has room to show a desktop with the alert in the chosen corner.
+        let w = (b.w - 26).min(304);
+        let frame = R(b.x + (b.w - w) / 2, b.y + 196, w, 140);
+        let mid = frame.0 + w / 2;
+        p.s.fill(R(mid - 6, frame.1 + 138, 12, 10), 2, t.edge);
+        p.s.fill(R(mid - 27, frame.1 + 147, 54, 4), 2, t.edge);
+        p.s.fill(frame, 15, blend(t.bg, t.ink, 0.27));
+        p.s.fill(frame.inset(2), 13, t.surface);
+        p.s.fill(
+            R(frame.0 + 4, frame.1 + 117, w - 8, 19),
+            9,
+            blend(t.bg, t.ink, 0.10),
+        );
+        for n in -2..=2 {
+            p.s.fill(
+                R(mid + 13 * n - 4, frame.1 + 122, 8, 8),
+                3,
+                if n == 0 { t.ink } else { t.dim },
+            );
+        }
+        for corner in Corner::ALL {
+            let action = Action::NoticeCorner(corner);
+            let x = if corner.right() {
+                frame.0 + w - 101
+            } else {
+                frame.0 + 12
+            };
+            let y = if corner.bottom() {
+                frame.1 + 68
+            } else {
+                frame.1 + 12
+            };
+            let preview = R(x, y, 89, 37);
+            let hit = R(x - 6, y - 6, 101, 49);
+            p.target(hit, action);
+            let active = c.corner == corner;
+            let hover = p.hover == Some(action);
+            let bg = if active {
+                t.accent
+            } else {
+                blend(t.surface, t.ink, if hover { 0.19 } else { 0.075 })
+            };
+            p.s.fill(preview, 9, bg);
+            let ink = if active {
+                t.contrast
+            } else if hover {
+                t.ink
+            } else {
+                t.dim
+            };
+            if active || hover {
+                p.s.mark(R(x + 8, y + 5, 16, 16), Mark::Low, ink);
+                p.s.fill(R(x + 30, y + 11, 48, 4), 2, ink);
+                p.s.fill(R(x + 9, y + 25, 70, 4), 2, blend(bg, ink, 0.23));
+                p.s.fill(
+                    R(x + 9, y + 25, 14, 4),
+                    2,
+                    if active { t.warning } else { ink },
+                );
+            } else {
+                p.s.fill(R(x + 17, y + 14, 55, 3), 1, blend(bg, ink, 0.49));
+                p.s.fill(R(x + 17, y + 21, 34, 3), 1, blend(bg, ink, 0.36));
+            }
+        }
+        p.rule(b.x, b.y + 369, b.w);
+        let r = b.row(387);
+        let link = Action::GoTo(Section::Devices);
+        p.target(r, link);
+        if p.hover == Some(link) {
+            p.s.fill(r, 12, t.surface);
+        }
+        let label = crate::tr!(cfg_low_devices);
+        let font = indicators::caption_size(p.s, label, r.2 - 85, b.text(), 500);
+        p.s.left(R(r.0, r.1, r.2 - 85, r.3), label, font, 500, t.ink);
+        let level = if c.low_notice && c.battery {
+            format!("{}%", c.low_level)
+        } else {
+            crate::tr!(cfg_off).into()
+        };
+        p.s.right(R(r.0 + r.2 - 82, r.1, 56, r.3), &level, 13, 550, t.dim);
+        p.s.mark(R(r.0 + r.2 - 17, r.1 + 10, 16, 16), Mark::Right, t.muted);
         if c.release_notice_available(self.program) {
             p.check(
                 b,
-                452,
+                439,
                 crate::tr!(cfg_update_notification),
                 Action::ReleaseNotice,
                 c.release_notice,
             );
-        }
-    }
-    fn media_options(&self, p: &mut Paint, b: Body) {
-        let c = &self.cfg;
-        self.music_picker(p, b.row(78));
-        if c.media {
-            self.player_display_options(p, b);
-        } else {
-            p.s.center(b.row(143), crate::tr!(music_player_off), 14, 550, p.t.dim);
-            self.display_link(p, b, 183);
-        }
-    }
-
-    fn player_display_options(&self, p: &mut Paint, b: Body) {
-        let c = &self.cfg;
-        let buttons = c.player_buttons();
-        let has_buttons = buttons.previous || buttons.play || buttons.next;
-        self.player_sample(p, R(b.x, b.y + 122, b.w, 54), None);
-        // Full-width switches need less height than the segmented controls.
-        // Keep the gap slider above the status line even with every option on.
-        let switch_row = |y| R(b.x, b.y + y, b.w, 32);
-        p.check_in(
-            switch_row(180),
-            b.text(),
-            crate::tr!(cfg_multiple_players),
-            Action::MultiplePlayers,
-            c.multiple_players,
-        );
-        p.check_in(
-            switch_row(212),
-            b.text(),
-            crate::tr!(cfg_media_progress),
-            Action::MediaProgress,
-            c.media_progress,
-        );
-        self.player_line_choices(p, b.end(246, b.width()));
-        p.label(b, 246, crate::tr!(player_text));
-        self.button_options(p, b, 285);
-        let y = 324;
-        let choices = [
-            (crate::tr!(cfg_off), Action::Motion(None)),
-            (crate::tr!(cfg_silk), Action::Motion(Some(Effect::Silk))),
-            (crate::tr!(cfg_prism), Action::Motion(Some(Effect::Prism))),
-            (crate::tr!(cfg_rhythm), Action::Motion(Some(Effect::Rhythm))),
-            (crate::tr!(charge_dots), Action::Motion(Some(Effect::Dots))),
-        ];
-        p.s.left(
-            R(b.x, b.y + y, 64, 36),
-            crate::tr!(cfg_backdrop),
-            b.text(),
-            500,
-            p.t.ink,
-        );
-        p.choices(
-            b.end(y, b.w - 68),
-            &choices,
-            Some(Action::Motion(c.motion.then_some(c.effect))),
-        );
-        // Cover colour also controls the static glow in the open player.
-        p.check_in(
-            switch_row(362),
-            b.text(),
-            crate::tr!(cfg_cover),
-            Action::Artwork,
-            c.artwork_colors,
-        );
-        if c.player_artist() || c.player_title() {
-            p.check_in(
-                switch_row(394),
-                b.text(),
-                crate::tr!(cfg_dynamic),
-                Action::FitTitle,
-                c.fit_title,
-            );
-            p.row(
-                b,
-                428,
-                if c.fit_title {
-                    crate::tr!(cfg_max_width)
-                } else {
-                    crate::tr!(cfg_width)
-                },
-                &[
-                    ("96 px", Action::TitleLimit(96)),
-                    ("144 px", Action::TitleLimit(144)),
-                    ("200 px", Action::TitleLimit(200)),
-                ],
-                Action::TitleLimit(c.title_limit),
-            );
-            if c.fit_title && has_buttons {
-                self.settings_slider(p, b, 464, Action::ControlGap(c.control_gap));
-            }
         }
     }
     fn settings_slider(&self, p: &mut Paint, b: Body, y: i32, action: Action) {
@@ -992,34 +869,15 @@ impl Ui {
         }
         p.s.right(b.end(y, space - 4), &text, 13, 600, t.ink);
     }
-    fn button_options(&self, p: &mut Paint, b: Body, y: i32) {
-        use crate::storage::MediaButton::{Next, Play, Previous};
-        let options = self.cfg.player_buttons();
-        let rail = b.end(y, b.width());
-        let gap = 6;
-        let width = (rail.2 + gap) / 3;
-        p.label(b, y, crate::tr!(cfg_media_buttons));
-        for (i, key) in [Previous, Play, Next].into_iter().enumerate() {
-            let on = options.enabled(key);
-            let ink = if on { p.t.contrast } else { p.t.muted };
-            let background = if on { p.t.accent } else { p.t.surface };
-            let r = R(rail.0 + i as i32 * width, rail.1 + 1, width - gap, 34);
-            p.button(r, Action::MediaButton(key), background, 17);
-            let transport = match key {
-                Previous => Transport::Previous,
-                Next => Transport::Next,
-                Play => Transport::Toggle,
-            };
-            p.transport_glyph(r, transport, false, ink);
-        }
-    }
     fn profile_controls(&self, p: &mut Paint, b: Body, draft: &crate::devices::DeviceDraft) {
         let t = p.t;
         let y = b.y + 305;
         let reset = if b.w < 360 { 87 } else { 113 };
         let r = R(b.x, y, b.w - reset - 10, 38);
         let focus = draft.typing || p.hover == Some(Action::Rename);
-        p.target(r, Action::Rename);
+        if !self.cfg.private_view() {
+            p.target(r, Action::Rename);
+        }
         p.s.fill(
             r,
             19,
@@ -1032,7 +890,11 @@ impl Ui {
         p.s.fill(r.inset(1), 18, t.surface);
         p.s.mark(R(b.x + 12, y + 11, 16, 16), Mark::Edit, t.dim);
         let field = R(b.x + 36, y, r.2 - 47, 38);
-        let text = draft.name.text();
+        let text = if self.cfg.private_view() {
+            crate::tr!(space_hidden)
+        } else {
+            draft.name.text()
+        };
         let size = b.text();
         let mut shown = text;
         if draft.typing && !draft.name.selected() {
@@ -1078,15 +940,17 @@ impl Ui {
                 },
             );
         }
-        p.text_button(
-            b.end(306, reset),
-            Action::DefaultName,
-            if b.w < 360 {
-                crate::tr!(cfg_clear)
-            } else {
-                crate::tr!(cfg_reset_name)
-            },
-        );
+        if !self.cfg.private_view() {
+            p.text_button(
+                b.end(306, reset),
+                Action::DefaultName,
+                if b.w < 360 {
+                    crate::tr!(cfg_clear)
+                } else {
+                    crate::tr!(cfg_reset_name)
+                },
+            );
+        }
         let mut positions = [("", Action::Rank(0)); 3];
         let mut count = 0;
         for (index, device) in self.cfg.profiles.order().into_iter().enumerate() {
@@ -1157,6 +1021,12 @@ impl Ui {
         );
         p.s.center(apply, crate::tr!(cfg_done), 14, 650, t.contrast);
     }
+    fn device_preferences_top(&self, total: usize) -> i32 {
+        let pages = total.div_ceil(3).max(1);
+        let rows = (total - (self.device_page % pages) * 3).min(3) + usize::from(pages > 1);
+        let empty = total == 0 && (!self.cfg.bluetooth || self.accessories.is_empty());
+        82 + (rows + usize::from(empty)) as i32 * 44 + (307 - 243)
+    }
     fn device_options(&self, p: &mut Paint, b: Body) {
         let t = p.t;
         let c = &self.cfg;
@@ -1170,26 +1040,21 @@ impl Ui {
         let slots = self.detected_slots();
         let pages = slots.len().div_ceil(3).max(1);
         let page = self.device_page % pages;
-        let mut rows = 0;
+        let rows = slots.len().saturating_sub(page * 3).min(3) as i32;
         for (rank, (slot, kind, d)) in slots.iter().copied().skip(page * 3).take(3).enumerate() {
-            rows += 1;
             let row = b.row(82 + rank as i32 * 44);
-            let (enabled, threshold, edit, toggle, scope) = match slot {
+            let (enabled, threshold, edit, toggle) = match slot {
                 crate::devices::DeviceSlot::Primary(device) => (
                     c.enabled_devices[device as usize],
                     c.profiles.threshold(Some(device), c.low_level),
                     Action::EditDevice(device),
                     Action::Device(device),
-                    crate::charge::Scope::Device(device),
                 ),
                 crate::devices::DeviceSlot::Extra(key) => (
                     c.extra_device_visible(key),
                     c.profiles.extra_threshold(key, c.low_level),
                     Action::EditExtraDevice(key),
                     Action::ExtraDevice(key),
-                    kind.primary()
-                        .map(crate::charge::Scope::Device)
-                        .unwrap_or(crate::charge::Scope::Common),
                 ),
             };
             let ink = if enabled { t.ink } else { t.dim };
@@ -1218,10 +1083,14 @@ impl Ui {
             }
             p.s.mark(
                 R(b.x + 3, row.1 + 8, 20, 20),
-                equipment::kind_icon_mark(Some(kind), self.cfg.look(scope).icon),
+                DeviceFamily::from_kind(Some(kind)).mark(&self.cfg),
                 ink,
             );
-            let label = c.profiles.slot_label(slot, kind, &d.sample);
+            let label = if c.private_view() {
+                DeviceFamily::from_kind(Some(kind)).title()
+            } else {
+                c.profiles.slot_label(slot, kind, &d.sample)
+            };
             let level = if enabled { &value } else { crate::tr!(cfg_off) };
             let (name_rect, pt, level_rect) = b.device_fields(p.s, row.1, label, level);
             p.s.left(name_rect, label, pt, 500, ink);
@@ -1245,13 +1114,11 @@ impl Ui {
                 Action::NextDevices,
                 &format!("{} / {}  ›", page + 1, pages),
             );
-            rows += 1;
         }
         if rows == 0 && (!c.bluetooth || self.accessories.is_empty()) {
             p.s.left(b.row(82), self.inventory_status(), 13, 500, t.muted);
-            rows += 1;
         }
-        let b = b.shifted(82 + rows * 44 - 243);
+        let b = b.shifted(self.device_preferences_top(slots.len()) - 307);
         self.bluetooth_link(p, b);
         p.rule(b.x, b.y + 292, b.w);
         if let Some(draft) = &self.device_draft {
@@ -1328,8 +1195,23 @@ impl Ui {
                 ],
                 Action::RefreshInterval(c.refresh_mins),
             );
-            p.rule(b.x, b.y + 192, b.w);
-            b
+            use crate::insights::Command;
+            p.check(
+                b,
+                185,
+                crate::tr!(insight_forecast_setting),
+                Action::Insight(Command::ToggleForecast),
+                c.quota_forecast,
+            );
+            p.check(
+                b,
+                229,
+                crate::tr!(insight_alert_setting),
+                Action::Insight(Command::ToggleAlerts),
+                c.reset_alerts,
+            );
+            p.rule(b.x, b.y + 288, b.w);
+            b.shifted(96)
         } else {
             b.shifted(-121)
         };
@@ -1414,74 +1296,126 @@ impl Ui {
             Action::ActiveOnly,
             c.active_only,
         );
-        p.rule(b.x, b.y + 202, b.w);
-        p.s.left(b.row(222), crate::tr!(cfg_mic), 18, 650, t.ink);
-        let y = b.y + 274;
-        if let Some(mic) = &self.audio.mic {
-            let tone = if mic.muted { t.warning } else { t.ink };
-            p.s.mark(
-                R(b.x, y + 11, 26, 26),
-                if mic.muted { Mark::MicOff } else { Mark::Mic },
-                tone,
-            );
-            p.s.left(
-                R(b.x + 41, y, b.w - 169, 24),
-                &mic.display_name(),
-                b.text(),
-                600,
-                t.ink,
-            );
-            p.s.left(
-                R(b.x + 41, y + 24, b.w - 169, 21),
-                if mic.muted {
+        for (i, (title, device, busy, family, finding, missing)) in [
+            (
+                crate::tr!(cfg_speaker),
+                self.audio.output.as_ref(),
+                self.speaker_busy(),
+                DeviceFamily::Speaker,
+                crate::tr!(cfg_finding_speaker),
+                crate::tr!(cfg_missing_speaker),
+            ),
+            (
+                crate::tr!(cfg_mic),
+                self.audio.mic.as_ref(),
+                self.mic_busy(),
+                DeviceFamily::Microphone,
+                crate::tr!(cfg_finding_mic),
+                crate::tr!(cfg_missing_mic),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let b = b.shifted(194 + i as i32 * 142);
+            p.rule(b.x, b.y, b.w);
+            let area = R(b.x, b.y + 14, b.w - 132, 34);
+            let font = indicators::caption_size(p.s, title, area.2, 15, 640);
+            p.s.left(area, title, font, 640, t.ink);
+            if i == 0 {
+                p.link(
+                    b.end(13, 116),
+                    Action::Outputs(true),
+                    crate::tr!(audio_output),
+                    Mark::Right,
+                );
+            } else {
+                p.link(
+                    b.end(13, 138),
+                    Action::GoTo(Section::Hotkeys),
+                    crate::tr!(cfg_hotkeys),
+                    Mark::Right,
+                );
+            }
+            let tile = R(b.x, b.y + 64, 40, 40);
+            let mark = family.mark(c);
+            let icons = Action::Detail(Detail::DeviceIcons(family, None));
+            p.target(tile, icons);
+            let hot = p.hover == Some(icons);
+            let Some(device) = device else {
+                if hot {
+                    p.s.fill(tile, 13, t.surface);
+                }
+                p.s.mark(tile.inset(9), mark, if hot { t.ink } else { t.dim });
+                p.s.left(
+                    R(b.x + 52, b.y + 62, b.w - 52, 44),
+                    if self.loading_audio { finding } else { missing },
+                    b.text(),
+                    500,
+                    t.dim,
+                );
+                continue;
+            };
+            let ink = if device.muted { t.warning } else { t.muted };
+            let bg = blend(t.bg, ink, if hot { 0.2 } else { 0.1 });
+            p.s.fill(tile, 13, bg);
+            if device.muted {
+                p.s.muted_device(tile.inset(9), mark, t.warning, Some(bg));
+            } else {
+                p.s.mark(tile.inset(9), mark, t.ink);
+            }
+            let x = b.x + 52;
+            let name = if c.private_view() {
+                std::borrow::Cow::Borrowed(title)
+            } else {
+                device.display_name()
+            };
+            let text = R(x, b.y + 59, b.w - 166, 24);
+            let font = indicators::caption_size(p.s, &name, text.2, b.text(), 600).max(12);
+            p.s.left(text, &name, font, 600, t.ink);
+            let desc = R(x, b.y + 83, text.2, 21);
+            if i == 0 && !device.muted {
+                p.s.left(desc, &format!("{}%", device.volume), 12, 580, t.muted);
+                let track = R(x + 44, b.y + 92, (text.2 - 52).min(125), 4);
+                p.s.fill(track, 2, t.edge);
+                let value = (track.2 * i32::from(device.volume.min(100)) + 50) / 100;
+                if value > 0 {
+                    p.s.fill(R(track.0, track.1, value, track.3), 2, t.ink);
+                }
+            } else {
+                let state = if device.muted {
                     crate::tr!(cfg_muted)
                 } else {
                     crate::tr!(cfg_unmuted)
-                },
-                13,
-                500,
-                tone,
-            );
-            let r = b.end(279, 116);
-            if self.mic_busy() {
-                p.s.center(r, crate::tr!(cfg_checking_mic), 13, 500, t.muted);
-            } else {
-                let action = Action::Mute(mic.id);
-                p.button(
-                    r,
-                    action,
-                    if p.hover == Some(action) {
-                        blend(t.accent, t.bg, 0.12)
-                    } else {
-                        t.accent
-                    },
-                    18,
-                );
+                };
+                let state = if i == 0 {
+                    format!("{state}   {}%", device.volume)
+                } else {
+                    state.into()
+                };
+                p.s.left(desc, &state, 12, 550, ink);
+            }
+            let button = b.end(66, 102);
+            if busy {
+                let label = crate::tr!(cfg_checking_mic);
                 p.s.center(
-                    r,
-                    if mic.muted {
+                    button,
+                    label,
+                    indicators::caption_size(p.s, label, button.2, 13, 500),
+                    500,
+                    t.muted,
+                );
+            } else {
+                p.text_button(
+                    button,
+                    Action::Mute(device.id),
+                    if device.muted {
                         crate::tr!(cfg_unmute)
                     } else {
                         crate::tr!(cfg_mute)
                     },
-                    13,
-                    650,
-                    t.contrast,
                 );
             }
-        } else {
-            p.s.mark(R(b.x, y + 11, 26, 26), Mark::Mic, t.dim);
-            p.s.left(
-                R(b.x + 41, y, b.w - 41, 44),
-                if self.loading_audio {
-                    crate::tr!(cfg_finding_mic)
-                } else {
-                    crate::tr!(cfg_missing_mic)
-                },
-                b.text(),
-                500,
-                t.dim,
-            );
         }
     }
     fn speed_options(&self, p: &mut Paint, b: Body) {

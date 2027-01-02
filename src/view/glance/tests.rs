@@ -63,7 +63,10 @@ fn players_are_click_only_including_the_cover_transports_and_idle_state() {
     let mut ui = Ui::demo(NOW);
     let single = strip(&ui, Widget::Player);
     assert!(single.contains(Action::Control(Transport::Next)));
-    assert_eq!(single.hit(10, 20), Some(Action::Open(Page::Media)));
+    assert_eq!(
+        single.hit(ui.player_geometry().art.0 + 10, 20),
+        Some(Action::Open(Page::Media))
+    );
     assert!(
         single.3.is_empty(),
         "the player must not schedule a hover card"
@@ -89,7 +92,10 @@ fn players_are_click_only_including_the_cover_transports_and_idle_state() {
     ui.players.clear();
     ui.track = Track::default();
     let idle = strip(&ui, Widget::Player);
-    assert_eq!(idle.hit(10, 20), Some(Action::Open(Page::Media)));
+    assert_eq!(
+        idle.hit(ui.player_geometry().art.0 + 10, 20),
+        Some(Action::Open(Page::Media))
+    );
     assert!(idle.3.is_empty());
 }
 

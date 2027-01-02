@@ -29,10 +29,26 @@ impl Surface {
                 .map(|s| s * s)
                 .sum::<usize>();
         let glyph = &DATA[offset * 4..(offset + n * n) * 4];
-        if weight == Weight::Regular {
+        // Thin changes the silhouette. The per-indicator setting is a relative
+        // adjustment within that weight. A thin Bold returns to the native
+        // atlas, leaving room below it for both lighter stops.
+        let fine = (n * 2 + 10).min(98);
+        let adjustment = match (self.thin_icons, weight) {
+            (false, Weight::Regular) | (true, Weight::Bold) => None,
+            (false, Weight::Bold) => Some((true, (n * 3 + 12).min(134))),
+            (false, Weight::Fine) | (true, Weight::Regular) => Some((false, fine)),
+            (true, Weight::Fine) => Some((false, (fine + 34).min(130))),
+        };
+        if adjustment.is_none() && side == n && rect.bottom - rect.top == n as i32 {
             self.blit_brand(r, n, glyph);
         } else {
-            self.adjust_brand(r, n, glyph, weight == Weight::Bold);
+            self.cached_logo(r, offset, adjustment, |s| {
+                if let Some((bold, strength)) = adjustment {
+                    s.adjust_brand(r, n, glyph, bold, strength as u32);
+                } else {
+                    s.blit_brand(r, n, glyph);
+                }
+            });
         }
     }
 
@@ -41,15 +57,10 @@ impl Surface {
     // travel together, keeping translucent edges premultiplied and original hues
     // inside opaque artwork intact. Do not scale the logo or shift its caption.
     #[inline(never)]
-    fn adjust_brand(&mut self, r: R, n: usize, glyph: &[u8], bold: bool) {
+    fn adjust_brand(&mut self, r: R, n: usize, glyph: &[u8], bold: bool, strength: u32) {
         let mut scratch = [0u8; MAX_SIDE * MAX_SIDE * 4];
         let out = &mut scratch[..glyph.len()];
         let stride = n * 4;
-        let strength = if bold {
-            (n * 3 + 12).min(134)
-        } else {
-            (n * 2 + 10).min(98)
-        } as u32;
         for y in 0..n {
             for x in 0..n {
                 let i = y * stride + x * 4;
@@ -123,6 +134,33 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn global_weight_and_local_adjustments_both_reach_every_colored_brand() {
+        for side in [16, 20, 32, 48] {
+            let mut s = Surface::new(side, side, 96).unwrap();
+            let rect = R(0, 0, side, side);
+            for (id, _, _) in crate::providers::CATALOG {
+                for light in [false, true] {
+                    let pairs = [false, true].map(|thin| {
+                        s.set_thin_icons(thin);
+                        [Weight::Fine, Weight::Regular, Weight::Bold].map(|weight| {
+                            s.clear(0);
+                            s.weighted_brand(rect, id, light, weight);
+                            s.pixels().iter().map(|px| px >> 24).sum::<u32>()
+                        })
+                    });
+                    for (regular, thin) in pairs[0].into_iter().zip(pairs[1]) {
+                        assert!(
+                            regular > thin && thin > regular / 2,
+                            "{id} {side} {light} {pairs:?}"
+                        );
+                    }
+                    assert!(pairs[1][0] < pairs[1][1] && pairs[1][1] < pairs[1][2]);
+                }
+            }
+        }
+    }
+
     #[test]
     fn provider_ink_responds_to_weight_in_both_themes_without_invalid_alpha() {
         for side in [16, 20, 24, 28, 32, 40, 48] {

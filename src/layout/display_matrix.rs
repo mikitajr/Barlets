@@ -33,7 +33,7 @@ fn reference(rail: &Rail, widths: Widths, anchors: Anchors) -> Slots {
                 slots[i] = Some(hit.x);
                 reserve(&mut zones, hit.x - rail.gap, hit.x + widths[i] + rail.gap);
             } else {
-                penalty += [14, 13, 12, 10, 11, 12, 9][i];
+                penalty += [14, 13, 12, 10, 11, 12, 9, 11, 10, 12, 10][i];
             }
         }
         let mut distance = 0;
@@ -46,10 +46,25 @@ fn reference(rail: &Rail, widths: Widths, anchors: Anchors) -> Slots {
             best = (penalty, distance);
             chosen = slots;
         }
-        if !advance(&mut order) {
+        if !legacy_advance(&mut order) {
             return chosen;
         }
     }
+}
+
+// Independent copy of the pre-eleven-widget iteration, so a change to the
+// production budget cannot weaken comparisons for established layouts.
+fn legacy_advance(values: &mut [usize]) -> bool {
+    if values.len() > 6 {
+        values[4..].reverse();
+    }
+    let Some(i) = values.windows(2).rposition(|pair| pair[0] < pair[1]) else {
+        return false;
+    };
+    let j = values.iter().rposition(|&n| n > values[i]).unwrap();
+    values.swap(i, j);
+    values[i + 1..].reverse();
+    true
 }
 
 #[test]
@@ -66,10 +81,11 @@ fn first_run_preserves_exact_slots_across_taskbars_and_scales() {
             ] {
                 let rail = Rail::new(width, dpi, GAP.into(), blocked.to_vec());
                 for dips in [
-                    [264, 100, 86, 0, 36, 0, 0],
-                    [264, 100, 86, 0, 36, 34, 0],
-                    [264, 100, 86, 0, 38, 38, 0],
-                    [264, 100, 86, 164, 36, 34, 36],
+                    [264, 100, 86, 0, 36, 0, 0, 0, 0, 0, 0],
+                    [264, 100, 86, 0, 36, 34, 0, 0, 0, 0, 0],
+                    [264, 100, 86, 0, 36, 34, 0, 34, 0, 0, 0],
+                    [264, 100, 86, 0, 38, 38, 0, 0, 0, 0, 0],
+                    [264, 100, 86, 164, 36, 34, 36, 34, 0, 0, 0],
                 ] {
                     let widths = dips.map(scale);
                     let slots = rail.arrange(widths, anchors);
@@ -112,7 +128,7 @@ fn fresh_layout_tracks_the_mixer_and_keeps_wide_device_groups_at_the_tray() {
         let (left, right) = rail.edges();
         for devices in [0, 42, 84, 126, 210] {
             for mixer in [0, 36] {
-                let sizes = [264, 100, devices, 0, mixer, 0, 0].map(scale);
+                let sizes = [264, 100, devices, 0, mixer, 0, 0, 0, 0, 0, 0].map(scale);
                 let slots = rail.arrange(sizes, anchors);
                 let at = |w: Widget| slots[w as usize];
                 assert_eq!(at(Mixer), (mixer != 0).then_some(left));
@@ -128,7 +144,12 @@ fn fresh_layout_tracks_the_mixer_and_keeps_wide_device_groups_at_the_tray() {
                 );
                 let room = scale(108).max(scale(devices) + rail.gap);
                 assert_eq!(at(Limits), Some(right - room - scale(100)));
-                assert!(at(Speed).is_none() && at(Microphone).is_none() && at(Downloads).is_none());
+                assert!(
+                    at(Speed).is_none()
+                        && at(Microphone).is_none()
+                        && at(Downloads).is_none()
+                        && at(Speaker).is_none()
+                );
             }
         }
     }
@@ -144,7 +165,7 @@ fn shared_edge_keeps_the_first_winner_for_ties_and_cycles() {
     cycle.0[Widget::Battery as usize] = Anchor::After(Widget::Limits);
     for positions in [anchors, cycle] {
         for player in [28, 36, 264] {
-            let widths = [player, 100, 86, 0, 36, 34, 0];
+            let widths = [player, 100, 86, 0, 36, 34, 0, 0, 0, 0, 0];
             assert_eq!(
                 rail.arrange(widths, positions),
                 reference(&rail, widths, positions)
@@ -175,10 +196,10 @@ fn taskbar_sizes_preserve_shell_clearance_and_use_available_space() {
             ] {
                 let rail = Rail::new(width, dpi, GAP.into(), blocked.clone());
                 for dips in [
-                    [311, 154, 126, 164, 36, 34, 36],
-                    [66, 64, 56, 28, 28, 28, 28],
-                    [215, 0, 85, 150, 28, 0, 36],
-                    [0, 136, 84, 0, 36, 34, 28],
+                    [311, 154, 126, 164, 36, 34, 36, 34, 0, 0, 0],
+                    [66, 64, 56, 28, 28, 28, 28, 28, 0, 0, 0],
+                    [215, 0, 85, 150, 28, 0, 36, 28, 0, 0, 0],
+                    [0, 136, 84, 0, 36, 34, 28, 34, 0, 0, 0],
                 ] {
                     check_presets((width, height), dpi, &rail, &blocked, dips.map(scale));
                 }
@@ -247,7 +268,7 @@ fn one_pixel_short_cannot_borrow_space_from_the_other_side_of_start() {
         let margin = px(4, dpi);
         let small = px(28, dpi);
         let live = px(150, dpi);
-        let widths = [px(311, dpi), 0, 0, live, 0, small, 0];
+        let widths = [px(311, dpi), 0, 0, live, 0, small, 0, 0, 0, 0, 0];
         let right = 1280 - px(180, dpi);
         let start = px(320, dpi);
         for shortage in [0, 1] {
@@ -271,6 +292,10 @@ fn one_pixel_short_cannot_borrow_space_from_the_other_side_of_start() {
                     (shortage == 0).then_some(start - margin - live),
                     None,
                     Some(right - margin - small),
+                    None,
+                    None,
+                    None,
+                    None,
                     None
                 ],
                 "{dpi} dpi, shortage {shortage}"
@@ -313,7 +338,7 @@ fn rearranging_monitors_retains_each_drag_offset_and_rescales_the_snapped_pair()
         let mut cfg = Settings::default();
         for (i, &d) in displays.iter().enumerate() {
             let bar = rail(d);
-            let widths = [66, 64, 56, 0, 0, 0, 0].map(|w| px(w, d.dpi));
+            let widths = [66, 64, 56, 0, 0, 0, 0, 0, 0, 0, 0].map(|w| px(w, d.dpi));
             let mut anchors = Anchors::default();
             let slots = bar.arrange(widths, anchors);
             let player = bar.lane(Widget::Player, widths, slots).unwrap();
@@ -334,7 +359,7 @@ fn rearranging_monitors_retains_each_drag_offset_and_rescales_the_snapped_pair()
             d.dpi += 24;
         }
         for (i, &d) in displays.iter().enumerate() {
-            let widths = [271, 125, 92, 0, 0, 0, 0].map(|w| px(w, d.dpi));
+            let widths = [271, 125, 92, 0, 0, 0, 0, 0, 0, 0, 0].map(|w| px(w, d.dpi));
             let slots = rail(d).arrange(widths, cfg.positions_on(i, &displays));
             let player = d.x + px(164 + 23 * d.id as i32, d.dpi);
             assert_eq!(slots[0].map(|x| d.x + x), Some(player));
@@ -345,4 +370,70 @@ fn rearranging_monitors_retains_each_drag_offset_and_rescales_the_snapped_pair()
             assert_eq!(slots[2], Some(d.width - px(164 + 92, d.dpi)));
         }
     }
+}
+
+#[test]
+fn eleven_widgets_and_smart_hidden_subsets_pack_safely_at_real_dpi() {
+    for (width, height) in RESOLUTIONS {
+        for dpi in DPIS {
+            let scale = |v| px(v, dpi);
+            let center = width / 2;
+            let blocked = [
+                Span(center - scale(268), center + scale(268)),
+                Span(width - scale(232), width),
+            ];
+            let rail = Rail::new(width, dpi, GAP.into(), blocked.to_vec());
+            // Old controls remain visible while smart tools disappear separately
+            // and together. Include both compact and full everyday widths.
+            for tools in 0..8 {
+                for base in [
+                    [311, 154, 126, 164, 36, 34, 36, 34, 34, 66, 72],
+                    [66, 64, 56, 28, 28, 28, 28, 28, 28, 52, 48],
+                ] {
+                    let widths = std::array::from_fn(|i| {
+                        if i < 8 || tools & (1 << (i - 8)) != 0 {
+                            scale(base[i])
+                        } else {
+                            0
+                        }
+                    });
+                    check_presets((width, height), dpi, &rail, &blocked, widths);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "manual release profiling; prints comparable elapsed times"]
+fn profile_legacy_permutations_and_eleven_widget_packing() {
+    use std::time::Instant;
+    let rail = Rail::new(
+        1366,
+        144,
+        GAP.into(),
+        vec![Span(320, 800), Span(1120, 1366)],
+    );
+    let legacy = [311, 154, 126, 164, 36, 34, 36, 34, 0, 0, 0];
+    let full = [311, 154, 126, 164, 36, 34, 36, 34, 34, 66, 72];
+    let anchors = Anchors::default();
+    for (name, widths, original) in [
+        ("legacy reference", legacy, true),
+        ("legacy current", legacy, false),
+        ("eleven current", full, false),
+    ] {
+        let start = Instant::now();
+        for _ in 0..100 {
+            std::hint::black_box(if original {
+                reference(&rail, widths, anchors)
+            } else {
+                rail.arrange(widths, anchors)
+            });
+        }
+        eprintln!("{name}: {:?} / 100 crowded arrangements", start.elapsed());
+    }
+    assert_eq!(
+        rail.arrange(legacy, anchors),
+        reference(&rail, legacy, anchors)
+    );
 }

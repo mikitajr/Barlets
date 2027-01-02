@@ -37,6 +37,287 @@ fn pointer(x: i32) -> isize {
     (143 << 16) | x as isize
 }
 
+fn transport_pixels(host: &Host, page: Page, action: Action) -> Vec<u32> {
+    let (w, h) = host.ui.size(Some(page));
+    let mut surface = Surface::new(w, h, 96).unwrap();
+    let hits = host.ui.draw(&mut surface, Some(page), crate::now(), None);
+    surface.finish();
+    let r = hits.0.into_iter().find(|&(_, a)| a == action).unwrap().0;
+    surface
+        .pixels()
+        .chunks_exact(w as usize)
+        .skip(r.1 as usize)
+        .take(r.3 as usize)
+        .flat_map(|line| line[r.0 as usize..(r.0 + r.2) as usize].iter().copied())
+        .collect()
+}
+
+#[test]
+fn transport_responds_in_first_paint_before_the_media_worker_can_reply() {
+    let (mut host, rx) = player();
+    for command in [Transport::Toggle, Transport::Next, Transport::Previous] {
+        host.clear_transport();
+        let action = Action::Control(command);
+        let strip = Page::Strip(Widget::Player);
+        let button = transport_pixels(&host, strip, action);
+        let card = transport_pixels(&host, Page::Media, action);
+        host.action(action);
+        assert!(matches!(rx.try_recv(), Ok(MediaCommand::Control(1, a, _)) if a == command));
+        assert!(
+            transport_pixels(&host, strip, action) != button,
+            "{command:?} strip"
+        );
+        assert!(
+            transport_pixels(&host, Page::Media, action) != card,
+            "{command:?} card"
+        );
+        assert!(!host.ui.track.playing);
+    }
+}
+
+#[test]
+fn prism_starts_on_each_play_even_if_windows_has_not_sent_a_snapshot() {
+    let (mut h, rx) = player();
+    h.system_motion = true;
+    h.ui.reduced = false;
+    h.ui.cfg.media = true;
+    h.ui.cfg.motion = true;
+    h.ui.cfg.effect = barlets::model::Effect::Prism;
+    h.motion();
+    let strip = Page::Strip(Widget::Player);
+    let snapshot = |h: &Host| {
+        let (w, height) = h.ui.size(Some(strip));
+        let mut s = Surface::new(w, height, 96).unwrap();
+        h.ui.draw(&mut s, Some(strip), crate::now(), None);
+        s.finish();
+        // Exclude the entire control area. A changed pause icon is not enough.
+        s.pixels()
+            .chunks_exact(w as usize)
+            .flat_map(|row| row[..w as usize / 2].iter().copied())
+            .collect::<Vec<_>>()
+    };
+    let baseline = snapshot(&h);
+    for _ in 0..3 {
+        h.action(Action::Control(Transport::Toggle));
+        let MediaCommand::Control(_, Transport::Toggle, issued) = rx.try_recv().unwrap() else {
+            panic!("missing play")
+        };
+        assert!(!h.ui.track.playing);
+        let playing = snapshot(&h);
+        let changed = playing
+            .iter()
+            .zip(&baseline)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > 40, "first frame only changed {changed} pixels");
+        let old = h.ui.track.clone();
+        h.confirm_transport(&[(old, h.ui.timeline)]);
+        assert!(snapshot(&h) == playing);
+        let deadline = issued + Duration::from_secs(2);
+        h.expire_transport(deadline);
+        assert!(h.ui.advance_player_effects(deadline + Duration::from_millis(200)));
+        assert!(snapshot(&h) == baseline);
+        h.ui.track.revision += 1;
+    }
+}
+
+#[test]
+fn delayed_ack_does_not_change_the_cover_effect_or_the_progress_color() {
+    let (mut h, rx) = player();
+    h.system_motion = true;
+    h.ui.reduced = false;
+    h.ui.cfg.media = true;
+    h.ui.cfg.media_progress = true;
+    h.ui.cfg.motion = true;
+    let page = Some(Page::Strip(Widget::Player));
+    let (width, height) = h.ui.size(page);
+    let mut surface = Surface::new(width, height, 96).unwrap();
+    // Hold position constant so changes here can only be visual.
+    h.ui.timeline.as_mut().unwrap().rate_milli = 0;
+    for style in [
+        barlets::model::Effect::Prism,
+        barlets::model::Effect::Silk,
+        barlets::model::Effect::Rhythm,
+    ] {
+        h.ui.track.playing = false;
+        h.ui.track.revision += 1;
+        h.ui.cfg.effect = style;
+        h.motion();
+        h.ui.advance_player_effects(std::time::Instant::now() + Duration::from_secs(2));
+        h.action(Action::Control(Transport::Toggle));
+        let MediaCommand::Control(_, Transport::Toggle, sent) = rx.try_recv().unwrap() else {
+            panic!("missing play")
+        };
+        h.ui.draw(&mut surface, page, crate::now(), None);
+        for i in 1..=31 {
+            h.ui.frame += 1;
+            h.ui.advance_player_effects(sent + Duration::from_millis(i * 32));
+            h.ui.draw_motion(&mut surface, None);
+        }
+        let before = surface.pixels().to_vec();
+        let mut playing = h.ui.track.clone();
+        playing.playing = true;
+        playing.revision += 1;
+        h.confirm_transport(&[(playing.clone(), h.ui.timeline)]);
+        h.ui.track = playing;
+        h.motion();
+        h.ui.draw(&mut surface, page, crate::now(), None);
+        let rows: Vec<_> = surface
+            .pixels()
+            .chunks_exact(width as usize)
+            .zip(before.chunks_exact(width as usize))
+            .enumerate()
+            .filter_map(|(i, (old, new))| (old != new).then_some(i))
+            .collect();
+        assert!(
+            rows.is_empty(),
+            "{style:?}: visual changes in rows {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn capability_change_before_ack_never_flashes_pause_or_orphans_a_failure() {
+    let (mut h, rx) = player();
+    let click = Action::Control(Transport::Toggle);
+    for failure in [true, false] {
+        h.action(click);
+        let MediaCommand::Control(original, Transport::Toggle, issued) = rx.try_recv().unwrap()
+        else {
+            panic!("missing play")
+        };
+        let mut update = h.ui.track.clone();
+        update.revision += 1;
+        update.seekable = !update.seekable;
+        h.confirm_transport(&[(update.clone(), h.ui.timeline)]);
+        h.ui.track = update;
+        assert!(h.ui.visual_playing(&h.ui.track));
+        assert!(rx.try_recv().is_err());
+        if failure {
+            h.reject_transport(original, issued);
+            assert!(!h.ui.visual_playing(&h.ui.track));
+            assert!(h.ui.transport_feedback.is_empty());
+        } else {
+            h.action(click);
+            assert!(!h.ui.visual_playing(&h.ui.track));
+            assert!(rx.try_recv().is_err());
+            let mut playing = h.ui.track.clone();
+            playing.revision += 1;
+            playing.playing = true;
+            h.confirm_transport(&[(playing.clone(), h.ui.timeline)]);
+            h.ui.track = playing;
+            assert!(
+                matches!(rx.try_recv(), Ok(MediaCommand::Control(rev,Transport::Toggle,_)) if rev == h.ui.track.revision)
+            );
+            h.reject_transport(original, issued);
+            assert!(!h.ui.visual_playing(&h.ui.track));
+            assert!(rx.try_recv().is_err());
+        }
+    }
+}
+
+#[test]
+fn play_then_pause_while_waiting_uses_the_confirmed_revision() {
+    let (mut h, rx) = player();
+    let click = Action::Control(Transport::Toggle);
+    h.action(click);
+    let MediaCommand::Control(1, Transport::Toggle, first) = rx.try_recv().unwrap() else {
+        panic!("missing play")
+    };
+    let old = h.ui.track.clone();
+    h.confirm_transport(&[(old.clone(), h.ui.timeline)]);
+    assert!(h.ui.transport_feedback[0].playing);
+    h.action(click);
+    assert!(!h.ui.transport_feedback[0].playing);
+    assert!(rx.try_recv().is_err());
+    let mut playing = old;
+    playing.revision = 42;
+    playing.playing = true;
+    h.confirm_transport(&[(playing.clone(), h.ui.timeline)]);
+    let MediaCommand::Control(42, Transport::Toggle, _) = rx.try_recv().unwrap() else {
+        panic!("pause was not tied to the new revision")
+    };
+    h.ui.track = playing;
+    h.reject_transport(1, first);
+    assert_eq!(h.ui.transport_feedback[0].revision, 42);
+    let mut paused = h.ui.track.clone();
+    paused.playing = false;
+    paused.revision = 43;
+    h.confirm_transport(&[(paused, h.ui.timeline)]);
+    assert!(h.ui.transport_feedback.is_empty());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn a_new_song_or_session_never_receives_a_followup_toggle() {
+    let (mut h, rx) = player();
+    for different in ["song", "session", "same display name"] {
+        h.action(Action::Control(Transport::Toggle));
+        h.action(Action::Control(Transport::Toggle));
+        assert!(rx.try_recv().is_ok());
+        let mut next = h.ui.track.clone();
+        next.revision = 900;
+        next.playing = true;
+        match different {
+            "song" => next.title.push_str(" remix"),
+            "session" => next.session_id += 1,
+            _ => next.item_id += 1,
+        }
+        h.confirm_transport(&[(next, h.ui.timeline)]);
+        assert!(h.ui.transport_feedback.is_empty());
+        assert!(rx.try_recv().is_err());
+    }
+}
+
+#[test]
+fn skip_feedback_cannot_undo_an_unconfirmed_play_icon() {
+    let (mut h, rx) = player();
+    let strip = Page::Strip(Widget::Player);
+    let toggle = Action::Control(Transport::Toggle);
+    h.action(toggle);
+    let expected = transport_pixels(&h, strip, toggle);
+    let sent = match rx.try_recv().unwrap() {
+        MediaCommand::Control(_, Transport::Toggle, sent) => sent,
+        _ => panic!("missing play"),
+    };
+    for action in [Transport::Next, Transport::Previous] {
+        h.action(Action::Control(action));
+        assert_eq!(h.ui.transport_feedback.len(), 2);
+        assert!(transport_pixels(&h, strip, toggle) == expected);
+    }
+    h.expire_transport(sent + Duration::from_millis(500));
+    assert_eq!(h.ui.transport_feedback.len(), 1);
+    assert!(transport_pixels(&h, strip, toggle) == expected);
+}
+
+#[test]
+fn grouped_buttons_respond_individually_and_revert_on_error_or_timeout() {
+    let (mut h, rx) = player();
+    barlets::view::sample::players(&mut h.ui, 2);
+    let strip = Page::Strip(Widget::Player);
+    let a = Action::PlayerControl(1, Transport::Toggle);
+    let b = Action::PlayerControl(2, Transport::Toggle);
+    let before_a = transport_pixels(&h, strip, a);
+    let before_b = transport_pixels(&h, strip, b);
+    h.action(b);
+    assert!(transport_pixels(&h, strip, b) != before_b);
+    assert!(transport_pixels(&h, strip, a) == before_a);
+    let MediaCommand::Control(2, Transport::Toggle, sent) = rx.try_recv().unwrap() else {
+        panic!("wrong transport target")
+    };
+    let binding = h.media.as_ref().unwrap().binding;
+    h.tx.post(Update::ControlFailed(binding, 2, sent));
+    h.updates();
+    assert!(transport_pixels(&h, strip, b) == before_b);
+    h.action(a);
+    h.action(b);
+    assert_eq!(h.ui.transport_feedback.len(), 2);
+    h.expire_transport(std::time::Instant::now() + Duration::from_secs(3));
+    assert!(h.ui.transport_feedback.is_empty());
+    assert!(transport_pixels(&h, strip, a) == before_a);
+    assert!(transport_pixels(&h, strip, b) == before_b);
+}
+
 fn at(host: &Host) -> i64 {
     host.ui.preview_time.unwrap_or_else(|| {
         host.ui

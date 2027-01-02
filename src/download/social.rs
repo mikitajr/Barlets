@@ -103,6 +103,10 @@ pub(super) fn endpoint(url: &str) -> Option<String> {
     })
 }
 
+pub(super) fn quality_available(url: &str) -> bool {
+    matches!(post(url), Some(Post::Bluesky { .. }))
+}
+
 pub(super) fn extract(base: &str, html_or_json: &str) -> Option<Page> {
     let source = post(base)?;
     if html_or_json.len() > 2 * 1024 * 1024 {

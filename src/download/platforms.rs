@@ -1,7 +1,7 @@
 //! Public single-item routes only. A successful metadata command does
 //! not itself establish that there is a downloadable file.
 use super::{
-    Control, Error, Page,
+    Control, Error, Page, Quality,
     external::{self, Tool},
     net,
 };
@@ -85,6 +85,9 @@ pub(super) fn recognized(url: &str) -> bool {
         .and_then(|(_, tail)| tail.split('/').next())
         .and_then(site)
         .is_some()
+}
+pub(super) fn quality_available(url: &str) -> bool {
+    route(url).is_some_and(|route| route.tool == Tool::Video && route.site != SoundCloud)
 }
 fn vk_id(value: &str) -> bool {
     value
@@ -523,6 +526,115 @@ fn tracks(site: Site, item: &Value) -> Option<Tracks> {
         sizes: [v["filesize"].as_u64(), a["filesize"].as_u64()],
     })
 }
+
+fn height(item: &Value) -> Option<u32> {
+    item["height"]
+        .as_u64()
+        .map(|h| u32::try_from(h).unwrap_or(u32::MAX))
+        .filter(|h| *h > 0)
+}
+
+fn bitrate(item: &Value, key: &str) -> u64 {
+    item[key]
+        .as_f64()
+        .filter(|v| v.is_finite() && *v > 0.)
+        .unwrap_or(0.) as u64
+}
+
+/// Compare all eligible formats, so a low combined stream cannot mask a better
+/// native AVC/AAC pair. The helper's selected format is only one candidate.
+fn select_video(site: Site, item: &Value, quality: Quality) -> Option<Selection> {
+    if site == SoundCloud {
+        return video(site, item).map(Selection::Files);
+    }
+    if restricted(item)
+        || item["_type"].as_str().is_some_and(|kind| kind != "video")
+        || !item["entries"].is_null()
+    {
+        return None;
+    }
+    let formats = item["formats"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if formats.len() > 4096 {
+        return None;
+    }
+    let mut best: Option<((u32, u64), Selection)> = None;
+    let mut consider = |format: &Value, selected: Option<Selection>| {
+        if let Some(selected) = selected
+            && let Some(rank) = quality.rank(height(format), bitrate(format, "tbr"))
+            && best.as_ref().is_none_or(|(old, _)| rank > *old)
+        {
+            best = Some((rank, selected));
+        }
+    };
+    let selected_video = item["requested_formats"]
+        .as_array()
+        .and_then(|f| f.first())
+        .unwrap_or(item);
+    let selected = if item["requested_formats"].is_null() {
+        video(site, item).map(Selection::Files)
+    } else {
+        tracks(site, item).map(Selection::Pair)
+    };
+    consider(selected_video, selected);
+
+    let audio = formats
+        .iter()
+        .filter(|f| {
+            !restricted(f)
+                && f["protocol"] == "https"
+                && f["vcodec"] == "none"
+                && f["ext"] == "m4a"
+                && f["acodec"].as_str().is_some_and(|c| c.starts_with("mp4a"))
+                && f["fragments"].is_null()
+                && f["fragment_base_url"].is_null()
+                && f["manifest_url"].is_null()
+                && f["url"]
+                    .as_str()
+                    .and_then(|url| media_url(site, url, false))
+                    .is_some()
+        })
+        .max_by_key(|f| bitrate(f, "abr"));
+    // Keep only display metadata in candidates; cloning the full formats array
+    // for every variant would make a bounded dump quadratic in memory traffic.
+    let template = serde_json::json!({"title":title(item),"thumbnail":item["thumbnail"]});
+    for format in formats {
+        if restricted(format) || format["vcodec"].as_str().is_none_or(|c| c == "none") {
+            continue;
+        }
+        let mut candidate = template.clone();
+        for key in [
+            "protocol",
+            "url",
+            "ext",
+            "vcodec",
+            "acodec",
+            "format_id",
+            "fragments",
+            "fragment_base_url",
+            "manifest_url",
+            "height",
+            "width",
+            "filesize",
+        ] {
+            candidate[key] = format[key].clone();
+        }
+        candidate["requested_formats"] = Value::Null;
+        if format["acodec"].as_str().is_some_and(|c| c != "none") {
+            consider(format, video(site, &candidate).map(Selection::Files));
+        } else if format["acodec"] == "none"
+            && let Some(audio) = audio
+        {
+            candidate["protocol"] = Value::String("https+https".into());
+            candidate["requested_formats"] = Value::Array(vec![format.clone(), audio.clone()]);
+            consider(format, tracks(site, &candidate).map(Selection::Pair));
+        }
+    }
+    best.map(|(_, selected)| selected)
+}
+
 pub(super) fn select(url: &str, control: &Control) -> Result<Selection, Error> {
     select_with(url, control, |tool, link| {
         external::query(
@@ -530,6 +642,7 @@ pub(super) fn select(url: &str, control: &Control) -> Result<Selection, Error> {
             link,
             control.proxy.as_ref().map(|p| p.as_str()),
             &control.cancel,
+            control.quality,
         )
     })
 }
@@ -564,10 +677,7 @@ fn select_with(
             continue;
         }
         let result = match tool {
-            Tool::Video if !parsed["requested_formats"].is_null() => {
-                tracks(route.site, &parsed).map(Selection::Pair)
-            }
-            Tool::Video => video(route.site, &parsed).map(Selection::Files),
+            Tool::Video => select_video(route.site, &parsed, control.quality),
             Tool::Gallery => gallery(route.site, &parsed, &route.id).map(Selection::Files),
         };
         return result.ok_or(Error::NoLink);
@@ -583,6 +693,75 @@ fn select_with(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn quality_compares_combined_and_native_pairs_and_keeps_low_fallbacks() {
+        let combined = |h| json!({"url":format!("https://v.googlevideo.com/{h}.mp4"),"protocol":"https","vcodec":"avc1","acodec":"mp4a","ext":"mp4","height":h});
+        let mut info = combined(360);
+        let mut pair = combined(1080);
+        pair["acodec"] = json!("none");
+        let mut high = pair.clone();
+        high["height"] = json!(2160);
+        high["url"] = json!("https://v.googlevideo.com/2160.mp4");
+        let audio = json!({"url":"https://v.googlevideo.com/audio.m4a","protocol":"https","vcodec":"none","acodec":"mp4a.40.2","ext":"m4a","abr":128});
+        info["formats"] = json!([combined(144), combined(360), pair, high, audio]);
+        let Some(Selection::Pair(tracks)) = select_video(YouTube, &info, Quality::FullHd) else {
+            panic!()
+        };
+        assert!(tracks.video.ends_with("1080.mp4"));
+        let Some(Selection::Files(page)) = select_video(YouTube, &info, Quality::Hd) else {
+            panic!()
+        };
+        assert!(page.items[0].ends_with("360.mp4"));
+        let Some(Selection::Pair(tracks)) = select_video(YouTube, &info, Quality::Best) else {
+            panic!()
+        };
+        assert!(tracks.video.ends_with("2160.mp4"));
+        // A protected high format cannot suppress a usable public lower one.
+        info["formats"][2]["has_drm"] = json!(true);
+        let Some(Selection::Files(page)) = select_video(YouTube, &info, Quality::FullHd) else {
+            panic!()
+        };
+        assert!(page.items[0].ends_with("360.mp4"));
+        info["availability"] = json!("private");
+        assert!(select_video(YouTube, &info, Quality::Best).is_none());
+    }
+
+    #[test]
+    fn quality_prefers_exact_then_lower_and_never_raises_the_cap() {
+        let stream = |h| json!({"height":h,"protocol":"https","vcodec":"avc1","acodec":"mp4a","url":format!("https://v.googlevideo.com/{h}.mp4")});
+        let mut info = stream(2160);
+        info["formats"] = json!([
+            stream(240),
+            stream(480),
+            stream(720),
+            stream(1080),
+            stream(1440),
+            stream(2160)
+        ]);
+        for (quality, height) in [
+            (Quality::Hd, 720),
+            (Quality::FullHd, 1080),
+            (Quality::Qhd, 1440),
+            (Quality::Uhd, 2160),
+            (Quality::Best, 2160),
+        ] {
+            let Some(Selection::Files(page)) = select_video(YouTube, &info, quality) else {
+                panic!()
+            };
+            assert!(page.items[0].ends_with(&format!("/{height}.mp4")));
+        }
+        info["formats"] = json!([stream(240)]);
+        let Some(Selection::Files(page)) = select_video(YouTube, &info, Quality::Hd) else {
+            panic!()
+        };
+        assert!(page.items[0].ends_with("/240.mp4"));
+        info["formats"] = json!([stream(1080), stream(2160)]);
+        assert!(select_video(YouTube, &info, Quality::Hd).is_none());
+        info["formats"] = Value::Null;
+        info["height"] = Value::Null;
+        assert!(select_video(YouTube, &info, Quality::Hd).is_some());
+    }
 
     #[test]
     fn empty_dump_tries_the_other_tool_once_on_the_same_public_post() {

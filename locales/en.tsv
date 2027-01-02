@@ -50,7 +50,6 @@ audio_unmute_mic	Unmute microphone
 audio_mute_mic	Mute microphone
 audio_unmute	Unmute
 audio_mute	Mute
-audio_wheel	Scroll to adjust volume by {step}%
 audio_output_title	Audio output
 audio_windows_output	Default Windows output
 audio_no_outputs	No outputs available
@@ -238,6 +237,8 @@ cfg_indicator	Indicator
 cfg_icon	Icon
 cfg_hover_delay	Hover delay
 cfg_icon_weight	Icon weight
+cfg_device_icons	Device icons
+cfg_all_icons	All icons
 icons_regular	Regular
 icons_thin	Thin
 cfg_traffic	Traffic
@@ -420,6 +421,7 @@ quota_plan	Plan
 quota_gemini_five	Gemini  5 h
 quota_gemini_week	Gemini  Weekly
 quota_gemini_seven	Gemini  7 d
+quota_other_five	Claude/GPT  5 h
 quota_other_week	Claude/GPT  Weekly
 quota_other_seven	Claude/GPT  7 d
 quota_model_input	{model} (input)
@@ -644,6 +646,7 @@ dl_proxy_error	Enter a host and port without credentials
 dl_proxy_apply	Apply
 dl_direct	Direct
 dl_engines	Download tools
+dl_update_all	Update all
 dl_not_installed	Not installed
 dl_engine_hint	Use installed download tools
 dl_engine_missing	No compatible download tool was found
@@ -666,3 +669,152 @@ panel_theme	Theme
 panel_check	Auto-check
 panel_scale	Scale
 panel_mixed	Mixed sizes
+screen_speaker	Speaker
+cfg_speaker	Speaker
+cfg_finding_speaker	Looking for an output…
+cfg_missing_speaker	No default output available
+audio_speaker_failed	Couldn’t toggle sound
+device_speaker_off	Sound muted
+device_speaker_on	Sound unmuted
+device_speaker_unknown	Sound status unavailable
+nav_appearance	Appearance
+cfg_taskbar_icons	Taskbar icons
+player_controls	Controls
+player_design	Layout & effects
+cfg_style	Style
+player_width_group	Track width
+panel_widgets	Widgets
+brightness_title	Brightness
+brightness_displays	Displays
+brightness_reading	Reading displays…
+brightness_refresh	Refresh
+brightness_wheel	Scroll on the icon to adjust this display
+brightness_link	Adjust all displays together
+brightness_read_failed	Couldn’t read display controls
+brightness_no_displays	No displays found
+brightness_read_only	Preview only
+brightness_ddc_help	External monitors may need DDC/CI enabled.
+brightness_link_waiting	Linking needs two compatible displays.
+brightness_link_help	Move a slider to set all linked displays
+brightness_display	Display
+brightness_stale	Refresh to read current brightness
+brightness_applying	Applying…
+brightness_internal	Built-in display
+brightness_unsupported	No brightness control
+brightness_ambiguous	Mirrored or ambiguous display
+brightness_unavailable	Last reading. Refresh to retry
+brightness_unconfirmed	Level not confirmed by display
+brightness_write_failed	Change failed. Refresh to retry
+queue_single	One item
+queue_collection	Collection
+queue_add	Add to queue
+queue_waiting	Waiting
+queue_private	Hidden for recording
+queue_full	Queue is full (24)
+hotkey_next_profile	Next profile
+insight_forecast_setting	Quota consumption forecast
+insight_alert_setting	Notify when a limit resets
+insight_reset_confirmed	{service} quota reset
+insight_pace	Use ≈{rate}%/h
+insight_exhaustion	Empty in ≈{duration}
+insight_at_reset	≈{remaining}% at reset
+insight_observed	−{spent}% in {duration}
+insight_notify_once	Notify on reset
+insight_armed	Waiting for reset
+insight_private_window	Quota window
+quality_best	Max
+monitor_title	System monitor
+monitor_cpu	CPU
+monitor_ram	RAM
+monitor_gpu	GPU
+monitor_history	Last 60 seconds
+monitor_waiting	Collecting samples…
+monitor_memory_detail	{used} / {total} GiB
+monitor_gpu_temperature	GPU temperature
+monitor_apps	Top apps
+monitor_private	Application details hidden by profile
+monitor_process	Application
+monitor_apps_unavailable	Application counters are unavailable
+monitor_mib	{value} MiB
+timers_title	Timers
+timers_timer	Timer
+timers_stopwatch	Stopwatch
+timers_alarm	Alarm
+timers_done	Timer finished
+timers_alarm_due	Your alarm is due
+timers_missed_timer	Timer finished while away
+timers_missed_alarm	Alarm passed while away
+timers_minutes	{value} min
+timers_minus_minute	−1 min
+timers_plus_minute	+1 min
+timers_minus_second	−1 sec
+timers_plus_second	+1 sec
+timers_minus_hour	−1 h
+timers_plus_hour	+1 h
+timers_start	Start
+timers_pause	Pause
+timers_resume	Resume
+timers_reset	Reset
+timers_lap	Lap
+timers_lap_number	Lap {value}
+timers_next_alarm	Rings {value}
+timers_repeat_daily	Repeat every day
+timers_turn_off	Turn off alarm
+timers_set_alarm	Set alarm
+timers_save_failed	Could not save time tools locally
+player_side	Button position
+player_side_left	Left
+player_side_right	Right
+tools_heading	Tools
+smart_title	Visibility
+smart_music	Shown only during playback
+smart_mic	While in use and for 5 minutes afterwards
+smart_timers	When a timer, stopwatch or alarm is active
+smart_charge	Only devices at or below the selected level
+smart_threshold	Battery level
+smart_always	Always
+smart_auto	Auto
+space_everyday	Everyday
+space_work	Work
+space_gaming	Gaming
+space_recording	Recording
+space_title	Panel profiles
+space_personal	Your saved layout
+space_work_hint	Music, AI limits, devices and downloads
+space_gaming_hint	Sound, devices and system load
+space_recording_hint	Hide personal details and previews
+space_confirm	Apply “{profile}” with {keys} active shortcuts?
+space_file	Transfer settings
+space_apply	Apply
+space_undo	Undo
+space_undo_hint	You can undo this until Barlets restarts
+space_export	Export
+space_import	Import
+space_privacy	No accounts, device IDs or local paths
+space_imported	Settings imported
+space_restored	Previous settings restored
+space_exported	Settings saved to file
+space_failed	Check the file and try again
+space_notification	Panel profile changed
+queue_count	{count} waiting
+space_hidden	Hidden
+widget_percent	Show percentage
+widget_timer_time	Show time
+widget_timer_bar	Show timer progress
+widget_network_icon	Show icon beside speeds
+widget_cover	Cover
+widget_source	App logo
+brightness_schedule	Brightness schedule
+daylight_short	Schedule
+daylight_day	Day
+daylight_evening	Evening
+daylight_night	Night
+daylight_order	Set three different times in order
+daylight_choose	Choose a display
+daylight_none	No displays with brightness control
+release_title_018	Brightness and widgets
+release_018_brightness	Set a brightness schedule for selected displays and choose widget icons.
+release_018_tools	Add timers and a system monitor. Save taskbar layouts in profiles.
+release_018_player	Place controls before the cover. Hold Shift and scroll to seek.
+release_018_queue	Queue more links during a download and choose video quality.
+release_018_limits	Hover for a usage forecast. Get notified when a limit resets.

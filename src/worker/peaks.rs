@@ -15,17 +15,20 @@ type Targets = [Option<App>; MAX_SESSIONS];
 type Levels = [Option<u8>; MAX_SESSIONS];
 const UNKNOWN: u8 = 255;
 
-// The array follows prepared layers, so a paused neighbor never consumes a peak.
+const WARM_LEVEL: u8 = 66;
+
+// Use absolute cell indices. A paused or fading neighbor must not move
+// another player's level to the wrong visualizer.
 fn mapping(ui: &Ui) -> (Targets, Levels) {
     let mut apps = [None; MAX_SESSIONS];
-    let defaults = [None; MAX_SESSIONS];
-    for (i, t) in ui
-        .player_tracks()
-        .filter(|t| t.playing)
-        .take(MAX_SESSIONS)
-        .enumerate()
-    {
-        apps[i] = t.audio_app;
+    let mut defaults = [None; MAX_SESSIONS];
+    for (i, t) in ui.player_tracks().take(MAX_SESSIONS).enumerate() {
+        if t.audio_app.is_some() && ui.player_opacity(i, t) > 0 {
+            defaults[i] = ui.player_peaks[i].or(Some(WARM_LEVEL));
+            if t.playing {
+                apps[i] = t.audio_app;
+            }
+        }
     }
     (apps, defaults)
 }
@@ -38,9 +41,10 @@ fn normalize(peak: f32) -> u8 {
 
 fn envelope(previous: Option<u8>, next: u8) -> Option<u8> {
     if next == UNKNOWN {
-        return None;
+        let last = previous.unwrap_or(WARM_LEVEL);
+        return Some(WARM_LEVEL.clamp(last.saturating_sub(9), last.saturating_add(9)));
     }
-    let tail = previous.unwrap_or(0);
+    let tail = previous.unwrap_or(WARM_LEVEL);
     Some(next.max((u16::from(tail) * 3 / 4) as u8))
 }
 
@@ -50,10 +54,13 @@ struct Reader {
     meter: PlayerVolume,
     slot: usize,
     retry: Instant,
+    misses: u8,
+    warming: bool,
 }
 
 fn sample(targets: Targets, values: Shared, rx: mpsc::Receiver<()>) {
     let now = Instant::now();
+    let settle = now + Duration::from_millis(180);
     let mut apps: Vec<_> = targets
         .into_iter()
         .enumerate()
@@ -63,6 +70,8 @@ fn sample(targets: Targets, values: Shared, rx: mpsc::Receiver<()>) {
                 slot,
                 meter: PlayerVolume::default(),
                 retry: now,
+                misses: 0,
+                warming: true,
             })
         })
         .collect();
@@ -72,16 +81,26 @@ fn sample(targets: Targets, values: Shared, rx: mpsc::Receiver<()>) {
             if reader.retry > now {
                 continue;
             }
-            let value = reader
-                .meter
-                .peak(reader.app)
-                .map(normalize)
-                .unwrap_or_else(|| {
-                    // No session or several active matches. Don't enumerate
-                    // processes again on the next animation frame.
-                    reader.retry = now + Duration::from_secs(3);
+            let value = match reader.meter.peak(reader.app).map(normalize) {
+                // A just-created audio session can publish zero before its
+                // first sample. Never blink off in the middle of an attack.
+                Some(0) if reader.warming && now < settle => UNKNOWN,
+                Some(level) => {
+                    reader.warming = false;
+                    reader.misses = 0;
+                    level
+                }
+                None => {
+                    let ms = match reader.misses {
+                        0 => 160,
+                        1 => 480,
+                        _ => 3000,
+                    };
+                    reader.misses = reader.misses.saturating_add(1);
+                    reader.retry = now + Duration::from_millis(ms);
                     UNKNOWN
-                });
+                }
+            };
             values[reader.slot].store(value, Ordering::Relaxed);
         }
     }
@@ -114,21 +133,17 @@ impl Feed {
 pub(crate) struct Peaks(Option<Feed>);
 impl Peaks {
     pub(crate) fn sync(&mut self, ui: &mut Ui, visible: bool, real: bool) {
-        let (targets, defaults) = mapping(ui);
-        if !visible || !real || targets.iter().all(Option::is_none) {
+        if !visible || !real {
             self.0 = None;
-            ui.player_peaks = defaults;
+            ui.player_peaks.fill(None);
             return;
         }
-        if self.0.as_ref().is_none_or(|f| f.targets != targets) {
+        let (targets, defaults) = mapping(ui);
+        ui.player_peaks = defaults;
+        if targets.iter().all(Option::is_none) {
+            self.0 = None;
+        } else if self.0.as_ref().is_none_or(|f| f.targets != targets) {
             self.0 = Feed::open(targets);
-            ui.player_peaks = defaults;
-        } else {
-            for (i, app) in targets.into_iter().enumerate() {
-                if app.is_none() {
-                    ui.player_peaks[i] = defaults[i];
-                }
-            }
         }
     }
 
@@ -162,15 +177,18 @@ mod tests {
         let (targets, levels) = mapping(&ui);
         assert_eq!(targets[0], None);
         assert_eq!(levels[0], None);
-        assert_eq!(targets[1], Some(App::Browser("Brave")));
-        assert!(targets[2..].iter().all(Option::is_none));
+        assert_eq!(targets[1], None);
+        assert_eq!(targets[2], Some(App::Browser("Brave")));
+        assert_eq!(levels[2], Some(WARM_LEVEL));
+        assert!(targets[3..].iter().all(Option::is_none));
         ui.players[2].0.playing = false;
         assert!(mapping(&ui).0.iter().all(Option::is_none));
     }
     #[test]
     fn transients_rise_immediately_and_decay_to_complete_silence() {
-        assert_eq!(envelope(Some(90), UNKNOWN), None);
-        assert_eq!(envelope(None, 0), Some(0));
+        assert_eq!(envelope(Some(90), UNKNOWN), Some(81));
+        assert_eq!(envelope(None, UNKNOWN), Some(WARM_LEVEL));
+        assert_eq!(envelope(None, 0), Some(49));
         assert_eq!(envelope(Some(0), 100), Some(100));
         assert_eq!(normalize(0.), 0);
         assert_eq!(normalize(1.), 100);

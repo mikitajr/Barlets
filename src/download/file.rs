@@ -231,6 +231,24 @@ fn decode(name: &str) -> Result<String, Error> {
     String::from_utf8(bytes).map_err(|_| Error::Invalid)
 }
 
+/// For queue labels only. Never include a path, query or control characters in
+/// the row. The real output name is resolved from the response at save time.
+pub(super) fn queue_leaf(path: &str) -> Option<String> {
+    let leaf = path.rsplit('/').next()?;
+    if leaf.len() > MAX_NAME * 12 {
+        return None;
+    }
+    let decoded = decode(leaf).ok()?;
+    check_component(&decoded).ok()?;
+    let (stem, ext) = decoded.rsplit_once('.')?;
+    (!stem.is_empty()
+        && (1..=8).contains(&ext.len())
+        && ext.bytes().all(|b| b.is_ascii_alphanumeric())
+        && decoded.trim() == decoded
+        && decoded.chars().count() <= MAX_NAME)
+        .then_some(decoded)
+}
+
 pub(super) fn filename(
     url: &str,
     disposition: &str,
@@ -332,7 +350,7 @@ pub(super) fn lock_folder(folder: &Path) -> Result<Vec<File>, Error> {
         .collect()
 }
 
-fn publish(file: &File, target: &Path) -> io::Result<()> {
+fn publish(file: &File, target: &Path, replace: bool) -> io::Result<()> {
     let path: Vec<_> = target.as_os_str().encode_wide().collect();
     if path.len() >= 32_767 {
         return Err(io::ErrorKind::InvalidFilename.into());
@@ -342,8 +360,10 @@ fn publish(file: &File, target: &Path) -> io::Result<()> {
     let request = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     // SAFETY: the aligned zeroed buffer holds the header, UTF-16 absolute
     // path and its terminator. RootDirectory stays null and ReplaceIfExists
-    // stays false. The handle and buffer survive the synchronous rename.
+    // is explicitly requested only for verified managed tool updates.
+    // The handle and buffer survive the synchronous rename.
     let ok = unsafe {
+        (*request).Anonymous.ReplaceIfExists = replace;
         (*request).FileNameLength = (path.len() * 2) as u32;
         std::ptr::copy_nonoverlapping(
             path.as_ptr(),
@@ -445,11 +465,20 @@ impl Pending {
         self.file.sync_all().map_err(|_| Error::Disk)
     }
 
-    // Only the two pinned installers can publish an executable. Ordinary
+    // Only the two verified installers can publish an executable. Ordinary
     // downloads still pass through validate and the safe suffix allowlist.
     pub(super) fn finish_tool(
+        self,
+        tool: super::external::Tool,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<(), Error> {
+        self.finish_tool_replace(tool, false, cancel)
+    }
+
+    pub(super) fn finish_tool_replace(
         mut self,
         tool: super::external::Tool,
+        replace: bool,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<(), Error> {
         let target = self.folder.join(format!("{}.exe", tool.name()));
@@ -457,8 +486,8 @@ impl Pending {
         if cancel.load(std::sync::atomic::Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        publish(&self.file, &target).map_err(|err| match err.kind() {
-            io::ErrorKind::AlreadyExists => Error::Busy,
+        publish(&self.file, &target, replace).map_err(|err| match err.kind() {
+            io::ErrorKind::AlreadyExists | io::ErrorKind::PermissionDenied => Error::Busy,
             _ => Error::Disk,
         })?;
         self.published = true;
@@ -484,7 +513,7 @@ impl Pending {
             } else {
                 self.folder.join(format!("{stem} ({index}){suffix}"))
             };
-            let Err(err) = publish(&self.file, &target) else {
+            let Err(err) = publish(&self.file, &target, false) else {
                 self.published = true;
                 return Ok(target);
             };

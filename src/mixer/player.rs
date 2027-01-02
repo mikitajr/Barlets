@@ -41,6 +41,7 @@ impl App {
                 name,
                 "Brave"
                     | "Chrome"
+                    | "Chromium"
                     | "Edge"
                     | "Firefox"
                     | "Opera"
@@ -48,6 +49,9 @@ impl App {
                     | "Vivaldi"
                     | "Yandex Browser"
                     | "Zen"
+                    | "Arc"
+                    | "Waterfox"
+                    | "LibreWolf"
             ),
         }
     }

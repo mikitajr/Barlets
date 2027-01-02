@@ -2,7 +2,7 @@
 use crate::{model::Filter, storage::Settings};
 use serde::{Deserialize, Serialize};
 mod discover;
-pub use discover::{Inventory, detect};
+pub use discover::{AppIcon, Inventory, detect};
 pub const MAX_SESSIONS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -225,6 +225,7 @@ pub fn browser(id: &str) -> Option<&'static str> {
     Some(match id.strip_suffix(".exe").unwrap_or(&id) {
         "brave" | "bravesoftware.brave-browser" => "Brave",
         "chrome" | "google chrome" | "googlechrome" => "Chrome",
+        "chromium" => "Chromium",
         "msedge" | "microsoft edge" | "microsoft.microsoftedge_8wekyb3d8bbwe!microsoftedge" => {
             "Edge"
         }
@@ -234,6 +235,9 @@ pub fn browser(id: &str) -> Option<&'static str> {
         "vivaldi" | "vivaldistable" => "Vivaldi",
         "yandex" | "yandexbrowser" | "yandex browser" => "Yandex Browser",
         "zen" | "zen browser" => "Zen",
+        "arc" => "Arc",
+        "waterfox" => "Waterfox",
+        "librewolf" => "LibreWolf",
         _ => return None,
     })
 }

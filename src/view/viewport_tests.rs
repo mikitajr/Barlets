@@ -14,16 +14,25 @@ fn settings_pages() -> impl Iterator<Item = (Section, Detail)> {
         .map(|section| (section, Detail::Main))
         .chain([
             (Section::Panel, Detail::Screens),
+            (Section::Panel, Detail::Visibility),
+            (Section::Panel, Detail::Profiles),
             (
-                Section::Panel,
+                Section::Appearance,
                 Detail::Battery(crate::charge::Scope::Common),
             ),
-            (Section::Panel, Detail::LimitStyle(None)),
+            (Section::Appearance, Detail::LimitStyle(None)),
+            (Section::Appearance, Detail::Daylight),
+            (
+                Section::Appearance,
+                Detail::DeviceIcons(DeviceFamily::Controller, None),
+            ),
             (Section::Devices, Detail::Bluetooth),
             (Section::Limits, Detail::Accounts),
             (Section::Player, Detail::Music),
+            (Section::Player, Detail::PlayerLook),
             (Section::Downloads, Detail::History),
         ])
+        .chain(super::settings::widget::EDITORS.map(|w| (Section::Appearance, Detail::Widget(w))))
         .chain(crate::updates::Release::ALL.map(|r| (Section::App, Detail::Release(r))))
 }
 
@@ -134,7 +143,17 @@ fn translated_hotkey_states() {
             for (i, action) in A::ALL.into_iter().enumerate() {
                 ui.cfg.set_hotkey(
                     action,
-                    Hotkey::from_parts(true, true, true, 0x60 + i as u16).unwrap(),
+                    Hotkey::from_parts(
+                        true,
+                        true,
+                        true,
+                        if i < 10 {
+                            0x60 + i as u16
+                        } else {
+                            0x70 + i as u16 - 10
+                        },
+                    )
+                    .unwrap(),
                 );
             }
             let (w, h) = ui.size(Some(Page::Settings));
@@ -239,8 +258,9 @@ fn conditional_control_widths() {
                 }
             };
             ui.cfg.level_colors = true;
-            ui.section = Section::Panel;
+            ui.section = Section::Appearance;
             check(&ui, Page::Settings, "level colors");
+            ui.section = Section::Panel;
             ui.cfg.mixer = true;
             ui.cfg.microphone = true;
             ui.cfg.speed = true;
@@ -299,11 +319,16 @@ fn conditional_control_widths() {
             for mode in [Density::Mini, Density::Full] {
                 ui.cfg.set_widget_size(Widget::Player, mode);
                 check(&ui, Page::Settings, "player buttons");
+                ui.detail = Detail::PlayerLook;
+                check(&ui, Page::Settings, "player look");
+                ui.detail = Detail::Main;
             }
             ui.cfg.fit_title = true;
             ui.cfg.buttons.regular = crate::storage::PlayerButtons::PLAY_ONLY;
             ui.cfg.buttons.regular.play = false;
+            ui.detail = Detail::PlayerLook;
             check(&ui, Page::Settings, "no player buttons");
+            ui.detail = Detail::Main;
             for mode in [Density::Full, Density::Mini] {
                 ui.cfg.set_widget_size(Widget::Limits, mode);
                 ui.cfg.ai = true;
@@ -434,7 +459,7 @@ fn check_targets(ui: &mut Ui, surface: &mut Surface, dpi: u32) -> usize {
     let mut missing = Vec::new();
     let mut count = 0;
     for scroll in (0..ui.max_scroll())
-        .step_by((height - 88) as usize)
+        .step_by((height - 212).max(16) as usize)
         .chain([ui.max_scroll()])
     {
         ui.scroll = scroll;
@@ -443,8 +468,8 @@ fn check_targets(ui: &mut Ui, surface: &mut Surface, dpi: u32) -> usize {
             missing.extend(hits.0.iter().map(|&(_, a)| a));
             count = missing.len();
         }
-        for &(r, action) in &hits.0 {
-            if r.1 < 0 || r.1 + r.3 > height {
+        for (index, &(r, action)) in hits.0.iter().enumerate() {
+            if r.1 < hits.first_visible_y(index) || r.1 + r.3 > height {
                 continue;
             }
             assert!(r.0 >= 0 && r.0 + r.2 <= width, "{action:?} {r:?} {width}");
@@ -474,6 +499,133 @@ fn desktop(ui: &mut Ui, width: i32, height: i32, dpi: u32) -> Surface {
 }
 
 #[test]
+fn all_settings_controls_have_distinct_non_overlapping_hit_areas() {
+    let mut ui = Ui::demo(NOW);
+    ui.cfg.download_folder = Some(r"C:\My Files\Music".into());
+    ui.cfg.mixer = true;
+    ui.cfg.microphone = true;
+    ui.cfg.speed = true;
+    ui.cfg.fit_title = true;
+    crate::view::sample::download_offers(&mut ui);
+    for (width, dpi) in [(404, 96), (624, 120), (706, 144)] {
+        ui.max_width = width;
+        for (section, detail) in settings_pages() {
+            ui.section = section;
+            ui.detail = detail;
+            ui.can_back = true;
+            let hits = super::tests::disjoint_controls(&ui, dpi);
+            for (index, (_, action)) in hits.0.iter().enumerate() {
+                assert!(
+                    !hits.0[..index].iter().any(|e| e.1 == *action),
+                    "{section:?} {detail:?}: duplicate target {action:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn direct_links_reveal_the_actual_editor_on_a_short_screen() {
+    let mut ui = Ui::demo(NOW);
+    ui.cfg.battery = true;
+    for (from, to) in [
+        (Section::Sound, Section::Hotkeys),
+        (Section::Alerts, Section::Devices),
+        (Section::Devices, Section::Panel),
+        (Section::Player, Section::Panel),
+    ] {
+        ui.section = from;
+        let action = ui.link_target(to).unwrap();
+        ui.section = to;
+        for height in [174, 288, 384, 440, 536] {
+            ui.max_height = height;
+            ui.scroll = ui.link_scroll(action);
+            let (_, hits) = super::tests::render(&ui, Some(Page::Settings), 120);
+            let r = hits.0.iter().find(|e| e.1 == action).unwrap().0;
+            assert!(r.1 >= 0 && r.1 + r.3 <= height, "{height} {action:?} {r:?}");
+        }
+    }
+}
+
+#[test]
+fn scrolled_content_cannot_paint_or_click_through_the_toolbar() {
+    let mut ui = Ui::demo(NOW);
+    ui.can_back = true;
+    for (width, height, dpi) in [
+        (404, 384, 96),
+        (624, 390, 120),
+        (706, 440, 144),
+        (706, 468, 192),
+    ] {
+        ui.max_width = width;
+        ui.max_height = height;
+        for (section, detail) in [
+            (Section::Panel, Detail::Main),
+            (Section::Downloads, Detail::Main),
+            (Section::Player, Detail::PlayerLook),
+            (Section::Appearance, Detail::LimitStyle(None)),
+        ] {
+            ui.section = section;
+            ui.detail = detail;
+            ui.scroll = 0;
+            let page = Some(Page::Settings);
+            let (top, original) = super::tests::render(&ui, page, dpi);
+            let (count, height) = original.5.unwrap();
+            let size = top.size().0 * px(height, dpi) as usize;
+            ui.scroll = ui.max_scroll();
+            let (bottom, after) = super::tests::render(&ui, page, dpi);
+            assert_eq!(original.0[..count], after.0[..count]);
+            assert!(
+                top.pixels()[..size] == bottom.pixels()[..size],
+                "{width} {dpi} {section:?}"
+            );
+            for y in 0..height {
+                for x in (0..width).step_by(4) {
+                    assert_eq!(
+                        original.hit(x, y),
+                        after.hit(x, y),
+                        "{section:?} {detail:?} {x} {y}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn rail_stays_still_and_all_ten_destinations_fit_at_fractional_scales() {
+    let mut ui = Ui::demo(NOW);
+    for (width, height, dpi) in [
+        (404, 384, 96),
+        (624, 390, 144),
+        (706, 440, 144),
+        (706, 468, 192),
+    ] {
+        ui.max_width = width;
+        ui.max_height = height;
+        let mut baseline = Vec::new();
+        for scroll in [0, ui.max_scroll() / 2, ui.max_scroll()] {
+            ui.scroll = scroll;
+            let (_, hits) = super::tests::render(&ui, Some(Page::Settings), dpi);
+            let rail: Vec<_> = hits
+                .0
+                .into_iter()
+                .filter(|(_, action)| matches!(action, Action::Tab(_)))
+                .collect();
+            assert_eq!(rail.len(), Section::ALL.len());
+            for (r, _) in &rail {
+                assert!(r.1 >= 0 && r.3 >= 28 && r.1 + r.3 <= height);
+            }
+            if baseline.is_empty() {
+                baseline = rail;
+            } else {
+                assert_eq!(baseline, rail);
+            }
+        }
+    }
+}
+
+#[test]
 fn settings_controls_are_reachable_across_scaled_desktops() {
     let mut ui = Ui::demo(NOW);
     ui.cfg.speed = true;
@@ -487,7 +639,54 @@ fn settings_controls_are_reachable_across_scaled_desktops() {
     ] {
         let mut surface = desktop(&mut ui, width, height, dpi);
         ui.section = Section::Panel;
-        assert!(check_targets(&mut ui, &mut surface, dpi) >= 32);
+        ui.detail = Detail::Main;
+        // The three optional tools must remain reachable even at high DPI.
+        let panel = check_targets(&mut ui, &mut surface, dpi);
+        assert!(panel >= Section::ALL.len() + 2 * crate::layout::N + 5);
+        ui.section = Section::Appearance;
+        let style = check_targets(&mut ui, &mut surface, dpi);
+        assert!(style > Section::ALL.len() + 2 + 2 + 2 + 12);
+        for (section, detail) in [
+            (Section::Panel, Detail::Visibility),
+            (Section::Panel, Detail::Profiles),
+            (Section::Hotkeys, Detail::Main),
+            (Section::Player, Detail::Main),
+            (Section::Limits, Detail::Main),
+            (Section::Panel, Detail::Screens),
+        ] {
+            ui.section = section;
+            ui.detail = detail;
+            ui.cfg.set_smart(Widget::Battery, true);
+            assert!(check_targets(&mut ui, &mut surface, dpi) > Section::ALL.len());
+        }
+        for detail in super::settings::widget::EDITORS
+            .map(Detail::Widget)
+            .into_iter()
+            .chain([Detail::Daylight])
+        {
+            ui.section = Section::Appearance;
+            ui.detail = detail;
+            assert!(check_targets(&mut ui, &mut surface, dpi) > Section::ALL.len());
+        }
+        ui.section = Section::Panel;
+        ui.detail = Detail::Screens;
+        let saved = std::mem::take(&mut ui.displays);
+        ui.displays = (1..=5)
+            .map(|id| crate::screens::Display {
+                id,
+                width: 1920,
+                height: 1080,
+                dpi,
+                taskbar: true,
+                ..Default::default()
+            })
+            .collect();
+        for screen_page in 0..ui.screen_pages() {
+            ui.screen_page = screen_page;
+            check_targets(&mut ui, &mut surface, dpi);
+        }
+        ui.screen_page = 0;
+        ui.displays = saved;
     }
 }
 

@@ -346,7 +346,7 @@ impl Job<'_> {
         for _ in 0..3 {
             let base = response.url.clone();
             let text = response.text(self.control)?;
-            match hls::parse(&base, &text)? {
+            match hls::parse(&base, &text, self.control.quality)? {
                 Playlist::Variant(next) => response = self.get(&next)?,
                 Playlist::Segments { extension, urls } => {
                     let mime = if extension == "mp4" {
@@ -577,12 +577,12 @@ impl Job<'_> {
             let page = audio::extract(&base, &document).ok_or(Error::NoLink)?;
             return self.collection(page, &base, all);
         }
-        let page = sites::extract(&base, &document)
+        let page = sites::extract_with_quality(&base, &document, self.control.quality)
             .or_else(|| social::extract(&base, &document))
             .or_else(|| telegram::extract(&base, &document))
             .or_else(|| {
                 if endpoint.is_none() {
-                    page::extract(&base, &document)
+                    page::extract_with_quality(&base, &document, self.control.quality)
                 } else {
                     None
                 }
@@ -710,6 +710,9 @@ mod tests {
             "wrong.mp4"=>("video/mp4",b" <!DOCTYPE HTML><html>Access denied</html>"),
             "partial.mp4"=>("video/mp4",b"truncated"),
             "mix.m3u8"=>("application/vnd.apple.mpegurl",b"#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n0.ts\n#EXTINF:5,\n1.ts\n#EXT-X-ENDLIST\n"),
+            "quality.m3u8"=>("application/vnd.apple.mpegurl",b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9999,RESOLUTION=3840x2160\nhigh.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=100,RESOLUTION=1920x1080\nmix.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=10,RESOLUTION=426x240\nlow.m3u8\n"),
+            "low.m3u8"=>("application/vnd.apple.mpegurl",b"#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n0.ts\n#EXT-X-ENDLIST\n"),
+            "high.m3u8"=>("application/vnd.apple.mpegurl",b"#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\n0.ts\n#EXTINF:5,\n1.ts\n#EXTINF:5,\n0.ts\n#EXT-X-ENDLIST\n"),
             "0.ts"|"1.ts"=>("video/mp2t",&SEGMENT),
             "photos"=>("text/html",br#"<html><head><meta property="og:type" content="article"><meta property="og:image" content="/a.jpg"><meta property="og:image" content="/b.jpg"></head></html>"#),
             "a.jpg"|"b.jpg"=>("image/jpeg",b"example-photo"),
@@ -747,7 +750,16 @@ mod tests {
                 .count()
         }
         fn simulate(&self, suffix: &str, all: bool, cancel: bool) -> Result<Vec<PathBuf>, Error> {
-            let c = Control::default();
+            self.simulate_quality(suffix, all, cancel, super::super::Quality::default())
+        }
+        fn simulate_quality(
+            &self,
+            suffix: &str,
+            all: bool,
+            cancel: bool,
+            quality: super::super::Quality,
+        ) -> Result<Vec<PathBuf>, Error> {
+            let c = Control::default().with_quality(quality);
             let mut paths = Vec::new();
             let mut receiver = |event: Event| {
                 match event {
@@ -791,6 +803,28 @@ mod tests {
         let ts = folder.simulate("mix.m3u8", true, false).unwrap();
         assert_eq!(fs::metadata(&ts[0]).unwrap().len(), 376);
         assert_eq!(ts[0].extension().unwrap(), "ts");
+        assert_eq!(folder.temporary_files(), 0);
+    }
+    #[test]
+    fn job_quality_reaches_nested_hls_without_resizing_segments_or_direct_files() {
+        use super::super::Quality;
+        let folder = Scratch::new();
+        for (quality, segments) in [
+            (Quality::Hd, 1),
+            (Quality::FullHd, 2),
+            (Quality::Qhd, 2),
+            (Quality::Uhd, 3),
+            (Quality::Best, 3),
+        ] {
+            let paths = folder
+                .simulate_quality("quality.m3u8", false, false, quality)
+                .unwrap();
+            assert_eq!(fs::metadata(&paths[0]).unwrap().len(), segments * 188);
+            let direct = folder
+                .simulate_quality("film.mp4", false, false, quality)
+                .unwrap();
+            assert_eq!(fs::read(&direct[0]).unwrap(), b"sample-file");
+        }
         assert_eq!(folder.temporary_files(), 0);
     }
     #[test]
@@ -850,6 +884,140 @@ mod tests {
         assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 2);
         assert_eq!(scratch.temporary_files(), 0);
     }
+    #[test]
+    #[ignore = "Offline media QA. Uses ffmpeg and ffprobe only as a fixture generator and independent verifier"]
+    fn full_hd_two_stream_job_produces_a_playable_file_offline() {
+        use std::{process::Command, sync::OnceLock};
+        static AUDIO: OnceLock<Vec<u8>> = OnceLock::new();
+        static VIDEO: OnceLock<Vec<u8>> = OnceLock::new();
+        let scratch = Scratch::new();
+        let v = scratch.0.join("video.mp4");
+        let a = scratch.0.join("audio.m4a");
+        // Use generated frames and silence. No service, personal media or audio devices.
+        let result = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=navy:s=1920x1080:r=12:d=1",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo:d=1",
+                "-map",
+                "0:v",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-threads",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .arg(&v)
+            .args(["-map", "1:a", "-c:a", "aac", "-threads", "1"])
+            .arg(&a)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        VIDEO.get_or_init(|| fs::read(&v).unwrap());
+        AUDIO.get_or_init(|| fs::read(&a).unwrap());
+        fs::remove_file(v).unwrap();
+        fs::remove_file(a).unwrap();
+        fn fetch(link: &str, _: &Control) -> Result<Response, Error> {
+            let (source, mime) = match link {
+                "video" => (&VIDEO, "video/mp4"),
+                "audio" => (&AUDIO, "audio/mp4"),
+                _ => return Err(Error::Missing),
+            };
+            let bytes = source.get().unwrap();
+            Ok(Response {
+                url: String::new(),
+                mime: mime.into(),
+                disposition: String::new(),
+                size: Some(bytes.len() as u64),
+                body: Body::Fixture(bytes),
+            })
+        }
+        let mut output = None;
+        let mut joined = false;
+        {
+            let control = Control::default();
+            let mut receiver = |event| {
+                match event {
+                    Event::Joining => joined = true,
+                    Event::Saved(path, _) => output = Some(path),
+                    _ => {}
+                }
+                true
+            };
+            let mut job = Job {
+                folder: &scratch.0,
+                control: &control,
+                send: &mut receiver,
+                fetch,
+                buffer: vec![0; BLOCK],
+                meter: Meter::default(),
+                preview: false,
+                last: None,
+            };
+            job.join_tracks(platforms::Tracks {
+                title: "Full HD".into(),
+                poster: None,
+                video: "video".into(),
+                audio: "audio".into(),
+                sizes: [None, None],
+            })
+            .unwrap();
+        }
+        assert!(joined);
+        assert_eq!(scratch.temporary_files(), 0);
+        assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 1);
+        let path = output.unwrap();
+        let probe = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name,codec_type,width,height,duration",
+                "-of",
+                "json",
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(probe.status.success());
+        let meta: serde_json::Value = serde_json::from_slice(&probe.stdout).unwrap();
+        let streams = meta["streams"].as_array().unwrap();
+        assert_eq!(streams.len(), 2);
+        assert!(
+            streams
+                .iter()
+                .any(|s| s["codec_name"] == "h264" && s["width"] == 1920 && s["height"] == 1080)
+        );
+        assert!(streams.iter().any(|s| s["codec_name"] == "aac"));
+        let decode = Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-xerror", "-threads", "1", "-i"])
+            .arg(path)
+            .args(["-map", "0", "-f", "null", "-"])
+            .output()
+            .unwrap();
+        assert!(
+            decode.status.success(),
+            "{}",
+            String::from_utf8_lossy(&decode.stderr)
+        );
+        eprintln!("{meta}");
+    }
+
     #[test]
     fn concurrent_tracks_combine_progress_and_cancel_the_other_on_failure() {
         fn tracks() -> platforms::Tracks {

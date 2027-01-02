@@ -50,7 +50,6 @@ audio_unmute_mic	Activer le micro
 audio_mute_mic	Couper le micro
 audio_unmute	Rétablir le son
 audio_mute	Couper le son
-audio_wheel	Réglez le volume à la molette par pas de {step} %
 audio_output_title	Sortie audio
 audio_windows_output	Sortie Windows par défaut
 audio_no_outputs	Aucune sortie disponible
@@ -238,6 +237,8 @@ cfg_indicator	Indicateur
 cfg_icon	Icône
 cfg_hover_delay	Délai au survol
 cfg_icon_weight	Trait des icônes
+cfg_device_icons	Icônes des appareils
+cfg_all_icons	Toutes les icônes
 icons_regular	Standard
 icons_thin	Fines
 cfg_traffic	Trafic
@@ -420,6 +421,7 @@ quota_plan	Forfait
 quota_gemini_five	Gemini  5 h
 quota_gemini_week	Gemini  Semaine
 quota_gemini_seven	Gemini  7 j
+quota_other_five	Claude/GPT  5 h
 quota_other_week	Claude/GPT  Semaine
 quota_other_seven	Claude/GPT  7 j
 quota_model_input	{model} (entrée)
@@ -644,6 +646,7 @@ dl_proxy_error	Saisissez l’hôte et le port sans identifiants
 dl_proxy_apply	Appliquer
 dl_direct	Directe
 dl_engines	Outils de téléchargement
+dl_update_all	Tout mettre à jour
 dl_not_installed	Non installé
 dl_engine_hint	Utiliser les outils de téléchargement installés
 dl_engine_missing	Aucun outil de téléchargement compatible
@@ -666,3 +669,152 @@ panel_theme	Thème
 panel_check	Vérification auto
 panel_scale	Échelle
 panel_mixed	Tailles différentes
+screen_speaker	Haut-parleur
+cfg_speaker	Haut-parleur
+cfg_finding_speaker	Recherche d’une sortie…
+cfg_missing_speaker	Sortie par défaut indisponible
+audio_speaker_failed	Impossible de changer l’état du son
+device_speaker_off	Son coupé
+device_speaker_on	Son activé
+device_speaker_unknown	État du son indisponible
+nav_appearance	Apparence
+cfg_taskbar_icons	Icônes de la barre
+player_controls	Commandes
+player_design	Affichage et effets
+cfg_style	Style
+player_width_group	Largeur du lecteur
+panel_widgets	Widgets
+brightness_title	Luminosité
+brightness_displays	Écrans
+brightness_reading	Lecture des écrans…
+brightness_refresh	Actualiser
+brightness_wheel	Utilisez la molette sur l’icône pour régler cet écran
+brightness_link	Régler tous les écrans ensemble
+brightness_read_failed	Impossible de lire les commandes des écrans
+brightness_no_displays	Aucun écran détecté
+brightness_read_only	Aperçu uniquement
+brightness_ddc_help	Les moniteurs externes peuvent nécessiter l’activation de DDC/CI.
+brightness_link_waiting	Deux écrans compatibles sont nécessaires pour les lier.
+brightness_link_help	Déplacez un curseur pour régler tous les écrans liés
+brightness_display	Écran
+brightness_stale	Actualisez pour lire la luminosité actuelle
+brightness_applying	Application…
+brightness_internal	Écran intégré
+brightness_unsupported	Réglage de luminosité indisponible
+brightness_ambiguous	Écran dupliqué ou ambigu
+brightness_unavailable	Dernière valeur. Actualisez pour réessayer
+brightness_unconfirmed	Luminosité non confirmée par l’écran
+brightness_write_failed	Luminosité inchangée. Actualisez
+queue_single	Un élément
+queue_collection	Collection
+queue_add	Ajouter à la file
+queue_waiting	En attente
+queue_private	Masqué pendant l’enregistrement
+queue_full	File pleine (24)
+hotkey_next_profile	Profil suivant
+insight_forecast_setting	Prévision de consommation du quota
+insight_alert_setting	Prévenir après la réinitialisation
+insight_reset_confirmed	Quota {service} renouvelé
+insight_pace	Consommation ≈{rate}%/h
+insight_exhaustion	Épuisé dans ≈{duration}
+insight_at_reset	≈{remaining}% au renouvellement
+insight_observed	−{spent} % en {duration}
+insight_notify_once	Notifier au renouvellement
+insight_armed	En attente du renouvellement
+insight_private_window	Période du quota
+quality_best	Max.
+monitor_title	Moniteur système
+monitor_cpu	CPU
+monitor_ram	RAM
+monitor_gpu	GPU
+monitor_history	60 dernières secondes
+monitor_waiting	Collecte des données…
+monitor_memory_detail	{used} / {total} Gio
+monitor_gpu_temperature	Température du GPU
+monitor_apps	Applications
+monitor_private	Détails des applications masqués par le profil
+monitor_process	Application
+monitor_apps_unavailable	Compteurs des applications indisponibles
+monitor_mib	{value} Mio
+timers_title	Minuteurs
+timers_timer	Minuteur
+timers_stopwatch	Chronomètre
+timers_alarm	Alarme
+timers_done	Minuteur terminé
+timers_alarm_due	L’alarme sonne
+timers_missed_timer	Minuteur terminé en votre absence
+timers_missed_alarm	Alarme manquée en votre absence
+timers_minutes	{value} min
+timers_minus_minute	−1 min
+timers_plus_minute	+1 min
+timers_minus_second	−1 s
+timers_plus_second	+1 s
+timers_minus_hour	−1 h
+timers_plus_hour	+1 h
+timers_start	Démarrer
+timers_pause	Pause
+timers_resume	Reprendre
+timers_reset	Réinitialiser
+timers_lap	Tour
+timers_lap_number	Tour {value}
+timers_next_alarm	Sonne le {value}
+timers_repeat_daily	Répéter chaque jour
+timers_turn_off	Désactiver l’alarme
+timers_set_alarm	Activer l’alarme
+timers_save_failed	Impossible d’enregistrer les données localement
+player_side	Position des boutons
+player_side_left	Gauche
+player_side_right	Droite
+tools_heading	Outils
+smart_title	Visibilité
+smart_music	Uniquement pendant la lecture
+smart_mic	Pendant l’utilisation et les 5 minutes suivantes
+smart_timers	Quand un minuteur, un chronomètre ou une alarme est actif
+smart_charge	Uniquement les appareils dont la charge ne dépasse pas le seuil choisi
+smart_threshold	Niveau de batterie
+smart_always	Toujours
+smart_auto	Auto
+space_everyday	Quotidien
+space_work	Travail
+space_gaming	Jeux
+space_recording	Enregistrement
+space_title	Profils de la barre
+space_personal	Votre disposition enregistrée
+space_work_hint	Musique, limites IA, appareils et téléchargements
+space_gaming_hint	Son, appareils et charge du système
+space_recording_hint	Masque les données personnelles et les aperçus
+space_confirm	Appliquer « {profile} » avec {keys} raccourcis actifs ?
+space_file	Transférer les paramètres
+space_apply	Appliquer
+space_undo	Annuler
+space_undo_hint	Vous pouvez annuler jusqu’au redémarrage de Barlets
+space_export	Exporter
+space_import	Importer
+space_privacy	Sans comptes, identifiants d’appareils ni chemins locaux
+space_imported	Paramètres importés
+space_restored	Paramètres précédents restaurés
+space_exported	Paramètres enregistrés dans un fichier
+space_failed	Vérifiez le fichier et réessayez
+space_notification	Profil de la barre modifié
+queue_count	{count} en attente
+space_hidden	Masqué
+widget_percent	Afficher le pourcentage
+widget_timer_time	Afficher le temps
+widget_timer_bar	Afficher la progression du minuteur
+widget_network_icon	Icône à côté du débit
+widget_cover	Pochette
+widget_source	Logo de l’application
+brightness_schedule	Luminosité programmée
+daylight_short	Planning
+daylight_day	Jour
+daylight_evening	Soir
+daylight_night	Nuit
+daylight_order	Choisissez trois heures dans l’ordre
+daylight_choose	Choisissez un écran
+daylight_none	Aucun écran à luminosité réglable
+release_title_018	Luminosité et widgets
+release_018_brightness	Programmez la luminosité des écrans et choisissez les icônes des widgets.
+release_018_tools	Ajoutez des minuteurs et un suivi système. Enregistrez vos profils.
+release_018_player	Placez les boutons à gauche de la pochette. Maj et la molette font défiler.
+release_018_queue	Ajoutez des liens à la file et choisissez la qualité vidéo.
+release_018_limits	Survolez une limite pour voir la prévision. Activez les alertes de remise à zéro.

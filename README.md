@@ -17,15 +17,20 @@
   <a href="docs/privacy.md">Privacy</a>
 </p>
 
-![Playback controls, three AI quotas, wireless batteries, live network traffic, mixer, microphone and a download in progress](docs/images/taskbar.gif)
+![Playback controls, three AI quotas, wireless batteries, live network traffic, mixer, microphone, download progress and brightness](docs/images/taskbar.gif)
 
-Choose which widgets to show in **Taskbar**. One scale fits the whole bar. Hover over **Mini** to preview it, then click to apply. Open **Player** to show the artist, title or both. Drag the controls into place on each monitor. [Choose displays for each control](docs/gallery.md#give-each-screen-a-job)
+Choose widgets in **Taskbar**, drag them into place and decide [which screens show each one](docs/gallery.md#give-each-screen-a-job). Set up a [shortcut](docs/gallery.md#shortcuts) to bring up a card or mute the mic. Pin a card to keep it open.
 
-Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute the microphone. Each action starts off.
+### New in 0.1.8
 
-### New in 0.1.7
+Scroll over **Brightness** to adjust just that monitor. Turn on linked controls for the whole desk, or set a [daily schedule](docs/tools.md#schedule-a-change) for selected screens. Each change takes two seconds.
 
-**Silk** and **Prism** join **Beat** and **Dots** in **Player**, with gentle rhythm-driven cover breathing across all four [peak-meter effects](docs/music.md#peak-meters). Wireless mice and peripherals stay on the taskbar with live battery levels [even while charging over a USB cable](docs/devices.md), and browsers work directly as [media sources](docs/music.md) without extensions. Drag any open card or settings window to move it, navigate with the Settings **Back** arrow or **Mouse4** / **Mouse5**, and click any AI, device or download widget or its [preview](docs/gallery.md#preview-a-single-item) to expand it smoothly into the full panel.
+<p align="center">
+  <a href="docs/tools.md#schedule-a-change"><img src="docs/images/tools-schedule.png" alt="A three-step daily brightness schedule for two monitors" width="59%"></a>
+  <a href="docs/tools.md#watch-resource-use"><img src="docs/images/tools-system.png" alt="CPU, memory and GPU history with the five busiest apps" width="30%"></a>
+</p>
+
+Add a **timer, stopwatch, alarm or system monitor**. Give each widget its own [icon and readout](docs/tools.md#choose-a-look-for-each-widget). Save different setups for work, gaming and recording, then [take them to another PC](docs/tools.md#keep-a-layout-for-each-activity).
 
 <p align="center">
   <img src="docs/images/glances.png" alt="Hover cards for AI limits, devices and downloads on the taskbar" width="648">
@@ -33,7 +38,7 @@ Assign [global shortcuts](docs/gallery.md#shortcuts) to bring up a card or mute 
 
 ### Follow a download without keeping a window open
 
-Paste a link to a file, a public media page or a photo gallery. A ring on the taskbar tracks progress when you close the card. Reopen it to pause, resume or find the saved files. [How downloads work](docs/downloads.md)
+Paste a link to a file, a public media page or a photo gallery. Choose a video quality, then add the next link while the first one downloads. A taskbar indicator tracks progress after you close the card. [How downloads work](docs/downloads.md)
 
 <p align="center">
   <img src="docs/images/link.png" alt="Paste a link and choose a destination folder" width="42%">
@@ -43,7 +48,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Control music and sound
 
-**Music** follows the [players you choose](docs/music.md), including desktop players and your browser directly through Windows media sessions. Click a player to open its controls, or scroll over it to adjust that app's volume. Pause, skip, seek or copy the track and artist.
+**Music** follows the [players you choose](docs/music.md), including desktop players and your browser directly through Windows media sessions. Click a player to open its controls, or scroll over it to adjust that app's volume. Hold **Shift** and scroll to seek five seconds. Put the buttons before the cover to keep them in place as titles change.
 
 **Mixer and microphone** put individual app volumes, audio outputs and mic mute within reach. Scroll over the mixer icon to adjust master output volume. Give your microphone a taskbar button or record your own shortcut.
 
@@ -55,7 +60,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Check usage and network speed
 
-**AI limits** show five-hour and weekly windows. [Keep work and personal profiles side by side](docs/providers.md#profiles-on-this-computer). A small clock flags a window with more than half its quota left and less than a day to use it.
+**AI limits** show five-hour and weekly windows. [Keep work and personal profiles side by side](docs/providers.md#profiles-on-this-computer). Hover for a usage forecast and get a notification when a quota resets.
 
 **Network** shows live transfers in one line. Start a Cloudflare test on demand and compare download, upload, ping and jitter across previous runs.
 
@@ -67,7 +72,7 @@ Paste a link to a file, a public media page or a photo gallery. A ring on the ta
 
 ### Twelve ways to read a battery
 
-![Twelve battery styles change color from 84 percent down to 14 percent and back](docs/images/styles.gif)
+![Twelve battery styles change color from 68 percent down to 14 percent and back](docs/images/styles.gif)
 
 By default, the indicator changes color as the battery drains. You can also choose a fixed color. Pick an icon and indicator style for each device. A wired keyboard stays in the device list. [Supported hardware and alerts](docs/devices.md)
 

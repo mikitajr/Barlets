@@ -5,7 +5,7 @@ use super::*;
 #[cfg(test)]
 use crate::charge::{Label, Space};
 use crate::{
-    charge::{Border, Icon, Look, Scope},
+    charge::{Border, Look, Scope},
     devices::{DeviceKind, DeviceSlot, DeviceState},
 };
 
@@ -13,7 +13,7 @@ use crate::{
 pub(super) enum ItemKind {
     Primary(Peripheral),
     Extra(u64, DeviceKind),
-    Bluetooth(u64),
+    Bluetooth(u64, DeviceFamily),
 }
 
 impl ItemKind {
@@ -23,18 +23,18 @@ impl ItemKind {
             _ => None,
         }
     }
-    pub(super) fn kind(self) -> Option<DeviceKind> {
+    pub(super) fn family(self) -> DeviceFamily {
         match self {
-            Self::Primary(p) => Some(DeviceKind::from_peripheral(p)),
-            Self::Extra(_, k) => Some(k),
-            Self::Bluetooth(_) => None,
+            Self::Primary(p) => DeviceFamily::from_kind(Some(DeviceKind::from_peripheral(p))),
+            Self::Extra(_, kind) => DeviceFamily::from_kind(Some(kind)),
+            Self::Bluetooth(_, family) => family,
         }
     }
     pub(super) fn glance(self) -> Glance {
         match self {
             Self::Primary(p) => Glance::Device(p),
             Self::Extra(k, _) => Glance::ExtraDevice(k),
-            Self::Bluetooth(k) => Glance::Bluetooth(k),
+            Self::Bluetooth(k, _) => Glance::Bluetooth(k),
         }
     }
     pub(super) fn scope(self) -> Scope {
@@ -44,7 +44,7 @@ impl ItemKind {
                 Some(p) => Scope::Device(p),
                 None => Scope::Common,
             },
-            Self::Bluetooth(_) => Scope::Common,
+            Self::Bluetooth(_, _) => Scope::Bluetooth,
         }
     }
 }
@@ -131,31 +131,6 @@ pub(super) fn unit(look: Look) -> i32 {
     Gauge::device(look).width()
 }
 
-pub(super) fn icon_mark(device: Option<Peripheral>, icon: Icon) -> Mark {
-    kind_icon_mark(device.map(DeviceKind::from_peripheral), icon)
-}
-
-pub(super) fn kind_icon_mark(kind: Option<DeviceKind>, icon: Icon) -> Mark {
-    let choices = match kind {
-        Some(DeviceKind::Mouse) => [
-            Mark::Mouse,
-            Mark::MouseSplit,
-            Mark::MouseGame,
-            Mark::MouseTrack,
-        ],
-        Some(DeviceKind::Keyboard) => [
-            Mark::Keyboard,
-            Mark::KeysSmall,
-            Mark::KeysLow,
-            Mark::KeysPad,
-        ],
-        Some(DeviceKind::Headset) => [Mark::Headphones, Mark::Studio, Mark::Headset, Mark::Buds],
-        Some(DeviceKind::Controller) => [Mark::Game, Mark::Game, Mark::Game, Mark::Game],
-        None => [Mark::Bluetooth, Mark::Game, Mark::Buds, Mark::AudioBox],
-    };
-    choices[icon as usize]
-}
-
 pub(super) fn charge_color(t: Theme, d: DeviceState, low: u8, light: bool) -> Color {
     if let (Some(palette), Some(b)) = (t.levels, d.sample.battery) {
         return palette.ink(b.percent);
@@ -195,7 +170,7 @@ impl Ui {
                 charging: false,
             });
             (
-                ItemKind::Bluetooth(a.key),
+                ItemKind::Bluetooth(a.key, DeviceFamily::accessory(&a.name)),
                 DeviceState { sample, last: None },
                 a.name.as_str(),
             )
@@ -257,20 +232,26 @@ impl Ui {
         match item {
             ItemKind::Primary(dev) => self.cfg.enabled_devices[dev as usize],
             ItemKind::Extra(key, _) => self.cfg.extra_device_visible(key),
-            ItemKind::Bluetooth(_) => true,
+            ItemKind::Bluetooth(_, _) => true,
         }
     }
     pub(super) fn item_threshold(&self, item: ItemKind) -> u8 {
         match item {
             ItemKind::Primary(dev) => self.cfg.profiles.threshold(Some(dev), self.cfg.low_level),
             ItemKind::Extra(key, _) => self.cfg.profiles.extra_threshold(key, self.cfg.low_level),
-            ItemKind::Bluetooth(_) => self.cfg.low_level,
+            ItemKind::Bluetooth(_, _) => self.cfg.low_level,
         }
     }
     pub(super) fn devices_visible(&self) -> impl Iterator<Item = (ItemKind, DeviceState, &str)> {
+        self.devices_enabled()
+            .filter(|(_, d, _)| self.cfg.show_battery(d.sample.battery.map(|b| b.percent)))
+    }
+
+    /// The settings preview remains useful even while the smart threshold
+    /// hides every charged device on the taskbar.
+    pub(super) fn devices_enabled(&self) -> impl Iterator<Item = (ItemKind, DeviceState, &str)> {
         self.equipment().filter(|&(item, d, _)| {
-            self.cfg.battery
-                && self.item_enabled(item)
+            self.item_enabled(item)
                 && !(d.sample.connection == Connection::Usb && d.sample.battery.is_none())
                 && (d.sample.battery.is_some() || (self.cfg.show_offline && d.present()))
         })
@@ -316,12 +297,12 @@ impl Ui {
         if width == 0 {
             return;
         }
-        p.bare(R(x, 0, width, 40), Action::Open(Page::Battery));
+        p.target(R(x, 0, width, 40), Action::Open(Page::Battery));
         for (mut r, item, d, look) in self.battery_tiles() {
             r.0 += x;
             p.hits.3.push((r, item.glance()));
             let ink = charge_color(p.t, d, self.item_threshold(item), self.light_bar);
-            p.device_tile_kind(r, item.kind(), d, look, ink);
+            p.device_tile_mark(r, item.family().mark(&self.cfg), d, look, ink);
         }
     }
     pub(super) fn device_card(&self, p: &mut Paint) {
@@ -332,11 +313,11 @@ impl Ui {
         let refresh = Action::ReadDevices;
         let expanded = self.refreshes.showing(refresh);
         let width = if expanded { 108 } else { 32 };
-        let turn = R(W - 76 - width - 64, 10, 60, 30);
+        let turn = R(W - 78 - width - 64, 10, 60, 30);
         let title_width = if pages > 1 {
             turn.0 - 23
         } else {
-            W - 100 - width
+            W - 102 - width
         };
         let title = crate::tr!(charge_devices);
         p.header("");
@@ -345,7 +326,7 @@ impl Ui {
         if self.cfg.battery {
             self.refresh_button(
                 p,
-                R(W - 74 - width, 9, width, 32),
+                R(W - 76 - width, 9, width, 32),
                 refresh,
                 expanded.then_some(crate::tr!(cfg_refresh)),
                 self.probing,
@@ -374,9 +355,14 @@ impl Ui {
             p.rule(18, y - 2, W - 36);
             p.s.mark(
                 R(18, y + 13, 24, 24),
-                kind_icon_mark(item.kind(), self.cfg.look(item.scope()).icon),
+                item.family().mark(&self.cfg),
                 if on && fresh { color } else { t.dim },
             );
+            let name = if self.cfg.private_view() {
+                item.family().title()
+            } else {
+                name
+            };
             p.s.left(R(54, y + 8, 218, 23), name, 14, 650, ink);
             p.s.right(
                 R(273, y + 8, 65, 23),
@@ -389,7 +375,7 @@ impl Ui {
                     t.dim
                 },
             );
-            let status = if matches!(item, ItemKind::Bluetooth(_)) {
+            let status = if matches!(item, ItemKind::Bluetooth(_, _)) {
                 crate::tr!(charge_windows).to_string()
             } else if on {
                 state_label(d, p.now)
@@ -462,13 +448,14 @@ impl Paint<'_> {
         look: Look,
         color: Color,
     ) {
-        self.device_tile_kind(r, device.map(DeviceKind::from_peripheral), d, look, color);
+        let family = DeviceFamily::from_scope(Scope::from_device(device));
+        self.device_tile_mark(r, family.mark(self.cfg), d, look, color);
     }
 
-    pub(super) fn device_tile_kind(
+    pub(super) fn device_tile_mark(
         &mut self,
         r: R,
-        kind: Option<DeviceKind>,
+        mark: Mark,
         d: DeviceState,
         look: Look,
         color: Color,
@@ -486,13 +473,7 @@ impl Paint<'_> {
         let factor = look.weight.icon_stroke() * self.s.icon_weight();
         let tile = Gauge::device(look).tile(r);
         let lower = self.indicator_track(r, &tile, look, pct, color);
-        self.s.styled_mark(
-            tile.icon,
-            kind_icon_mark(kind, look.icon),
-            icon,
-            factor,
-            lower,
-        );
+        self.s.styled_mark(tile.icon, mark, icon, factor, lower);
         if tile.value.is_some() {
             let ink = if live
                 && (t.levels.is_some()
@@ -764,8 +745,8 @@ mod customization_tests {
             },
         });
         assert_eq!(
-            kind_icon_mark(Some(DeviceKind::Controller), Icon::default()),
-            Mark::Game
+            DeviceFamily::Controller.mark(&ui.cfg),
+            Mark::Device(DeviceFamily::Controller, DeviceGlyph::Classic)
         );
         assert_eq!(ui.devices_visible().count(), 3);
         assert_eq!(ui.device_pages(), 2);

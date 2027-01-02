@@ -6,6 +6,10 @@ The resident Windows process uses Rust, Win32 child windows, DirectWrite for tex
 
 The player subscribes to media changes. Barlets subscribes to position changes while the player card or a visible taskbar progress bar needs them. A progress bar wakes at the next visible step. Visible active player effects sample scalar [peak meters](music.md#peak-meters) on ~64 ms frames without recording audio or polling at idle. Hover cards for AI limits, devices and downloads reuse one window and need no background polling. The optional browser adapter runs only with the player and browser music enabled. The mixer uses Windows session events. Scrolling over the mixer starts a short-lived volume worker. It combines pending wheel steps in constant space and checks the output before applying each change. After 115 ms of quiet it reads back the master volume. A mismatch gets up to two additional reads. The worker retires 500 ms after confirmation. The meter holds for 1.3 seconds after the last step and fades over 140 ms. Device reads and quota refreshes run outside the window callback. There is no resident browser engine or update service.
 
+The [brightness schedule](tools.md#schedule-a-change) arms one timer for the next local time. At the event a worker reads the current levels, skips unchanged hardware steps and verifies the final level. The two-second ramp uses elapsed time, so slow devices skip intermediate steps. Manual input takes priority. Between scheduled changes there is no brightness polling.
+
+The system monitor keeps up to 30 samples, one every two seconds. App names and rankings are collected only with the details card open. Choosing a plain icon with all metrics off stops idle sampling. Microphone visibility uses capture-session events and a five-minute grace period.
+
 Barlets reuses cropped DirectWrite text masks for unchanged labels. Each drawing surface keeps at most 96 KiB of mask pixels. Text, language, font, layout and DPI changes invalidate the affected masks. Changing only a color reuses them. The animation updates a list of highlighted pixels without laying out text or allocating memory for each frame.
 
 When [usage statistics](privacy.md) are disabled, the app creates no reporting timer, worker or journal. Participating installations use a one-shot timer and start a worker only when a report is due. Repeated interactions with the same widget during a UTC day only check a flag in memory. In a release-mode simulation of 16 days offline, the seven-day journal peaked at 1,807 bytes. This measured the local queue with simulated acknowledgements and no network traffic.
@@ -26,11 +30,31 @@ Run `cargo test --locked --bin barlets cards_fit_scaled_desktops` for window pla
 
 Run `cargo test --locked --lib viewport_tests -- --ignored --nocapture --test-threads=1` to exercise the Windows renderer without changing the desktop. It measures translated labels, checks control targets and saves sample panels and a CSV in `target/scaled`. The update history test measures the vertical centers of the rendered date, row and arrow across 14 languages, three window widths, two themes and ten scales from 100% to 300%. A separate interactive desktop test covers integration with Explorer.
 
+For 0.1.8, the native renderer checked 1,148 tool layouts, 1,274 conditional states, 3,276 settings layouts and 336 shortcut states. No label exceeded its slot. Across 840 history layouts the largest measured date offset from the row center was 0.89 DIP.
+
 ## Measured on Windows 11 x64
 
 The idle target is a private working set at or below 7 MiB at the 95th percentile and average CPU below 0.1% of the machine. Total working set includes shared pages. Private commit includes private allocations that can be paged out.
 
 The [measurement tool](../src/bin/measure.rs) samples after a four-second warm-up, then every five seconds. A ten-minute run contains 121 samples. Process CPU time is the sum of user and kernel time. CPU share divides that time by elapsed wall time and the number of logical processors. No working set trimming is performed. The tool also reports [process cycles](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryprocesscycletime) to distinguish brief bursts of work from inactivity. Cycle counts are hardware dependent.
+
+### Barlets 0.1.8
+
+These release-mode measurements ran on an isolated Windows desktop with two taskbars and 12 logical processors. No working set trimming was used.
+
+| Scenario | Duration | Private p95 | Total p95 | Commit p95 | CPU time | Machine CPU |
+|:--|--:|--:|--:|--:|--:|--:|
+| Simulated first run, paused track | 600 s | 3.36 MiB | 20.37 MiB | 5.22 MiB | Below resolution | — |
+| Running timer, system monitor, brightness on two screens | 120 s | 4.80 MiB | 24.60 MiB | 6.84 MiB | 0.125 s | 0.0087% |
+| Live sources, paused track | 90 s | 4.86 MiB | 34.49 MiB | 7.00 MiB | 0.031 s | 0.0029% |
+| Three simulated players | 60 s | 4.03 MiB | 21.00 MiB | 5.78 MiB | Below resolution | — |
+
+The first run used sample devices, three sample quotas and a paused track. The tools run read actual system counters and two monitor levels with the cards closed. It never wrote brightness values. The live run used the measurement profile and local device and media sources. It ran separately from the installed application.
+
+A CPU time below the resolution of the Windows process timer still represents work. The idle sample used 10.02 million cycles per second and the three-player animation used 49.67 million cycles per second. Hardware, drivers and visible widgets affect both memory and CPU.
+
+<details>
+<summary>Earlier releases and test builds</summary>
 
 | Build and activity | Duration | Private p95 | Total p95 | Commit p95 | CPU time | Machine CPU |
 |:--|--:|--:|--:|--:|--:|--:|
@@ -58,6 +82,8 @@ The indicator gallery run started with a fresh process, two AI readings in **Ful
 The 0.1.4 first run and final layout measurements cover the change to the Displays settings page. Both ran on two 1080p displays at 100% scale with 12 logical processors. Music, AI limits, network speed, mixer, microphone and Downloads were visible on the primary taskbar. Wireless devices had no current reading, the wired keyboard stayed in the device list and no transfer was running. The browser adapter and live rates were off. These controls and idle conditions differ from earlier measurements.
 
 The two earlier 0.1.3 runs used the same resident process on a PC with 12 logical processors and two 1080p displays at 100% scale. The controls were on the primary taskbar. Animation was enabled. The music filter selected Spotify. The browser adapter and mixer were off. Device connectivity, artwork, open windows and Windows memory management all affect the result.
+
+</details>
 
 ## Update history rendering
 

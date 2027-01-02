@@ -50,7 +50,6 @@ audio_unmute_mic	取消麦克风静音
 audio_mute_mic	将麦克风静音
 audio_unmute	取消静音
 audio_mute	静音
-audio_wheel	用滚轮调节音量，每格 {step}%
 audio_output_title	音频输出
 audio_windows_output	Windows 默认输出
 audio_no_outputs	无可用输出设备
@@ -238,6 +237,8 @@ cfg_indicator	指示器
 cfg_icon	图标
 cfg_hover_delay	悬停延迟
 cfg_icon_weight	图标粗细
+cfg_device_icons	设备图标
+cfg_all_icons	所有图标
 icons_regular	常规
 icons_thin	细
 cfg_traffic	实时
@@ -420,6 +421,7 @@ quota_plan	套餐
 quota_gemini_five	Gemini  5 小时
 quota_gemini_week	Gemini  每周
 quota_gemini_seven	Gemini  7 天
+quota_other_five	Claude/GPT  5 小时
 quota_other_week	Claude/GPT  每周
 quota_other_seven	Claude/GPT  7 天
 quota_model_input	{model}（输入）
@@ -644,6 +646,7 @@ dl_proxy_error	请输入主机和端口，不要填写用户名和密码
 dl_proxy_apply	应用
 dl_direct	直连
 dl_engines	下载工具
+dl_update_all	全部更新
 dl_not_installed	未安装
 dl_engine_hint	使用已安装的下载工具
 dl_engine_missing	未找到兼容的下载工具
@@ -666,3 +669,152 @@ panel_theme	主题
 panel_check	自动检查
 panel_scale	缩放
 panel_mixed	多种尺寸
+screen_speaker	扬声器
+cfg_speaker	扬声器
+cfg_finding_speaker	正在查找输出设备…
+cfg_missing_speaker	默认输出设备不可用
+audio_speaker_failed	无法切换声音状态
+device_speaker_off	声音已静音
+device_speaker_on	声音已取消静音
+device_speaker_unknown	无法获取声音状态
+nav_appearance	外观
+cfg_taskbar_icons	任务栏图标
+player_controls	播放控制
+player_design	布局与效果
+cfg_style	样式
+player_width_group	播放器宽度
+panel_widgets	小组件
+brightness_title	亮度
+brightness_displays	显示器
+brightness_reading	正在读取显示器…
+brightness_refresh	刷新
+brightness_wheel	在图标上滚动滚轮可调节此屏幕亮度
+brightness_link	同步调节所有显示器
+brightness_read_failed	无法读取显示器控制项
+brightness_no_displays	未找到显示器
+brightness_read_only	仅预览
+brightness_ddc_help	外接显示器可能需要在菜单中启用 DDC/CI。
+brightness_link_waiting	至少需要两台兼容的显示器才能关联。
+brightness_link_help	拖动滑块可调节所有关联屏幕的亮度
+brightness_display	显示器
+brightness_stale	刷新以读取当前亮度
+brightness_applying	正在应用…
+brightness_internal	内置显示屏
+brightness_unsupported	不支持亮度调节
+brightness_ambiguous	镜像显示器或无法确定的显示器
+brightness_unavailable	显示上次读数，刷新以重试
+brightness_unconfirmed	显示器未确认亮度
+brightness_write_failed	无法调节亮度，请刷新
+queue_single	单个文件
+queue_collection	合集
+queue_add	加入队列
+queue_waiting	排队中
+queue_private	录制时隐藏
+queue_full	队列已满（24）
+hotkey_next_profile	下一个面板配置
+insight_forecast_setting	额度消耗预测
+insight_alert_setting	确认重置后通知
+insight_reset_confirmed	{service} 额度已重置
+insight_pace	消耗约 {rate}%/小时
+insight_exhaustion	约 {duration}后耗尽
+insight_at_reset	重置时约剩 {remaining}%
+insight_observed	{duration} 内 −{spent}%
+insight_notify_once	重置时通知
+insight_armed	等待重置
+insight_private_window	额度周期
+quality_best	最高
+monitor_title	系统监视器
+monitor_cpu	CPU
+monitor_ram	内存
+monitor_gpu	GPU
+monitor_history	最近 60 秒
+monitor_waiting	正在采集数据…
+monitor_memory_detail	{used} / {total} GiB
+monitor_gpu_temperature	GPU 温度
+monitor_apps	高占用应用
+monitor_private	面板配置已隐藏应用详情
+monitor_process	应用
+monitor_apps_unavailable	无法获取应用性能数据
+monitor_mib	{value} MiB
+timers_title	计时工具
+timers_timer	倒计时
+timers_stopwatch	秒表
+timers_alarm	闹钟
+timers_done	倒计时结束
+timers_alarm_due	闹钟时间已到
+timers_missed_timer	离开期间倒计时已结束
+timers_missed_alarm	离开期间错过了闹钟
+timers_minutes	{value} 分钟
+timers_minus_minute	−1 分钟
+timers_plus_minute	+1 分钟
+timers_minus_second	−1 秒
+timers_plus_second	+1 秒
+timers_minus_hour	−1 小时
+timers_plus_hour	+1 小时
+timers_start	开始
+timers_pause	暂停
+timers_resume	继续
+timers_reset	重置
+timers_lap	计圈
+timers_lap_number	第 {value} 圈
+timers_next_alarm	将在 {value}响铃
+timers_repeat_daily	每天重复
+timers_turn_off	关闭闹钟
+timers_set_alarm	设置闹钟
+timers_save_failed	无法将计时数据保存到本机
+player_side	按钮位置
+player_side_left	左侧
+player_side_right	右侧
+tools_heading	工具
+smart_title	显示条件
+smart_music	仅在播放时显示
+smart_mic	使用麦克风时及停止使用后的 5 分钟
+smart_timers	倒计时、秒表或闹钟启用时
+smart_charge	仅显示电量不高于所选值的设备
+smart_threshold	电量阈值
+smart_always	始终显示
+smart_auto	自动
+space_everyday	日常
+space_work	工作
+space_gaming	游戏
+space_recording	录制
+space_title	面板配置
+space_personal	你保存的布局
+space_work_hint	音乐、AI 额度、设备和下载
+space_gaming_hint	声音、设备和系统负载
+space_recording_hint	隐藏个人信息和预览
+space_confirm	应用“{profile}”（{keys} 个快捷键处于启用状态）？
+space_file	迁移设置
+space_apply	应用
+space_undo	撤销
+space_undo_hint	Barlets 重启前可撤销此操作
+space_export	导出
+space_import	导入
+space_privacy	不含账号、设备 ID 或本地路径
+space_imported	设置已导入
+space_restored	已恢复之前的设置
+space_exported	设置已保存到文件
+space_failed	请检查文件后重试
+space_notification	面板配置已切换
+queue_count	{count} 项排队中
+space_hidden	已隐藏
+widget_percent	显示百分比
+widget_timer_time	显示时间
+widget_timer_bar	显示计时进度
+widget_network_icon	在网速旁显示图标
+widget_cover	封面
+widget_source	应用图标
+brightness_schedule	定时调节亮度
+daylight_short	定时
+daylight_day	白天
+daylight_evening	傍晚
+daylight_night	夜间
+daylight_order	请按顺序设置三个不同时间
+daylight_choose	请选择显示器
+daylight_none	没有可调亮度的显示器
+release_title_018	亮度和小组件
+release_018_brightness	为指定显示器设置亮度计划，并选择小组件图标。
+release_018_tools	添加计时器和系统监视器，并将布局保存到配置文件。
+release_018_player	可将控制键放在封面左侧，按住 Shift 并滚动鼠标滚轮即可快进或后退。
+release_018_queue	下载时可继续添加链接到队列，并选择视频清晰度。
+release_018_limits	悬停查看使用量预测，并在限额重置时接收通知。

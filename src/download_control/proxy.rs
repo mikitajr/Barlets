@@ -21,7 +21,11 @@ impl Host {
         self.ui.download_panel.proxy = None;
         self.ui.status.clear();
         self.ui.download.error = None;
-        self.ui.download_panel.tool_error = None;
+        for tool in download::external::Tool::ALL {
+            if self.ui.download_panel.jobs.error(tool) == Some(Error::Proxy) {
+                self.ui.download_panel.jobs.clear_error(tool);
+            }
+        }
         if self.ui.cfg.download_proxy != value {
             self.ui.cfg.download_proxy = value;
             self.save();

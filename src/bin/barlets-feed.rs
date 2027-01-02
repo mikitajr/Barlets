@@ -322,6 +322,7 @@ fn print_line(snapshot: &Snapshot, now: i64) {
             "Месяц (расходы)" => "Расходы за месяц",
             "gemini-5h" => "Gemini 5 ч",
             "gemini-weekly" => "Gemini 7 д",
+            "3p-5h" => "Claude/GPT 5 ч",
             "3p-weekly" => "Claude/GPT 7 д",
             _ => "Лимит",
         };

@@ -29,24 +29,13 @@ impl Surface {
             && (r.right - r.left) * (r.bottom - r.top) <= 256_000
     }
 
-    pub(crate) fn selector_pixels(&mut self, bounds: R) -> Vec<Color> {
-        self.finish();
-        let r = bounds.scaled(self.dpi);
-        let mut pixels = Vec::with_capacity(((r.right - r.left) * (r.bottom - r.top)) as usize);
-        for y in r.top..r.bottom {
-            let at = y as usize * self.w;
-            pixels.extend_from_slice(&self.pixels()[at + r.left as usize..at + r.right as usize]);
-        }
-        pixels
-    }
-
     pub(crate) fn cache_selector(&mut self, bounds: R, selected: Vec<Color>) {
         let r = bounds.scaled(self.dpi);
         self.pill = Some(Box::new(Layer::Segments(Strip {
             x: r.left as usize,
             y: r.top as usize,
             w: (r.right - r.left) as usize,
-            track: self.selector_pixels(bounds),
+            track: self.save_region(bounds),
             selected,
         })));
     }
@@ -60,7 +49,7 @@ impl Surface {
         animate: bool,
     ) {
         if animate {
-            let background = self.selector_pixels(bounds);
+            let background = self.save_region(bounds);
             self.pill = Some(Box::new(Layer::Switch {
                 bounds,
                 inks,

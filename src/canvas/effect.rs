@@ -1,16 +1,20 @@
 //! Decorative player backgrounds. Derive colors from the cover, never sample audio.
 use super::{Color, R, Surface, blend, over};
 use crate::model::Effect;
+use std::sync::Arc;
 
-mod dots;
 mod silk_prism;
 
 pub struct EffectSpec<'a> {
     pub art: R,
+    /// A leading transport also needs a backdrop when the title is hidden.
+    pub leading_controls: bool,
     pub style: Effect,
     pub accent: Color,
     pub light: bool,
-    pub art_image: Option<&'a [u8]>,
+    /// Keep the exact artwork that was drawn, even if a pending track update
+    /// replaces it before the next animation frame.
+    pub art_image: Option<&'a Arc<Vec<u8>>>,
     pub freeze_cover_interior: bool,
     pub protect: [Option<R>; 2],
 }
@@ -19,6 +23,7 @@ impl<'a> EffectSpec<'a> {
     pub fn new(art: R, style: Effect, accent: Color, light: bool) -> Self {
         Self {
             art,
+            leading_controls: false,
             style,
             accent,
             light,
@@ -123,8 +128,9 @@ fn contrast(ink: Color, light: bool) -> Color {
     }
 }
 
-/// Cached player segment. Column-major foreground preserves glyphs and buttons.
+/// Cached player segment. Its pristine foreground follows the DIB row order.
 pub(super) struct Layer {
+    slot: usize,
     write_left: usize,
     left: usize,
     top: usize,
@@ -145,7 +151,7 @@ struct Column {
     tint: [Color; 2],
     gain: u16,
     cap: f32,
-    visible: std::ops::Range<usize>,
+    visible_from: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -210,16 +216,16 @@ const MAX_LAYERS: usize = 16;
 const STEPS: usize = 8;
 
 /// Signed-distance vertical profiles for `Effect::Rhythm`, sampled at 1/8 physical pixel
-/// around `h * STEPS`. Normalize the vertical axis to 40 units so shorter rows
-/// preserve the same silhouette and leave both top and bottom borders clear.
+/// around `h * STEPS`. Normalize the vertical axis to 40 units so bars rise cleanly from
+/// the bottom edge while leaving the top border clear.
 fn samples(style: Effect, h: usize) -> Vec<u8> {
     debug_assert_eq!(style, Effect::Rhythm);
     let span = 2 * h * STEPS;
     let center = (h * STEPS) as f32;
     let scale = 40. / h as f32;
     let aa = 0.45 + 0.45 * scale;
-    let mut out = Vec::with_capacity(3 * span);
-    for slice in 0..3 {
+    let mut out = Vec::with_capacity(2 * span);
+    for slice in 0..2 {
         for i in 0..span {
             let d = (i as f32 - center) / STEPS as f32 * scale;
             let v = match slice {
@@ -227,13 +233,9 @@ fn samples(style: Effect, h: usize) -> Vec<u8> {
                     // Rounded bar top with a bright crown tapering down the grounded stem.
                     smooth(0.5 + d / (2. * aa)) * (0.66 + 0.34 * smooth(1. - (d - 0.9) / 6.2))
                 }
-                1 => {
+                _ => {
                     // Crisp floating peak-hold tick.
                     smooth(1. - d.abs() / (1.05 + 0.40 * scale))
-                }
-                _ => {
-                    // Grounded rounded bar base mask.
-                    smooth(0.5 - d / (2. * aa))
                 }
             };
             out.push((255. * v.clamp(0., 1.)).round() as u8);
@@ -269,27 +271,15 @@ impl Sampler {
     }
 }
 
-enum Span {
-    Rhythm {
-        top: Sampler,
-        tick: Sampler,
-        base: Sampler,
-        tick_gain: u32,
-        low: f32,
-        high: f32,
-    },
-}
-
-impl Span {
-    fn bounds(&self) -> (f32, f32) {
-        match *self {
-            Self::Rhythm { low, high, .. } => (low, high),
-        }
-    }
+#[derive(Default)]
+struct BarShape {
+    top: f32,
+    tick: f32,
+    tick_gain: u32,
 }
 
 /// Integer time harmonics join seamlessly at the 120-frame loop.
-fn column_span(h: usize, col: &Column, t: f32, drive: Drive) -> Span {
+fn bar_shape(col: &Column, t: f32, drive: Drive) -> BarShape {
     let x = col.phase;
     let bar = col.seed;
     let skew = x + 0.42 * (x * 1.3).cos();
@@ -312,35 +302,23 @@ fn column_span(h: usize, col: &Column, t: f32, drive: Drive) -> Span {
     let (hold_pulse, hold_glow) = if w3 > 0.5 { (h3, g3) } else { (h2, g2) };
 
     let span_scale = drive.amp * (0.68 + 0.32 * drive.live);
-    let floor_h = 2.8 + drive.amp * 3.4;
+    let floor_h = 3.0 + drive.amp * 3.6;
     let energy = cluster * (0.24 + 0.76 * pulse);
-    let bar_h = floor_h + 28.5 * span_scale * energy;
-    let raw_top = (36.2 - bar_h).clamp(4.2, 33.0);
+    let bar_h = floor_h + 30.2 * span_scale * energy;
+    let raw_top = (40.0 - bar_h).clamp(4.8, 36.4);
 
     let peak_energy = cluster * (0.24 + 0.76 * hold_pulse.max(pulse));
-    let peak_h = floor_h + 28.5 * span_scale * peak_energy + 1.3 + 1.3 * drive.live;
-    let raw_tick = (36.2 - peak_h).clamp(2.6, raw_top - 1.5);
+    let peak_h = floor_h + 30.2 * span_scale * peak_energy + 1.3 + 1.3 * drive.live;
+    let raw_tick = (40.0 - peak_h).clamp(3.0, raw_top - 1.5);
     let sep = ((raw_top - raw_tick - 1.35) / 1.8).clamp(0., 1.);
     let live_mix = 0.35 + 0.65 * drive.live;
     let cluster_mix = 0.35 + 0.65 * cluster;
     let tick_gain = (250. * hold_glow * sep * live_mix * cluster_mix).round() as u32;
 
-    let top_y = raw_top + col.cap;
-    let tick_y = raw_tick + col.cap;
-    let base_y = 36.2 - col.cap;
-    let pad = 1.8 + 40. / h as f32;
-    let high_top = if tick_gain > 0 {
-        top_y.min(tick_y)
-    } else {
-        top_y
-    };
-    Span::Rhythm {
-        top: Sampler::new(0, h, top_y, 1.),
-        tick: Sampler::new(1, h, tick_y, 1.),
-        base: Sampler::new(2, h, base_y, 1.),
+    BarShape {
+        top: raw_top,
+        tick: raw_tick,
         tick_gain,
-        low: high_top - pad,
-        high: base_y + pad,
     }
 }
 
@@ -398,6 +376,49 @@ impl Surface {
             }
         }
     }
+    /// Paint one representative frame into the settings card, before its
+    /// labels and transport controls. No playback layer survives the draw.
+    pub(crate) fn effect_sample(
+        &mut self,
+        area: R,
+        spec: EffectSpec<'_>,
+        cover: Option<&[u8]>,
+        background: Color,
+    ) {
+        let r = area.scaled(self.dpi);
+        if !self.effects.is_empty()
+            || r.left < 0
+            || r.right > self.w as i32
+            || r.top < 0
+            || r.bottom > self.h as i32
+            || r.right <= r.left
+            || r.bottom <= r.top
+        {
+            return;
+        }
+        // The taskbar renderer draws *behind* a transparent foreground.
+        // Flatten it back onto the solid card before painting the text.
+        self.clear_region(area, 0);
+        self.prepare_effect_in(area, spec, cover, 0);
+        self.play_effect_levels(72, &[Some(73)]);
+        self.effects.clear();
+        let stride = self.w;
+        let pixels = self.buf();
+        for y in r.top as usize..r.bottom as usize {
+            let row = y * stride;
+            for pixel in &mut pixels[row + r.left as usize..row + r.right as usize] {
+                let inv = 255 - (*pixel >> 24);
+                let mut value = 0xff000000;
+                for shift in [0, 8, 16] {
+                    let bg = (background >> shift) & 255;
+                    let fg = (*pixel >> shift) & 255;
+                    value |= (fg + (bg * inv + 127) / 255).min(255) << shift;
+                }
+                *pixel = value;
+            }
+        }
+    }
+
     pub fn prepare_effect(&mut self, spec: EffectSpec<'_>, cover: Option<&[u8]>) {
         self.effects.clear();
         let bounds = super::RECT {
@@ -406,7 +427,7 @@ impl Surface {
             right: self.w as i32,
             bottom: self.h as i32,
         };
-        self.add_effect(bounds, spec, cover, 0);
+        self.add_effect(0, bounds, spec, cover, 0);
     }
 
     /// Append a playing segment after drawing the static foreground of all
@@ -418,11 +439,24 @@ impl Surface {
         cover: Option<&[u8]>,
         offset: u32,
     ) {
-        self.add_effect(area.scaled(self.dpi), spec, cover, offset);
+        self.prepare_player_effect(self.effects.len(), area, spec, cover, offset);
+    }
+
+    /// Keep a stable player index even if some cells have no layer.
+    pub(crate) fn prepare_player_effect(
+        &mut self,
+        slot: usize,
+        area: R,
+        spec: EffectSpec<'_>,
+        cover: Option<&[u8]>,
+        offset: u32,
+    ) {
+        self.add_effect(slot, area.scaled(self.dpi), spec, cover, offset);
     }
 
     fn add_effect(
         &mut self,
+        slot: usize,
         area: super::RECT,
         spec: EffectSpec<'_>,
         cover: Option<&[u8]>,
@@ -430,15 +464,18 @@ impl Surface {
     ) {
         let seg_left = area.left.max(0) as usize;
         let right = area.right.clamp(0, self.w as i32) as usize;
-        let left = area
-            .left
-            .max(spec.art.scaled(self.dpi).right)
-            .clamp(0, right as i32) as usize;
+        let left = if spec.leading_controls {
+            seg_left.min(right)
+        } else {
+            area.left
+                .max(spec.art.scaled(self.dpi).right)
+                .clamp(0, right as i32) as usize
+        };
         let top = area.top.max(0) as usize;
         let bottom = area.bottom.clamp(0, self.h as i32) as usize;
         let has_art_img = spec
             .art_image
-            .is_some_and(|b| b.len() == silk_prism::COVER_SIDE * silk_prism::COVER_SIDE * 4);
+            .is_some_and(|b| b.len() == super::cover::COVER_SIDE * super::cover::COVER_SIDE * 4);
         let write_left = if has_art_img {
             seg_left.min(left)
         } else {
@@ -458,6 +495,9 @@ impl Surface {
         {
             return;
         }
+        // Most surfaces contain one player. The default Vec growth policy
+        // would reserve four whole animation states even for a single cover.
+        self.effects.reserve_exact(1);
         let colors = palette(cover, spec.accent, spec.light).map(|c| contrast(c, spec.light));
         let seg_area = super::RECT {
             left: seg_left as i32,
@@ -482,6 +522,7 @@ impl Surface {
         if width == 0 {
             if let Some(cover_breath) = cover_breath {
                 self.effects.push(Layer {
+                    slot,
                     write_left,
                     left,
                     top,
@@ -501,9 +542,9 @@ impl Surface {
         let stride = self.w;
         let pixels = self.pixels();
         let mut foreground = Vec::with_capacity(width * height);
-        for col in 0..width {
-            let start = top * stride + left + col;
-            foreground.extend(pixels[start..].iter().step_by(stride).take(height));
+        for row in top..bottom {
+            let start = row * stride + left;
+            foreground.extend_from_slice(&pixels[start..start + width]);
         }
 
         if matches!(spec.style, Effect::Silk | Effect::Prism) {
@@ -514,9 +555,16 @@ impl Surface {
                 bottom: bottom as i32,
             };
             let x_offset_dip = left.saturating_sub(seg_left) as f32 * (96.0 / self.dpi as f32);
-            let state =
-                silk_prism::SilkPrism::new(clamped, x_offset_dip, self.dpi, colors, spec.light);
+            let state = silk_prism::SilkPrism::new(
+                clamped,
+                x_offset_dip,
+                self.dpi,
+                colors,
+                spec.light,
+                spec.style,
+            );
             self.effects.push(Layer {
+                slot,
                 write_left,
                 left,
                 top,
@@ -541,42 +589,33 @@ impl Surface {
         let mut columns = Vec::with_capacity(width);
         for col in 0..width {
             let x = (col as f32 + 0.5) * scale;
-            // Keep each bar on a common 4-DIP grid across fractional DPIs. Its
-            // caps follow the curvature of a circle at both ends.
-            let (at, seed, coverage, cap) = if spec.style == Effect::Rhythm {
-                let bar = (x / 4.).floor();
-                let center = (bar + 0.5) * 4.;
-                let d = (x - center).abs();
-                let radius = 1.18;
-                (
-                    center,
-                    bar,
-                    (0.5 + (radius - d) / scale).clamp(0., 1.),
-                    radius - (radius * radius - d * d).max(0.).sqrt(),
-                )
-            } else {
-                (x, 0., 1., 0.)
-            };
+            let bar = (x / 4.).floor();
+            let center = (bar + 0.5) * 4.;
+            let d = (x - center).abs();
+            let radius = 1.18;
+            let (at, seed, coverage, cap) = (
+                center,
+                bar,
+                (0.5 + (radius - d) / scale).clamp(0., 1.),
+                radius - (radius * radius - d * d).max(0.).sqrt(),
+            );
             let gain = smooth(x / fade) * smooth((span - x) / fade) * coverage * level;
-            let tint = if spec.style == Effect::Dots {
-                [0; 2]
-            } else {
-                let position = x / span;
-                [
-                    color_at(colors, position),
-                    color_at(colors, 1. - 0.32 * position),
-                ]
-            };
+            let position = x / span;
+            let tint = [
+                color_at(colors, position),
+                color_at(colors, 1. - 0.32 * position),
+            ];
             columns.push(Column {
                 phase: std::f32::consts::TAU * cycles * at / span,
                 seed,
                 tint,
                 cap,
-                visible: (height - 1)..1,
+                visible_from: height,
                 gain: (gain * 256.).round() as u16,
             });
         }
-        let mut layer = Layer {
+        let layer = Layer {
+            slot,
             write_left,
             left,
             top,
@@ -586,15 +625,10 @@ impl Surface {
             foreground,
             columns,
             style: spec.style,
-            samples: Vec::new(),
+            samples: samples(spec.style, height),
             silk_prism: None,
             cover_breath,
         };
-        if spec.style == Effect::Dots {
-            layer.init_dots(colors, spec.light, scale);
-        } else {
-            layer.samples = samples(spec.style, height);
-        }
         self.effects.push(layer);
     }
 
@@ -606,19 +640,60 @@ impl Surface {
     /// Advance prepared visualizers by one frame, optionally scaling each
     /// prepared layer by a smooth app-specific peak in `0..=100`.
     pub fn play_effect_levels(&mut self, frame: u32, levels: &[Option<u8>]) {
+        self.mix_player_effects(frame, levels, &[]);
+    }
+
+    pub(crate) fn mix_player_effects(&mut self, frame: u32, levels: &[Option<u8>], opacity: &[u8]) {
         let stride = self.w;
         let mut layers = std::mem::take(&mut self.effects);
         let pixels = self.buf();
         let step = frame % LOOP;
-        for (i, layer) in layers.iter_mut().enumerate() {
-            let level = levels.get(i).copied().flatten().map(|v| v.min(100));
+        for layer in &mut layers {
+            let level = levels
+                .get(layer.slot)
+                .copied()
+                .flatten()
+                .map(|v| v.min(100));
             layer.draw(pixels, stride, step, level);
+            if let Some(&gain) = opacity.get(layer.slot)
+                && gain < 255
+            {
+                layer.fade(pixels, stride, gain);
+            }
         }
         self.effects = layers;
     }
 }
 
+// Interpolate all four premultiplied components, including alpha. Each
+// multiply uses two disjoint 16-bit lanes. Both endpoints are bit-exact.
+fn mix(base: u32, active: u32, gain: u8) -> u32 {
+    let a = u32::from(gain) + u32::from(gain >> 7);
+    let pair = |b: u32, c: u32| {
+        const MASK: u32 = 0xff00ff;
+        (((b & MASK) * (256 - a) + (c & MASK) * a + 0x800080) >> 8) & MASK
+    };
+    pair(base, active) | (pair(base >> 8, active >> 8) << 8)
+}
+
 impl Layer {
+    fn fade(&self, pixels: &mut [u32], stride: usize, gain: u8) {
+        // Existing pristine foreground, no second bitmap and no extra pass
+        // during steady-state playback. The cover owns only its left portion.
+        if let Some(cb) = &self.cover_breath {
+            cb.fade(pixels, stride, gain);
+        }
+        if self.width == 0 {
+            return;
+        }
+        for (row, base) in self.foreground.chunks_exact(self.width).enumerate() {
+            let start = (self.top + row) * stride + self.left;
+            for (dst, &src) in pixels[start..start + self.width].iter_mut().zip(base) {
+                *dst = mix(src, *dst, gain);
+            }
+        }
+    }
+
     fn draw(&mut self, pixels: &mut [u32], stride: usize, frame: u32, level: Option<u8>) {
         let step = (frame + self.offset) % LOOP;
         if let Some(cb) = &self.cover_breath {
@@ -636,13 +711,11 @@ impl Layer {
                     step,
                     level,
                 );
-            } else if self.style == Effect::Dots {
-                self.draw_dots(pixels, stride, frame, level);
             } else {
                 self.draw_rhythm(pixels, stride, step, level);
             }
         }
-        if let Some(cb) = &self.cover_breath {
+        if let Some(cb) = &mut self.cover_breath {
             cb.draw(pixels, stride, step, level);
         }
     }
@@ -652,57 +725,54 @@ impl Layer {
         let drive = drive_for(level);
         let drive_gain = (drive.gain * 256.).round() as u32;
         let h = self.height;
-        let last = h - 1;
         let density = h as f32 / 40.;
+        let mut last_bar = -1.;
+        let mut beat = BarShape::default();
         for (x, col) in self.columns.iter_mut().enumerate() {
             if col.gain < 128 {
                 continue;
             }
-            let base = &self.foreground[x * h..(x + 1) * h];
+            let base = &self.foreground[x..];
             let col_gain = (u32::from(col.gain) * drive_gain + 128) >> 8;
             if col_gain < 128 {
-                for row in col.visible.start..col.visible.end {
-                    pixels[(self.top + row) * stride + self.left + x] = base[row];
+                for row in col.visible_from..h {
+                    pixels[(self.top + row) * stride + self.left + x] = base[row * self.width];
                 }
-                col.visible = last..1;
+                col.visible_from = h;
                 continue;
             }
-            // Restore the old footprint as the new one moves through it.
-            let span = column_span(h, col, t, drive);
-            let (low, high) = span.bounds();
-            let vis_start = ((low * density - 0.5).floor().max(1.) as usize).min(last);
-            let vis_end = ((high * density + 0.5).ceil().max(1.) as usize).clamp(vis_start, last);
-            let start = vis_start.min(col.visible.start).max(1);
-            let end = vis_end.max(col.visible.end).min(last);
-            col.visible = if vis_start < vis_end {
-                vis_start..vis_end
+            // The waveform belongs to a logical bar. Only the cap, tint
+            // and pixel coverage vary between columns in that bar.
+            if col.seed != last_bar {
+                beat = bar_shape(col, t, drive);
+                last_bar = col.seed;
+            }
+            let top_y = beat.top + col.cap;
+            let tick_y = beat.tick + col.cap;
+            let high = if beat.tick_gain > 0 {
+                top_y.min(tick_y)
             } else {
-                last..1
+                top_y
             };
-            let samples = &self.samples;
-            match span {
-                Span::Rhythm {
-                    top,
-                    tick,
-                    base: bottom,
-                    tick_gain,
-                    ..
-                } => {
-                    for row in start..end {
-                        let fg = base[row];
-                        let a = (top.at(samples, row) * bottom.at(samples, row) + 255) >> 8;
-                        let b = if tick_gain == 0 {
-                            0
-                        } else {
-                            (tick.at(samples, row) * tick_gain + 128) >> 8
-                        };
-                        pixels[(self.top + row) * stride + self.left + x] = if a + b == 0 {
-                            fg
-                        } else {
-                            behind(fg, col_gain, col.tint, a, b)
-                        };
-                    }
-                }
+            let low = high - (1.8 + 40. / h as f32);
+            let visible = ((low * density - 0.5).floor().max(1.) as usize).min(h);
+            let start = visible.min(col.visible_from);
+            col.visible_from = visible;
+            let top = Sampler::new(0, h, top_y, 1.);
+            let tick = Sampler::new(1, h, tick_y, 1.);
+            for row in start..h {
+                let fg = base[row * self.width];
+                let a = top.at(&self.samples, row);
+                let b = if beat.tick_gain == 0 {
+                    0
+                } else {
+                    (tick.at(&self.samples, row) * beat.tick_gain + 128) >> 8
+                };
+                pixels[(self.top + row) * stride + self.left + x] = if a + b == 0 {
+                    fg
+                } else {
+                    behind(fg, col_gain, col.tint, a, b)
+                };
             }
         }
     }
@@ -713,6 +783,23 @@ mod tests {
 
     fn spec(art: R, style: Effect, light: bool) -> EffectSpec<'static> {
         EffectSpec::new(art, style, 0x68dcff, light)
+    }
+
+    #[test]
+    fn breathing_uses_the_tracks_shared_image_and_releases_it_with_the_layer() {
+        let mut s = Surface::new(220, 40, 120).unwrap();
+        s.clear(0);
+        let art = Arc::new([50, 120, 240, 255u8].repeat(80 * 80));
+        let weak = Arc::downgrade(&art);
+        let mut config = spec(R(4, 3, 34, 34), Effect::Prism, false);
+        config.art_image = Some(&art);
+        s.prepare_effect(config, Some(&art));
+        assert_eq!(Arc::strong_count(&art), 2);
+        drop(art);
+        s.play_effect(37);
+        assert!(weak.upgrade().is_some());
+        s.clear(0);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]
@@ -742,8 +829,10 @@ mod tests {
                 let (sw, sh) = single.size();
                 assert!(single.pixels().iter().any(|&p| p != 0));
                 for (y, row) in single.pixels().chunks_exact(sw).enumerate() {
-                    if y == 0 || y == sh - 1 {
+                    if y == 0 || (style != Effect::Rhythm && y == sh - 1) {
                         assert!(row.iter().all(|&p| p == 0));
+                    } else if style == Effect::Rhythm && y == sh - 1 {
+                        assert!(row.iter().any(|&p| p != 0));
                     }
                     let start = (r.top as usize + y) * w + r.left as usize;
                     expected[start..start + sw].copy_from_slice(row);
@@ -904,7 +993,11 @@ mod tests {
                     for frame in [0, 17, 46, 83] {
                         s.play_effect_levels(frame, &[Some(lvl)]);
                         assert!(s.pixels()[..240].iter().all(|&p| p == 0));
-                        assert!(s.pixels()[240 * 39..].iter().all(|&p| p == 0));
+                        if style != Effect::Rhythm {
+                            assert!(s.pixels()[240 * 39..].iter().all(|&p| p == 0));
+                        } else if lvl >= 45 {
+                            assert!(s.pixels()[240 * 39..].iter().any(|&p| p >> 24 >= 12));
+                        }
                         for (row_idx, row) in s.pixels().chunks_exact(240).enumerate() {
                             if row.iter().any(|&p| p >> 24 >= 12) {
                                 active_rows += 1;
@@ -1052,7 +1145,7 @@ mod tests {
         let mut s = Surface::new(240, 40, 96).unwrap();
         let mut silk_frame = Vec::new();
         let mut prism_frame = Vec::new();
-        for style in [Effect::Silk, Effect::Rhythm, Effect::Prism, Effect::Dots] {
+        for style in [Effect::Silk, Effect::Rhythm, Effect::Prism] {
             s.clear(0);
             s.prepare_effect(spec(R(3, 3, 34, 34), style, false), Some(&peach_cover));
             s.play_effect_levels(24, &[Some(30)]);
@@ -1127,11 +1220,49 @@ mod tests {
     }
 
     #[test]
-    fn all_four_effects_breathe_cover_in_rhythm_without_comet_rim() {
-        let cover_bgra = [120u8, 175, 245, 255].repeat(80 * 80);
+    fn player_fades_are_exact_reversible_and_ignore_empty_neighbor_slots() {
+        let cover = Arc::new([212u8, 118, 52, 255].repeat(80 * 80));
+        for dpi in [96, 144, 192] {
+            for style in [Effect::Silk, Effect::Prism, Effect::Rhythm] {
+                let mut s = Surface::new(214, 40, dpi).unwrap();
+                s.clear(0);
+                let art = R(3, 3, 34, 34);
+                let progress = R(5, 37, 30, 2);
+                s.art(art, &cover);
+                s.fill(progress, 1, 0xf1edfc);
+                s.mark(R(148, 9, 22, 22), super::super::Mark::Headphones, 0xededed);
+                let base = s.pixels().to_vec();
+                let mut spec = EffectSpec::new(art, style, 0x68dcff, false);
+                spec.art_image = Some(&cover);
+                spec.protect[0] = Some(progress);
+                s.prepare_player_effect(2, R(0, 0, 214, 40), spec, Some(&cover), 37);
+                let levels = [Some(0), None, Some(93)];
+                s.mix_player_effects(17, &levels, &[0, 0, 255]);
+                let active = s.pixels().to_vec();
+                assert!(active != base);
+                for a in [182, 63, 139, 0, 1, 214, 255] {
+                    s.mix_player_effects(17, &levels, &[255, 0, a]);
+                    for (&pixel, (&rest, &full)) in s.pixels().iter().zip(base.iter().zip(&active))
+                    {
+                        assert_eq!(pixel, mix(rest, full, a), "{style:?}, {dpi} dpi, alpha {a}");
+                        if a == 0 {
+                            assert_eq!(pixel, rest);
+                        }
+                        if a == 255 {
+                            assert_eq!(pixel, full);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn all_three_effects_breathe_cover_in_rhythm_without_comet_rim() {
+        let cover_bgra = Arc::new([120u8, 175, 245, 255].repeat(80 * 80));
         let art = R(3, 3, 34, 34);
         let progress = R(5, 37, 30, 2);
-        let styles = [Effect::Silk, Effect::Prism, Effect::Rhythm, Effect::Dots];
+        let styles = [Effect::Silk, Effect::Prism, Effect::Rhythm];
 
         let mut cover_snapshots: Vec<Vec<u32>> = Vec::new();
         for style in styles {
@@ -1182,9 +1313,14 @@ mod tests {
             // Capture cover pixels left of `art.right - 2` at (frame=18, level=100) for cross-style identity.
             cover_snapshots.push(cover_slice(s.pixels(), 35));
 
-            // Top/bottom borders stay clear and protected progress bar stays crisp white.
+            // Top border stays clear; Silk/Prism leave bottom row clear while Rhythm grounds flush.
             assert!(s.pixels()[..240].iter().all(|&p| p == 0));
-            assert!(s.pixels()[240 * 39..].iter().all(|&p| p == 0));
+            if style == Effect::Rhythm {
+                assert!(s.pixels()[240 * 39..240 * 39 + 37].iter().all(|&p| p == 0));
+                assert!(s.pixels()[240 * 39 + 37..].iter().any(|&p| p >> 24 >= 12));
+            } else {
+                assert!(s.pixels()[240 * 39..].iter().all(|&p| p == 0));
+            }
             assert_eq!(s.pixels()[37 * 240 + 18], 0xffffffff);
 
             // Shrinking back from peak 100 to 0 leaves zero ghost trail in overlap zone.

@@ -26,11 +26,21 @@ Barlets sends controls to the session that supplied the track. Barlets skips sto
 
 Open **Player** or click the player preview in **Taskbar**. **Title** and **Artist** control the labels. Two lines share a left edge. One line is centered vertically. Turn both off to keep just the artwork and your chosen buttons. **Taskbar → Scale → Mini** shrinks the artwork, labels and buttons while keeping your choices.
 
-**Dynamic player width** fits the visible text to the selected maximum. With fixed width, a single line gets the same space as two lines. The gap slider appears only when dynamic width, text and at least one button are active.
+In **Player → Controls**, **Left** keeps the buttons before the cover as the title changes. Choose **Right** to place them after the text. The same choice applies to grouped players.
 
-Choose previous, play or pause, and next independently. Switching labels preserves those choices.
+<p align="center">
+  <img src="images/tools-duo.png" alt="Buttons before each cover" width="380">
+  <br><br>
+  <img src="images/tools-duo-right.png" alt="Buttons after each title" width="380">
+</p>
 
-<p align="center"><img src="images/player-buttons.png" alt="Player settings with individual transport buttons, dynamic width and visual effects" width="706"></p>
+In **Layout & effects**, **Dynamic player width** fits the visible text to the selected maximum. With fixed width, a single line gets the same space as two lines. The gap slider appears only when dynamic width, text and at least one button are active.
+
+Choose previous, play or pause, and next independently. Switching labels preserves those choices. Under **Appearance → Player**, choose cover art, the source logo or a fixed icon. A new track fades into view.
+
+<p align="center"><img src="images/player-look.png" alt="Player layout with a width limit, button gap and visual effects" width="706"></p>
+
+Hold **Shift** and scroll over the player to seek five seconds per wheel step. Each player in a group has its own timeline. Streams without a seek range ignore the gesture.
 
 ## Player volume
 
@@ -40,7 +50,7 @@ Windows **Browser** players adjust the browser application's Windows audio sessi
 
 ## Peak meters
 
-**Silk**, **Prism**, **Beat** and **Dots** respond to per-player audio peak levels when a single matching Windows session is available, and follow playback state otherwise. Motion stops when playback is paused or when Windows animations are turned off.
+**Silk**, **Prism** and **Beat** respond to per-player audio peak levels when a single matching Windows session is available, and follow playback state otherwise. Motion stops when playback is paused or when Windows animations are turned off.
 
 For Windows sessions, Barlets reads one scalar level through [GetPeakValue](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nf-endpointvolume-iaudiometerinformation-getpeakvalue) on active visible frames roughly every 64 ms. It opens no recording stream and performs no sampling while paused, hidden or idle.
 
@@ -48,7 +58,7 @@ For Windows sessions, Barlets reads one scalar level through [GetPeakValue](http
 
 The mixer controls the default multimedia output and the [Windows audio sessions](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audio-sessions) on that output. Some apps publish several sessions. Multiple tabs sharing a session have one slider. The mic control toggles the default capture device without opening an audio stream.
 
-Turn on **Mixer** or **Microphone** independently in **Taskbar**. Click the mixer icon to open the mixer. Scroll over it to adjust the default output in steps of 1, 2, 5 or 10 percentage points. Choose the wheel step in **Sound**.
+Turn on **Mixer**, **Speaker** or **Microphone** independently in **Taskbar**. Choose **Visibility → Microphone → Auto** to keep the mic visible during use and for five minutes afterward. Click the mixer icon to open the mixer. Scroll over it to adjust the default output in steps of 1, 2, 5 or 10 percentage points. Choose the wheel step in **Sound**.
 
 The icon changes to a number as you scroll. A slim meter fades in above it and fades out after the last step. Scrolling still works when the layout is locked. Drag an unlocked mixer icon to move it. Hold Shift to skip snapping.
 

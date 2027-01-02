@@ -6,6 +6,7 @@ pub(super) const VISIBILITY: u32 = WM_APP + 6;
 pub(super) const T_EXPOSURE: usize = 9;
 pub(super) const T_SELECTOR: usize = 12;
 const STATUS: [Widget; 2] = [Widget::Battery, Widget::Limits];
+const FADE_PERIOD: u32 = 16;
 
 #[cfg(test)]
 mod tests {
@@ -203,7 +204,7 @@ impl Host {
             && self.ui.speed.running.is_none()
             && !self.mode.demo;
         let playing = animate(
-            self.ui.player_tracks().any(|t| t.playing),
+            self.ui.sync_player_effects(std::time::Instant::now()),
             self.ui.cfg.motion && self.ui.cfg.media,
             enabled,
         );
@@ -223,7 +224,11 @@ impl Host {
                 music_on(row)
                     || sheen_on(row)
                     || traffic_on(row)
-                    || (progress && row[Widget::Player as usize].visible())
+                    || (self.ui.cfg.system && row[Widget::System as usize].visible())
+                    || ((self.ui.timers.countdown.running() || self.ui.timers.stopwatch.running())
+                        && row[Widget::Timers as usize].visible())
+                    || ((progress || self.ui.track_fading())
+                        && row[Widget::Player as usize].visible())
             })
         {
             self.exposure
@@ -265,7 +270,11 @@ impl Host {
                 }
             }
         }
-        let period = barlets::model::frame_period(enabled, music, sheen);
+        let period = if music && self.ui.player_fading() {
+            FADE_PERIOD
+        } else {
+            barlets::model::frame_period(enabled, music, sheen)
+        };
         if self.period != period {
             // SetTimer with an existing ID changes the period in place.
             unsafe {
@@ -277,6 +286,9 @@ impl Host {
                 }
             }
         }
+        self.sync_system();
+        self.track_fade_clock();
+        self.time_strip_clock();
     }
     pub(super) fn next_frame(&mut self) {
         if self.period == 0 {
@@ -287,16 +299,29 @@ impl Host {
         };
         let exposed = &tracker.exposed;
         self.ticks = self.ticks.wrapping_add(1);
-        if self.period == 32 {
+        if self.period <= 32 {
+            let fading = self.period == FADE_PERIOD;
+            let retired = fading && self.ui.advance_player_effects(std::time::Instant::now());
             self.frames += 1;
-            self.ui.frame = self.ui.frame.wrapping_add(1);
-            self.peaks.frame(&mut self.ui);
+            // Only the opacity needs the faster clock. Keep phase, meter
+            // requests and unrelated taskbar animations at their normal pace.
+            if !fading || self.ticks % 2 == 0 {
+                self.ui.frame = self.ui.frame.wrapping_add(1);
+                self.peaks.frame(&mut self.ui);
+            }
             for (row, shown) in self.slots.iter_mut().zip(exposed.iter().copied()) {
                 if shown {
                     row[Widget::Player as usize].animate(&self.ui);
                 }
             }
-            if self.ticks % 2 != 0 {
+            if retired {
+                self.repaint_widget(Widget::Player);
+            }
+            if fading && !self.ui.player_fading() {
+                self.motion();
+                return;
+            }
+            if self.ticks % if fading { 4 } else { 2 } != 0 {
                 return;
             }
         }

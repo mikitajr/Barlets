@@ -4,17 +4,20 @@ pub struct R(pub i32, pub i32, pub i32, pub i32);
 use crate::storage::wide;
 mod ambient;
 mod brands;
+mod cover;
 mod effect;
 mod expand;
 pub use expand::Expansion;
 mod gauge;
 mod indicator;
 mod labels;
+mod panel;
 mod roll;
 mod selector;
 mod slide;
 pub(crate) use gauge::Profile;
 pub use slide::PageSlide;
+mod stamps;
 mod symbols;
 pub use symbols::Mark;
 mod typeface;
@@ -68,6 +71,10 @@ pub fn dip(pixel: i32, dpi: u32) -> i32 {
 }
 pub const fn blend(a: Color, b: Color, fraction: f32) -> Color {
     let t = (fraction.clamp(0.0, 1.0) * 256.) as u32;
+    blend_weight(a, b, t)
+}
+#[inline]
+const fn blend_weight(a: Color, b: Color, t: u32) -> Color {
     let rb = ((a & 0xff00ff) * (256 - t) + (b & 0xff00ff) * t) >> 8;
     let g = ((a & 0xff00) * (256 - t) + (b & 0xff00) * t) >> 8;
     (rb & 0xff00ff) | (g & 0xff00)
@@ -103,6 +110,8 @@ pub struct Surface {
     text_engine: typeface::Fonts,
     effects: Vec<effect::Layer>,
     sheen: ambient::Sheen,
+    backdrop: Option<Box<panel::Backdrop>>,
+    stamps: stamps::Stamps,
     pill: Option<Box<selector::Layer>>,
     roll: Option<Box<roll::Layers>>,
 }
@@ -168,6 +177,8 @@ impl Surface {
                 text_engine: typeface::Fonts::new(),
                 effects: Vec::new(),
                 sheen: Default::default(),
+                backdrop: None,
+                stamps: Default::default(),
                 pill: None,
                 roll: None,
             })
@@ -184,7 +195,10 @@ impl Surface {
         }
     }
     pub fn icon_weight(&self) -> f32 {
-        if self.thin_icons { 1.0 } else { 1.16 }
+        Self::weight_for(self.thin_icons)
+    }
+    pub(crate) fn weight_for(thin: bool) -> f32 {
+        if thin { 0.80 } else { 1.18 }
     }
     pub fn pixels(&self) -> &[u32] {
         // DIB memory lives exactly as long as self, drawing occurs only with &mut self.
@@ -197,17 +211,55 @@ impl Surface {
     /// Both WIC and the SVG atlas use premultiplied BGRA, matching the top-down DIB.
     pub(crate) fn premultiplied(&mut self, r: R, side: u32, bgra: &[u8]) {
         use tiny_skia::{FilterQuality, PixmapPaint, PixmapRef};
-        let Some(src) = PixmapRef::from_bytes(bgra, side, side) else {
+        if side == 0
+            || bgra.len()
+                != (side as usize)
+                    .saturating_mul(side as usize)
+                    .saturating_mul(4)
+        {
             return;
-        };
+        }
         let rect = r.scaled(self.dpi);
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
         if width <= 0 || height <= 0 {
             return;
         }
+        // Box-halve premultiplied BGRA before bilinear filtering so 64x64 app icons
+        // stay sharp and alias-free down to 12x12 corner badges.
+        let target = width.max(height) as u32;
+        let mut cur_side = side;
+        let mut mip = Vec::<u8>::new();
+        while cur_side >= target.saturating_mul(2) && cur_side >= 2 && cur_side.is_multiple_of(2) {
+            let prev: &[u8] = if mip.is_empty() { bgra } else { &mip };
+            let next_side = cur_side / 2;
+            let row_bytes = (cur_side * 4) as usize;
+            let mut next = vec![0u8; (next_side * next_side * 4) as usize];
+            for y in 0..next_side as usize {
+                let r0 = y * 2 * row_bytes;
+                let r1 = r0 + row_bytes;
+                for x in 0..next_side as usize {
+                    let o0 = r0 + x * 8;
+                    let o1 = r1 + x * 8;
+                    let dst = (y * next_side as usize + x) * 4;
+                    for c in 0..4 {
+                        let sum = u16::from(prev[o0 + c])
+                            + u16::from(prev[o0 + 4 + c])
+                            + u16::from(prev[o1 + c])
+                            + u16::from(prev[o1 + 4 + c]);
+                        next[dst + c] = ((sum + 2) / 4) as u8;
+                    }
+                }
+            }
+            mip = next;
+            cur_side = next_side;
+        }
+        let src_bytes = if mip.is_empty() { bgra } else { &mip };
+        let Some(src) = PixmapRef::from_bytes(src_bytes, cur_side, cur_side) else {
+            return;
+        };
         let paint = PixmapPaint {
-            quality: if width as u32 == side && height as u32 == side {
+            quality: if width as u32 == cur_side && height as u32 == cur_side {
                 FilterQuality::Nearest
             } else {
                 FilterQuality::Bilinear
@@ -215,10 +267,10 @@ impl Surface {
             ..Default::default()
         };
         let tr = Transform::from_row(
-            width as f32 / side as f32,
+            width as f32 / cur_side as f32,
             0.,
             0.,
-            height as f32 / side as f32,
+            height as f32 / cur_side as f32,
             rect.left as f32,
             rect.top as f32,
         );
@@ -229,6 +281,105 @@ impl Surface {
             map.draw_pixmap(0, 0, src, &paint, tr, None);
         }
     }
+    fn clipped_region(&self, area: R) -> Option<RECT> {
+        let mut r = area.scaled(self.dpi);
+        r.left = r.left.max(0);
+        r.top = r.top.max(0);
+        r.right = r.right.min(self.w as i32);
+        r.bottom = r.bottom.min(self.h as i32);
+        (r.left < r.right && r.top < r.bottom).then_some(r)
+    }
+
+    /// Save just the pixels used by a moving selector or a fixed header.
+    /// During a DPI change the layout may be larger than the current bitmap.
+    pub(crate) fn save_region(&mut self, area: R) -> Vec<Color> {
+        let Some(r) = self.clipped_region(area) else {
+            return Vec::new();
+        };
+        self.finish();
+        let mut pixels =
+            Vec::with_capacity((r.right - r.left) as usize * (r.bottom - r.top) as usize);
+        let source = self.pixels();
+        for y in r.top..r.bottom {
+            let at = y as usize * self.w;
+            pixels.extend_from_slice(&source[at + r.left as usize..at + r.right as usize]);
+        }
+        pixels
+    }
+    // Each region is tightly packed. The bitmap itself has the surface stride.
+    fn region_rows(
+        &mut self,
+        area: R,
+        mut visit: impl FnMut(&mut [Color], std::ops::Range<usize>),
+    ) {
+        let Some(r) = self.clipped_region(area) else {
+            return;
+        };
+        self.finish();
+        let stride = self.w;
+        let w = (r.right - r.left) as usize;
+        let pixels = self.buf();
+        for (i, y) in (r.top..r.bottom).enumerate() {
+            let at = y as usize * stride + r.left as usize;
+            visit(&mut pixels[at..at + w], i * w..(i + 1) * w);
+        }
+    }
+
+    pub(crate) fn restore_region(&mut self, area: R, source: &[Color]) {
+        self.region_rows(area, |row, range| {
+            if let Some(saved) = source.get(range) {
+                row.copy_from_slice(saved);
+            }
+        });
+    }
+
+    /// Put the background back while reusing its allocation for the outgoing layer.
+    pub(crate) fn exchange_region(&mut self, area: R, source: &mut [Color]) {
+        self.region_rows(area, |row, range| {
+            if let Some(saved) = source.get_mut(range) {
+                row.swap_with_slice(saved);
+            }
+        });
+    }
+
+    /// Fade two premultiplied BGRA layers in device space. Unlike a theme-color
+    /// blend, coverage must follow the RGB channels, including at rounded edges.
+    pub(crate) fn mix_region(&mut self, area: R, source: &[Color], fraction: f32) {
+        let t = (fraction.clamp(0., 1.) * 256.) as u32;
+        self.region_rows(area, |row, range| {
+            let Some(saved) = source.get(range) else {
+                return;
+            };
+            for (&a, b) in saved.iter().zip(row) {
+                const MASK: u32 = 0x00ff_00ff;
+                let rb = (a & MASK) * (256 - t) + (*b & MASK) * t;
+                let ag = ((a >> 8) & MASK) * (256 - t) + ((*b >> 8) & MASK) * t;
+                *b = ((rb >> 8) & MASK) | (ag & !MASK);
+            }
+        });
+    }
+
+    /// Small vertical falloff at a scrolled list edge. Blend in-place in
+    /// device pixels without allocating another bitmap or changing coverage.
+    pub(crate) fn fade_list_edge(&mut self, area: R, base: Color, top: bool) {
+        let Some(r) = self.clipped_region(area) else {
+            return;
+        };
+        self.finish();
+        let stride = self.w;
+        let buf = self.buf();
+        let span = (r.bottom - r.top - 1).max(1);
+        for y in r.top..r.bottom {
+            let at = y as usize * stride;
+            let distance = if top { y - r.top } else { r.bottom - 1 - y };
+            let t = 1. - distance as f32 / span as f32;
+            let weight = (256. * t * t * (3. - 2. * t)) as u32;
+            for pixel in &mut buf[at + r.left as usize..at + r.right as usize] {
+                *pixel = (*pixel & 0xff00_0000) | blend_weight(*pixel, base, weight);
+            }
+        }
+    }
+
     pub fn clear_region(&mut self, r: R, argb: Color) {
         let r = r.scaled(self.dpi);
         let (w, h) = (self.w, self.h);
@@ -239,11 +390,16 @@ impl Surface {
             pixels[y * w + left..y * w + right].fill(argb);
         }
     }
-    pub fn clear(&mut self, c: Color) {
+    fn reset_layers(&mut self) {
         self.effects.clear();
         self.pill = None;
         self.reset_sheen();
         self.labels.clear(self.dpi);
+    }
+    pub fn clear(&mut self, c: Color) {
+        self.reset_layers();
+        self.stamps = Default::default();
+        self.backdrop = None;
         self.buf().fill(c)
     }
     fn path(&mut self, builder: PathBuilder, c: Color, stroke: f32) {
@@ -362,6 +518,17 @@ impl Surface {
         if w <= 0 || h <= 0 {
             return;
         }
+        // A solid axis-aligned rectangle on integral device coordinates
+        // has full coverage. Fractional edges still use the AA path.
+        if radius == 0
+            && lower.is_none()
+            && [x, y, w, h]
+                .iter()
+                .all(|&d| i64::from(d) * i64::from(self.dpi) % 96 == 0)
+        {
+            self.clear_region(r, 0xff00_0000 | c);
+            return;
+        }
         let (l, t, rr, b) = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
         let a = (radius.max(0) as f32).min(w.min(h) as f32 * 0.5);
         let k = a * 0.5522848;
@@ -434,72 +601,11 @@ impl Surface {
         }
         self.path(p, ink, width as f32);
     }
-    pub fn art(&mut self, r: R, image: &[u8]) {
-        const N: usize = 80;
-        if image.len() != N * N * 4 {
-            return;
-        }
-        let rect = r.scaled(self.dpi);
-        let size = rect.right - rect.left;
-        let dpi_scale = 96. / self.dpi as f32;
-        let rad = cover_radius(r) / dpi_scale;
-        let w = self.w;
-        let h = self.h;
-        let target = self.buf();
-        for j in 0..size {
-            let y = (j + rect.top) as usize;
-            if y >= h {
-                continue;
-            }
-            let dy = (rad - (j.min(size - 1 - j) as f32 + 0.5)).max(0.);
-            for i in 0..size {
-                let x = (i + rect.left) as usize;
-                if x >= w {
-                    continue;
-                }
-                let dx = (rad - (i.min(size - 1 - i) as f32 + 0.5)).max(0.);
-                let distance = if dx > 0. || dy > 0. {
-                    rad - (dx * dx + dy * dy).sqrt()
-                } else {
-                    rad
-                };
-                let alpha = (distance + 0.5).clamp(0., 1.);
-                // Pixel-centred bilinear filtering. The same 80x80 cache serves a small
-                // taskbar tile and a larger media card on a high-DPI monitor.
-                let at = |q: i32| {
-                    let s =
-                        ((q as f32 + 0.5) * N as f32 / size as f32 - 0.5).clamp(0., (N - 1) as f32);
-                    let a = s as usize;
-                    (a, (a + 1).min(N - 1), s - a as f32)
-                };
-                let (l, r, u) = at(i);
-                let (top, bottom, v) = at(j);
-                let sample = |row, col| {
-                    let k: usize = (row * N + col) * 4;
-                    u32::from_le_bytes([image[k], image[k + 1], image[k + 2], 0])
-                };
-                let color = blend(
-                    blend(sample(top, l), sample(top, r), u),
-                    blend(sample(bottom, l), sample(bottom, r), u),
-                    v,
-                );
-                let opacity = |row: usize, col: usize| image[(row * N + col) * 4 + 3] as f32;
-                let coverage = (1. - v) * ((1. - u) * opacity(top, l) + u * opacity(top, r))
-                    + v * ((1. - u) * opacity(bottom, l) + u * opacity(bottom, r));
-                // Soft inner reflection on the upper-left edge, a shallow shadow
-                // underneath. Preserve image alpha rather than adding an opaque rim.
-                let rim = (0.86 - distance * dpi_scale).clamp(0., 1.);
-                let angle = 1. - (i + j) as f32 / (size.max(1)) as f32;
-                let tint = if angle > 0. { 0xffffff } else { 0 };
-                let shade = blend(color, tint, rim * angle.abs() * 0.43);
-                target[y * w + x] =
-                    over(target[y * w + x], shade, (alpha * coverage).round() as u32);
-            }
-        }
-    }
     pub fn text_width(&self, text: &str, size: i32, weight: i32) -> i32 {
-        self.text_engine
-            .width(text, self.dpi, size, weight)
+        self.labels
+            .measure(self.dpi, text, size, weight, || {
+                self.text_engine.width(text, self.dpi, size, weight)
+            })
             .unwrap_or_else(|| text.chars().count() as i32 * (size + 2) / 2)
     }
     fn text(&mut self, r: R, s: &str, size: i32, weight: i32, c: Color, align: u32) {
@@ -611,22 +717,40 @@ impl Surface {
         }
         // DirectWrite supplies grayscale coverage at device resolution, without ClearType
         // fringes on transparent pixels. Reserve a double-size DIB only on pure GDI.
-        let scale = if !self.text_engine.available() && self.dpi < 144 {
-            2
-        } else {
-            1
-        };
+        let available = self.text_engine.available();
+        let scale = if !available && self.dpi < 144 { 2 } else { 1 };
         let needed = self.labels.pending().iter().fold((1, 1), |(w, h), run| {
             let r = run.label.rect.scaled(self.dpi);
             (w.max(r.right - r.left), h.max(r.bottom - r.top))
         });
         let (mw, mh) = (needed.0 * scale, needed.1 * scale);
+        // Pack extra rows only while a panel is visible. Cap the additional
+        // scratch bitmap at 64 KiB, independent of display scale and page size.
+        let min_height = mh;
+        let mh = if available
+            && self.backdrop.is_some()
+            && self.labels.pending().len() >= 4
+            && mh <= 8192
+        {
+            (mh + (16_384 / mw).min(2 * mh)).min(8192)
+        } else {
+            mh
+        };
+
         if self
             .mask
             .as_ref()
             .is_none_or(|m| m.w < mw as usize || m.h < mh as usize)
         {
-            self.mask = Self::new(mw, mh, 96).map(Box::new);
+            self.mask = Self::new(mw, mh, 96)
+                .or_else(|| {
+                    if mh > min_height {
+                        Self::new(mw, min_height, 96)
+                    } else {
+                        None
+                    }
+                })
+                .map(Box::new);
         }
         let Some(mask) = &mut self.mask else { return };
         // The scratch DC and destination DIB are distinct, owned buffers. We flush after
@@ -635,6 +759,9 @@ impl Surface {
             let dst = std::slice::from_raw_parts_mut(self.bits, self.w * self.h);
             SetTextColor(mask.dc, 0xFFFFFF);
             let (runs, bytes) = self.labels.flush();
+            if available && self.backdrop.is_some() && runs.len() > 1 {
+                labels::prime(&self.text_engine, mask, self.dpi, runs, bytes);
+            }
             for run in runs {
                 let label = &run.label;
                 let r = label.rect.scaled(self.dpi);
@@ -648,7 +775,11 @@ impl Surface {
                 }
                 let stride = mask.w;
                 let scale = if self.text_engine.mask(mask, label, self.dpi) {
-                    run.ink = labels::Ink::capture(mask, w, h, bytes);
+                    run.ink = labels::Ink::capture(mask, R(0, 0, w, h), bytes);
+                    if let Some(ink) = &run.ink {
+                        ink.paint(dst, self.w, r.left, r.top, label.color);
+                        continue;
+                    }
                     1
                 } else {
                     let mut rect = RECT {
@@ -841,6 +972,72 @@ impl Drop for Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipped_crossfade_interpolates_coverage_and_leaves_outside_pixels_intact() {
+        for dpi in [96, 120, 144, 192] {
+            let mut s = Surface::new(27, 21, dpi).unwrap();
+            let area = R(-4, 6, 12, 27);
+            let outside = R(10, 4, 12, 5);
+            s.clear(0);
+            let mut background = s.save_region(area);
+            s.clear_region(area, 0x8040_2010);
+            s.exchange_region(area, &mut background);
+            assert!(s.pixels().iter().all(|&x| x == 0));
+            assert!(!background.is_empty() && background.iter().all(|&x| x == 0x8040_2010));
+            for (f, expected) in [(0., 0x8040_2010), (0.25, 0x9040_3830), (1., 0xc040_8090)] {
+                s.clear_region(area, 0xc040_8090);
+                s.mix_region(area, &background, f);
+                assert!(s.save_region(area).iter().all(|&x| x == expected));
+                assert!(s.save_region(outside).iter().all(|&x| x == 0));
+            }
+        }
+    }
+
+    #[test]
+    fn solid_rectangles_match_the_vector_path_including_clipped_edges() {
+        for dpi in [48, 96, 110, 120, 144, 168, 192, 216, 240, 288, 384, 768] {
+            let mut s = Surface::new(47, 34, dpi).unwrap();
+            let mut reference = Surface::new(47, 34, dpi).unwrap();
+            for r in [
+                R(0, 0, 12, 8),
+                R(2, 1, 45, 1),
+                R(-12, -4, 40, 40),
+                R(8, 16, 56, 8),
+                R(2, 7, 9, 13),
+                R(-40, 0, 8, 32),
+                R(44, 40, 8, 4),
+            ] {
+                s.clear(0x98672315);
+                reference.clear(0x98672315);
+                s.fill(r, 0, 0xfed142);
+                // Negative radius is clamped to zero by the full AA path.
+                reference.fill(r, -1, 0xfed142);
+                assert_eq!(s.pixels(), reference.pixels(), "{dpi} {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn saved_header_clips_to_the_bitmap_when_switching_dpi() {
+        let mut s = Surface::new(8, 6, 144).unwrap();
+        assert_eq!(s.size(), (12, 9));
+        for (i, px) in s.buf().iter_mut().enumerate() {
+            *px = i as u32 + 1;
+        }
+        let header = R(2, -2, 60, 6);
+        let copy = s.save_region(header);
+        assert_eq!(copy.len(), 9 * 6);
+        s.buf().fill(0);
+        s.restore_region(header, &copy);
+        for (i, &px) in s.pixels().iter().enumerate() {
+            let inside = i % 12 >= 3 && i / 12 < 6;
+            assert_eq!(px, if inside { i as u32 + 1 } else { 0 });
+        }
+        let outside = R(12, 0, 40, 4);
+        assert!(s.save_region(outside).is_empty());
+        s.restore_region(outside, &[]);
+    }
 
     #[test]
     fn coverage_remains_premultiplied_for_transparent_text_and_corners() {

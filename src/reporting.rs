@@ -15,7 +15,9 @@ fn category(page: Page) -> Option<Module> {
         Page::Downloads => Module::Downloads,
         Page::Mixer => Module::Mixer,
         Page::Settings => Module::Settings,
-        Page::Notice | Page::Strip(_) => return None,
+        Page::Notice | Page::Strip(_) | Page::Timers | Page::Brightness | Page::System => {
+            return None;
+        }
     })
 }
 
@@ -53,6 +55,7 @@ impl Host {
             | Action::GoTo(_)
             | Action::Detail(_)
             | Action::Back
+            | Action::StyleFor(_)
             | Action::WidgetSettings(_) => Module::Settings,
             Action::ReadDevices | Action::NextDevices => Module::Devices,
             Action::UseOutput(_) | Action::Outputs(_) => Module::Mixer,
