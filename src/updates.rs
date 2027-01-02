@@ -7,6 +7,10 @@ pub use notes::Release;
 // A distinct reply keeps older installations that return bool out of handoff.
 pub const PORTABLE: usize = 2;
 pub const HEALTH: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 57;
+/// Posted by setup to the new process only after an automatic update commits.
+/// WPARAM is the destination PID. The message carries no paths, text or commands.
+pub const AUTO_UPDATED: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 58;
+pub const AUTOMATIC_UPDATE: usize = 1;
 pub const PORTABLE_OWNER: &[u8] = b"Barlets / portable / schema 1\r\n";
 pub const INSTALLED_OWNER: &[u8] = b"Barlets / per-user / schema 1\r\n";
 /// Only the running portable app awaiting an authenticated update may hand

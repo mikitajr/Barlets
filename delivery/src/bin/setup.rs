@@ -8,7 +8,6 @@ use barlets_delivery::{
     embedded::payload,
     files::{Error, Result},
     shell,
-    transaction::{self, Request},
     wizard::{self, Job},
 };
 fn run(args: &[String]) -> Result<()> {
@@ -22,8 +21,7 @@ fn run(args: &[String]) -> Result<()> {
         }
         [cmd, raw] if matches!(cmd.as_str(), "--update" | "--update-idle" | "--update-auto") => {
             let current = Version::parse(raw).ok_or(Error::Invalid)?;
-            let mut sys = Windows::updater(cmd != "--update");
-            transaction::install(&shell::tree()?, &mut sys, b, Request::Update(current)).map(|_| ())
+            Windows::updater(cmd != "--update").apply_update(&shell::tree()?, b, current)
         }
         _ => Err(Error::Invalid),
     }

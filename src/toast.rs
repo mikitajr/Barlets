@@ -149,6 +149,7 @@ impl Host {
             }
         }
         self.hide_notice();
+        self.flush_update_notice();
     }
     pub(super) fn toast_event(&mut self, msg: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let win = self.toast.window.as_mut()?;

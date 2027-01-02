@@ -326,6 +326,7 @@ device_preview	미리 보기
 device_update	Barlets 업데이트
 device_version	{version} 버전 사용 가능
 device_update_settings	업데이트 설정 열기
+update_installed	Barlets 업데이트 완료
 music_yandex	Yandex Music
 music_vk	VK Music
 music_browser	브라우저

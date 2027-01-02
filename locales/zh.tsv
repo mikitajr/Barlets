@@ -326,6 +326,7 @@ device_preview	预览
 device_update	Barlets 更新
 device_version	有新版本 {version}
 device_update_settings	打开更新设置
+update_installed	Barlets 已更新
 music_yandex	Yandex Music
 music_vk	VK Music
 music_browser	浏览器

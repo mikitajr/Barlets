@@ -326,6 +326,7 @@ device_preview	Приклад
 device_update	Оновлення Barlets
 device_version	Доступна версія {version}
 device_update_settings	Відкрити налаштування оновлень
+update_installed	Barlets оновлено
 music_yandex	Yandex Music
 music_vk	VK Music
 music_browser	Браузер

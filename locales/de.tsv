@@ -326,6 +326,7 @@ device_preview	Vorschau
 device_update	Barlets-Update
 device_version	Version {version} ist verfügbar
 device_update_settings	Update-Einstellungen öffnen
+update_installed	Barlets wurde aktualisiert
 music_yandex	Yandex Music
 music_vk	VK Music
 music_browser	Browser

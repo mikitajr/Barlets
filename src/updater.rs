@@ -19,7 +19,7 @@ use std::{
     process::{Command, Stdio},
     ptr::null,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::WAIT_OBJECT_0,
@@ -51,6 +51,36 @@ pub(super) struct Controller {
     boot: i64,
     retry_at: i64,
     armed: Option<i64>,
+    completion: Completion,
+}
+
+#[derive(Default)]
+enum Completion {
+    #[default]
+    None,
+    Trial,
+    Pending(Instant),
+}
+impl Completion {
+    fn commit(&mut self, pid: usize, now: Instant) {
+        if matches!(self, Self::Trial) && pid == std::process::id() as usize {
+            *self = Self::Pending(now);
+        }
+    }
+
+    fn take_ready(&mut self, now: Instant, enabled: bool, can_show: impl FnOnce() -> bool) -> bool {
+        let Self::Pending(since) = *self else {
+            return false;
+        };
+        // Do not surface an old update after an overnight lock or a long game.
+        let fresh =
+            now.saturating_duration_since(since).as_secs() < barlets::updates::INTERVAL as u64;
+        if enabled && fresh && !can_show() {
+            return false;
+        }
+        *self = Self::None;
+        enabled && fresh
+    }
 }
 fn helper() -> Option<PathBuf> {
     if storage::PREVIEW {
@@ -61,28 +91,41 @@ fn helper() -> Option<PathBuf> {
         .with_file_name("barlets-update.exe");
     file.is_file().then_some(file)
 }
-fn deployment(path: &std::path::Path) -> (bool, bool) {
+#[derive(Default)]
+struct Deployment {
+    installed: bool,
+    portable: bool,
+    trial: bool,
+}
+fn deployment(path: &std::path::Path) -> Deployment {
     use barlets::updates::{INSTALLED_OWNER, PORTABLE_OWNER};
     let Some(versions) = path.parent().and_then(|p| p.parent()) else {
-        return (false, false);
+        return Deployment::default();
     };
     let Some(root) = versions.parent() else {
-        return (false, false);
+        return Deployment::default();
     };
+    // Setup keeps this marker until the new process passes its health checks.
+    // Ordinary restarts must not replay a successful update from updates.json.
+    let trial = root.join("trial.json").is_file();
     if versions.file_name().and_then(|s| s.to_str()) != Some("versions")
         || !root.join("Barlets.exe").is_file()
-        || !(root.join("current.json").is_file() || root.join("trial.json").is_file())
+        || !(trial || root.join("current.json").is_file())
     {
-        return (false, false);
+        return Deployment::default();
     }
     let mut tag = Vec::new();
     if std::fs::File::open(root.join(".barlets"))
         .and_then(|f| f.take(129).read_to_end(&mut tag))
         .is_err()
     {
-        return (false, false);
+        return Deployment::default();
     }
-    (tag == INSTALLED_OWNER, tag == PORTABLE_OWNER)
+    Deployment {
+        installed: tag == INSTALLED_OWNER,
+        portable: tag == PORTABLE_OWNER,
+        trial,
+    }
 }
 fn blocked_version(helper: &std::path::Path) -> Option<Version> {
     // This local marker can only suppress a failed candidate. The helper
@@ -105,11 +148,17 @@ fn blocked_version(helper: &std::path::Path) -> Option<Version> {
 }
 impl Controller {
     pub(super) fn new(view: &mut Dashboard, isolated: bool) -> Self {
+        let mut completion = Completion::None;
         if !isolated && let Some(path) = helper() {
             view.helper = true;
-            (view.installed, view.portable) = deployment(&path);
+            let deployment = deployment(&path);
+            view.installed = deployment.installed;
+            view.portable = deployment.portable;
             view.record = storage::updates();
             if view.managed() {
+                if deployment.trial {
+                    completion = Completion::Trial;
+                }
                 view.record.reconcile(blocked_version(&path));
             }
             if matches!(view.record.status, Check::Release(v)|Check::RolledBack(v) if v<Version::current())
@@ -126,7 +175,11 @@ impl Controller {
             boot,
             retry_at: boot,
             armed: None,
+            completion,
         }
+    }
+    pub(super) fn pending_notice(&self) -> bool {
+        matches!(self.completion, Completion::Pending(_))
     }
 }
 fn run(task: Task, version: Version) -> Option<Reply> {
@@ -178,6 +231,32 @@ fn submit(tx: &Relay, task: Task, target: Version) -> bool {
         .is_ok()
 }
 impl Host {
+    pub(super) fn auto_updated(&mut self, pid: usize) {
+        self.updater.completion.commit(pid, Instant::now());
+        self.flush_update_notice();
+        if self.updater.pending_notice() {
+            // Reuse foreground/session events even on a completely static strip.
+            self.motion();
+        }
+    }
+    pub(super) fn flush_update_notice(&mut self) {
+        if !self.updater.pending_notice() {
+            return;
+        }
+        let enabled = self.ui.cfg.notify_auto_updated(self.ui.program)
+            && !(self.page == Some(Page::Settings) && self.ui.section == Section::App);
+        if self
+            .updater
+            .completion
+            .take_ready(Instant::now(), enabled, || {
+                self.page.is_none()
+                    && self.ui.notice.is_none()
+                    && super::native::notifications_allowed()
+            })
+        {
+            self.show_notice(Notice::Updated);
+        }
+    }
     pub(super) fn release_timer(&mut self, reset: bool) {
         if storage::PREVIEW || self.mode.isolated() {
             return;
@@ -214,6 +293,7 @@ impl Host {
     }
     pub(super) fn release_tick(&mut self) {
         self.updater.armed = None;
+        self.flush_update_notice();
         let t = now();
         let cfg = &self.ui.cfg;
         if !self.mode.isolated()
@@ -424,6 +504,34 @@ impl Host {
 mod tests {
     use super::*;
     #[test]
+    fn setup_commit_only_applies_once_to_the_intended_trial_process() {
+        let pid = std::process::id() as usize;
+        let t = Instant::now();
+        let mut completion = Completion::None;
+        completion.commit(pid, t);
+        assert!(!completion.take_ready(t, true, || true));
+        completion = Completion::Trial;
+        completion.commit(pid + 1, t);
+        assert!(!completion.take_ready(t, true, || true));
+        completion.commit(pid, t);
+        assert!(!completion.take_ready(t, true, || false));
+        assert!(completion.take_ready(t + Duration::from_secs(8), true, || true));
+        completion.commit(pid, t);
+        assert!(!completion.take_ready(t, true, || panic!("duplicate notice")));
+    }
+
+    #[test]
+    fn a_deferred_update_expires_and_honors_opt_out() {
+        let t = Instant::now();
+        for (elapsed, enabled) in [(1, false), (barlets::updates::INTERVAL as u64, true)] {
+            let mut completion = Completion::Pending(t);
+            let later = t + Duration::from_secs(elapsed);
+            assert!(!completion.take_ready(later, enabled, || panic!("must not query shell")));
+            assert!(!completion.take_ready(later, true, || true));
+        }
+    }
+
+    #[test]
     fn helper_wait_covers_recheck_download_install_and_cleanup() {
         let check = Task::Check(Trigger::Automatic).timeout();
         assert_eq!(check, Duration::from_secs(45));
@@ -436,10 +544,14 @@ mod tests {
     #[test]
     fn an_unmarked_developer_folder_never_enables_silent_updates() {
         let path = std::env::current_exe().unwrap();
-        assert_eq!(deployment(&path), (false, false));
+        let d = deployment(&path);
+        assert!(!d.installed && !d.portable && !d.trial);
         let mut view = Dashboard::default();
-        let _ = Controller::new(&mut view, true);
+        let mut c = Controller::new(&mut view, true);
         assert!(!view.helper);
+        c.completion
+            .commit(std::process::id() as usize, Instant::now());
+        assert!(!c.pending_notice());
     }
     #[test]
     #[ignore = "Uses the real release helper and makes one anonymous GitHub check"]

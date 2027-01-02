@@ -14,6 +14,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 enum Mode {
     Confirm,
     Enable,
+    Silent,
     Scheduled,
 }
 
@@ -29,8 +30,11 @@ fn wait_for<T>(why: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
 }
 
 fn click(window: HWND, pid: u32, x: i32, y: i32) {
+    click_in("Flyout", window, pid, x, y);
+}
+fn click_in(class: &str, window: HWND, pid: u32, x: i32, y: i32) {
     thread::sleep(Duration::from_millis(160));
-    assert_eq!(anchor(&format!("{CLASS}.Flyout")), Some((window, pid)));
+    assert_eq!(anchor(&format!("{CLASS}.{class}")), Some((window, pid)));
     // DPI-scaled window messages target only the test child's verified HWND.
     unsafe {
         let dpi = GetDpiForWindow(window);
@@ -40,7 +44,7 @@ fn click(window: HWND, pid: u32, x: i32, y: i32) {
     }
 }
 
-fn local_profile(t: &Tree, scheduled: bool) -> PathBuf {
+fn local_profile(t: &Tree, mode: Mode) -> PathBuf {
     let profile = t.base.join("App Data");
     let prefs = profile.join("Barlets");
     fs::create_dir_all(&prefs).unwrap();
@@ -55,8 +59,10 @@ fn local_profile(t: &Tree, scheduled: bool) -> PathBuf {
         light: true,
         follow_windows: false,
         control_gap: 7,
-        check_updates: scheduled,
-        auto_install: scheduled,
+        check_updates: mode == Mode::Scheduled,
+        auto_install: mode == Mode::Scheduled,
+        release_notice: mode != Mode::Silent,
+        notice_secs: 5,
         ..Settings::default()
     };
     fs::write(
@@ -65,6 +71,63 @@ fn local_profile(t: &Tree, scheduled: bool) -> PathBuf {
     )
     .unwrap();
     profile
+}
+
+fn visible(class: &str, pid: u32) -> Option<HWND> {
+    anchor(&format!("{CLASS}.{class}"))
+        .filter(|(w, id)| *id == pid && unsafe { IsWindowVisible(*w) != 0 })
+        .map(|pair| pair.0)
+}
+
+fn verify_update_notice(mode: Mode, control: HWND, pid: u32) {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::VK_ESCAPE, Shell::*};
+    let toast = || visible("Notification", pid);
+    if matches!(mode, Mode::Confirm | Mode::Silent) {
+        thread::sleep(Duration::from_millis(400));
+        assert!(toast().is_none(), "{mode:?} unexpectedly showed a toast");
+        return;
+    }
+    let mut state = 0;
+    // A locked, full-screen or non-interactive desktop may suppress all alerts.
+    if unsafe { SHQueryUserNotificationState(&mut state) } < 0
+        || !matches!(state, QUNS_ACCEPTS_NOTIFICATIONS | QUNS_APP)
+    {
+        thread::sleep(Duration::from_millis(400));
+        assert!(toast().is_none());
+        eprintln!("{mode:?}: notification held while the shell is unavailable");
+        return;
+    }
+    let window = wait_for("automatic update confirmation", toast);
+    assert_ne!(unsafe { GetForegroundWindow() }, window);
+    assert!(visible("Flyout", pid).is_none());
+    if mode == Mode::Enable {
+        click_in("Notification", window, pid, 230, 48);
+        let fly = wait_for("release notes", || visible("Flyout", pid));
+        assert!(toast().is_none());
+        // Escape from the release returns to Updates, then General, then closes.
+        for open in [true, true, false] {
+            thread::sleep(Duration::from_millis(350));
+            assert_eq!(visible("Flyout", pid), Some(fly));
+            // Only dispatch to the verified temporary app's window.
+            unsafe {
+                PostMessageW(fly, WM_KEYDOWN, VK_ESCAPE as usize, 0);
+            }
+            thread::sleep(Duration::from_millis(150));
+            assert_eq!(visible("Flyout", pid).is_some(), open);
+        }
+    } else {
+        let shown = Instant::now();
+        wait_for("notification timeout", || toast().is_none().then_some(()));
+        assert!((4..8).contains(&shown.elapsed().as_secs()));
+    }
+    assert_eq!(anchor(CLASS), Some((control, pid)));
+    // Replaying the same completion must not bring the notification back.
+    unsafe {
+        PostMessageW(control, AUTO_UPDATED, pid as usize, 0);
+    }
+    thread::sleep(Duration::from_millis(350));
+    assert!(toast().is_none());
+    eprintln!("{mode:?}: one non-activating completion toast verified");
 }
 
 fn predecessor(tree: &Tree) -> Slot {
@@ -128,7 +191,7 @@ fn run(mode: Mode) {
     let dir = Temp::new();
     let t = &dir.0;
     let old = predecessor(t);
-    let profile = local_profile(t, mode == Mode::Scheduled);
+    let profile = local_profile(t, mode);
     let _cleanup = Clean(t);
     let prefs = profile.join("Barlets");
     let status = || {
@@ -164,7 +227,7 @@ fn run(mode: Mode) {
                 assert_eq!(status().unwrap().attempted, None);
                 click(w, pid, 601, 138);
             }
-            Mode::Enable => {
+            Mode::Enable | Mode::Silent => {
                 // A manual-only profile has no auto-install control until
                 // periodic checks are explicitly enabled.
                 click(w, pid, 662, 221);
@@ -207,12 +270,14 @@ fn run(mode: Mode) {
         serde_json::from_slice(&fs::read(prefs.join("settings.json")).unwrap()).unwrap();
     assert_eq!(reloaded.auto_install, mode != Mode::Confirm);
     assert_eq!(reloaded.check_updates, mode != Mode::Confirm);
+    assert_eq!(reloaded.release_notice, mode != Mode::Silent);
     assert!(!reloaded.battery && reloaded.light && !reloaded.media);
     assert_eq!(reloaded.control_gap, 7);
     eprintln!(
         "{mode:?}: signed update, PID change and settings verified in {:?}",
         started.elapsed()
     );
+    verify_update_notice(mode, window, restarted);
     if mode == Mode::Confirm {
         let mut host = Isolated(&profile);
         let invalid = files::tests::bundle("65535.65535.65535");
@@ -235,6 +300,7 @@ fn run(mode: Mode) {
             Err(Error::Blocked)
         );
         assert_eq!(anchor(CLASS), Some((healthy, id)));
+        assert!(visible("Notification", id).is_none());
         assert!(t.trial().unwrap().is_none());
         eprintln!("Restored the running signed version and blocked the failed candidate.");
     }
@@ -277,7 +343,7 @@ fn manual_auto_and_scheduled_updates_restart_the_signed_build() {
         eprintln!("Use tools/rehearse-update.ps1 to prepare the offline predecessor");
         return;
     }
-    for mode in [Mode::Confirm, Mode::Enable, Mode::Scheduled] {
+    for mode in [Mode::Confirm, Mode::Enable, Mode::Silent, Mode::Scheduled] {
         run(mode);
     }
 }

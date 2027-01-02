@@ -326,6 +326,7 @@ device_preview	Önizleme
 device_update	Barlets güncellemesi
 device_version	{version} sürümü hazır
 device_update_settings	Güncelleme ayarlarını aç
+update_installed	Barlets güncellendi
 music_yandex	Yandex Music
 music_vk	VK Music
 music_browser	Tarayıcı

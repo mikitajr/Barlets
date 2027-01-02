@@ -70,6 +70,7 @@ pub enum Notice {
     Profile { profile: crate::workspaces::Profile },
     Battery { items: Vec<Charge>, preview: bool },
     Update { version: String },
+    Updated,
     Microphone { muted: Option<bool> },
     Speaker { muted: Option<bool> },
 }
@@ -91,7 +92,7 @@ impl Notice {
             Self::Battery { items, .. } => (326, 55 + items.len().clamp(1, 4) as i32 * 48),
             Self::Update { .. } => (326, 103),
             Self::Time { alerts } => (326, 54 + 23 * alerts.len().clamp(1, 2) as i32),
-            Self::Limits { .. } | Self::Profile { .. } => (326, 77),
+            Self::Limits { .. } | Self::Profile { .. } | Self::Updated => (326, 77),
             Self::Microphone { .. } | Self::Speaker { .. } => (292, 46),
         }
     }
@@ -133,6 +134,38 @@ mod tests {
                 && !disabled.notify_release(updates)
                 && old.notify_release(updates)
         );
+    }
+
+    #[test]
+    fn the_release_switch_selects_exactly_one_notification_stage() {
+        use crate::{storage::Settings, updates::Dashboard};
+        for (installed, portable) in [(true, false), (false, true), (false, false)] {
+            for helper in [false, true] {
+                let dashboard = Dashboard {
+                    installed,
+                    portable,
+                    helper,
+                    ..Default::default()
+                };
+                for check_updates in [false, true] {
+                    for auto_install in [false, true] {
+                        for release_notice in [false, true] {
+                            let cfg = Settings {
+                                check_updates,
+                                auto_install,
+                                release_notice,
+                                low_notice: false,
+                                ..Default::default()
+                            };
+                            let enabled = check_updates && helper && release_notice;
+                            let automatic = auto_install && (installed || portable);
+                            assert_eq!(cfg.notify_release(dashboard), enabled && !automatic);
+                            assert_eq!(cfg.notify_auto_updated(dashboard), enabled && automatic);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

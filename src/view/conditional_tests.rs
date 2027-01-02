@@ -93,7 +93,7 @@ fn notification_options_follow_the_actual_sources() {
     for (helper, checks, managed, auto, offered) in [
         (true, true, true, false, true),
         (true, false, true, false, false),
-        (true, true, true, true, false),
+        (true, true, true, true, true),
         (true, true, false, true, true),
         (false, true, true, false, false),
     ] {

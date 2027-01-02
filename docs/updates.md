@@ -14,7 +14,13 @@ Open **General → Updates**. Periodic checks are enabled by default and run eve
 
 - **Manual install** shows the available version and an Update button. Checking alone leaves the running version in place.
 - **Install automatically** appears when **Check automatically** is on in an installed or fully extracted portable copy. Turning checks off also clears the installation switch. Turning checks back on leaves installation manual until you opt in again.
-- With both switches on, a release found by a scheduled or manual check downloads, verifies, installs and restarts Barlets. Pending edits, a speed test or a command in progress can defer the restart. A separate release notification is available when you choose manual installation.
+- With both switches on, a release found by a scheduled or manual check downloads, verifies, installs and restarts Barlets. Pending edits, a speed test or a command in progress can defer the restart.
+
+### Update notifications
+
+Use **General → Notifications → Barlets update** to turn update alerts on or off. With manual installation, a scheduled check can tell you when a new version is available. With automatic installation, you get a single notification after the new version starts successfully. Select **What’s new** to read its release notes.
+
+The notification uses your chosen screen, corner and duration. If Windows is busy or another alert is visible, Barlets waits up to 30 minutes. An ordinary launch, a skipped update or a rollback never triggers a success notification.
 
 ### Update history
 

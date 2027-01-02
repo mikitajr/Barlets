@@ -309,10 +309,18 @@ impl Settings {
         self.auto_install &= self.check_updates;
     }
     pub fn release_notice_available(&self, updates: crate::updates::Dashboard) -> bool {
-        self.check_updates && updates.helper && !(updates.managed() && self.auto_install)
+        self.check_updates && updates.helper
     }
     pub fn notify_release(&self, updates: crate::updates::Dashboard) -> bool {
-        self.release_notice && self.release_notice_available(updates)
+        self.release_notice
+            && self.release_notice_available(updates)
+            && !(updates.managed() && self.auto_install)
+    }
+    pub fn notify_auto_updated(&self, updates: crate::updates::Dashboard) -> bool {
+        self.release_notice
+            && self.release_notice_available(updates)
+            && updates.managed()
+            && self.auto_install
     }
     pub fn bluetooth_visible(&self, key: u64) -> bool {
         !self.hidden_bluetooth.contains(&key)

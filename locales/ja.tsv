@@ -326,6 +326,7 @@ device_preview	プレビュー
 device_update	Barletsの更新
 device_version	バージョン{version}が利用可能です
 device_update_settings	更新設定を開く
+update_installed	Barlets を更新しました
 music_yandex	Yandex Music
 music_vk	VK Music
 music_browser	ブラウザー

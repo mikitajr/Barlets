@@ -3645,6 +3645,46 @@ mod tests {
         )));
     }
     #[test]
+    fn successful_update_toast_fits_every_locale_and_keeps_close_separate() {
+        use crate::{
+            i18n::{self, Language},
+            notice::Notice,
+            updates::{Release, Version},
+        };
+        let previous = i18n::language();
+        let mut ui = Ui::demo(NOW);
+        ui.notice = Some(Notice::Updated);
+        assert_eq!(Release::current().unwrap().version(), Version::current());
+        let (w, h) = ui.size(Some(Page::Notice));
+        for (dpi, light) in [
+            (96, false),
+            (120, true),
+            (144, false),
+            (192, true),
+            (288, false),
+        ] {
+            ui.cfg.light = light;
+            for language in Language::ALL {
+                if language == Language::System {
+                    continue;
+                }
+                i18n::set_language(language);
+                let (s, hits) = render(&ui, Some(Page::Notice), dpi);
+                let title = crate::tr!(update_installed);
+                assert!(
+                    s.text_width(title, 15, 650) < w - 88,
+                    "{language:?} {dpi} {title}"
+                );
+                let width = s.text_width(env!("CARGO_PKG_VERSION"), 13, 550) + 4;
+                assert!(s.text_width(crate::tr!(release_notes), 13, 600) < w - width - 100);
+                assert_eq!(hits.hit(24, 22), Some(Action::ReadNotice));
+                assert_eq!(hits.hit(w - 26, h - 27), Some(Action::ReadNotice));
+                assert_eq!(hits.hit(w - 24, 22), Some(Action::HideNotice));
+            }
+        }
+        i18n::set_language(previous);
+    }
+    #[test]
     fn corner_selectors_and_popup_do_not_share_click_targets() {
         let mut ui = Ui::demo(NOW);
         ui.section = Section::Alerts;
@@ -4279,6 +4319,7 @@ mod tests {
                     ("settings-update-portable", Some(Page::Settings)),
                     ("settings-update-downloading", Some(Page::Settings)),
                     ("toast-update", Some(Page::Notice)),
+                    ("toast-updated", Some(Page::Notice)),
                     ("toast", Some(Page::Notice)),
                     ("settings-narrow", Some(Page::Settings)),
                     ("mic", Some(Page::Strip(Widget::Microphone))),
@@ -4953,6 +4994,10 @@ mod tests {
                                     version: ver.to_string(),
                                 });
                             }
+                            Section::App
+                        }
+                        "toast-updated" => {
+                            ui.notice = Some(crate::notice::Notice::Updated);
                             Section::App
                         }
                         "settings-updates-current" => Section::App,

@@ -113,6 +113,24 @@ impl Ui {
                     p.meter(R(48, top + 32, w - 67, 5), item.percent, tone, false);
                 }
             }
+            Notice::Updated => {
+                p.s.mark(R(15, 13, 22, 22), Mark::Done, t.ink);
+                let title = crate::tr!(update_installed);
+                let font = indicators::caption_size(p.s, title, w - 88, 16, 650);
+                p.s.left(R(48, 9, w - 88, 28), title, font, 650, t.ink);
+                let version = env!("CARGO_PKG_VERSION");
+                let width = p.s.text_width(version, 13, 550) + 4;
+                p.s.left(R(48, 37, width, 24), version, 13, 550, t.muted);
+                let label = if crate::updates::Release::current().is_some() {
+                    crate::tr!(release_notes)
+                } else {
+                    crate::tr!(cfg_updates)
+                };
+                let link = R(60 + width, 37, w - width - 100, 24);
+                let font = indicators::caption_size(p.s, label, link.2, 13, 600);
+                p.s.right(link, label, font, 600, t.ink);
+                p.s.mark(R(w - 34, 41, 16, 16), Mark::Right, t.muted);
+            }
             Notice::Update { version } => {
                 p.s.mark(R(16, 12, 22, 22), Mark::Refresh, t.accent);
                 p.s.left(R(48, 9, 220, 27), crate::tr!(device_update), 16, 660, t.ink);

@@ -326,6 +326,7 @@ device_preview	Anteprima
 device_update	Aggiornamento Barlets
 device_version	Disponibile la versione {version}
 device_update_settings	Apri le impostazioni degli aggiornamenti
+update_installed	Barlets è stato aggiornato
 music_yandex	Yandex Music
 music_vk	VK Music
 music_browser	Browser

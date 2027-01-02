@@ -23,6 +23,10 @@ impl Release {
         Self::V014,
         Self::V013,
     ];
+    pub fn current() -> Option<Self> {
+        let version = Version::current();
+        Self::ALL.into_iter().find(|r| r.version() == version)
+    }
     pub fn version(self) -> Version {
         match self {
             Self::V019 => Version([0, 1, 9]),

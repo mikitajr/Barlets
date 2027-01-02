@@ -764,6 +764,7 @@ impl Host {
         self.fly.hide();
         self.down = None;
         self.ui.status.clear();
+        self.flush_update_notice();
         self.schedule()
     }
     fn message(&mut self, msg: &str) {
@@ -1863,6 +1864,14 @@ impl Host {
                         self.ui.section = Section::App;
                         self.open(Page::Settings)
                     }
+                    Some(barlets::notice::Notice::Updated) => {
+                        self.clear_nav();
+                        self.ui.section = Section::App;
+                        self.open(Page::Settings);
+                        if let Some(release) = barlets::updates::Release::current() {
+                            self.action(Action::Detail(Detail::Release(release)));
+                        }
+                    }
                     None => {}
                 }
                 return;
@@ -1979,10 +1988,16 @@ impl Host {
             {
                 self.sync_audio();
             }
-            if old.notify_release(self.ui.program)
-                && !self.ui.cfg.notify_release(self.ui.program)
-                && matches!(self.ui.notice, Some(barlets::notice::Notice::Update { .. }))
-            {
+            self.flush_update_notice();
+            if match self.ui.notice {
+                Some(barlets::notice::Notice::Update { .. }) => {
+                    !self.ui.cfg.notify_release(self.ui.program)
+                }
+                Some(barlets::notice::Notice::Updated) => {
+                    !self.ui.cfg.notify_auto_updated(self.ui.program)
+                }
+                _ => false,
+            } {
                 self.hide_notice();
             }
             if old.low_notice && !self.ui.cfg.low_notice {
@@ -2771,13 +2786,16 @@ impl Host {
                     self.close()
                 }
             }
+            barlets::updates::AUTO_UPDATED if hwnd == self.control.raw && l == 0 => {
+                self.auto_updated(w);
+            }
             barlets::updates::HEALTH if hwnd == self.control.raw => {
                 let ready = self.tray.is_some()
                     || self.slots.iter().flatten().any(|slot| slot.visible())
                     || self.mode.smoke;
                 return Some(match w {
                     0 => isize::from(ready),
-                    1 => isize::from(
+                    barlets::updates::AUTOMATIC_UPDATE => isize::from(
                         ready
                             && self.ready_to_restart()
                             && self.ui.cfg.check_updates

@@ -10,7 +10,7 @@ use crate::{
 };
 use barlets::{
     storage::{CLASS, wide},
-    updates::{HEALTH, MANUAL_UPDATE, PORTABLE_UPDATE, Version},
+    updates::{AUTO_UPDATED, AUTOMATIC_UPDATE, HEALTH, MANUAL_UPDATE, PORTABLE_UPDATE, Version},
 };
 pub(crate) use portable::portable_offer;
 use portable::{Portable, handoff};
@@ -193,9 +193,42 @@ impl Windows {
     }
     pub fn updater(automatic: bool) -> Self {
         Self {
-            restart_probe: Some(if automatic { 1 } else { MANUAL_UPDATE }),
+            restart_probe: Some(if automatic {
+                AUTOMATIC_UPDATE
+            } else {
+                MANUAL_UPDATE
+            }),
             ..Self::default()
         }
+    }
+    /// Both managed layouts reach this point through the downloaded setup.
+    /// A failed trial or a restored predecessor must never announce success.
+    pub fn apply_update(
+        mut self,
+        tree: &Tree,
+        payload: &crate::files::Bundle<'_>,
+        expected: Version,
+    ) -> Result<()> {
+        let automatic = self.restart_probe == Some(AUTOMATIC_UPDATE);
+        let state = transaction::install(
+            tree,
+            &mut self,
+            payload,
+            transaction::Request::Update(expected),
+        )?;
+        if automatic
+            && let Some((window, pid)) = anchor(CLASS)
+            && let Ok((_process, image)) = inspect(pid)
+            && same_path(&image, &tree.program(state.active))
+            && anchor(CLASS) == Some((window, pid))
+        {
+            // Hold the checked process handle until the post. Delivery is best
+            // effort and cannot roll back an already committed installation.
+            unsafe {
+                PostMessageW(window, AUTO_UPDATED, pid as usize, 0);
+            }
+        }
+        Ok(())
     }
     fn portable_host() -> Self {
         Self {
@@ -207,7 +240,11 @@ impl Windows {
         // The preliminary probe identifies the tree. Recheck readiness after
         // staging in case the user deferred installation in the meantime.
         Self {
-            restart_probe: Some(if automatic { 1 } else { PORTABLE_UPDATE }),
+            restart_probe: Some(if automatic {
+                AUTOMATIC_UPDATE
+            } else {
+                PORTABLE_UPDATE
+            }),
             ..Self::portable_host()
         }
     }
@@ -332,13 +369,7 @@ pub fn update_portable(
     if state.active.version != expected || probe(window, PORTABLE_UPDATE) != 1 {
         return Err(Error::Cancelled);
     }
-    transaction::install(
-        &tree,
-        &mut Windows::portable(automatic),
-        payload,
-        transaction::Request::Update(expected),
-    )
-    .map(|_| ())
+    Windows::portable(automatic).apply_update(&tree, payload, expected)
 }
 pub fn launch() -> Result<()> {
     let exe = std::env::current_exe()?;

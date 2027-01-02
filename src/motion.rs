@@ -183,6 +183,7 @@ impl Host {
         }
     }
     pub(super) fn exposure_changed(&mut self) {
+        self.flush_update_notice();
         if let Some(tracker) = self.exposure.as_mut() {
             tracker.exposed = self.desktop.exposed();
             self.motion();
@@ -220,6 +221,7 @@ impl Host {
             monitoring && row[Widget::Speed as usize].visible()
         };
         if self.mode.preview()
+            || self.updater.pending_notice()
             || self.slots.iter().any(|row| {
                 music_on(row)
                     || sheen_on(row)
