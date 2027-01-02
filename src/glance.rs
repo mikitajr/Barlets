@@ -178,6 +178,9 @@ impl Host {
                     }
                 }
                 self.fly.hide();
+                if dest.widget == Widget::Battery {
+                    self.schedule_time();
+                }
                 if dest.widget == Widget::System
                     && !self.ui.cfg.icons.widgets.metrics.contains(&true)
                 {
@@ -305,6 +308,9 @@ impl Host {
             && let Some(win) = &mut self.glance.window
         {
             win.hide();
+        }
+        if old.widget == Widget::Battery && old.opened.is_some() {
+            self.schedule_time();
         }
         if old.widget == Widget::System
             && old.opened.is_some()
@@ -438,6 +444,7 @@ impl Host {
                 {
                     let system_change = target.widget != widget
                         && [target.widget, widget].contains(&Widget::System);
+                    let charge_change = [target.widget, widget].contains(&Widget::Battery);
                     target.widget = widget;
                     target.key = key;
                     self.glance.down = None;
@@ -450,6 +457,9 @@ impl Host {
                         watch_leave(raw);
                     }
                     self.refresh_glance(screen, widget);
+                    if charge_change {
+                        self.schedule_time();
+                    }
                     if system_change && !self.ui.cfg.icons.widgets.metrics.contains(&true) {
                         self.sync_system();
                     }
@@ -599,6 +609,13 @@ impl Host {
                 Window::notification(&format!("{}.Glance", self.mode.class), Some(procedure));
         }
         self.position_glance(area, size);
+        if self
+            .glance
+            .active_key()
+            .is_some_and(|key| key.action() == Action::Open(Page::Battery))
+        {
+            self.schedule_time();
+        }
         if self.glance.system_readings() && !self.ui.cfg.icons.widgets.metrics.contains(&true) {
             self.sync_system();
         }

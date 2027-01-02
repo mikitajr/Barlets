@@ -82,9 +82,9 @@ impl Example {
         let r = R(x, y, self.width(), 40);
         match self.subject {
             Subject::Device(device) => {
-                let state = example(level);
-                let ink = equipment::charge_color(p.t, state, low, light);
-                p.device_tile(r, device, state, self.gauge.look, ink);
+                let charge = equipment::charge_at(example(level), p.now);
+                let ink = charge.color(p.t, low, light);
+                p.device_tile(r, device, charge, self.gauge.look, ink);
             }
             Subject::Provider(i) => {
                 p.limit_tile(r, self.gauge, Some(i), Value::Example(level), light);
@@ -238,16 +238,12 @@ impl Ui {
                 edge -= w;
             }
             for (device, state, look, w) in set.into_iter().flatten() {
-                let color = equipment::charge_color(
-                    p.t,
-                    state,
-                    self.item_threshold(device),
-                    self.cfg.light,
-                );
+                let charge = equipment::charge_at(state, p.now);
+                let color = charge.color(p.t, self.item_threshold(device), self.cfg.light);
                 p.device_tile_mark(
                     R(edge, top, w, 40),
                     device.family().mark(&self.cfg),
-                    state,
+                    charge,
                     look,
                     color,
                 );

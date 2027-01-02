@@ -42,18 +42,23 @@ impl indicators::Tile {
 }
 
 impl Ui {
-    pub(super) fn decorate(&self, s: &mut Surface, part: Widget, t: Theme) {
+    pub(super) fn decorate(&self, s: &mut Surface, part: Widget, t: Theme, now: i64) {
         if self.reduced || self.moving.is_some() {
             return;
         }
         if part == Widget::Battery {
             for (i, (r, device, d, look)) in self.battery_tiles().enumerate() {
+                // A sleeping receiver keeps its colors without keeping the
+                // animation clock running on its own.
                 let Some(b) = d.sample.battery else { continue };
                 if !look.shine {
                     continue;
                 }
-                let color =
-                    equipment::charge_color(t, d, self.item_threshold(device), self.light_bar);
+                let color = equipment::charge_at(d, now).color(
+                    t,
+                    self.item_threshold(device),
+                    self.light_bar,
+                );
                 let tile = indicators::Gauge::device(look).tile(r);
                 let offset = (i * 17 + 8) as u8;
                 if !tile.track_sheen(s, look, color, self.light_bar, offset, b.percent > 0) {

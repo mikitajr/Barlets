@@ -1058,9 +1058,10 @@ impl Ui {
                 ),
             };
             let ink = if enabled { t.ink } else { t.dim };
-            let (value, _, live) = equipment::level(d);
-            let color = if enabled && live {
-                equipment::charge_color(t, d, threshold, c.light)
+            let charge = equipment::charge_at(d, p.now);
+            let value = charge.caption();
+            let color = if enabled {
+                charge.color(t, threshold, c.light)
             } else {
                 t.dim
             };
@@ -1154,7 +1155,7 @@ impl Ui {
             p.check(
                 b,
                 if threshold { 397 } else { 352 },
-                crate::tr!(cfg_show_disconnected),
+                crate::tr!(cfg_show_inactive),
                 Action::Offline,
                 c.show_offline,
             );

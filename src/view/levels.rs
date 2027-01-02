@@ -176,6 +176,7 @@ mod tests {
         ui.cfg.enabled_devices = [true, false, false];
         ui.cfg.bluetooth = false;
         ui.devices.0[0].sample.battery = None;
+        ui.devices.0[0].last.as_mut().unwrap().seen = NOW - 3601;
         ui.data.truncate(1);
         ui.data[0].rows.truncate(1);
         for (captured, percent, reset, amount) in [

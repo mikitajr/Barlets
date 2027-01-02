@@ -88,8 +88,8 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
-fn with_age_refresh(scheduled: Option<i64>) -> Option<i64> {
-    Some(scheduled.unwrap_or(60).min(60))
+fn with_age_refresh(scheduled: Option<i64>, charge: Option<i64>) -> Option<i64> {
+    scheduled.into_iter().chain(charge).min()
 }
 #[cfg(test)]
 mod scheduling_tests {
@@ -117,7 +117,8 @@ mod scheduling_tests {
     #[test]
     fn a_device_age_tick_preserves_an_earlier_quota_reset() {
         for (next, expected) in [(None, 60), (Some(2), 2), (Some(60), 60), (Some(120), 60)] {
-            assert_eq!(with_age_refresh(next), Some(expected));
+            assert_eq!(with_age_refresh(next, Some(60)), Some(expected));
+            assert_eq!(with_age_refresh(next, None), next);
         }
     }
 }
@@ -308,6 +309,7 @@ struct Host {
     strip_paints: u64,
     card_paints: u64,
     readings: u32,
+    charge_deadline: Option<i64>,
     low_charge: barlets::devices::LowCharge,
     attempts: [i64; 2],
     scans: refresh_control::Scans,
@@ -493,6 +495,7 @@ impl Host {
             strip_paints: 0,
             card_paints: 0,
             readings: 0,
+            charge_deadline: None,
             low_charge,
             attempts: [0; 2],
             scans: Default::default(),
@@ -854,8 +857,32 @@ impl Host {
                     None,
                 );
             }
+        }
+        self.schedule_time();
+    }
+
+    fn schedule_time(&mut self) {
+        let t = now();
+        // A hardware event can reschedule the common clock just before
+        // WM_TIMER arrives. Apply an elapsed deadline before replacing it.
+        if self.charge_deadline.is_some_and(|at| at <= t) {
+            self.repaint_widget(Widget::Battery);
+            if self.page == Some(Page::Battery)
+                || (self.page == Some(Page::Settings)
+                    && matches!(self.ui.section, Section::Devices | Section::Panel))
+            {
+                self.fly.repaint();
+            }
+        }
+        let charge = self.ui.charge_refresh_in(
+            t,
+            self.any_visible(Widget::Battery),
+            self.page,
+            self.glance.active_key(),
+        );
+        self.charge_deadline = charge.map(|seconds| t.saturating_add(seconds));
+        unsafe {
             KillTimer(self.control.raw, T_TIME);
-            let t = now();
             let mut next = None;
             let showing_limits = self.page == Some(Page::Limits)
                 || (self.page == Some(Page::Settings)
@@ -883,17 +910,7 @@ impl Host {
                     }
                 }
             }
-            if self.page == Some(Page::Battery)
-                && self
-                    .ui
-                    .devices
-                    .0
-                    .iter()
-                    .any(|state| state.sample.battery.is_none() && state.last.is_some())
-            {
-                next = with_age_refresh(next)
-            }
-            if let Some(seconds) = next {
+            if let Some(seconds) = with_age_refresh(next, charge) {
                 SetTimer(
                     self.control.raw,
                     T_TIME,
@@ -968,6 +985,7 @@ impl Host {
                             changed = true
                         } else {
                             self.repaint_widget(Widget::Battery);
+                            self.schedule_time();
                             if self.page == Some(Page::Battery)
                                 || self.page == Some(Page::Settings)
                                     && matches!(self.ui.section, Section::Devices | Section::Panel)
@@ -1755,6 +1773,7 @@ impl Host {
             }
             Action::NextDevices => {
                 self.ui.device_page = (self.ui.device_page + 1) % self.ui.device_pages();
+                self.schedule_time();
                 self.fly.repaint();
                 return;
             }
@@ -2111,7 +2130,7 @@ impl Host {
             }
             T_TIME => {
                 self.repaint_widget(Widget::Limits);
-                if matches!(self.page, Some(Page::Limits | Page::Battery))
+                if self.page == Some(Page::Limits)
                     || (self.page == Some(Page::Settings)
                         && matches!(self.ui.section, Section::Limits | Section::Panel))
                 {

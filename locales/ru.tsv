@@ -195,7 +195,7 @@ cfg_cancel	Отмена
 cfg_done	Готово
 cfg_enabled	Включены
 cfg_disabled	Выключены
-cfg_show_disconnected	Показывать устройства без связи
+cfg_show_inactive	Показывать неактивные устройства
 cfg_remaining	Остаток
 cfg_five_hours	5 часов
 cfg_week	Неделя
@@ -297,16 +297,13 @@ charge_wired	Подключено по кабелю
 charge_charging	Заряжается
 charge_connected	Подключено
 charge_estimated	{power}  {mv} мВ (оценка)
-charge_wireless	По радио
+charge_wireless	Радиоканал
 charge_absent	Не найдено
-charge_no_link	Нет связи
+charge_no_reading	Пока нет данных
 charge_unavailable	Нет ответа
-charge_recent	меньше минуты
-charge_minutes	{count} мин
 charge_hours	{count} ч
 charge_days	{count} дн.
-charge_last	{status}, данные {age} назад
-charge_no_receiver	Нет связи с приёмником
+charge_last	Данные {age} назад
 charge_devices	Устройства
 charge_off	Выкл
 charge_windows	Bluetooth (данные Windows)

@@ -49,15 +49,114 @@ impl ItemKind {
     }
 }
 
-pub(super) fn level(d: DeviceState) -> (String, Option<u8>, bool) {
-    match d.display() {
-        Display::Live(b) => {
-            let prefix = if d.sample.mv.is_some() { "≈" } else { "" };
-            (format!("{prefix}{}%", b.percent), Some(b.percent), true)
+const HOUR: i64 = 3600;
+const DAY: i64 = 24 * HOUR;
+
+/// Presentation only. Remembered percentages never become live samples
+/// or carry a charging flag, even while the indicator stays bright.
+#[derive(Clone, Copy)]
+pub(super) struct Charge {
+    pub(super) percent: Option<u8>,
+    connection: Connection,
+    charging: bool,
+    mv: Option<u16>,
+    age: Option<i64>,
+}
+
+pub(super) fn charge_at(d: DeviceState, now: i64) -> Charge {
+    let s = d.sample;
+    let saved = d.last.filter(|last| {
+        s.battery.is_none() && d.present() && s.connection != Connection::Usb && last.seen <= now
+    });
+    Charge {
+        percent: s
+            .battery
+            .map(|b| b.percent)
+            .or_else(|| saved.map(|v| v.percent)),
+        connection: s.connection,
+        charging: s.battery.is_some_and(|b| b.charging),
+        mv: s.mv.or_else(|| saved.and_then(|v| v.mv)),
+        age: saved.map(|v| now.saturating_sub(v.seen)),
+    }
+}
+
+impl Charge {
+    pub(super) fn bright(self) -> bool {
+        self.percent.is_some() && self.age.is_none_or(|age| age <= HOUR)
+    }
+
+    fn refresh_in(self, show_age: bool) -> Option<i64> {
+        let age = self.age?;
+        if age <= HOUR {
+            return Some(HOUR + 1 - age);
         }
-        _ if d.sample.connection == Connection::Usb => ("USB".into(), None, false),
-        Display::LastKnown(v) => (format!("~{v}%"), Some(v), false),
-        Display::Unknown => ("—".into(), None, false),
+        let unit = if age < DAY { HOUR } else { DAY };
+        show_age.then_some(unit - age % unit)
+    }
+
+    pub(super) fn caption(self) -> String {
+        if let Some(percent) = self.percent {
+            let prefix = if !self.bright() {
+                "~"
+            } else if self.mv.is_some() {
+                "≈"
+            } else {
+                ""
+            };
+            format!("{prefix}{percent}%")
+        } else if self.connection == Connection::Usb {
+            "USB".into()
+        } else {
+            "—".into()
+        }
+    }
+
+    pub(super) fn status(self, compact: bool) -> String {
+        if let Some(age) = self.age
+            && age > HOUR
+        {
+            let elapsed = if age < DAY {
+                crate::tr!(charge_hours, count = age / HOUR)
+            } else {
+                crate::tr!(charge_days, count = age / DAY)
+            };
+            return crate::tr!(charge_last, age = elapsed);
+        }
+        let status = if self.charging {
+            crate::tr!(charge_charging)
+        } else if self.connection == Connection::Usb {
+            crate::tr!(charge_wired)
+        } else if self.age.is_some() {
+            crate::tr!(charge_wireless)
+        } else if self.percent.is_some() {
+            crate::tr!(charge_connected)
+        } else {
+            match self.connection {
+                Connection::Wireless => crate::tr!(charge_wireless),
+                Connection::Absent => crate::tr!(charge_absent),
+                Connection::NoLink => crate::tr!(charge_no_reading),
+                _ => crate::tr!(charge_unavailable),
+            }
+        };
+        if !compact && let Some(mv) = self.mv {
+            return crate::tr!(charge_estimated, power = status, mv = mv);
+        }
+        status.into()
+    }
+
+    pub(super) fn color(self, t: Theme, low: u8, light: bool) -> Color {
+        let Some(percent) = self.percent.filter(|_| self.bright()) else {
+            return t.dim;
+        };
+        if let Some(palette) = t.levels {
+            palette.ink(percent)
+        } else if self.charging {
+            if light { 0x008661 } else { 0x58ecc4 }
+        } else if percent <= low {
+            t.warning
+        } else {
+            t.accent
+        }
     }
 }
 #[test]
@@ -66,88 +165,40 @@ fn usb_label_describes_the_connection_even_with_an_old_wireless_reading() {
         sample: Sample::status(Connection::Usb),
         last: None,
     };
-    assert_eq!(state_label(device, 60), "Подключено по кабелю");
+    assert_eq!(charge_at(device, 60).status(false), "Подключено по кабелю");
     device.last = Some(crate::devices::LastReading {
         percent: 40,
         mv: None,
         seen: 10,
     });
-    assert_eq!(state_label(device, 60), "Подключено по кабелю");
-    assert_eq!(level(device), ("USB".into(), None, false));
+    assert_eq!(charge_at(device, 60).status(false), "Подключено по кабелю");
+    let shown = charge_at(device, 60);
+    assert_eq!(shown.caption(), "USB");
+    assert_eq!(shown.percent, None);
+    assert!(!shown.bright());
     device.sample.battery = Some(Battery {
         percent: 81,
         charging: true,
     });
-    assert_eq!(state_label(device, 60), "Заряжается");
-    assert_eq!(level(device), ("81%".into(), Some(81), true));
+    assert_eq!(charge_at(device, 60).status(false), "Заряжается");
+    let shown = charge_at(device, 60);
+    assert_eq!(shown.caption(), "81%");
+    assert_eq!(shown.percent, Some(81));
+    assert!(shown.bright());
     device.sample.battery = Some(Battery {
         percent: 100,
         charging: false,
     });
-    assert_eq!(state_label(device, 60), "Подключено по кабелю");
-    assert_eq!(level(device), ("100%".into(), Some(100), true));
-}
-pub(super) fn state_label(d: DeviceState, now: i64) -> String {
-    let s = d.sample;
-    if let Some(b) = s.battery {
-        let power = if b.charging {
-            crate::tr!(charge_charging)
-        } else if s.connection == Connection::Usb {
-            crate::tr!(charge_wired)
-        } else {
-            crate::tr!(charge_connected)
-        };
-        if let Some(mv) = s.mv {
-            return crate::tr!(charge_estimated, power = power, mv = mv);
-        }
-        return power.to_string();
-    }
-    if s.connection == Connection::Usb {
-        return crate::tr!(charge_wired).into();
-    }
-    let status = match s.connection {
-        Connection::Usb => "USB",
-        Connection::Wireless => crate::tr!(charge_wireless),
-        Connection::Absent => crate::tr!(charge_absent),
-        Connection::NoLink => crate::tr!(charge_no_link),
-        Connection::Unavailable | Connection::Detected => crate::tr!(charge_unavailable),
-    };
-    if let Some(last) = d.last {
-        let min = now.saturating_sub(last.seen).max(0) / 60;
-        let age = match min {
-            0 => crate::tr!(charge_recent).into(),
-            1..=59 => crate::tr!(charge_minutes, count = min),
-            60..=1439 => crate::tr!(charge_hours, count = min / 60),
-            _ => crate::tr!(charge_days, count = min / 1440),
-        };
-        crate::tr!(charge_last, status = status, age = age)
-    } else if s.connection == Connection::NoLink {
-        crate::tr!(charge_no_receiver).into()
-    } else {
-        status.into()
-    }
+    assert_eq!(charge_at(device, 60).status(false), "Подключено по кабелю");
+    let shown = charge_at(device, 60);
+    assert_eq!(shown.caption(), "100%");
+    assert_eq!(shown.percent, Some(100));
+    assert!(shown.bright());
 }
 pub(super) fn unit(look: Look) -> i32 {
     Gauge::device(look).width()
 }
 
-pub(super) fn charge_color(t: Theme, d: DeviceState, low: u8, light: bool) -> Color {
-    if let (Some(palette), Some(b)) = (t.levels, d.sample.battery) {
-        return palette.ink(b.percent);
-    }
-    match d.sample.battery {
-        Some(b) if b.charging => {
-            if light {
-                0x008661
-            } else {
-                0x58ecc4
-            }
-        }
-        Some(b) if b.percent <= low => t.warning,
-        Some(_) => t.accent,
-        None => t.dim,
-    }
-}
 impl Ui {
     pub(super) fn visible_bluetooth(
         &self,
@@ -292,6 +343,39 @@ impl Ui {
     pub fn battery_width(&self) -> i32 {
         self.battery_tiles().map(|(r, ..)| r.2).sum()
     }
+
+    /// Only the first color change matters on the strip. A visible time
+    /// label also needs updating at each subsequent hour or day boundary.
+    pub fn charge_refresh_in(
+        &self,
+        now: i64,
+        strip: bool,
+        page: Option<Page>,
+        glance: Option<&Glance>,
+    ) -> Option<i64> {
+        let card = page == Some(Page::Battery);
+        let settings = page == Some(Page::Settings)
+            && matches!(self.section, Section::Devices | Section::Panel);
+        let indicator = settings || (strip && self.cfg.show_offline && self.cfg.show_battery(None));
+        if !self.cfg.battery || !(indicator || card) {
+            return None;
+        }
+        self.equipment()
+            .enumerate()
+            .filter_map(|(i, (item, d, _))| {
+                if d.last.is_none() || d.sample.battery.is_some() || !self.item_enabled(item) {
+                    return None;
+                }
+                let show_age =
+                    (card && i / 3 == self.device_page) || glance == Some(&item.glance());
+                if !(show_age || indicator) {
+                    return None;
+                }
+                charge_at(d, now).refresh_in(show_age)
+            })
+            .min()
+    }
+
     pub(super) fn charge(&self, p: &mut Paint, x: i32) {
         let width = self.battery_width();
         if width == 0 {
@@ -301,8 +385,9 @@ impl Ui {
         for (mut r, item, d, look) in self.battery_tiles() {
             r.0 += x;
             p.hits.3.push((r, item.glance()));
-            let ink = charge_color(p.t, d, self.item_threshold(item), self.light_bar);
-            p.device_tile_mark(r, item.family().mark(&self.cfg), d, look, ink);
+            let charge = charge_at(d, p.now);
+            let ink = charge.color(p.t, self.item_threshold(item), self.light_bar);
+            p.device_tile_mark(r, item.family().mark(&self.cfg), charge, look, ink);
         }
     }
     pub(super) fn device_card(&self, p: &mut Paint) {
@@ -345,9 +430,10 @@ impl Ui {
         for (i, (item, d, name)) in self.equipment().skip(page * 3).take(3).enumerate() {
             let y = 53 + i as i32 * 74;
             let on = self.item_enabled(item) && self.cfg.battery;
-            let (value, pct, fresh) = level(d);
-            let color = charge_color(t, d, self.item_threshold(item), self.cfg.light);
-            let ink = if on && (fresh || d.sample.connection == Connection::Usb) {
+            let charge = charge_at(d, p.now);
+            let value = charge.caption();
+            let color = charge.color(t, self.item_threshold(item), self.cfg.light);
+            let ink = if on && (charge.bright() || d.sample.connection == Connection::Usb) {
                 t.ink
             } else {
                 t.muted
@@ -356,7 +442,7 @@ impl Ui {
             p.s.mark(
                 R(18, y + 13, 24, 24),
                 item.family().mark(&self.cfg),
-                if on && fresh { color } else { t.dim },
+                if on { color } else { t.dim },
             );
             let name = if self.cfg.private_view() {
                 item.family().title()
@@ -369,7 +455,7 @@ impl Ui {
                 if on { &value } else { crate::tr!(charge_off) },
                 15,
                 700,
-                if on && fresh {
+                if on && charge.bright() {
                     if t.levels.is_some() { color } else { t.ink }
                 } else {
                     t.dim
@@ -378,12 +464,12 @@ impl Ui {
             let status = if matches!(item, ItemKind::Bluetooth(_, _)) {
                 crate::tr!(charge_windows).to_string()
             } else if on {
-                state_label(d, p.now)
+                charge.status(false)
             } else {
                 crate::tr!(charge_disabled).into()
             };
             p.s.left(R(54, y + 30, 284, 20), &status, 12, 500, t.dim);
-            if let Some(v) = pct.filter(|_| on) {
+            if let Some(v) = charge.percent.filter(|_| on) {
                 p.meter(
                     R(54, y + 54, 284, 6),
                     v,
@@ -444,38 +530,34 @@ impl Paint<'_> {
         &mut self,
         r: R,
         device: Option<Peripheral>,
-        d: DeviceState,
+        charge: Charge,
         look: Look,
         color: Color,
     ) {
         let family = DeviceFamily::from_scope(Scope::from_device(device));
-        self.device_tile_mark(r, family.mark(self.cfg), d, look, color);
+        self.device_tile_mark(r, family.mark(self.cfg), charge, look, color);
     }
 
     pub(super) fn device_tile_mark(
         &mut self,
         r: R,
         mark: Mark,
-        d: DeviceState,
+        charge: Charge,
         look: Look,
         color: Color,
     ) {
         let R(x, y, w, _) = r;
         let t = self.t;
-        let (pct, live) = match d.display() {
-            Display::Live(b) => (Some(b.percent.min(100)), true),
-            Display::LastKnown(v) => (Some(v.min(100)), false),
-            Display::Unknown => (None, false),
-        };
-        let icon = if live { t.ink } else { t.dim };
-        let charging = d.sample.battery.is_some_and(|b| b.charging);
+        let pct = charge.percent.map(|v| v.min(100));
+        let icon = if charge.bright() { t.ink } else { t.dim };
+        let charging = charge.charging;
         // The indicator preset adjusts this glyph relative to the app-wide weight.
         let factor = look.weight.icon_stroke() * self.s.icon_weight();
         let tile = Gauge::device(look).tile(r);
         let lower = self.indicator_track(r, &tile, look, pct, color);
         self.s.styled_mark(tile.icon, mark, icon, factor, lower);
         if tile.value.is_some() {
-            let ink = if live
+            let ink = if charge.bright()
                 && (t.levels.is_some()
                     || charging
                     || color == t.warning
@@ -485,7 +567,7 @@ impl Paint<'_> {
             } else {
                 icon
             };
-            self.indicator_caption(&tile, look, &level(d).0, ink);
+            self.indicator_caption(&tile, look, &charge.caption(), ink);
         }
         if charging && tile.value.is_none() {
             let mx = x + w - 6;
@@ -512,6 +594,148 @@ mod customization_tests {
     };
     const SIZES: [Density; 3] = [Density::Full, Density::Compact, Density::Mini];
     const SPACES: [Space; 3] = [Space::Tight, Space::Normal, Space::Airy];
+
+    #[test]
+    fn sleeping_mouse_keeps_the_same_taskbar_pixels_through_the_first_hour() {
+        let seen = 100_000;
+        let mut ui = Ui::demo(seen + 12);
+        ui.reduced = true; // Compare the base glyph and meter independently of shimmer.
+        ui.cfg.enabled_devices = [true, false, false];
+        ui.cfg.bluetooth = false;
+        ui.cfg.show_offline = true;
+        let page = Some(Page::Strip(Widget::Battery));
+        let live = ui.devices.0[0].sample;
+        for (dpi, light, dynamic) in [(96, false, true), (144, true, false)] {
+            ui.light_bar = light;
+            ui.cfg.level_colors = dynamic;
+            for style in [BatteryStyle::Number, BatteryStyle::Ring] {
+                ui.cfg.style = style;
+                let (w, h) = ui.size(page);
+                let draw = |ui: &Ui, age| {
+                    let mut s = Surface::new(w, h, dpi).unwrap();
+                    ui.draw(&mut s, page, seen + age, None);
+                    s
+                };
+                ui.devices.0[0].sample = live;
+                let awake = draw(&ui, 0);
+                ui.devices.0[0].sample = Sample::status(Connection::NoLink);
+                for age in [0, 5, 3599, 3600] {
+                    assert!(
+                        awake.pixels() == draw(&ui, age).pixels(),
+                        "{dpi} {style:?} {age}"
+                    );
+                }
+                assert!(awake.pixels() != draw(&ui, 3601).pixels());
+            }
+        }
+    }
+
+    #[test]
+    fn sleeping_mouse_only_reports_the_last_reading_after_an_hour() {
+        let mut d = Ui::demo(112).devices.0[0];
+        d.sample = Sample::status(Connection::NoLink);
+        assert_eq!(
+            charge_at(d, 3700).status(false),
+            crate::tr!(charge_wireless)
+        );
+        assert_eq!(charge_at(d, 3701).status(false), "Данные 1 ч назад");
+        assert_eq!(charge_at(d, 7300).status(false), "Данные 2 ч назад");
+        assert_eq!(charge_at(d, 86_500).status(false), "Данные 1 дн. назад");
+        crate::i18n::set_language(crate::i18n::Language::En);
+        assert_eq!(charge_at(d, 3701).status(false), "Last reading 1 h ago");
+    }
+
+    #[test]
+    fn sleeping_mouse_clock_only_wakes_for_a_visible_change() {
+        let mut ui = Ui::demo(112);
+        ui.cfg.show_offline = true;
+        ui.cfg.set_smart(Widget::Battery, false);
+        let card = Some(Page::Battery);
+        let mouse = Glance::Device(Peripheral::Mouse);
+        let other = Glance::Device(Peripheral::Headset);
+        assert_eq!(ui.charge_refresh_in(100, true, card, None), None);
+        ui.devices.0[0].sample = Sample::status(Connection::NoLink);
+        assert_eq!(ui.charge_refresh_in(100, false, None, None), None);
+        assert_eq!(ui.charge_refresh_in(105, true, None, None), Some(3596));
+        assert_eq!(ui.charge_refresh_in(3700, true, None, None), Some(1));
+        assert_eq!(ui.charge_refresh_in(3701, true, None, None), None);
+        assert_eq!(ui.charge_refresh_in(3701, true, None, Some(&other)), None);
+        assert_eq!(
+            ui.charge_refresh_in(3701, true, None, Some(&mouse)),
+            Some(3599)
+        );
+        assert_eq!(ui.charge_refresh_in(7299, false, card, None), Some(1));
+        assert_eq!(ui.charge_refresh_in(86_499, false, card, None), Some(1));
+        assert_eq!(ui.charge_refresh_in(86_500, false, card, None), Some(DAY));
+        ui.cfg.show_offline = false;
+        assert_eq!(ui.charge_refresh_in(3700, true, None, None), None);
+        assert_eq!(ui.charge_refresh_in(3700, false, card, None), Some(1));
+        ui.cfg.enabled_devices[0] = false;
+        assert_eq!(ui.charge_refresh_in(3700, true, card, None), None);
+    }
+
+    #[test]
+    fn sleeping_mouse_preserves_a_real_zero_but_never_invents_power_or_presence() {
+        let mut book = DeviceBook::default();
+        let mut samples = [Sample::default(); 3];
+        samples[0] = Sample::status(Connection::Wireless);
+        samples[0].battery = Some(Battery {
+            percent: 0,
+            charging: true,
+        });
+        book.observe(samples, 100);
+        let history = book.history();
+        book = DeviceBook::from_history(history, 101);
+        assert_eq!(charge_at(book.0[0], 101).percent, None);
+        samples[0] = Sample::status(Connection::NoLink);
+        for time in [102, 3699, 3700, 3701] {
+            book.observe(samples, time);
+            let charge = charge_at(book.0[0], time);
+            assert_eq!(charge.percent, Some(0));
+            assert_eq!(charge.bright(), time <= 3700);
+            assert!(!charge.charging);
+            assert_eq!(book.history(), history);
+            assert!(book.0[0].sample.battery.is_none());
+        }
+        assert_eq!(charge_at(book.0[0], 99).percent, None);
+        samples[0] = Sample::status(Connection::Wireless);
+        samples[0].battery = Some(Battery {
+            percent: 73,
+            charging: false,
+        });
+        book.observe(samples, 3900);
+        let awake = charge_at(book.0[0], 3900);
+        assert_eq!(awake.caption(), "73%");
+        assert_eq!(awake.status(false), crate::tr!(charge_connected));
+        assert_eq!(awake.refresh_in(true), None);
+    }
+
+    #[test]
+    fn sleeping_secondary_device_uses_its_own_time_even_without_a_primary() {
+        let mut ui = Ui::demo(112);
+        let mut state = ui.devices.0[0];
+        state.sample = Sample::status(Connection::NoLink);
+        ui.devices.0 = Default::default();
+        ui.devices.1.push(crate::devices::ExtraDevice {
+            key: 56,
+            kind: DeviceKind::Controller,
+            state,
+        });
+        assert_eq!(
+            ui.charge_refresh_in(3700, false, Some(Page::Battery), None),
+            Some(1)
+        );
+        let empty = charge_at(
+            DeviceState {
+                last: None,
+                ..state
+            },
+            3701,
+        );
+        assert_eq!(empty.caption(), "—");
+        assert_eq!(empty.status(false), crate::tr!(charge_no_reading));
+        assert_eq!(empty.refresh_in(true), None);
+    }
 
     #[test]
     fn charge_labels_fit_every_style_and_do_not_overlap_the_rail() {
@@ -717,14 +941,17 @@ mod customization_tests {
             mv: None,
         };
         assert_eq!(ui.devices_visible().count(), 2);
-        assert_eq!(state_label(ui.devices.0[0], 60), "Заряжается");
+        assert_eq!(charge_at(ui.devices.0[0], 60).status(false), "Заряжается");
         // Full on USB cable -> still visible on taskbar with 100%, menu says "Подключено по кабелю"
         ui.devices.0[0].sample.battery = Some(Battery {
             percent: 100,
             charging: false,
         });
         assert_eq!(ui.devices_visible().count(), 2);
-        assert_eq!(state_label(ui.devices.0[0], 60), "Подключено по кабелю");
+        assert_eq!(
+            charge_at(ui.devices.0[0], 60).status(false),
+            "Подключено по кабелю"
+        );
 
         // Add an extra controller -> 4 total detected devices -> 2 pages & Game icon
         ui.devices.1.push(crate::devices::ExtraDevice {

@@ -1,6 +1,6 @@
 use crate::{
     canvas::{R, Surface},
-    devices::{Connection, DeviceBook, Display, Peripheral, Sample},
+    devices::{Connection, DeviceBook, Peripheral, Sample},
     layout::{Widget, Widths},
     media::{Track, Transport},
     model::{BatteryStyle, Density, Effect, Kind, Priority},
@@ -1039,7 +1039,7 @@ impl Ui {
             self.player_effect(p.s, t);
         }
         if let Some(Page::Strip(part @ (Widget::Battery | Widget::Limits))) = page {
-            self.decorate(p.s, part, t);
+            self.decorate(p.s, part, t, now);
         }
         p.hits
     }
@@ -1620,11 +1620,11 @@ mod tests {
     #[test]
     fn device_states_never_invent_levels_and_honour_user_switches() {
         let mut ui = Ui::demo(NOW);
-        assert_eq!(
-            equipment::level(ui.devices.0[1]),
-            ("USB".into(), None, false)
-        );
-        assert_eq!(equipment::level(ui.devices.0[2]).0, "≈58%");
+        let keyboard = equipment::charge_at(ui.devices.0[1], NOW);
+        assert_eq!(keyboard.caption(), "USB");
+        assert_eq!(keyboard.percent, None);
+        assert!(!keyboard.bright());
+        assert_eq!(equipment::charge_at(ui.devices.0[2], NOW).caption(), "≈58%");
         assert_eq!(ui.widths(96)[2], 84); // USB without a battery reading stays menu-only.
         ui.devices.0[1].sample.battery = Some(Battery {
             percent: 70,
@@ -1632,10 +1632,13 @@ mod tests {
         });
         assert_eq!(ui.widths(96)[2], 126); // USB charging with a live level shows on the taskbar.
         ui.devices.0[2].sample = Sample::status(Connection::NoLink);
-        assert_eq!(
-            equipment::level(ui.devices.0[2]),
-            ("~58%".into(), Some(58), false)
-        );
+        let sleeping = equipment::charge_at(ui.devices.0[2], NOW);
+        assert_eq!(sleeping.caption(), "≈58%");
+        assert!(sleeping.bright());
+        let stale = equipment::charge_at(ui.devices.0[2], NOW + 3600);
+        assert_eq!(stale.caption(), "~58%");
+        assert_eq!(stale.percent, Some(58));
+        assert!(!stale.bright());
         ui.cfg.show_offline = false;
         assert_eq!(ui.widths(96)[2], 84);
         ui.devices.0[1].sample.connection = Connection::Wireless;

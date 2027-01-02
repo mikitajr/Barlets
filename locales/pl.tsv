@@ -195,7 +195,7 @@ cfg_cancel	Anuluj
 cfg_done	Gotowe
 cfg_enabled	Wł.
 cfg_disabled	Wył.
-cfg_show_disconnected	Pokaż odłączone urządzenia
+cfg_show_inactive	Pokaż nieaktywne urządzenia
 cfg_remaining	Pozostało
 cfg_five_hours	5 godzin
 cfg_week	Tydzień
@@ -299,14 +299,11 @@ charge_connected	Połączono
 charge_estimated	{power}  {mv} mV (szacunkowo)
 charge_wireless	Bezprzewodowo
 charge_absent	Nie znaleziono
-charge_no_link	Rozłączono
+charge_no_reading	Brak odczytu
 charge_unavailable	Brak odpowiedzi
-charge_recent	niecałą minutę
-charge_minutes	{count} min
 charge_hours	{count} h
 charge_days	{count} d
-charge_last	{status}, ostatni odczyt {age} temu
-charge_no_receiver	Odbiornik odłączony
+charge_last	Ostatni odczyt {age} temu
 charge_devices	Urządzenia
 charge_off	Wył.
 charge_windows	Bluetooth (dane z Windows)

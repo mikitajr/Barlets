@@ -195,7 +195,7 @@ cfg_cancel	취소
 cfg_done	완료
 cfg_enabled	켬
 cfg_disabled	끔
-cfg_show_disconnected	연결이 끊긴 장치 표시
+cfg_show_inactive	비활성 기기 표시
 cfg_remaining	잔여량
 cfg_five_hours	5시간
 cfg_week	주간
@@ -299,14 +299,11 @@ charge_connected	연결됨
 charge_estimated	{power}  {mv} mV (추정)
 charge_wireless	무선
 charge_absent	찾을 수 없음
-charge_no_link	연결 끊김
+charge_no_reading	아직 측정값 없음
 charge_unavailable	응답 없음
-charge_recent	1분 미만
-charge_minutes	{count}분
 charge_hours	{count}시간
 charge_days	{count}일
-charge_last	{status}, {age} 전 확인
-charge_no_receiver	수신기 연결 끊김
+charge_last	{age} 전 마지막 확인
 charge_devices	장치
 charge_off	끔
 charge_windows	Bluetooth (Windows 제공)

@@ -195,7 +195,7 @@ cfg_cancel	İptal
 cfg_done	Bitti
 cfg_enabled	Açık
 cfg_disabled	Kapalı
-cfg_show_disconnected	Bağlı olmayan cihazları göster
+cfg_show_inactive	Etkin olmayan cihazları göster
 cfg_remaining	Kalan
 cfg_five_hours	5 saat
 cfg_week	Haftalık
@@ -299,14 +299,11 @@ charge_connected	Bağlı
 charge_estimated	{power}  {mv} mV (tahmini)
 charge_wireless	Kablosuz
 charge_absent	Bulunamadı
-charge_no_link	Bağlı değil
+charge_no_reading	Henüz veri yok
 charge_unavailable	Yanıt yok
-charge_recent	bir dakikadan az
-charge_minutes	{count} dk
 charge_hours	{count} sa
 charge_days	{count} gün
-charge_last	{status}, son ölçüm {age} önce
-charge_no_receiver	Alıcı bağlı değil
+charge_last	Son ölçüm {age} önce
 charge_devices	Cihazlar
 charge_off	Kapalı
 charge_windows	Bluetooth (Windows)

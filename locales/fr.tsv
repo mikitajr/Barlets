@@ -195,7 +195,7 @@ cfg_cancel	Annuler
 cfg_done	Terminé
 cfg_enabled	Activées
 cfg_disabled	Désactivées
-cfg_show_disconnected	Afficher les appareils déconnectés
+cfg_show_inactive	Afficher les appareils inactifs
 cfg_remaining	Quota restant
 cfg_five_hours	5 h
 cfg_week	Semaine
@@ -299,14 +299,11 @@ charge_connected	Connecté
 charge_estimated	{power}  {mv} mV (estimation)
 charge_wireless	Sans fil
 charge_absent	Introuvable
-charge_no_link	Déconnecté
+charge_no_reading	Aucune mesure
 charge_unavailable	Aucune réponse
-charge_recent	moins d’une minute
-charge_minutes	{count} min
 charge_hours	{count} h
 charge_days	{count} j
-charge_last	{status}, relevé il y a {age}
-charge_no_receiver	Récepteur déconnecté
+charge_last	Dernière mesure il y a {age}
 charge_devices	Appareils
 charge_off	Arrêt
 charge_windows	Bluetooth (Windows)

@@ -195,7 +195,7 @@ cfg_cancel	Скасувати
 cfg_done	Готово
 cfg_enabled	Увімкнено
 cfg_disabled	Вимкнено
-cfg_show_disconnected	Показувати від’єднані пристрої
+cfg_show_inactive	Показувати неактивні пристрої
 cfg_remaining	Залишок
 cfg_five_hours	5 годин
 cfg_week	Тиждень
@@ -299,14 +299,11 @@ charge_connected	Під’єднано
 charge_estimated	{power}  {mv} мВ (орієнтовно)
 charge_wireless	Бездротово
 charge_absent	Не знайдено
-charge_no_link	Немає зв’язку
+charge_no_reading	Ще немає даних
 charge_unavailable	Немає відповіді
-charge_recent	менш як хвилину
-charge_minutes	{count} хв
 charge_hours	{count} год
 charge_days	{count} дн.
-charge_last	{status}, дані отримано {age} тому
-charge_no_receiver	Приймач від’єднано
+charge_last	Дані отримано {age} тому
 charge_devices	Пристрої
 charge_off	Вимк.
 charge_windows	Bluetooth (дані Windows)

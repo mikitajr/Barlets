@@ -413,15 +413,20 @@ fn radio_delay(probed: bool, sample: Sample, retry: u8) -> Option<Duration> {
 fn pause_keyboard(sample: Sample) -> bool {
     sample.battery.is_none() && sample.connection != barlets::devices::Connection::NoLink
 }
-fn should_write(previous: History, current: History) -> bool {
+fn should_write(previous: History, book: &DeviceBook) -> bool {
     previous
-        .iter()
-        .zip(current.iter())
-        .any(|(before, after)| match (before, after) {
+        .into_iter()
+        .zip(&book.0)
+        .any(|(before, device)| match (before, device.last) {
             (Some(a), Some(b)) => {
-                a.percent != b.percent || b.seen.saturating_sub(a.seen) >= 600 || b.seen < a.seen
+                // Flush an unsaved timestamp once when readings stop. A
+                // restart during sleep must not shorten the one-hour grace.
+                a.percent != b.percent
+                    || b.seen.saturating_sub(a.seen) >= 600
+                    || b.seen < a.seen
+                    || (a != b && device.sample.battery.is_none())
             }
-            _ => before != after,
+            _ => before != device.last,
         })
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -524,12 +529,11 @@ impl Hardware {
                     let delay = radio_delay(mask[1] && burst, report.primary[1], retry);
                     if publish {
                         book.observe_report(report.clone(), now());
-                        let history = book.history();
                         if store
-                            && should_write(written, history)
-                            && barlets::storage::save("devices", &history).is_ok()
+                            && should_write(written, &book)
+                            && barlets::storage::save("devices", &book.history()).is_ok()
                         {
-                            written = history;
+                            written = book.history();
                         }
                         // Publish the mouse and headset before any retries. Clone Bluetooth
                         // names only when the radio is missing and a second result is possible.
@@ -732,7 +736,7 @@ mod player_input_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use barlets::devices::LastReading;
+    use barlets::devices::{Battery, Connection};
     use barlets::model::Filter;
 
     #[test]
@@ -840,24 +844,40 @@ mod tests {
         assert_eq!(poll_mask([true; 3], Some(900)), [true; 3]);
         assert_eq!(poll_mask([true, false, true], None), [true, false, true]);
     }
+    fn mouse_reading(percent: u8, seen: i64) -> DeviceBook {
+        let mut book = DeviceBook::default();
+        let mut samples = [Sample::default(); 3];
+        samples[0] = Sample::status(Connection::Wireless);
+        samples[0].battery = Some(Battery {
+            percent,
+            charging: false,
+        });
+        book.observe(samples, seen);
+        book
+    }
+
+    #[test]
+    fn sleeping_mouse_saves_the_last_success_once_even_if_the_level_did_not_change() {
+        let written = mouse_reading(47, 1000).history();
+        let mut book = mouse_reading(47, 1540);
+        assert!(!should_write(written, &book));
+        let samples = [Sample::status(Connection::NoLink); 3];
+        book.observe(samples, 1600);
+        assert!(should_write(written, &book));
+        let saved = book.history();
+        assert_eq!(saved[0].unwrap().seen, 1540);
+        book.observe(samples, 1660);
+        assert!(!should_write(saved, &book));
+    }
+
     #[test]
     fn history_is_throttled_but_new_levels_are_saved() {
-        let entry = |percent, seen| {
-            [
-                Some(LastReading {
-                    percent,
-                    seen,
-                    mv: None,
-                }),
-                None,
-                None,
-            ]
-        };
-        let first = entry(20, 1000);
-        assert!(should_write([None; 3], first));
-        assert!(!should_write(first, entry(20, 1599)));
-        assert!(should_write(first, entry(20, 1600)));
-        assert!(should_write(first, entry(19, 1001)));
+        let book = mouse_reading(20, 1000);
+        let first = book.history();
+        assert!(should_write([None; 3], &book));
+        assert!(!should_write(first, &mouse_reading(20, 1599)));
+        assert!(should_write(first, &mouse_reading(20, 1600)));
+        assert!(should_write(first, &mouse_reading(19, 1001)));
     }
     #[test]
     fn rejected_seek_and_toggle_report_their_expected_failures() {

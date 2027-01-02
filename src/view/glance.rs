@@ -252,9 +252,9 @@ impl Ui {
         title: &str,
     ) {
         let t = p.t;
-        let (value, pct, fresh) = equipment::level(state);
-        let color = equipment::charge_color(t, state, self.item_threshold(item), self.cfg.light);
-        let ink = if fresh { color } else { t.dim };
+        let charge = equipment::charge_at(state, p.now);
+        let value = charge.caption();
+        let ink = charge.color(t, self.item_threshold(item), self.cfg.light);
         p.s.fill(R(PAD, 12, 36, 36), 12, blend(t.bg, ink, 0.1));
         p.s.mark(R(PAD + 6, 18, 24, 24), item.family().mark(&self.cfg), ink);
         let val_w = (p.s.text_width(&value, 17, 670) + 4).max(40);
@@ -266,11 +266,7 @@ impl Ui {
         let size = indicators::caption_size(p.s, title, title_width, 14, 630).max(12);
         p.s.left(R(x, 10, title_width, 21), title, size, 630, t.ink);
         let status_width = if long { short } else { width };
-        let mut summary = state;
-        if long {
-            summary.sample.mv = None;
-        }
-        let status = equipment::state_label(summary, p.now);
+        let status = charge.status(long);
         let size = indicators::caption_size(p.s, &status, status_width, 12, 500).max(11);
         p.s.left(R(x, 31, status_width, 19), &status, size, 500, t.dim);
         let value_y = if long { 28 } else { 8 };
@@ -284,7 +280,7 @@ impl Ui {
         meter(
             p,
             R(PAD, 59, FULL, 5),
-            pct.unwrap_or_default() as f32 / 100.,
+            charge.percent.unwrap_or_default() as f32 / 100.,
             ink,
         );
     }

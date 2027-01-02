@@ -198,13 +198,13 @@ impl Ui {
             p.s.muted_device(box_at(area.0 + 67), mark, t.warning, Some(t.surface));
         } else {
             let look = self.cfg.look(family.scope());
-            let state = super::gallery::example(76);
-            let ink = equipment::charge_color(t, state, self.cfg.low_level, self.cfg.light);
+            let charge = equipment::charge_at(super::gallery::example(76), p.now);
+            let ink = charge.color(t, self.cfg.low_level, self.cfg.light);
             let w = indicators::Gauge::device(look).width();
             p.device_tile_mark(
                 R(area.0 + area.2 - w - 4, area.1, w, 40),
                 mark,
-                state,
+                charge,
                 look,
                 ink,
             );

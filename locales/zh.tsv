@@ -195,7 +195,7 @@ cfg_cancel	取消
 cfg_done	完成
 cfg_enabled	开
 cfg_disabled	关
-cfg_show_disconnected	显示已断开的设备
+cfg_show_inactive	显示非活动设备
 cfg_remaining	剩余额度
 cfg_five_hours	5 小时
 cfg_week	每周
@@ -299,14 +299,11 @@ charge_connected	已连接
 charge_estimated	{power}  {mv} mV（估算）
 charge_wireless	无线连接
 charge_absent	未找到
-charge_no_link	已断开
+charge_no_reading	暂无数据
 charge_unavailable	无响应
-charge_recent	不到一分钟
-charge_minutes	{count} 分钟
 charge_hours	{count} 小时
 charge_days	{count} 天
-charge_last	{status}，{age}前读取
-charge_no_receiver	接收器已断开
+charge_last	上次读取于 {age}前
 charge_devices	设备
 charge_off	关
 charge_windows	Bluetooth（来自 Windows）

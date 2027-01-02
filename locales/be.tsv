@@ -195,7 +195,7 @@ cfg_cancel	Скасаваць
 cfg_done	Гатова
 cfg_enabled	Уключаны
 cfg_disabled	Выключаны
-cfg_show_disconnected	Паказваць прылады без сувязі
+cfg_show_inactive	Паказваць неактыўныя прылады
 cfg_remaining	Рэшта
 cfg_five_hours	5 гадзін
 cfg_week	Тыдзень
@@ -299,14 +299,11 @@ charge_connected	Падлучана
 charge_estimated	{power}  {mv} мВ (прыблізна)
 charge_wireless	Без правадоў
 charge_absent	Не знойдзена
-charge_no_link	Няма сувязі
+charge_no_reading	Пакуль няма даных
 charge_unavailable	Няма адказу
-charge_recent	менш за хвіліну
-charge_minutes	{count} хв
 charge_hours	{count} г
 charge_days	{count} д
-charge_last	{status}, даныя атрыманы {age} таму
-charge_no_receiver	Няма сувязі з прымачом
+charge_last	Даныя атрыманы {age} таму
 charge_devices	Прылады
 charge_off	Выкл
 charge_windows	Bluetooth (даныя Windows)

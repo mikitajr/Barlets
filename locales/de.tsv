@@ -195,7 +195,7 @@ cfg_cancel	Abbrechen
 cfg_done	Fertig
 cfg_enabled	Ein
 cfg_disabled	Aus
-cfg_show_disconnected	Getrennte Geräte anzeigen
+cfg_show_inactive	Inaktive Geräte anzeigen
 cfg_remaining	Restlimit
 cfg_five_hours	5 Stunden
 cfg_week	Woche
@@ -299,14 +299,11 @@ charge_connected	Verbunden
 charge_estimated	{power}  {mv} mV (geschätzt)
 charge_wireless	Funk
 charge_absent	Nicht gefunden
-charge_no_link	Getrennt
+charge_no_reading	Noch kein Messwert
 charge_unavailable	Keine Antwort
-charge_recent	weniger als 1 min
-charge_minutes	{count} min
 charge_hours	{count} h
 charge_days	{count} d
-charge_last	{status}, Messung vor {age}
-charge_no_receiver	Keine Verbindung zum Empfänger
+charge_last	Letzte Messung vor {age}
 charge_devices	Geräte
 charge_off	Aus
 charge_windows	Bluetooth (Windows)

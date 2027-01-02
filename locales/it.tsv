@@ -195,7 +195,7 @@ cfg_cancel	Annulla
 cfg_done	Fatto
 cfg_enabled	On
 cfg_disabled	Off
-cfg_show_disconnected	Mostra dispositivi disconnessi
+cfg_show_inactive	Mostra dispositivi inattivi
 cfg_remaining	Residuo
 cfg_five_hours	5 ore
 cfg_week	Settimana
@@ -299,14 +299,11 @@ charge_connected	Connesso
 charge_estimated	{power}  {mv} mV (stima)
 charge_wireless	Wireless
 charge_absent	Non trovato
-charge_no_link	Disconnesso
+charge_no_reading	Nessun dato
 charge_unavailable	Nessuna risposta
-charge_recent	meno di un minuto
-charge_minutes	{count} min
 charge_hours	{count} h
 charge_days	{count} g
-charge_last	{status}, ultima lettura {age} fa
-charge_no_receiver	Ricevitore disconnesso
+charge_last	Ultima lettura {age} fa
 charge_devices	Dispositivi
 charge_off	Off
 charge_windows	Bluetooth (dati di Windows)

@@ -195,7 +195,7 @@ cfg_cancel	キャンセル
 cfg_done	完了
 cfg_enabled	オン
 cfg_disabled	オフ
-cfg_show_disconnected	未接続のデバイスも表示
+cfg_show_inactive	非アクティブなデバイスも表示
 cfg_remaining	残り枠
 cfg_five_hours	5時間
 cfg_week	週間
@@ -299,14 +299,11 @@ charge_connected	接続済み
 charge_estimated	{power}  {mv} mV（推定）
 charge_wireless	ワイヤレス
 charge_absent	未検出
-charge_no_link	未接続
+charge_no_reading	データなし
 charge_unavailable	応答なし
-charge_recent	1分以内
-charge_minutes	{count}分前
 charge_hours	{count}時間前
 charge_days	{count}日前
-charge_last	{status}、最終取得は{age}
-charge_no_receiver	レシーバー未接続
+charge_last	最終取得は{age}
 charge_devices	デバイス
 charge_off	オフ
 charge_windows	Bluetooth（Windowsの情報）
