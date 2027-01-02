@@ -227,6 +227,14 @@ fn taskbars(monitors: &[Monitor]) -> Vec<Option<Taskbar>> {
                 bars: &mut bars,
             };
             EnumWindows(Some(secondary_bar), &raw mut shell as LPARAM);
+            // Read once per shell snapshot, never on a drag or paint tick.
+            let widgets = user_dword(
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                "TaskbarDa",
+            );
+            for bar in bars.iter_mut().skip(1).flatten() {
+                bar.reserve_secondary_corners(widgets);
+            }
         }
     }
     bars
@@ -362,12 +370,6 @@ impl Taskbar {
                 }
                 blocked.push(barlets::layout::Span(l - guard, r + guard));
             }
-            if secondary {
-                // In the secondary XAML bar, neither clock nor widgets has a child HWND.
-                // Leave their corners free even on builds exposing only the app list.
-                blocked.push(barlets::layout::Span(0, px(68, dpi)));
-                blocked.push(barlets::layout::Span(width - px(152, dpi), width));
-            }
             if !center || (!secondary && !tray) {
                 return None;
             }
@@ -380,6 +382,17 @@ impl Taskbar {
             })
         }
     }
+    fn reserve_secondary_corners(&mut self, widgets: Option<u32>) {
+        use barlets::layout::Span;
+        // XAML can draw the clock and Widgets without child HWNDs. Only free
+        // the left corner when Explorer explicitly reports Widgets as off.
+        if widgets != Some(0) {
+            self.blocked.push(Span(0, px(68, self.dpi)));
+        }
+        let width = self.bounds.right - self.bounds.left;
+        self.blocked.push(Span(width - px(152, self.dpi), width));
+    }
+
     pub fn rail(&self, gap: u8) -> barlets::layout::Rail {
         barlets::layout::Rail::new(
             self.bounds.right - self.bounds.left,
@@ -509,6 +522,52 @@ mod tests {
         assert_eq!(secondary_slot(&monitors, monitors[0].handle), None);
         assert_eq!(secondary_slot(&monitors, null_mut()), None);
         assert_eq!(secondary_slot(&monitors, monitor(43, 0, 0).handle), None);
+    }
+
+    #[test]
+    fn secondary_edge_tracks_widgets_without_moving_the_clock_or_overlapping_children() {
+        use barlets::layout::{Anchor, Anchors, GAP, N, Span, Widget};
+        let w = Widget::Brightness;
+        let i = w as usize;
+        for dpi in [96, 120, 144, 192, 288] {
+            let scale = |x| px(x, dpi);
+            let width = scale(1920);
+            let mut widths = [0; N];
+            widths[i] = scale(36);
+            for (widgets, occupied, left) in [
+                (Some(0), 0, 0),
+                (Some(0), 96, 96),
+                (Some(1), 0, 68),
+                (None, 0, 68),
+                (Some(2), 0, 68),
+            ] {
+                let mut bar = Taskbar {
+                    raw: null_mut(),
+                    dpi,
+                    height: scale(48),
+                    bounds: RECT {
+                        left: -width,
+                        right: 0,
+                        top: -scale(48),
+                        bottom: 0,
+                    },
+                    blocked: vec![Span(0, scale(occupied)), Span(scale(770), scale(1150))],
+                };
+                bar.reserve_secondary_corners(widgets);
+                let rail = bar.rail(GAP);
+                let anchors = Anchors([Anchor::Left(290); N]);
+                let lane = rail.lane(w, widths, rail.arrange(widths, anchors)).unwrap();
+                for snap in [true, false] {
+                    let hit = lane.project(-width, snap);
+                    assert_eq!(hit.x, scale(left) + scale(4));
+                    let saved = lane.finish(anchors, hit);
+                    assert_eq!(saved.0[i], Anchor::Left(0));
+                    assert_eq!(rail.arrange(widths, saved)[i], Some(hit.x));
+                    let right = lane.project(width, snap);
+                    assert_eq!(right.x + widths[i], width - scale(152) - scale(4));
+                }
+            }
+        }
     }
 
     #[test]

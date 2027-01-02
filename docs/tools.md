@@ -41,7 +41,7 @@ In **Appearance**, pick a widget and use its live preview. Try a sun without dig
 
 <p align="center">
   <img src="images/indicators.png" width="48%" alt="Appearance with widget editors, battery and AI galleries and indicator colors">
-  <img src="images/tools-look-system.png" width="48%" alt="System monitor with four icons and independent CPU, RAM, GPU and percentage controls">
+  <img src="images/tools-look-system.png" width="48%" alt="System monitor showing CPU, RAM and GPU on the taskbar without an extra icon">
 </p>
 
 <details>
@@ -79,6 +79,8 @@ Scroll over a player to change its app volume. Hold **Shift** and scroll to seek
 Click a time field to enter hours, minutes or seconds. Use the wheel for small adjustments. The stopwatch keeps up to 50 laps. The alarm uses local time and can repeat daily. Keep Barlets running to receive alerts on time. If Windows was asleep or Barlets was closed, it checks overdue timers on resume or restart.
 
 ## Watch resource use
+
+In **Appearance → System monitor**, choose CPU, RAM or GPU in any combination. The taskbar shows only the selected readings. Turn off **Show percentage** to keep just the labels and bars. Turn off all three readings to choose a single icon instead.
 
 <p align="center">
   <img src="images/tools-system.png" alt="One minute of CPU, memory and GPU activity above the top five apps" width="356">

@@ -5,6 +5,7 @@ use crate::updates::{Release, Version};
 impl Release {
     fn title(self) -> &'static str {
         match self {
+            Self::V019 => crate::tr!(release_title_019),
             Self::V018 => crate::tr!(release_title_018),
             Self::V017 => crate::tr!(release_title_017),
             Self::V016 => crate::tr!(release_title_016),
@@ -14,52 +15,58 @@ impl Release {
         }
     }
 
-    fn changes(self) -> [(Section, &'static str); 5] {
+    fn changes(self) -> impl Iterator<Item = (Section, &'static str)> {
+        use crate::i18n::{Key, text};
         use Section::*;
-        match self {
-            Self::V018 => [
-                (Appearance, crate::tr!(release_018_brightness)),
-                (Panel, crate::tr!(release_018_tools)),
-                (Player, crate::tr!(release_018_player)),
-                (Downloads, crate::tr!(release_018_queue)),
-                (Limits, crate::tr!(release_018_limits)),
+        let entries: &'static [(Section, Key)] = match self {
+            Self::V019 => &[
+                (Appearance, Key::release_019_monitor),
+                (Panel, Key::release_019_edge),
             ],
-            Self::V017 => [
-                (Player, crate::tr!(release_017_effects)),
-                (Devices, crate::tr!(release_017_devices)),
-                (Player, crate::tr!(release_017_browser)),
-                (Panel, crate::tr!(release_017_menus)),
-                (General, crate::tr!(release_017_nav)),
+            Self::V018 => &[
+                (Appearance, Key::release_018_brightness),
+                (Panel, Key::release_018_tools),
+                (Player, Key::release_018_player),
+                (Downloads, Key::release_018_queue),
+                (Limits, Key::release_018_limits),
             ],
-            Self::V016 => [
-                (Sound, crate::tr!(release_016_volume)),
-                (Player, crate::tr!(release_016_motion)),
-                (Player, crate::tr!(release_016_player)),
-                (Panel, crate::tr!(release_016_hover)),
-                (General, crate::tr!(release_016_defaults)),
+            Self::V017 => &[
+                (Player, Key::release_017_effects),
+                (Devices, Key::release_017_devices),
+                (Player, Key::release_017_browser),
+                (Panel, Key::release_017_menus),
+                (General, Key::release_017_nav),
             ],
-            Self::V015 => [
-                (Player, crate::tr!(release_015_player)),
-                (Panel, crate::tr!(release_015_hover)),
-                (Limits, crate::tr!(release_015_ai)),
-                (General, crate::tr!(release_015_general)),
-                (Alerts, crate::tr!(release_015_alerts)),
+            Self::V016 => &[
+                (Sound, Key::release_016_volume),
+                (Player, Key::release_016_motion),
+                (Player, Key::release_016_player),
+                (Panel, Key::release_016_hover),
+                (General, Key::release_016_defaults),
             ],
-            Self::V014 => [
-                (Downloads, crate::tr!(release_014_downloads)),
-                (Panel, crate::tr!(release_014_display)),
-                (Sound, crate::tr!(release_014_sound)),
-                (Limits, crate::tr!(release_014_ai)),
-                (Devices, crate::tr!(release_014_devices)),
+            Self::V015 => &[
+                (Player, Key::release_015_player),
+                (Panel, Key::release_015_hover),
+                (Limits, Key::release_015_ai),
+                (General, Key::release_015_general),
+                (Alerts, Key::release_015_alerts),
             ],
-            Self::V013 => [
-                (Panel, crate::tr!(release_013_displays)),
-                (Player, crate::tr!(release_013_music)),
-                (Devices, crate::tr!(release_013_battery)),
-                (Sound, crate::tr!(release_013_mixer)),
-                (Network, crate::tr!(release_013_network)),
+            Self::V014 => &[
+                (Downloads, Key::release_014_downloads),
+                (Panel, Key::release_014_display),
+                (Sound, Key::release_014_sound),
+                (Limits, Key::release_014_ai),
+                (Devices, Key::release_014_devices),
             ],
-        }
+            Self::V013 => &[
+                (Panel, Key::release_013_displays),
+                (Player, Key::release_013_music),
+                (Devices, Key::release_013_battery),
+                (Sound, Key::release_013_mixer),
+                (Network, Key::release_013_network),
+            ],
+        };
+        entries.iter().map(|&(section, key)| (section, text(key)))
     }
     fn date_label(self) -> String {
         match self.published() {
@@ -156,7 +163,7 @@ impl Ui {
                 Mark::Open,
             );
         }
-        for (idx, (section, text)) in release.changes().into_iter().enumerate() {
+        for (idx, (section, text)) in release.changes().enumerate() {
             let (name, mark, _) = section.info();
             let at = y + 145 + idx as i32 * 60;
             p.s.fill(R(x, at + 2, 36, 36), 12, t.surface);

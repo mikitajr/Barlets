@@ -3416,7 +3416,7 @@ mod tests {
     fn release_history_is_offline_and_cannot_install_or_change_the_update_policy() {
         use crate::updates::{Activity, Check, Release, Version};
         let releases = Release::ALL;
-        assert_eq!(releases[0], Release::V018);
+        assert_eq!(releases[0], Release::V019);
         assert_eq!(releases[0].version(), Version::current());
         for pair in releases.windows(2) {
             assert!(pair[0].version() > pair[1].version());
@@ -3425,6 +3425,11 @@ mod tests {
         }
         assert_eq!(releases[0].newer(), None);
         assert_eq!(releases.last().unwrap().older(), None);
+        assert_eq!(Release::V019.published().unwrap().to_string(), "2027-01-02");
+        assert_eq!(
+            Release::V019.url().as_deref(),
+            Some("https://github.com/mikitajr/Barlets/releases/tag/v0.1.9")
+        );
         assert_eq!(Release::V018.published().unwrap().to_string(), "2027-01-02");
         assert_eq!(
             Release::V018.url().as_deref(),

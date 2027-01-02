@@ -44,6 +44,8 @@ The **Tools** button takes you to [brightness, timers and system monitor](tools.
 
 Keep the player on one taskbar and let AI limits follow you across several. In **Taskbar → Monitors**, each row is a control and each column is a screen. Pick any combination, then drag the copies independently. On a two-screen desk there is a shortcut for both.
 
+With Windows Widgets off, you can drag a widget to within four pixels of the left edge of a secondary taskbar at 100% scale. Barlets still leaves room for the clock and other taskbar controls.
+
 <p align="center">
   <img src="images/displays-four.png" alt="Four screens with independent choices for the player, limits, battery, network, audio, downloads and alerts" width="706">
 </p>
@@ -170,5 +172,5 @@ Open **General → Updates** in an installed or portable copy. Read [update hist
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
-  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.8 and 0.1.7" width="55%">
+  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.9 and 0.1.8" width="55%">
 </p>

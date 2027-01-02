@@ -818,3 +818,6 @@ release_018_tools	Aggiungi timer e monitor di sistema. Salva i layout nei profil
 release_018_player	Sposta i tasti prima della copertina. Usa Maiusc e rotella per scorrere.
 release_018_queue	Metti in coda i link e scegli la qualità video.
 release_018_limits	Passa il mouse per la stima dei consumi. Ricevi avvisi al rinnovo.
+release_title_019	Spazio sulla barra
+release_019_monitor	Il monitor nasconde l’icona quando mostra CPU, RAM o GPU.
+release_019_edge	Senza i widget di Windows, il bordo sinistro degli altri schermi è libero.

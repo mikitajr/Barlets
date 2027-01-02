@@ -818,3 +818,6 @@ release_018_tools	Sayaç ve sistem izleyicisi ekleyin. Düzenleri profillere kay
 release_018_player	Düğmeleri kapağın soluna alın. Shift ve tekerlekle parçada gezinin.
 release_018_queue	Bağlantıları sıraya ekleyin ve video kalitesini seçin.
 release_018_limits	Tahmin için imleci üzerine getirin. Limit sıfırlanınca bildirim alın.
+release_title_019	Görev çubuğu alanı
+release_019_monitor	CPU, RAM veya GPU görünürken sistem izleyicinin simgesi gizlenir.
+release_019_edge	Windows araçları kapalıyken diğer ekranların sol kenarı da boş kalır.

@@ -787,14 +787,21 @@ pub fn light_apps() -> bool {
     light_setting("AppsUseLightTheme")
 }
 fn light_setting(name: &str) -> bool {
+    // Windows separates the taskbar and app preferences. Default to dark if unavailable.
+    user_dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        name,
+    ) == Some(1)
+}
+fn user_dword(key: &str, name: &str) -> Option<u32> {
     use windows_sys::Win32::System::Registry::*;
     let mut value = 0u32;
     let mut size = size_of::<u32>() as u32;
-    // Windows separates the taskbar and app preferences. Default to dark if unavailable.
+    // The UTF-16 strings and DWORD buffer live for the entire synchronous call.
     let ok = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(),
+            wide(key).as_ptr(),
             wide(name).as_ptr(),
             RRF_RT_REG_DWORD,
             null_mut(),
@@ -802,7 +809,7 @@ fn light_setting(name: &str) -> bool {
             &mut size,
         )
     };
-    ok == 0 && value == 1
+    (ok == ERROR_SUCCESS && size == size_of::<u32>() as u32).then_some(value)
 }
 pub fn monitor(pt: POINT) -> (MONITORINFO, u32) {
     let mut info = MONITORINFO {

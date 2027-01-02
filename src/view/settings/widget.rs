@@ -104,36 +104,12 @@ impl Ui {
         }
     }
 
-    pub(super) fn widget_options(&self, p: &mut Paint, b: Body, widget: Widget) {
+    fn widget_icons(&self, p: &mut Paint, b: Body, widget: Widget, top: i32) {
         let t = p.t;
         let cfg = &self.cfg;
         let icons = cfg.icons;
         let view = icons.widgets;
-        let tabs = EDITORS.map(|w| ("", Action::Detail(Detail::Widget(w))));
-        p.choices(
-            R(b.x, b.y + 80, b.w, 42),
-            &tabs,
-            Some(Action::Detail(self.detail)),
-        );
-        let example = match p.hover {
-            Some(Action::Detail(Detail::Widget(w))) => w,
-            _ => widget,
-        };
-        let sample = match p.hover {
-            Some(Action::WidgetStyle(
-                Change::Percent(_)
-                | Change::TimerTime
-                | Change::TimerProgress
-                | Change::SystemNumbers
-                | Change::NetworkIcon
-                | Change::SystemMetric(_),
-            )) => icons,
-            _ => preview(icons, p.hover),
-        };
-        self.widget_sample(p, R(b.x, b.y + 135, b.w, 76), example, sample);
-
-        let caption = crate::tr!(cfg_icon);
-        p.group(b, 224, caption);
+        p.group(b, top, crate::tr!(cfg_icon));
         let selected = match widget {
             Widget::Brightness => change(Change::Brightness(view.brightness)),
             Widget::Timers => change(Change::Timers(view.timers)),
@@ -159,7 +135,7 @@ impl Ui {
             for (i, &action) in entries.iter().enumerate() {
                 let col = i as i32 % columns;
                 let x = b.x + step * col / columns;
-                let y = b.y + 254 + i as i32 / columns * 51;
+                let y = b.y + top + 30 + i as i32 / columns * 51;
                 let width = b.x + step * (col + 1) / columns - x - 7;
                 let h = if rows > 1 { 44 } else { 56 };
                 let r = R(x, y, width, h);
@@ -196,7 +172,40 @@ impl Ui {
             Widget::Downloads => gallery(&DownloadIcon::CHOICES.map(Action::DownloadIcon)),
             Widget::Mixer => gallery(&MixerIcon::CHOICES.map(Action::MixerIcon)),
             Widget::Speed => gallery(&SpeedIcon::CHOICES.map(Action::SpeedIcon)),
-            _ => return,
+            Widget::Battery | Widget::Limits => {}
+        }
+    }
+
+    pub(super) fn widget_options(&self, p: &mut Paint, b: Body, widget: Widget) {
+        let t = p.t;
+        let cfg = &self.cfg;
+        let icons = cfg.icons;
+        let view = icons.widgets;
+        let tabs = EDITORS.map(|w| ("", Action::Detail(Detail::Widget(w))));
+        p.choices(
+            R(b.x, b.y + 80, b.w, 42),
+            &tabs,
+            Some(Action::Detail(self.detail)),
+        );
+        let example = match p.hover {
+            Some(Action::Detail(Detail::Widget(w))) => w,
+            _ => widget,
+        };
+        let sample = match p.hover {
+            Some(Action::WidgetStyle(
+                Change::Percent(_)
+                | Change::TimerTime
+                | Change::TimerProgress
+                | Change::SystemNumbers
+                | Change::NetworkIcon
+                | Change::SystemMetric(_),
+            )) => icons,
+            _ => preview(icons, p.hover),
+        };
+        self.widget_sample(p, R(b.x, b.y + 135, b.w, 76), example, sample);
+
+        if widget != Widget::System {
+            self.widget_icons(p, b, widget, 224);
         }
         let audio = matches!(widget, Widget::Speaker | Widget::Microphone);
         let top = if audio { 362 } else { 322 };
@@ -232,6 +241,7 @@ impl Ui {
                 );
             }
             Widget::System => {
+                p.group(b, 224, crate::tr!(cfg_indicators));
                 let labels = [
                     crate::tr!(monitor_cpu),
                     crate::tr!(monitor_ram),
@@ -240,7 +250,7 @@ impl Ui {
                 for (i, name) in labels.into_iter().enumerate() {
                     let x = b.x + (b.w + 8) * i as i32 / 3;
                     let width = b.x + (b.w + 8) * (i as i32 + 1) / 3 - x - 8;
-                    let r = R(x, b.y + top + 4, width, 34);
+                    let r = R(x, b.y + 254, width, 36);
                     let on = view.metrics[i];
                     let ink = if on { t.ink } else { t.dim };
                     p.button(
@@ -250,20 +260,23 @@ impl Ui {
                         11,
                     );
                     let text_w = p.s.text_width(name, 13, 600) + 3;
-                    let start = x + (width - text_w - 18) / 2;
+                    let check = if on { 18 } else { 0 };
+                    let start = x + (width - text_w - check) / 2;
                     if on {
-                        p.s.mark(R(start, r.1 + 9, 16, 16), Mark::Check, ink);
+                        p.s.mark(R(start, r.1 + 10, 16, 16), Mark::Check, ink);
                     }
-                    p.s.left(R(start + 18, r.1, text_w, r.3), name, 13, 600, ink);
+                    p.s.left(R(start + check, r.1, text_w, r.3), name, 13, 600, ink);
                 }
                 if view.metrics.contains(&true) {
                     p.widget_check(
                         b,
-                        top + 45,
+                        302,
                         crate::tr!(widget_percent),
                         change(Change::SystemNumbers),
                         view.system_numbers,
                     );
+                } else {
+                    self.widget_icons(p, b, widget, 303);
                 }
             }
             Widget::Speed => p.widget_check(

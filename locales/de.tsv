@@ -818,3 +818,6 @@ release_018_tools	Timer und Systemmonitor hinzufügen und Layouts als Profile sp
 release_018_player	Tasten links vom Cover platzieren. Mit Umschalt und Mausrad spulen.
 release_018_queue	Links einreihen und die gewünschte Videoqualität auswählen.
 release_018_limits	Prognose beim Zeigen ansehen und Hinweise zum Zurücksetzen aktivieren.
+release_title_019	Platz auf der Leiste
+release_019_monitor	Bei Anzeige von CPU, RAM oder GPU entfällt das Monitorsymbol.
+release_019_edge	Ohne Windows-Widgets bleibt der linke Rand auf weiteren Bildschirmen frei.

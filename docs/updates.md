@@ -23,7 +23,7 @@ Open **General → Updates**. Periodic checks are enabled by default and run eve
 A white star marks the running version. Dates refer to publication on GitHub. These notes work offline and describe changes across releases. They cannot start an update. A published version has a direct link to its GitHub release.
 
 <p align="center">
-  <img src="images/update-notes.png" alt="Barlets 0.1.8 highlights, a link to the full changelog and a button to read the 0.1.7 notes" width="706">
+  <img src="images/update-notes.png" alt="Barlets 0.1.9 highlights, a link to the full changelog and a button to read the 0.1.8 notes" width="706">
 </p>
 
 ### Postponing an update

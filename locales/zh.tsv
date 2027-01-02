@@ -818,3 +818,6 @@ release_018_tools	添加计时器和系统监视器，并将布局保存到配�
 release_018_player	可将控制键放在封面左侧，按住 Shift 并滚动鼠标滚轮即可快进或后退。
 release_018_queue	下载时可继续添加链接到队列，并选择视频清晰度。
 release_018_limits	悬停查看使用量预测，并在限额重置时接收通知。
+release_title_019	任务栏间距
+release_019_monitor	显示 CPU、内存或 GPU 时，系统监视器会隐藏图标。
+release_019_edge	关闭 Windows 小组件后，可将部件拖到其他屏幕的最左侧。

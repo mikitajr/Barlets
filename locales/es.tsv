@@ -818,3 +818,6 @@ release_018_tools	Añade temporizadores y un monitor del sistema. Guarda diseño
 release_018_player	Pon los controles antes de la portada. Usa Mayús y la rueda para avanzar.
 release_018_queue	Añade enlaces a la cola y elige la calidad de vídeo.
 release_018_limits	Pasa el cursor para ver la previsión. Recibe avisos al renovar el límite.
+release_title_019	Espacio en la barra
+release_019_monitor	El monitor oculta su icono al mostrar la CPU, la RAM o la GPU.
+release_019_edge	Sin widgets de Windows, el borde izquierdo queda libre en otras pantallas.

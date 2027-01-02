@@ -818,3 +818,6 @@ release_018_tools	Adicione timers e um monitor do sistema. Salve layouts em perf
 release_018_player	Coloque os botões antes da capa. Use Shift e a roda para avançar.
 release_018_queue	Adicione links à fila e escolha a qualidade do vídeo.
 release_018_limits	Passe o mouse para ver a previsão. Receba um aviso ao renovar o limite.
+release_title_019	Espaço na barra
+release_019_monitor	O monitor oculta o ícone ao mostrar CPU, RAM ou GPU.
+release_019_edge	Sem os widgets do Windows, a borda esquerda das outras telas fica livre.

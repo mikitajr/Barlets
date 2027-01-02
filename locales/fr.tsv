@@ -818,3 +818,6 @@ release_018_tools	Ajoutez des minuteurs et un suivi système. Enregistrez vos pr
 release_018_player	Placez les boutons à gauche de la pochette. Maj et la molette font défiler.
 release_018_queue	Ajoutez des liens à la file et choisissez la qualité vidéo.
 release_018_limits	Survolez une limite pour voir la prévision. Activez les alertes de remise à zéro.
+release_title_019	Espace sur la barre
+release_019_monitor	Le moniteur masque son icône dès que le CPU, la RAM ou le GPU apparaît.
+release_019_edge	Sans les widgets Windows, le bord gauche des autres écrans est libre.

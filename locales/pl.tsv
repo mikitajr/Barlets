@@ -818,3 +818,6 @@ release_018_tools	Dodaj minutniki i monitor systemu. Zapisuj układy w profilach
 release_018_player	Umieść przyciski przed okładką. Przewijaj kółkiem z klawiszem Shift.
 release_018_queue	Dodawaj linki do kolejki i wybieraj jakość obrazu.
 release_018_limits	Najedź na limit, by sprawdzić prognozę. Włącz powiadomienia o odnowieniu.
+release_title_019	Odstępy na pasku
+release_019_monitor	Monitor systemu ukrywa ikonę, gdy widać CPU, RAM lub GPU.
+release_019_edge	Po wyłączeniu widżetów Windows lewy brzeg innych ekranów jest wolny.

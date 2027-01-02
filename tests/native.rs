@@ -321,7 +321,7 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
     let app = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::App);
     let anchor = position(fly);
     let select = |release| Action::Detail(Detail::Release(release));
-    assert_eq!(Release::ALL[0], Release::V018);
+    assert_eq!(Release::ALL[0], Release::V019);
     for (i, release) in Release::ALL.into_iter().enumerate() {
         assert_eq!(app.hits.contains(select(release)), i < 2);
     }
@@ -527,8 +527,18 @@ fn tools_have_real_slots_and_timer_stays_active_outside_the_card() {
     click(monitor, 14, 17);
     Panel::page(fly, Page::System).click(Action::Open(Page::Settings));
     wait(|| visible(fly));
-    Panel::settings(fly, Section::Appearance, Detail::Widget(Widget::System))
-        .click(Action::ShowTools);
+    let editor = Panel::settings(fly, Section::Appearance, Detail::Widget(Widget::System));
+    let mut model = Ui::demo(SAMPLE_TIME);
+    let origin = position(fly);
+    for metric in [2, 1, 0, 0, 1, 2] {
+        let change = barlets::storage::WidgetChange::SystemMetric(metric);
+        editor.click(Action::WidgetStyle(change));
+        model.cfg.icons.change(change);
+        let expected = model.size(Some(Page::Strip(Widget::System))).0;
+        wait(|| visible(monitor) && width(monitor) == scale(monitor, expected));
+        assert_eq!(position(fly), origin);
+    }
+    editor.click(Action::ShowTools);
     sleep(Duration::from_millis(330));
     panel.click(Action::Tool(Widget::System));
     wait(|| !visible(monitor));

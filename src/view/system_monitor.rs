@@ -28,15 +28,18 @@ fn gib(bytes: u64) -> String {
 
 impl Ui {
     pub(super) fn system_span(&self, style: crate::storage::WidgetStyle) -> i32 {
-        let mini = self.cfg.widget_size(Widget::System) == Density::Mini;
         let count = style.metrics.into_iter().filter(|v| *v).count() as i32;
+        if count == 0 {
+            return self.icon_strip_width(Widget::System);
+        }
+        let mini = self.cfg.widget_size(Widget::System) == Density::Mini;
         let cell = match (style.system_numbers, mini) {
             (true, false) => 50,
             (true, true) => 44,
             (false, false) => 42,
             (false, true) => 36,
         };
-        self.icon_strip_width(Widget::System) + cell * count
+        cell * count
     }
 
     pub(super) fn system_width(&self) -> i32 {
@@ -52,41 +55,40 @@ impl Ui {
         light: bool,
     ) {
         let t = p.t;
-        let icon_w = self.icon_strip_width(Widget::System);
-        let slot = R(area.0, area.1, icon_w, 40);
-        p.s.mark(
-            Self::icon_rect(slot, self.cfg.widget_size(Widget::System), 20),
-            style.system.mark(),
-            t.ink,
-        );
         let count = style.metrics.into_iter().filter(|v| *v).count() as i32;
         if count == 0 {
+            p.s.mark(
+                Self::icon_rect(area, self.cfg.widget_size(Widget::System), 20),
+                style.system.mark(),
+                t.ink,
+            );
             return;
         }
-        let cell = (area.2 - icon_w) / count;
+        let cell = area.2 / count;
         let shades = colors(light);
-        let mut x = area.0 + icon_w;
+        let mut x = area.0;
         let y = area.1;
+        const INSET: i32 = 5;
+        let width = cell - 2 * INSET;
         for (i, (value, label)) in data.into_iter().zip(labels()).enumerate() {
             if !style.metrics[i] {
                 continue;
             }
-            let w = cell - 6;
+            let left = x + INSET;
             if style.system_numbers {
-                p.s.left(R(x + 2, y + 3, w, 12), label, 9, 650, t.dim);
+                p.s.left(R(left, y + 3, width, 12), label, 9, 650, t.dim);
                 let text = percentage(value);
-                let size = indicators::caption_size(p.s, &text, w, 13, 650);
-                p.s.left(R(x + 2, y + 14, w, 21), &text, size, 650, t.ink);
+                let size = indicators::caption_size(p.s, &text, width, 13, 650);
+                p.s.left(R(left, y + 14, width, 21), &text, size, 650, t.ink);
             } else {
-                p.s.center(R(x, y + 5, w, 20), label, 11, 600, t.muted);
+                p.s.center(R(x, y + 5, cell, 20), label, 11, 600, t.muted);
             }
             let line = if style.system_numbers { y + 35 } else { y + 27 };
-            let width = cell - 10;
-            p.s.fill(R(x + 2, line, width, 3), 2, t.raised);
+            p.s.fill(R(left, line, width, 3), 2, t.raised);
             if let Some(v) = value {
                 let fill = (width * i32::from(v.min(1000)) + 500) / 1000;
                 if fill > 0 {
-                    p.s.fill(R(x + 2, line, fill, 3), 2, shades[i]);
+                    p.s.fill(R(left, line, fill, 3), 2, shades[i]);
                 }
             }
             x += cell;

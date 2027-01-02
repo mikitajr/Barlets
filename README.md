@@ -21,7 +21,11 @@
 
 Choose widgets in **Taskbar**, drag them into place and decide [which screens show each one](docs/gallery.md#give-each-screen-a-job). Set up a [shortcut](docs/gallery.md#shortcuts) to bring up a card or mute the mic. Pin a card to keep it open.
 
-### New in 0.1.8
+### New in 0.1.9
+
+[System monitor](docs/tools.md#watch-resource-use) gives the whole widget to your CPU, RAM and GPU readings. Turn all three off to bring back your chosen icon. With Windows Widgets off, you can now drag a widget to the left edge of any [secondary taskbar](docs/gallery.md#give-each-screen-a-job).
+
+### Brightness and taskbar tools
 
 Scroll over **Brightness** to adjust just that monitor. Turn on linked controls for the whole desk, or set a [daily schedule](docs/tools.md#schedule-a-change) for selected screens. Each change takes two seconds.
 

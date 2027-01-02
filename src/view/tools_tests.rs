@@ -213,6 +213,7 @@ fn every_widget_symbol_changes_its_real_strip_and_preserves_its_hit_area() {
     ui.cfg.icons.widgets.network_icon = true;
     ui.cfg.icons.widgets.timer_time = false;
     ui.cfg.icons.widgets.timer_progress = false;
+    ui.cfg.icons.widgets.metrics = [false; 3];
     ui.loading_audio = false;
     for (light, dpi, scale) in [
         (true, 96, Density::Mini),
@@ -279,6 +280,82 @@ fn every_widget_symbol_changes_its_real_strip_and_preserves_its_hit_area() {
         );
         gallery(Widget::Mixer, &MixerIcon::CHOICES.map(Action::MixerIcon));
         gallery(Widget::Speed, &SpeedIcon::CHOICES.map(Action::SpeedIcon));
+    }
+}
+
+#[test]
+fn system_strip_shows_either_metrics_or_the_saved_icon() {
+    use crate::storage::SystemIcon;
+    let mut ui = demo();
+    let page = Some(Page::Strip(Widget::System));
+    for (scale, dpi, light) in [(Density::Full, 96, false), (Density::Mini, 144, true)] {
+        ui.cfg.set_panel_scale(scale);
+        ui.light_bar = light;
+        for numbers in [true, false] {
+            ui.cfg.icons.widgets.system_numbers = numbers;
+            let cell = match (scale, numbers) {
+                (Density::Mini, true) => 44,
+                (Density::Mini, false) => 36,
+                (_, true) => 50,
+                (_, false) => 42,
+            };
+            for mask in 0u8..8 {
+                ui.cfg.icons.widgets.metrics = std::array::from_fn(|i| mask & (1 << i) != 0);
+                let width = if mask == 0 {
+                    ui.icon_strip_width(Widget::System)
+                } else {
+                    cell * mask.count_ones() as i32
+                };
+                assert_eq!(ui.size(page), (width, 40), "metrics {mask:03b}");
+                ui.cfg.icons.widgets.system = SystemIcon::Monitor;
+                let (s, hits) = tests::render(&ui, page, dpi);
+                assert_eq!(
+                    hits.glance_bounds(&Glance::System),
+                    Some(R(0, 0, width, 40))
+                );
+                for x in [0, width - 1] {
+                    assert_eq!(hits.hit(x, 20), Some(Action::Open(Page::System)));
+                }
+                assert_eq!(hits.hit(width, 20), None);
+                ui.cfg.icons.widgets.system = SystemIcon::Pulse;
+                let other = tests::render(&ui, page, dpi).0;
+                assert_eq!(
+                    s.pixels() == other.pixels(),
+                    mask != 0,
+                    "metrics {mask:03b}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn system_metric_switches_stay_in_place_and_only_offer_relevant_controls() {
+    use crate::storage::{SystemIcon, WidgetChange as W};
+    let mut ui = demo();
+    ui.section = Section::Appearance;
+    ui.detail = Detail::Widget(Widget::System);
+    ui.cfg.icons.widgets.system = SystemIcon::Bars;
+    for (width, dpi) in [(404, 96), (706, 192)] {
+        ui.max_width = width;
+        let mut positions = None;
+        ui.cfg.icons.widgets.metrics = [false; 3];
+        for i in [0, 1, 0, 2, 1, 2] {
+            ui.cfg.icons.change(W::SystemMetric(i));
+            let hits = tests::disjoint_controls(&ui, dpi);
+            let active = ui.cfg.icons.widgets.metrics.contains(&true);
+            assert_eq!(hits.contains(Action::WidgetStyle(W::SystemNumbers)), active);
+            for icon in SystemIcon::CHOICES {
+                assert_eq!(hits.contains(Action::WidgetStyle(W::System(icon))), !active);
+            }
+            let buttons = [0, 1, 2].map(|i| {
+                let action = Action::WidgetStyle(W::SystemMetric(i));
+                hits.0.iter().find(|(_, a)| *a == action).unwrap().0
+            });
+            assert_eq!(*positions.get_or_insert(buttons), buttons);
+        }
+        assert_eq!(ui.cfg.icons.widgets.system, SystemIcon::Bars);
+        assert_eq!(ui.cfg.icons.widgets.metrics, [false; 3]);
     }
 }
 
@@ -610,6 +687,14 @@ fn each_page(ui: &mut Ui, mut visit: impl FnMut(&Ui, Page, &str)) {
     ] {
         ui.detail = Detail::Widget(widget);
         visit(ui, Page::Settings, &format!("look-{name}"));
+        if widget == Widget::System {
+            let saved = ui.cfg.icons.widgets.metrics;
+            ui.cfg.icons.widgets.metrics = [false, false, true];
+            visit(ui, Page::Settings, "look-system-one");
+            ui.cfg.icons.widgets.metrics = [false; 3];
+            visit(ui, Page::Settings, "look-system-icon");
+            ui.cfg.icons.widgets.metrics = saved;
+        }
     }
     ui.detail = Detail::Daylight;
     let mut edit = light::schedule::Editor::new(&ui.cfg.daylight);
