@@ -5,6 +5,7 @@ use crate::updates::{Release, Version};
 impl Release {
     fn title(self) -> &'static str {
         match self {
+            Self::V0110 => crate::tr!(release_title_0110),
             Self::V019 => crate::tr!(release_title_019),
             Self::V018 => crate::tr!(release_title_018),
             Self::V017 => crate::tr!(release_title_017),
@@ -19,6 +20,10 @@ impl Release {
         use crate::i18n::{Key, text};
         use Section::*;
         let entries: &'static [(Section, Key)] = match self {
+            Self::V0110 => &[
+                (Devices, Key::release_0110_sleep),
+                (Alerts, Key::release_0110_updated),
+            ],
             Self::V019 => &[
                 (Appearance, Key::release_019_monitor),
                 (Panel, Key::release_019_edge),

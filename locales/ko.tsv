@@ -819,3 +819,6 @@ release_018_limits	마우스를 올려 사용량 예측을 보고 한도 초기�
 release_title_019	작업 표시줄 간격
 release_019_monitor	CPU, RAM, GPU 중 하나라도 표시하면 시스템 모니터 아이콘이 숨겨집니다.
 release_019_edge	Windows 위젯을 끄면 다른 화면에서도 왼쪽 끝까지 이동할 수 있습니다.
+release_title_0110	배터리 및 업데이트
+release_0110_sleep	마지막 측정 후 한 시간 동안 배터리 색상이 유지됩니다.
+release_0110_updated	자동 업데이트 후 알림을 열어 변경 사항을 확인하세요.

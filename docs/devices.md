@@ -10,7 +10,7 @@ Use **Devices** to rename or hide devices and set their alert thresholds. The Bl
 
 ![Animated battery layout examples](images/styles.gif)
 
-The taskbar shows wireless devices — including wireless devices plugged into a USB cable whenever they report a live battery level (such as charging over USB). Wired-only connections with no live battery reading stay in the Devices card and settings menu. A USB radio receiver can still report a wireless device, and Barlets automatically merges a wireless receiver with its USB charging cable into a single device entry when the cable is connected. A missing reading stays unknown, and `≈` marks an estimate. A disconnected device can show its last reading and age for up to seven days. Only the latest reading is kept.
+Wireless devices stay on the taskbar while charging over USB if they report a battery level. Barlets combines the receiver and charging cable into one entry. A cable connection without a live battery reading appears only in the Devices card and settings. The `≈` symbol marks an estimate.
 
 In **Appearance → Device icons**, pick a different shape for each type of device. The preview uses the same stroke weight as the taskbar. In **Taskbar → Visibility**, set Battery to **Auto** to show only devices below the chosen charge threshold or at that level.
 
@@ -18,9 +18,19 @@ In **Appearance → Device icons**, pick a different shape for each type of devi
   <img src="images/tools-charge-mice.png" width="706" alt="Twelve mouse icons and the Regular and Thin stroke options">
 </p>
 
+## When a device goes to sleep
+
+If the receiver is still present, Barlets keeps the last percentage and its color for one hour. Shimmer pauses and the charging icon disappears until a fresh reading arrives. The saved level cannot trigger a low battery alert.
+
+Once the reading is more than an hour old, the indicator dims. Hover over the device or open **Devices** to see how long ago Barlets read the battery. The latest reading is kept for up to seven days. Turn off **Show inactive devices** to hide devices on the taskbar as soon as they stop reporting.
+
+<p align="center">
+  <img src="images/battery-sleep.png" width="788" alt="At one hour the mouse still shows 84% in color. One second later the icon dims and the card says Last reading 1 h ago.">
+</p>
+
 ## What appears after installation
 
-Barlets starts with an empty inventory. It checks the current PC when the indicator starts, after a device change and when you select **Refresh** in **Devices**. A saved name, old reading or supported model cannot add a device to the list on its own. A receiver can be present while the wireless device is asleep. In that case the card shows the connection state separately from its last known level.
+Barlets starts with an empty inventory. It checks the current PC when the indicator starts, after a device change and when you select **Refresh** in **Devices**. A saved name, old reading or supported model cannot add a device to the list on its own.
 
 Barlets checks connected hardware before displaying a name. Generic radio descriptors keep generic labels, and purely wired peripherals without battery telemetry are not listed. No personal device list is distributed with the installer.
 

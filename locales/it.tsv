@@ -819,3 +819,6 @@ release_018_limits	Passa il mouse per la stima dei consumi. Ricevi avvisi al rin
 release_title_019	Spazio sulla barra
 release_019_monitor	Il monitor nasconde l’icona quando mostra CPU, RAM o GPU.
 release_019_edge	Senza i widget di Windows, il bordo sinistro degli altri schermi è libero.
+release_title_0110	Batteria e aggiornamenti
+release_0110_sleep	Il colore della batteria resta invariato per un’ora dall’ultima lettura.
+release_0110_updated	Dopo un aggiornamento automatico, apri la notifica per vedere le novità.

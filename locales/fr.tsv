@@ -819,3 +819,6 @@ release_018_limits	Survolez une limite pour voir la prévision. Activez les aler
 release_title_019	Espace sur la barre
 release_019_monitor	Le moniteur masque son icône dès que le CPU, la RAM ou le GPU apparaît.
 release_019_edge	Sans les widgets Windows, le bord gauche des autres écrans est libre.
+release_title_0110	Batterie et mises à jour
+release_0110_sleep	La batterie garde sa couleur une heure après la dernière mesure.
+release_0110_updated	Après la mise à jour automatique, ouvrez la notification pour voir les nouveautés.

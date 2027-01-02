@@ -172,5 +172,5 @@ Open **General → Updates** in an installed or portable copy. Read [update hist
 
 <p align="center">
   <img src="images/setup.png" alt="Per-user installer with startup and desktop shortcuts initially off" width="39%">
-  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.9 and 0.1.8" width="55%">
+  <img src="images/updates.png" alt="Automatic update settings and release dates for Barlets 0.1.10 and 0.1.9" width="55%">
 </p>

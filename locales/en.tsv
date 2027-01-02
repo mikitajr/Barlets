@@ -819,3 +819,6 @@ release_018_limits	Hover for a usage forecast. Get notified when a limit resets.
 release_title_019	Taskbar spacing
 release_019_monitor	System monitor hides its icon when you show CPU, RAM or GPU.
 release_019_edge	With Windows Widgets off, drag to the left edge on other screens.
+release_title_0110	Battery and updates
+release_0110_sleep	Battery colors stay bright for an hour after the last reading.
+release_0110_updated	After an automatic update, open the notification to see what’s new.

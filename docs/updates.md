@@ -22,6 +22,10 @@ Use **General → Notifications → Barlets update** to turn update alerts on or
 
 The notification uses your chosen screen, corner and duration. If Windows is busy or another alert is visible, Barlets waits up to 30 minutes. An ordinary launch, a skipped update or a rollback never triggers a success notification.
 
+<p align="center">
+  <img src="images/update-complete.png" alt="Barlets updated to 0.1.10 with a What’s new button" width="326">
+</p>
+
 ### Update history
 
 **General → Updates** lists the two most recent versions included in the running build. Select a row to read the highlights in your interface language. Use the version arrows to browse older and newer notes. Esc returns to the list.
@@ -29,7 +33,7 @@ The notification uses your chosen screen, corner and duration. If Windows is bus
 A white star marks the running version. Dates refer to publication on GitHub. These notes work offline and describe changes across releases. They cannot start an update. A published version has a direct link to its GitHub release.
 
 <p align="center">
-  <img src="images/update-notes.png" alt="Barlets 0.1.9 highlights, a link to the full changelog and a button to read the 0.1.8 notes" width="706">
+  <img src="images/update-notes.png" alt="Barlets 0.1.10 highlights, a link to the full changelog and a button to read the 0.1.9 notes" width="706">
 </p>
 
 ### Postponing an update

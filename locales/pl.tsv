@@ -819,3 +819,6 @@ release_018_limits	Najedź na limit, by sprawdzić prognozę. Włącz powiadomie
 release_title_019	Odstępy na pasku
 release_019_monitor	Monitor systemu ukrywa ikonę, gdy widać CPU, RAM lub GPU.
 release_019_edge	Po wyłączeniu widżetów Windows lewy brzeg innych ekranów jest wolny.
+release_title_0110	Bateria i aktualizacje
+release_0110_sleep	Kolor baterii nie zmienia się przez godzinę od ostatniego odczytu.
+release_0110_updated	Po automatycznej aktualizacji otwórz powiadomienie, aby zobaczyć zmiany.

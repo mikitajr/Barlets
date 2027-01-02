@@ -819,3 +819,6 @@ release_018_limits	Prognose beim Zeigen ansehen und Hinweise zum Zurücksetzen a
 release_title_019	Platz auf der Leiste
 release_019_monitor	Bei Anzeige von CPU, RAM oder GPU entfällt das Monitorsymbol.
 release_019_edge	Ohne Windows-Widgets bleibt der linke Rand auf weiteren Bildschirmen frei.
+release_title_0110	Akku und Updates
+release_0110_sleep	Die Akkufarbe bleibt nach der letzten Messung eine Stunde erhalten.
+release_0110_updated	Die Meldung nach dem automatischen Update öffnet die Neuerungen.

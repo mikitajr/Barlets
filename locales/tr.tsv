@@ -819,3 +819,6 @@ release_018_limits	Tahmin için imleci üzerine getirin. Limit sıfırlanınca b
 release_title_019	Görev çubuğu alanı
 release_019_monitor	CPU, RAM veya GPU görünürken sistem izleyicinin simgesi gizlenir.
 release_019_edge	Windows araçları kapalıyken diğer ekranların sol kenarı da boş kalır.
+release_title_0110	Pil ve güncellemeler
+release_0110_sleep	Son ölçümden sonra pil göstergesinin rengi bir saat korunur.
+release_0110_updated	Otomatik güncelleme sonrası yenilikler için bildirimi açın.

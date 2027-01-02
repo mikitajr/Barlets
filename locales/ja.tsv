@@ -819,3 +819,6 @@ release_018_limits	カーソルを合わせて使用予測を確認。上限の�
 release_title_019	タスクバーの余白
 release_019_monitor	CPU、メモリ、GPU のいずれかを表示すると、システムモニターのアイコンが隠れます。
 release_019_edge	Windows ウィジェットをオフにすると、他の画面でも左端まで移動できます。
+release_title_0110	バッテリーと更新
+release_0110_sleep	最後に残量を取得してから1時間は、バッテリー表示の色が変わりません。
+release_0110_updated	自動更新後の通知を開くと、変更点を確認できます。

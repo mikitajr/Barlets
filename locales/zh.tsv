@@ -819,3 +819,6 @@ release_018_limits	悬停查看使用量预测，并在限额重置时接收通�
 release_title_019	任务栏间距
 release_019_monitor	显示 CPU、内存或 GPU 时，系统监视器会隐藏图标。
 release_019_edge	关闭 Windows 小组件后，可将部件拖到其他屏幕的最左侧。
+release_title_0110	电量与更新
+release_0110_sleep	最后一次读取电量后，指示器会保留原来的颜色一小时。
+release_0110_updated	自动更新完成后，点击通知即可查看更新内容。

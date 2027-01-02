@@ -321,7 +321,7 @@ fn release_notes_are_reachable_in_the_same_window_with_escape_and_back() {
     let app = Panel::settings(fly, Section::Player, Detail::Main).tab(Section::App);
     let anchor = position(fly);
     let select = |release| Action::Detail(Detail::Release(release));
-    assert_eq!(Release::ALL[0], Release::V019);
+    assert_eq!(Release::ALL[0], Release::V0110);
     for (i, release) in Release::ALL.into_iter().enumerate() {
         assert_eq!(app.hits.contains(select(release)), i < 2);
     }
